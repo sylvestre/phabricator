@@ -532,7 +532,7 @@ async fn rules_are_created_and_edited_from_the_web() {
             "rule data PHP fails to decode",
         ),
         (
-            r#"{"conditions":[["always","unconditionally",null]],"actions":[["flag",1]]}"#,
+            r#"{"conditions":[["always","unconditionally",null]],"actions":[["nope",1]]}"#,
             "a Herald action not ported",
         ),
     ] {

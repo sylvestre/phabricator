@@ -422,6 +422,20 @@ pub(crate) async fn apply<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    apply_explained(state, viewer, (id, transactions), source, drafts)
+        .await
+        .map_err(editor_error)
+}
+
+/// [`apply()`], with the editor's own error: its validation errors are
+/// PHP's when it explains them.
+async fn apply_explained<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (id, transactions): (i64, Vec<Value>),
+    source: Source,
+    drafts: bool,
+) -> Result<(), MethodError> {
     let context = context(state);
     let mut params = Map::new();
     params.insert("objectIdentifier".to_owned(), json!(id));
@@ -433,7 +447,7 @@ pub(crate) async fn apply<S: WebState>(
     } else {
         edit::apply(&request, Some(files), source).await
     };
-    applied.map(|_| ()).map_err(editor_error)
+    applied.map(|_| ())
 }
 
 /// The policies of the revision edit `transactions` which take their
@@ -673,6 +687,10 @@ pub(crate) enum Posted {
     /// the form explains in another of its dialogs ("Action With No
     /// Effect", "Post as Comment", "Action Has No Effect").
     NoEffect(edit::NoEffect),
+    /// Nothing was: PHP's editor refuses the post's AI change approval,
+    /// which the form explains in its "Validation Errors" dialog
+    /// (`PhabricatorApplicationTransactionValidationResponse`).
+    Invalid(Vec<String>),
 }
 
 /// Drops the revision actions of `form` the viewer can't take on revision
@@ -715,6 +733,30 @@ async fn drop_unavailable_actions<S: WebState>(
     Ok(())
 }
 
+/// Drops the "Approve AI Change" action of `form` when the viewer can't
+/// take it on `revision` (`isActionAvailable()`: the field then has no
+/// comment action label, so PHP's form ignores it).
+async fn drop_unavailable_approval<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &storage::Revision,
+    form: &mut CommentForm,
+) -> Result<(), PageError> {
+    if !form
+        .actions
+        .iter()
+        .any(|action| action.kind == "ai-change.approve")
+    {
+        return Ok(());
+    }
+    let change = crate::ai_change::load(state.database(), revision).await?;
+    if !crate::ai_change::can_approve(&change, revision, &viewer.user) {
+        form.actions
+            .retain(|action| action.kind != "ai-change.approve");
+    }
+    Ok(())
+}
+
 /// Posts `form` on revision `id` as the viewer, as PHP's comment form does,
 /// when Rust writes what PHP would, or knows PHP's refusal;
 /// [`PageError::Fallback`] otherwise, before anything is written.
@@ -739,6 +781,10 @@ pub(crate) async fn comment<S: WebState>(
     }
     let actor = viewer.user.phid.as_str();
     drop_unavailable_actions(state, viewer, id, &mut form).await?;
+    drop_unavailable_approval(state, viewer, &revision, &mut form).await?;
+    // The editor explains its refusal of an approval alone (with a
+    // comment), which no other transaction adds errors to.
+    let approval_alone = form.actions.len() == 1 && form.actions[0].kind == "ai-change.approve";
     let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
     if needs_edit {
         let can_edit = storage::can_edit(
@@ -761,7 +807,14 @@ pub(crate) async fn comment<S: WebState>(
         continues: form.continues,
     };
     let edit = (id, transactions);
-    match apply(state, viewer, edit.clone(), source.clone(), true).await {
+    let applied = match apply_explained(state, viewer, edit.clone(), source.clone(), true).await {
+        Err(error) if approval_alone => match phab_conduit::edit::validation_messages(&error) {
+            Some(messages) => return Ok(Posted::Invalid(messages)),
+            None => Err(editor_error(error)),
+        },
+        applied => applied.map_err(editor_error),
+    };
+    match applied {
         Err(PageError::Fallback(edit::EMPTY_COMMENT)) if empty => return Ok(Posted::EmptyComment),
         // The comment has no effect, the author's subscription has.
         Err(PageError::Fallback(edit::EMPTY_COMMENT_SUBSCRIBES)) if empty => {
@@ -956,6 +1009,39 @@ async fn empty_comment_dialog<S: WebState>(
     let dialog = Dialog {
         title: "Empty Comment".to_owned(),
         children: Some(LazyHtml(Arc::new(|_| list.to_owned()))),
+        cancel_uri: format!("/D{id}"),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
+}
+
+/// `PhabricatorApplicationTransactionValidationResponse`, as a page: the
+/// "Validation Errors" dialog listing the editor's errors, in
+/// Differential's chrome; in the modern style, with its templates.
+async fn validation_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, uri): (&HeaderMap, &Uri),
+    (id, messages): (i64, &[String]),
+) -> Result<Response, PageError> {
+    let title = "Validation Errors".to_owned();
+    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        let dialog =
+            crate::modern_dialog::ModernDialog::new(state, viewer, uri, title, format!("/D{id}"))
+                .items(messages.to_vec());
+        return Ok(dialog.response());
+    }
+    let mut list = "<ul class=\"remarkup-list\">".to_owned();
+    for message in messages {
+        list.push_str("<li class=\"remarkup-list-item\">");
+        list.push_str(&crate::diff_html::escape(message));
+        list.push_str("</li>");
+    }
+    list.push_str("</ul>");
+    let dialog = Dialog {
+        title,
+        children: Some(LazyHtml(Arc::new(move |_| list.clone()))),
         cancel_uri: format!("/D{id}"),
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
@@ -1331,6 +1417,13 @@ pub(crate) async fn comment_form<S: WebState>(
             let page = (&page_headers, &request);
             no_effect_dialog(state.as_ref(), &viewer, page, (id, &found)).await
         }
+        Posted::Invalid(_) if workflow => Err(PageError::Fallback(
+            "the validation dialogs of workflow requests",
+        )),
+        Posted::Invalid(messages) => {
+            let page = (&page_headers, &request.uri);
+            validation_dialog(state.as_ref(), &viewer, page, (id, &messages)).await
+        }
     }
 }
 
@@ -1371,6 +1464,7 @@ async fn preview<S: WebState>(
     let view_data = check_view_data(state, viewer, request).await?;
     let draft = DraftProperties::from_request(request)?;
     drop_unavailable_actions(state, viewer, id, &mut form).await?;
+    drop_unavailable_approval(state, viewer, &revision, &mut form).await?;
     let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
     if needs_edit {
         let can_edit = storage::can_edit(

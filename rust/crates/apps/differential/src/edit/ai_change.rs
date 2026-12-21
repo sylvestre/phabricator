@@ -41,6 +41,9 @@ pub(super) enum Wanted {
     Request(Value),
     /// `ai-change.approve`: the diff ID (`ConduitIntParameterType`).
     Approve(i64),
+    /// The comment form's approval without a ticked box (`null`), which
+    /// PHP refuses once the action validates.
+    Unticked,
     /// An approval whose value Conduit's parameter type refuses: PHP's
     /// exception (`getConduitTransactions()`), which comes once the
     /// revision is loaded.
@@ -50,7 +53,8 @@ pub(super) enum Wanted {
 /// The transaction of `kind`, once its Conduit parameter type reads
 /// `value`: an approval needs an integer (`ConduitIntParameterType`, read
 /// as `typing` says for a Conduit call, [`Wanted::Unreadable`] otherwise).
-/// A form's approval without one ("Tick ..." for `null`) is left to PHP.
+/// A form's approval is an integer, or `null` without a ticked box
+/// ([`Wanted::Unticked`]); its other values are left to PHP.
 pub(super) fn parse(
     kind: &str,
     value: &Value,
@@ -64,6 +68,7 @@ pub(super) fn parse(
             Ok(diff_id) => Wanted::Approve(diff_id),
             Err(error) => Wanted::Unreadable(error),
         }),
+        None if value.is_null() => Ok(Wanted::Unticked),
         None => value
             .as_i64()
             .filter(|_| !value.is_f64())
@@ -204,8 +209,12 @@ pub(super) async fn plan(
             let data = request_data(&new, actor, request.now);
             (REQUEST_TYPE, Value::Object(new), data)
         }
-        Wanted::Approve(diff_id) => {
-            let data = plan_approval(request, (revision, facts), *diff_id, actor)
+        Wanted::Approve(_) | Wanted::Unticked => {
+            let diff_id = match wanted {
+                Wanted::Approve(diff_id) => Some(*diff_id),
+                _ => None,
+            };
+            let data = plan_approval(request, (revision, facts), diff_id, actor)
                 .await?
                 .map_err(|message| refuse(message, "AI change approvals PHP refuses"))?;
             (APPROVE_TYPE, json!(diff_id), data)
@@ -362,12 +371,12 @@ fn request_data(new: &Map<String, Value>, actor: &str, now: i64) -> Map<String, 
 }
 
 /// `validateAction()` and `validateTransactions()` of an approval of
-/// `diff_id`, then `writeApproval()`: the property with its approver, or
-/// the message of PHP's refusal.
+/// `diff_id` (`None`: unticked), then `writeApproval()`: the property with
+/// its approver, or the message of PHP's refusal.
 async fn plan_approval(
     request: &ApiRequest<'_>,
     (revision, facts): (&Revision, &Facts),
-    diff_id: i64,
+    diff_id: Option<i64>,
     actor: &str,
 ) -> Result<Result<Map<String, Value>, Refusal>, MethodError> {
     if request.viewer.is_omnipotent || request.viewer.phid.is_none() {
@@ -420,6 +429,12 @@ async fn plan_approval(
     let pending = match stored {
         Some(Value::Number(number)) if number.is_i64() => number.as_i64(),
         _ => None,
+    };
+    let Some(diff_id) = diff_id else {
+        return Ok(Err(format!(
+            "Tick \"I checked the AI change in Diff {}\" to approve it.",
+            stored.map(php_text).unwrap_or_default()
+        )));
     };
     if pending != Some(diff_id) {
         return Ok(Err(format!(
@@ -486,6 +501,10 @@ mod tests {
         assert_eq!(
             parse("ai-change.approve", &json!("3"), Some(false)),
             Ok(Wanted::Approve(3))
+        );
+        assert_eq!(
+            parse("ai-change.approve", &json!(null), None),
+            Ok(Wanted::Unticked)
         );
         assert_eq!(
             parse("ai-change.approve", &json!(true), None),

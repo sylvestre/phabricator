@@ -2480,15 +2480,17 @@ async fn review_authority(
         return Err(MethodError::Unsupported("reviews PHP refuses"));
     }
     let mut authority = reviewer_authority(database, facts, actor).await?;
+    // Resigning needs a review or authority over one.
+    if review == Review::Resign && authority.is_empty() {
+        return Err(MethodError::Unsupported("reviews PHP refuses"));
+    }
     // Resigning only affects the actor.
     if review == Review::Resign {
         authority.retain(|phid| phid == actor);
     }
-    if !authority.iter().any(|phid| phid == actor) {
-        return Err(MethodError::Unsupported(
-            "reviews by people who don't review",
-        ));
-    }
+    // getViewerReviewerStatus(): someone who isn't a reviewer becomes one
+    // (applyReviewerEffect() always affects the actor).
+    let is_reviewer = facts.reviewers.iter().any(|row| row.reviewer == actor);
     let active = revision.active_diff_phid.clone();
     let sticky = sticky_accept(request);
     let done = |reviewer: &crate::storage::Reviewer| match review {
@@ -2509,13 +2511,17 @@ async fn review_authority(
     let authorized = |reviewer: &&crate::storage::Reviewer| {
         authority.iter().any(|phid| phid == reviewer.phid.as_str())
     };
-    // isViewerReviewerStatusFully(): the review would change nothing.
-    if review != Review::Resign && revision.reviewers.iter().filter(authorized).all(done) {
+    // isViewerReviewerStatusFully(): the review would change nothing; never
+    // for someone who isn't a reviewer.
+    if is_reviewer
+        && review != Review::Resign
+        && revision.reviewers.iter().filter(authorized).all(done)
+    {
         return Err(MethodError::Unsupported("reviews PHP refuses"));
     }
     // Accepting as the defaults leaves out the reviewers who accepted
     // already (getActionOptions()); requesting changes has no options.
-    let authority: Vec<String> = facts
+    let mut authority: Vec<String> = facts
         .reviewers
         .iter()
         .map(|row| row.reviewer.clone())
@@ -2529,6 +2535,15 @@ async fn review_authority(
                 })
         })
         .collect();
+    if !is_reviewer {
+        // Accepting lists the actor first among its options, the others
+        // add them after the reviewers they have authority over.
+        if review == Review::Accept {
+            authority.insert(0, actor.to_owned());
+        } else {
+            authority.push(actor.to_owned());
+        }
+    }
     Ok(authority)
 }
 
@@ -3831,10 +3846,10 @@ async fn plan_states(
         }
         None => None,
     };
-    // PHP's refusal is explained for a Conduit call whose only other
-    // transaction is a comment: no other transaction type can add its
-    // errors to the validation exception.
-    let explains = matches!(source, Source::Conduit)
+    // PHP's refusal is explained for a Conduit call or a comment form
+    // whose only other transaction is a comment: no other transaction type
+    // can add its errors to the validation exception.
+    let explains = matches!(source, Source::Conduit | Source::Web { .. })
         && wanted.order == [Action::AiChange]
         && wanted.inlines.is_empty()
         && wanted.inline_done.is_empty()

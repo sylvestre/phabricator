@@ -453,16 +453,23 @@ pub(crate) async fn new_rule<S: WebState>(
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     let phabricator = style == Style::Phabricator;
-    if phabricator {
-        if method != Method::GET {
-            return Err(PageError::Fallback("posts"));
-        }
-        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
-            return Err(PageError::Fallback(reason));
-        }
+    if phabricator && let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
     }
+    // Posts only redirect to the editor (global and personal rules), which
+    // checks no CSRF token; PHP draws the other pages.
+    let is_get = method == Method::GET;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if phabricator
+        && !is_get
+        && !(request
+            .str("adapter")
+            .is_some_and(|adapter| !adapter.is_empty())
+            && matches!(request.str("type"), Some("global" | "personal")))
+    {
+        return Err(PageError::Fallback("posts"));
+    }
     let adapters = enabled_adapters(state, &viewer).await?;
     let adapter = request
         .str("adapter")
@@ -471,6 +478,9 @@ pub(crate) async fn new_rule<S: WebState>(
         .copied();
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     let Some(adapter) = adapter else {
+        if phabricator && !is_get {
+            return Err(PageError::Fallback("posts"));
+        }
         let title = "Create Herald Rule".to_owned();
         if phabricator {
             let content = PhabricatorContent::Menu(adapter_menu(adapters), None);
