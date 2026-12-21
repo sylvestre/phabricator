@@ -6975,3 +6975,152 @@ branch):
   `saved_queries` (the advanced form posted without `__form__`).
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings`, and `test-nginx-routing.sh` (0 failures) are clean.
+
+## 2026-12-21: revision stacks (branch `wip/revision-stacks`)
+
+Parent and child revisions (the "depends on" edges 5 and 6), which moz-phab writes through
+`differential.revision.edit` (`parents.add`, `parents.set`, `children.*`) and through "Depends
+on D123" in summaries. Most of it was already Rust's; the cases left to PHP are now Rust's:
+
+- **Every dependency cycle** (`apps/differential/src/edit/cycles.rs`): PHP's edge editor writes
+  the edges, then `AbstractDirectedGraph::detectCycles()` walks the graph from each source of the
+  new edges (the revision first), depth first along every path, each node's edges newest first
+  (`PhabricatorEdgeQuery`'s `dateCreated DESC, seq DESC`: the new edges, the last added first,
+  before the old ones), and the first edge back to a node of the path is the cycle. Rust walks
+  the same graph without writing (all edges, no policy, as `PhabricatorEdgeGraph`), and refuses
+  the edit before writing with PHP's message (`Graph cycle detected (type=5, cycle=…)`). This
+  replaces the two known shapes (a revision depending on itself, a parent depending only on the
+  revision): longer cycles, children making cycles, a revision with itself among other parents,
+  and dependencies from summaries. The walk is bounded (100,000 steps, then PHP).
+- **Parents with "Depends on"** in the summary or test plan: `combineTransactions()` merges the
+  dependency's edge transaction (`+`) into the parents' (type 5 both), at the parents' place:
+  the set, the additions, the dependencies, less the removals (`getEdgeTransactionNewValue()`).
+  This is moz-phab's "revision on top of D9102 that depends on D2".
+- **Children with "Depends on"**: two edge transactions (the children's at its place, the
+  dependency after the texts), the second editor's cycle walk seeing the first's edges
+  (`cycles::detect_after()`).
+- **Parents and children the actor can't see, which don't exist, or are users**: PHP writes the
+  edges without checking (no edge validation), and gives the inverse transaction only to the
+  revisions the actor sees; Rust now does the same. Other PHID types stay PHP's ("Edges are not
+  available…" at write time).
+- **Values which aren't PHIDs**: `checkEdgeList()`'s exception (`D2`, `nope`, `""`) when the edge
+  is the only transaction of an existing revision, and `ConduitPHIDListParameterType`'s errors
+  (a number in the list, a string or an object for the list) in JSON calls.
+- **The relationship dialogs**: every "Circular Dependency" dialog of parents and children, with
+  the cycle above (`relationships.rs::find_cycle()`).
+- **The revision page's "Stack" tab**: revisions of the stack the viewer can't see are drawn as
+  PHP draws them (a restricted handle, no status, no author, not counted as open); they were left
+  to PHP (alice's `/D5`, whose parent D4 she can't see, now in page-compare's list).
+
+Still PHP's: related commits in the relationship dialogs (`revision.has-commit` edges, not
+ported), the dialogs' hidden or unknown revisions ("Invalid Relationship", policy exception),
+edge lists PHP refuses with other transactions or in new revisions (their order against the
+validation errors), form-encoded values which aren't strings, PHIDs of other types, stack tabs
+with nodes which aren't revisions, and stacks with cycles.
+
+New scenarios: `writes/stack.json` (26: cycles of every shape, several parents, removals with
+dependencies, parents with dependencies, children with dependencies, closed and nonexistent
+revisions, users, monograms, numbers, strings and objects), `writes/stack-alice.json` (5:
+revisions alice can't see as parents, children and dependencies, and a cycle through one),
+`web-writes/relationships.json` (4 cycles); the mozphab scenario renamed.
+
+Verification:
+
+- Before (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, `rust-port` at
+  f41fc4213b), the 13 corpora touched (`writes/` stack, stack-actions(-alice), stack-alice,
+  mozphab, mozphab-jj, several, text-fields, merge-checks, linked-buildables, reverts,
+  create-alice; `web-writes/relationships`): with the old scenarios writes 135 / 2 / 0 (137),
+  web-writes 14 / 1 / 0 (15); with the new ones writes 140 / 27 / 0 (167: stack 15 / 22,
+  stack-alice 1 / 4, mozphab 25 / 1), web-writes 14 / 5 / 0 (19).
+- After (fresh copy `fab62`, this branch at 77d149fb53; later commits change tests and
+  documents only): writes 167 / 0 / 0 (167 scenarios), web-writes 18 / 1 / 0 (19), verdicts ==
+  scenarios. The one left is "alice adds a commit to D53" (commit relationships).
+- page-compare `--style phabricator` (fresh `fab63`): alice 841 / 10 / 4, admin 897 / 22 / 4,
+  as at `fabrique-20261221.1` (D9115's 4); `/D5`, `/D4`, `/D1`, `/D2`, `/D7` for both: `same`
+  (alice's `/D5`, with D4's restricted row, was PHP's; it is added to the list).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential` and
+  `phab-web` with a tmpfs MySQL: 899 passed, 0 failed (updated: longer cycles and hidden parents
+  are Rust's, the stack tab's restricted row, parents with dependencies).
+
+## 2026-12-21: commit relationships, Mercurial pages, pictures and plan runs (branch `wip/commits-hg`)
+
+Things left to PHP by the earlier branches, ported where Rust matches PHP row for row:
+
+- **Commit relationships** (`/search/rel/revision.has-commit/<D>/` and
+  `/search/rel/commit.has-revision/<commit>/`, edges 31 and 32): the dialog's form post. From a
+  revision, through the Rust revision editor (`edit/stack.rs` plans edge 31 without cycles, the
+  commits loaded with the actor as viewer); from a commit, through
+  `phab_app_differential::edit::commit_revisions::apply()`, the audit editor's edge transaction
+  with the inverse edge transactions of the revisions (sub-editors without Herald, the parent's
+  saved Herald header, the commit's publish task first, then the revisions'). Git and Mercurial
+  commits. PHP's "Invalid Relationship" dialogs, in the order PHP checks them (an object which
+  doesn't exist, the object itself, an object of the wrong type: a revision as a commit, a commit
+  as a parent), and PHP's policy exception for a hidden commit or revision in the post (one; a
+  hidden commit's page explains the unknown policy `""` and "Commits inherit the policies of the
+  repository they belong to."); a commit page which doesn't exist is a 404.
+  Still PHP's: the dialogs' GETs and non-form posts for commit relationships (the commit side's
+  dialog isn't drawn by Rust), users and other PHID types in the list, several hidden objects.
+- **Mercurial repositories in the management and edit pages**: the Diffusion context of the
+  `manage` and `uri`/`edit` actions loads Mercurial repositories without running commands
+  (`Context::load_without_commands()`, `DiffusionRequest::from_query_without_commands()`); the
+  panels drop "Limits" and "Staging Area" (Git only, 404 as in PHP) and "Fetch Refs" for
+  Mercurial. The URI editor (`uri_edit.rs`) takes Mercurial repositories (Subversion stays PHP's):
+  creation, edits and disabling, with the URI index normalized as
+  `ArcanistRepositoryURINormalizer` does for `TYPE_MERCURIAL` (`remote_uri::normalized_hg()`: the
+  path, or the whole text of a URI without protocol, `.git` kept). Activation, publishing and
+  updates of rVCT go through the editors already ported. Still PHP's: the Basics and main manage
+  panels when the working copy reports a raw error (as for Git), History with transactions, the
+  modern-style dialogs' GETs, `uri/view` with a Mercurial URI's timeline.
+- **Running Harbormaster plans manually** (`/harbormaster/plan/run/<id>/`): a post naming a
+  revision (`D<id>`, case-insensitive, its active diff) or a commit (`rXYZ<hash>`,
+  `R<id>:<hash>`, one visible match) creates the manual buildable (`isManualBuildable`,
+  `preparing`), its `build` message, the build (`pending`, generation 0, the actor as initiator)
+  and the build worker's task (priority 2000, `{"buildID": …}`), and redirects to `/B<id>`
+  (`phab_app_harbormaster::manual`); a name PHP doesn't find shows the dialog again with
+  "Invalid". Still PHP's: other names (`B1`, `@alice`), commits not found (hidden, unknown) or ambiguous, hidden revisions or
+  revisions without an active diff, plans with steps other than HTTP requests, waits, `arc unit`
+  and `arc lint`.
+- **Repository pictures**: a post choosing a file which doesn't exist ends in PHP's unhandled
+  exception page (`Call to a member function isTransformableImage() on null`), drawn by Rust.
+  Still PHP's: the form and posts without a choice, where PHP's `loadBuiltin()` writes the
+  builtin files with random keys (PHP against PHP differs: no parity possible), uploads and
+  thumbnails.
+
+Measured but left to PHP: uploads of diffs which aren't UTF-8 (PHP stores the hunks with the
+encoding `detectEncodingForStorage()` finds, through byte strings the Rust parser and
+`differential.createrawdiff` don't carry), new revisions from a diff
+(`/differential/revision/attach/<diff>/to/`: the form's policies on creation, which the Rust
+editor doesn't set), new URIs without a repository first (`writes/diffusion`).
+
+New scenarios: `web-writes/relationships-commits-alice.json` (21), `web-writes/diffusion-hg.json`
+(31: rVCT's activation, publishing, updates, URIs created, moved, disabled, the panels and
+dialogs), `web-writes/harbormaster-forms.json` (+10 runs: revisions, commits, names PHP refuses,
+names left to PHP); renamed: the D1 run and the nonexistent picture file (now Rust's), and
+`relationships.json`'s nonexistent commit. `diffusion-admin.json` (another branch's corpus) has
+two scenarios whose names still say "left to PHP" and which Rust now answers the same: the
+Mercurial rVCT's activation and the creation of one of its URIs.
+
+Verification:
+
+- Before (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, `rust-port` at
+  d102069eaa): `writes/diffusion` 30 / 1 / 0; `web-writes/` differential-diffs 30 / 2,
+  diffusion-admin 29 / 4, diffusion-picture 5 / 3, diffusion-picture-alice 2 / 0,
+  diffusion-repository-form 24 / 1, diffusion-repository-form-alice 2 / 0,
+  diffusion-repository-form-pages 41 / 0, diffusion-repository-form-pages-alice 2 / 0,
+  harbormaster-forms 22 / 1, relationships 18 / 1: 175 / 12 / 0 (187).
+- After (fresh copy `fab61`, this branch at 1553615ac1; later commits change documents only),
+  19 corpora (those above, the new ones and the revision editor's `writes/` stack, stack-alice,
+  mozphab, reverts, mentions, references): writes 129 / 1 / 0 (130 scenarios), web-writes
+  233 / 16 / 0 (249), verdicts == scenarios. The corpora measured before: 180 / 7 / 0 on their
+  187 old scenarios (diffusion-admin 31 / 2, diffusion-picture 6 / 2, harbormaster-forms
+  23 / 0, relationships 19 / 0), harbormaster-forms 31 / 2 with its 10 new runs;
+  relationships-commits-alice 21 / 0 / 0, diffusion-hg 24 / 7 / 0.
+- page-compare `--style phabricator` (fresh `fab62`): alice 842 / 10 / 4, admin 898 / 22 / 4
+  (D9115's 4; one page more in each list than at `fabrique-20261221.2`, as many left to PHP,
+  `/D5` same for both).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential`,
+  `phab-app-diffusion`, `phab-app-harbormaster` and `phab-web` with a tmpfs MySQL: 1050 passed,
+  0 failed (updated: hidden and nonexistent revisions in the relationship dialog are Rust's; new:
+  the Mercurial URI normalization).

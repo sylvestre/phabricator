@@ -65,7 +65,7 @@ pub(super) async fn plan(
     let mut targets = Vec::new();
     for commit in commits {
         if !old.contains(&commit.phid) {
-            targets.push(super::commit_target(commit));
+            targets.push(super::commit_target(commit, true));
         }
     }
     for found in revisions {

@@ -387,10 +387,10 @@ async fn posts_rust_does_not_write_go_to_php() {
              ('PHID-DREV-2', 5, 'PHID-DREV-1', 1, 0), ('PHID-DREV-1', 6, 'PHID-DREV-2', 1, 0)",
         )
         .await;
-    let hidden = "revisions the viewer can't see or which don't exist";
+    // A revision the viewer can't see: PHP's policy exception.
+    let response = save(&test_db, PATH, &[("phids", "PHID-DREV-4")]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     for (fields, reason) in [
-        (vec![("phids", "PHID-DREV-4")], hidden),
-        (vec![("phids", "PHID-DREV-9")], hidden),
         (
             vec![("phids", "PHID-TASK-1")],
             "relationships with other objects",
@@ -409,6 +409,10 @@ async fn posts_rust_does_not_write_go_to_php() {
     }
     // PHP's refusals, as modern dialogs; nothing written.
     for (phid, expected) in [
+        (
+            "PHID-DREV-9",
+            "<h1 id=\"dialog-title\">Invalid Relationship</h1>",
+        ),
         (
             "PHID-DREV-1",
             "<h1 id=\"dialog-title\">Invalid Relationship</h1>",

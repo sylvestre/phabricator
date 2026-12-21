@@ -433,6 +433,24 @@ pub(crate) async fn apply<S: WebState>(
         .map_err(editor_error)
 }
 
+/// The audit editor's edit of the related revisions of `commit` (the
+/// relationship dialog of a commit): `added` and `removed`.
+pub(crate) async fn apply_commit_revisions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    commit: &str,
+    (added, removed): (&[String], &[String]),
+) -> Result<(), PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = context(state);
+    let request = request(state, &context, viewer, Map::new());
+    phab_app_differential::edit::commit_revisions::apply(&request, commit, (added, removed))
+        .await
+        .map_err(editor_error)
+}
+
 /// [`apply()`], with the editor's own error: its validation errors are
 /// PHP's when it explains them.
 async fn apply_explained<S: WebState>(

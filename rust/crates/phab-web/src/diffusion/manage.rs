@@ -891,8 +891,10 @@ async fn policies<S: WebState>(
     }])
 }
 
-/// The panels of a Git repository, in their groups' order: key, label,
-/// group label (on the first of a group) and `getManagementPanelIcon()`.
+/// The panels of a Git or Mercurial repository, in their groups' order:
+/// key, label, group label (on the first of a group) and
+/// `getManagementPanelIcon()`. The limits and the staging area are Git's
+/// (`shouldEnableForRepository()`).
 fn panels(
     repository: &Repository,
     spaces: &ViewerSpaces,
@@ -915,7 +917,7 @@ fn panels(
         || !strings(detail("fetch-rules")).is_empty()
         || !keys(detail("branch-filter")).is_empty()
         || !keys(detail("close-commits-filter")).is_empty();
-    vec![
+    let mut panels = vec![
         ("basics", "Basics", None, "fa-code".to_owned()),
         (
             "policies",
@@ -949,7 +951,11 @@ fn panels(
                     || !strings(detail("symbol-sources")).is_empty(),
             ),
         ),
-    ]
+    ];
+    if repository.vcs != "git" {
+        panels.retain(|(key, ..)| !matches!(*key, "limits" | "staging"));
+    }
+    panels
 }
 
 /// The links of a panel's curtain.
@@ -1144,17 +1150,18 @@ async fn content<S: WebState>(
                 _ => em(&repository.default_branch().unwrap_or_default()),
             };
             let fetch = strings(detail("fetch-rules"));
-            let mut properties = vec![
-                ("Default Branch", default_branch),
-                (
+            let mut properties = vec![("Default Branch", default_branch)];
+            // `supportsFetchRules()`: Git only.
+            if repository.vcs == "git" {
+                properties.push((
                     "Fetch Refs",
                     if fetch.is_empty() {
                         em("Fetch All Refs")
                     } else {
                         escape(&fetch.join(", "))
                     },
-                ),
-            ];
+                ));
+            }
             let track = keys(detail("branch-filter"));
             if !track.is_empty() {
                 properties.push(("Track Only", escape(&track.join(", "))));

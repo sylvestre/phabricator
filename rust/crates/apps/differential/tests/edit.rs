@@ -1458,17 +1458,23 @@ async fn declares_dependencies() {
         .await,
         transactions
     );
-    // A longer cycle goes to PHP.
+    // A longer cycle: D1 depends on D3, which depends on D2, which depends
+    // on D1. The walk takes the newest edges first.
     test_db
         .execute(
             "INSERT INTO `{ns}_differential`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('PHID-DREV-3', 5, 'PHID-DREV-2', 1, 0)",
+             ('PHID-DREV-3', 5, 'PHID-DREV-2', 2, 0), ('PHID-DREV-2', 5, 'PHID-DREV-1', 2, 0)",
         )
         .await;
-    assert!(matches!(
-        edit(&context, summary("Depends on D3, again")).await,
-        Response::Fallback(_)
-    ));
+    let response = edit(&context, summary("Depends on D3, again")).await;
+    assert!(
+        core_error(
+            &response,
+            "Graph cycle detected (type=5, cycle=PHID-DREV-1, PHID-DREV-3, PHID-DREV-2, \
+             PHID-DREV-1)."
+        ),
+        "{response:?}"
+    );
 
     test_db.drop_databases().await;
 }
@@ -1644,12 +1650,32 @@ async fn edits_parents_and_children() {
         edges_of(&test_db, "differential", 5).await,
         ["PHID-DREV-1 PHID-DREV-4 0", "PHID-DREV-3 PHID-DREV-1 0"]
     );
-    // Hidden revisions go to PHP. A revision depending on itself, or on a
-    // parent which only depends on it: the edge editor's exception.
-    assert!(matches!(
-        edit(&context, stack("D1", "parents.add", &["PHID-DREV-2"])).await,
-        Response::Fallback(_)
-    ));
+    // A hidden revision gets the edges, but no inverse edit.
+    let Response::Envelope(Envelope {
+        error_code: None, ..
+    }) = edit(&context, stack("D1", "parents.add", &["PHID-DREV-2"])).await
+    else {
+        panic!("expected an answer");
+    };
+    assert_eq!(
+        edges_of(&test_db, "differential", 6).await,
+        [
+            "PHID-DREV-1 PHID-DREV-3 0",
+            "PHID-DREV-2 PHID-DREV-1 0",
+            "PHID-DREV-4 PHID-DREV-1 0"
+        ]
+    );
+    assert!(
+        !edge_transactions()
+            .await
+            .to_string()
+            .contains("PHID-DREV-2 ")
+    );
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.edge WHERE 'PHID-DREV-2' IN (src, dst)")
+        .await;
+    // A revision depending on itself, or on a parent which only depends on
+    // it: the edge editor's exception.
     for (object, phid, info) in [
         (
             "D4",

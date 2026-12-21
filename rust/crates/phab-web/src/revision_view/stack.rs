@@ -5,9 +5,11 @@
 //! row per revision), and the reachable revisions of Mozilla's warning of
 //! a secure revision with public children (`DifferentialRevisionWarning`).
 //!
-//! Left to PHP (`421`): revisions of the stack the viewer can't see (PHP
-//! renders their handles) and stacks with cycles (PHP's topological sort
-//! drops their revisions, and the rows no longer match the graph's).
+//! Revisions of the stack the viewer can't see get a row with their
+//! restricted handle. Left to PHP (`421`): nodes which aren't revisions
+//! (users, PHIDs of nothing, which the editor links as PHP does) and stacks
+//! with cycles (PHP's topological sort drops their revisions, and the rows
+//! no longer match the graph's).
 
 use std::collections::{HashMap, HashSet};
 
@@ -185,6 +187,12 @@ impl Stack {
             .collect();
         let phids: Vec<Phid> = ancestry.iter().map(|(phid, _)| phid.clone()).collect();
         let revisions = storage::load_revisions(database, &phids).await?;
+        // Nodes which aren't revisions (users, PHIDs of nothing): other handles.
+        if revisions.len() != phids.len() {
+            return Err(PageError::Fallback(
+                "stacks with objects which aren't revisions",
+            ));
+        }
         let visible = storage::visible_revisions(
             database,
             state.config(),
@@ -198,11 +206,6 @@ impl Stack {
             .into_iter()
             .map(|revision| (revision.phid.clone(), revision))
             .collect();
-        if phids.iter().any(|phid| !objects.contains_key(phid)) {
-            return Err(PageError::Fallback(
-                "stacks with revisions the viewer can't see",
-            ));
-        }
         Ok(Some(Self {
             seed: seed.clone(),
             edges: edge_maps,
@@ -305,9 +308,18 @@ impl Stack {
         let mut rows = Vec::new();
         let mut row_classes = Vec::new();
         for ((phid, _), trace) in self.ancestry.iter().zip(traces) {
-            let revision = self.objects.get(phid).ok_or(PageError::Fallback(
-                "stacks with revisions the viewer can't see",
-            ))?;
+            let trace = Some(trace.clone());
+            let Some(revision) = self.objects.get(phid) else {
+                // A revision the viewer can't see: its restricted handle
+                // (`renderLink()`, no URI), no status, no author.
+                let icon = Icon::new("fa-lock lightgreytext").render(resources);
+                let link = format!(
+                    "<span class=\"phui-handle\">{icon}Restricted Differential Revision</span>"
+                );
+                rows.push(vec![trace, None, None, Some(single_display_line(&link))]);
+                row_classes.push((*phid == self.seed).then(|| "highlighted".to_owned()));
+                continue;
+            };
             let (icon, color, name) = status(&revision.status);
             let status = format!(
                 "{} {name}",
@@ -326,16 +338,11 @@ impl Stack {
                     Some(&escape(&revision.title)),
                 )
             );
-            // `renderSingleDisplayLine()`.
-            let link = format!(
-                "<div class=\"single-display-line-bounds\"><span \
-                 class=\"single-display-line-content\">{link}</span>\u{a0}</div>"
-            );
             rows.push(vec![
-                Some(trace.clone()),
+                trace,
                 Some(status),
                 Some(author),
-                Some(link),
+                Some(single_display_line(&link)),
             ]);
             let mut classes = Vec::new();
             if *phid == self.seed {
@@ -362,6 +369,14 @@ impl Stack {
         }
         .render(resources))
     }
+}
+
+/// `AphrontTableView::renderSingleDisplayLine()`.
+fn single_display_line(content: &str) -> String {
+    format!(
+        "<div class=\"single-display-line-bounds\"><span \
+         class=\"single-display-line-content\">{content}</span>\u{a0}</div>"
+    )
 }
 
 #[cfg(test)]

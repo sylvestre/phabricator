@@ -3,10 +3,10 @@
 //! each revision it names.
 
 use phab_conduit::{ApiRequest, MethodError};
-use phab_core::Phid;
 use phab_db::edges;
 
 use super::Link;
+use super::cycles::Change;
 use crate::storage::Revision;
 
 /// `(int)trim($monogram, 'dD')`.
@@ -32,104 +32,51 @@ pub(super) fn depends_on(corpus: &str) -> Vec<i64> {
     ids
 }
 
-/// Whether `from` depends on `to`, directly or not.
-pub(super) async fn depends(
-    request: &ApiRequest<'_>,
-    from: &Phid,
-    to: &Phid,
-) -> Result<bool, MethodError> {
-    let database = &request.context.database;
-    let mut seen: Vec<Phid> = vec![from.clone()];
-    let mut frontier = vec![from.clone()];
-    while !frontier.is_empty() {
-        let next: Vec<Phid> = edges::load_edges(
-            database,
-            &frontier,
-            &[edges::REVISION_DEPENDS_ON_REVISION],
-            None,
-        )
-        .await?
-        .into_iter()
-        .map(|edge| edge.dst)
-        .filter(|dst| !seen.contains(dst))
-        .collect();
-        if next.contains(to) {
-            return Ok(true);
-        }
-        seen.extend(next.iter().cloned());
-        frontier = next;
-    }
-    Ok(false)
-}
-
-/// The dependencies `text` adds, and the revisions it names, which the edit
-/// doesn't mention. PHP refuses cycles once it wrote the edges: the link
-/// carries the exception when [`cycle_message()`] knows it, other cycles
-/// are left to PHP.
-pub(super) async fn plan(
+/// The revisions `text` declares it depends on, which the actor can see,
+/// but the revision itself (`DifferentialRevisionQuery`'s order).
+pub(super) async fn named(
     request: &ApiRequest<'_>,
     revision: &Revision,
     text: &str,
-) -> Result<(Option<Link>, Vec<String>), MethodError> {
+) -> Result<Vec<Revision>, MethodError> {
     let ids = depends_on(text);
     if ids.is_empty() {
-        return Ok((None, Vec::new()));
+        return Ok(Vec::new());
     }
-    let found = super::other_revisions(request, &revision.phid, ids).await?;
-    let named: Vec<String> = found
-        .iter()
-        .map(|found| found.phid.as_str().to_owned())
-        .collect();
-    let mut cycles = false;
-    for target in &found {
-        cycles |= depends(request, &target.phid, &revision.phid).await?;
-    }
-    let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
-    let mut link = super::plan_link(request, &revision.phid, edge_type, found).await?;
-    if cycles {
-        let database = &request.context.database;
-        let mut parents = super::destinations(database, &revision.phid, edge_type).await?;
-        if let Some(link) = &link {
-            parents.extend(link.added.iter().cloned());
-        }
-        let message = cycle_message(request, &revision.phid, &parents, true)
-            .await?
-            .ok_or(MethodError::Unsupported("dependency cycles"))?;
-        match &mut link {
-            Some(link) => link.cycle = Some(message),
-            None => return Err(MethodError::Unsupported("dependency cycles")),
-        }
-    }
-    Ok((link, named))
+    super::other_revisions(request, &revision.phid, ids).await
 }
 
-/// The message of the `PhabricatorEdgeCycleException` of a revision
-/// whose parents (the "depends on" edges, type 5) become `parents`, when
-/// the cycle `AbstractDirectedGraph::detectCycles()` finds from it is
-/// known: its only parent depends only on it, so the walk goes there and
-/// back. `None` for other cycles, and for children (`depends_on` false),
-/// whose cycle starts elsewhere.
-pub(super) async fn cycle_message(
+/// The dependencies on `found` the edit adds, when it edits no parents:
+/// after the children it edits (`children`, written by an earlier edge
+/// editor). PHP refuses cycles once it wrote the edges: the link carries
+/// the exception.
+pub(super) async fn plan(
     request: &ApiRequest<'_>,
-    revision: &Phid,
-    parents: &[String],
-    depends_on: bool,
-) -> Result<Option<String>, MethodError> {
-    let [parent] = parents else {
-        return Ok(None);
-    };
-    if !depends_on {
-        return Ok(None);
-    }
+    revision: &Revision,
+    found: Vec<Revision>,
+    children: Option<&Link>,
+) -> Result<Option<Link>, MethodError> {
     let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
-    let parent = Phid::new(parent.as_str());
-    let grandparents = super::destinations(&request.context.database, &parent, edge_type).await?;
-    if grandparents != [revision.as_str()] {
-        return Ok(None);
+    let mut link = super::plan_link(request, &revision.phid, edge_type, found).await?;
+    if let Some(link) = &mut link {
+        let mut changes: Vec<Change<'_>> = children
+            .iter()
+            .map(|children| Change {
+                edge_type: children.edge_type,
+                added: &children.added,
+                removed: &children.removed,
+            })
+            .collect();
+        changes.push(Change {
+            edge_type,
+            added: &link.added,
+            removed: &[],
+        });
+        let database = &request.context.database;
+        let cycle = super::cycles::detect_after(database, revision.phid.as_str(), &changes).await?;
+        link.cycle = cycle.map(|cycle| super::cycles::message(&cycle));
     }
-    Ok(Some(format!(
-        "Graph cycle detected (type={edge_type}, cycle={revision}, {parent}, {revision})."
-    )))
+    Ok(link)
 }
 
 #[cfg(test)]

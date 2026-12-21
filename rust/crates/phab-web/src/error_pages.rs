@@ -260,6 +260,9 @@ pub(crate) fn opaque_explanation(
         other if other.starts_with("PHID-PLCY-") => {
             "This object has a custom policy controlling who can take this action.".to_owned()
         }
+        // A commit whose repository the viewer can't see, which isn't
+        // attached to it.
+        "" => "This object has an unknown or invalid policy setting (\"\").".to_owned(),
         _ => return None,
     })
 }
