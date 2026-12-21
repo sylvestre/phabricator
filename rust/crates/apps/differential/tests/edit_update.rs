@@ -1150,10 +1150,6 @@ async fn leaves_the_rest_to_php() {
         creation(&[json!({"type": "comment", "value": "Hi"})]),
         json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},
             {"type": "testPlan", "value": "See {F1}."}]}),
-        // Parents and dependencies, which PHP merges.
-        json!({"transactions": [update("PHID-DIFF-new"), {"type": "title", "value": "T"},
-            {"type": "testPlan", "value": "Depends on D1"},
-            {"type": "parents.add", "value": ["PHID-DREV-2"]}]}),
     ];
     for params in refused {
         assert!(

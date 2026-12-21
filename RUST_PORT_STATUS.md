@@ -6975,3 +6975,70 @@ branch):
   `saved_queries` (the advanced form posted without `__form__`).
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings`, and `test-nginx-routing.sh` (0 failures) are clean.
+
+## 2026-12-21: revision stacks (branch `wip/revision-stacks`)
+
+Parent and child revisions (the "depends on" edges 5 and 6), which moz-phab writes through
+`differential.revision.edit` (`parents.add`, `parents.set`, `children.*`) and through "Depends
+on D123" in summaries. Most of it was already Rust's; the cases left to PHP are now Rust's:
+
+- **Every dependency cycle** (`apps/differential/src/edit/cycles.rs`): PHP's edge editor writes
+  the edges, then `AbstractDirectedGraph::detectCycles()` walks the graph from each source of the
+  new edges (the revision first), depth first along every path, each node's edges newest first
+  (`PhabricatorEdgeQuery`'s `dateCreated DESC, seq DESC`: the new edges, the last added first,
+  before the old ones), and the first edge back to a node of the path is the cycle. Rust walks
+  the same graph without writing (all edges, no policy, as `PhabricatorEdgeGraph`), and refuses
+  the edit before writing with PHP's message (`Graph cycle detected (type=5, cycle=…)`). This
+  replaces the two known shapes (a revision depending on itself, a parent depending only on the
+  revision): longer cycles, children making cycles, a revision with itself among other parents,
+  and dependencies from summaries. The walk is bounded (100,000 steps, then PHP).
+- **Parents with "Depends on"** in the summary or test plan: `combineTransactions()` merges the
+  dependency's edge transaction (`+`) into the parents' (type 5 both), at the parents' place:
+  the set, the additions, the dependencies, less the removals (`getEdgeTransactionNewValue()`).
+  This is moz-phab's "revision on top of D9102 that depends on D2".
+- **Children with "Depends on"**: two edge transactions (the children's at its place, the
+  dependency after the texts), the second editor's cycle walk seeing the first's edges
+  (`cycles::detect_after()`).
+- **Parents and children the actor can't see, which don't exist, or are users**: PHP writes the
+  edges without checking (no edge validation), and gives the inverse transaction only to the
+  revisions the actor sees; Rust now does the same. Other PHID types stay PHP's ("Edges are not
+  available…" at write time).
+- **Values which aren't PHIDs**: `checkEdgeList()`'s exception (`D2`, `nope`, `""`) when the edge
+  is the only transaction of an existing revision, and `ConduitPHIDListParameterType`'s errors
+  (a number in the list, a string or an object for the list) in JSON calls.
+- **The relationship dialogs**: every "Circular Dependency" dialog of parents and children, with
+  the cycle above (`relationships.rs::find_cycle()`).
+- **The revision page's "Stack" tab**: revisions of the stack the viewer can't see are drawn as
+  PHP draws them (a restricted handle, no status, no author, not counted as open); they were left
+  to PHP (alice's `/D5`, whose parent D4 she can't see, now in page-compare's list).
+
+Still PHP's: related commits in the relationship dialogs (`revision.has-commit` edges, not
+ported), the dialogs' hidden or unknown revisions ("Invalid Relationship", policy exception),
+edge lists PHP refuses with other transactions or in new revisions (their order against the
+validation errors), form-encoded values which aren't strings, PHIDs of other types, stack tabs
+with nodes which aren't revisions, and stacks with cycles.
+
+New scenarios: `writes/stack.json` (26: cycles of every shape, several parents, removals with
+dependencies, parents with dependencies, children with dependencies, closed and nonexistent
+revisions, users, monograms, numbers, strings and objects), `writes/stack-alice.json` (5:
+revisions alice can't see as parents, children and dependencies, and a cycle through one),
+`web-writes/relationships.json` (4 cycles); the mozphab scenario renamed.
+
+Verification:
+
+- Before (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, `rust-port` at
+  f41fc4213b), the 13 corpora touched (`writes/` stack, stack-actions(-alice), stack-alice,
+  mozphab, mozphab-jj, several, text-fields, merge-checks, linked-buildables, reverts,
+  create-alice; `web-writes/relationships`): with the old scenarios writes 135 / 2 / 0 (137),
+  web-writes 14 / 1 / 0 (15); with the new ones writes 140 / 27 / 0 (167: stack 15 / 22,
+  stack-alice 1 / 4, mozphab 25 / 1), web-writes 14 / 5 / 0 (19).
+- After (fresh copy `fab62`, this branch at 77d149fb53; later commits change tests and
+  documents only): writes 167 / 0 / 0 (167 scenarios), web-writes 18 / 1 / 0 (19), verdicts ==
+  scenarios. The one left is "alice adds a commit to D53" (commit relationships).
+- page-compare `--style phabricator` (fresh `fab63`): alice 841 / 10 / 4, admin 897 / 22 / 4,
+  as at `fabrique-20261221.1` (D9115's 4); `/D5`, `/D4`, `/D1`, `/D2`, `/D7` for both: `same`
+  (alice's `/D5`, with D4's restricted row, was PHP's; it is added to the list).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential` and
+  `phab-web` with a tmpfs MySQL: 899 passed, 0 failed (updated: longer cycles and hidden parents
+  are Rust's, the stack tab's restricted row, parents with dependencies).
