@@ -248,6 +248,7 @@ async fn text(response: Response) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
+#[track_caller]
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -1158,8 +1159,9 @@ async fn the_people_and_project_lists_render_in_both_styles() {
     // which names no query (PHP's 404).
     let response = get(&test_db, "/people/query/approval/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // The default query with parameters is Rust's (`wip/ranking-leftovers`).
     let response = get(&test_db, "/project/?status=all", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a search query");
+    assert_eq!(response.status(), StatusCode::OK);
     test_db
         .execute(
             "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
@@ -3178,14 +3180,17 @@ async fn file_herald_and_repository_lists_render_in_both_styles() {
         .await;
     }
     for path in [
-        "/file/?order=oldest",
         "/file/?after=0",
         "/file/?after=1&before=2",
-        "/herald/?order=oldest",
         "/diffusion/?status=open",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    // The default query with parameters is Rust's (`wip/ranking-leftovers`).
+    for path in ["/file/?order=oldest", "/herald/?order=oldest"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
     }
     // The pager's cursor pages are Rust's.
     let response = get(&test_db, "/file/?after=1", Some(ALICE)).await;
@@ -3733,13 +3738,12 @@ async fn commit_lists_render_in_the_phabricator_style() {
         page.contains("None of your commits have active concerns."),
         "{page}"
     );
-    for (path, reason) in [
-        ("/diffusion/commit/?authors=alice", "a search query"),
-        ("/diffusion/commit/query/abcdef/", "a saved search query"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // The default query with parameters is Rust's (`wip/ranking-leftovers`:
+    // the `search_savedquery` row PHP writes, then "Advanced Search").
+    let response = get(&test_db, "/diffusion/commit/?authors=alice", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = get(&test_db, "/diffusion/commit/query/abcdef/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
