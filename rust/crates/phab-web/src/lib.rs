@@ -119,4 +119,4 @@ pub use response::html_response;
 pub use router::router;
 pub use shell::{Motd, Shell};
 pub use state::WebState;
-pub use viewer::WebUser;
+pub use viewer::{PublicViewer, WebUser};

@@ -1319,6 +1319,10 @@ pub(super) struct Timeline {
     /// A comment form's preview (`setIsPreview()`): transactions without
     /// IDs, PHIDs or dates.
     preview: bool,
+    /// `setShouldTerminate()`: the comment form isn't shown (a viewer
+    /// without an edit form, as logged-out visitors may be), so the
+    /// timeline ends with "the world's end".
+    pub(super) terminate: bool,
 }
 
 /// An inline comment of a summary: its ID, line and length, rendered
@@ -1822,6 +1826,7 @@ pub(super) async fn load_page<S: WebState>(
         left_id: left.id,
         right_id: right.id,
         comment_history: false,
+        terminate: false,
         preview: false,
     })
 }
@@ -2214,6 +2219,9 @@ impl Timeline {
         if !rendered.is_empty() {
             body.push_str(&rendered.join(&spacer));
             body.push_str(&spacer);
+        }
+        if self.terminate {
+            body.push_str(&div("phui-timeline-event-view the-worlds-end", ""));
         }
         Ok(phutil_tag(
             "div",
@@ -2653,6 +2661,7 @@ pub(crate) async fn comment_history<S: WebState>(
         left_id: 0,
         right_id: 0,
         comment_history: true,
+        terminate: false,
         preview: false,
     };
     let handles = super::load_handles(state, viewer, &timeline.handles()).await?;
@@ -2748,6 +2757,7 @@ pub(crate) async fn preview<S: WebState>(
         left_id: 0,
         right_id: 0,
         comment_history: false,
+        terminate: false,
         preview: true,
     };
     let handles = super::load_handles(state, viewer, &timeline.handles()).await?;

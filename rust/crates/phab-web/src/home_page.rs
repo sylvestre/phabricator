@@ -139,7 +139,8 @@ pub(crate) async fn render<S: WebState>(
         crate::harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication").await?;
     let has_diffusion =
         crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await?;
-    let revisions = if has_differential {
+    // `buildRevisionPanel()`: none for a logged-out visitor.
+    let revisions = if has_differential && !viewer.is_anonymous() {
         Some(crate::revision_list::Panel::load(state, viewer).await?)
     } else {
         None
@@ -299,7 +300,12 @@ pub(crate) async fn render<S: WebState>(
         Some(&dashboard),
     );
 
-    body.push_str(&global_upload_target(&mut resources, config, storage));
+    body.push_str(&global_upload_target(
+        &mut resources,
+        config,
+        storage,
+        viewer.is_anonymous(),
+    ));
 
     let page = Page {
         title,
@@ -324,12 +330,17 @@ pub(crate) async fn render<S: WebState>(
 }
 
 /// `PhabricatorGlobalUploadTargetView`: the behavior which uploads the
-/// files dropped on the page, and its hidden instructions.
+/// files dropped on the page, and its hidden instructions; nothing for a
+/// logged-out visitor.
 pub(crate) fn global_upload_target(
     resources: &mut Resources,
     config: &phab_core::Config,
     storage: phab_app_files::storage::Engines,
+    logged_out: bool,
 ) -> String {
+    if logged_out {
+        return String::new();
+    }
     let instructions = "phabricator-global-drag-and-drop-upload-instructions";
     resources.require("global-drag-and-drop-css");
     resources.init_behavior_with(

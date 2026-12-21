@@ -669,6 +669,54 @@ pub(crate) async fn edit_form_identifier<S: WebState>(
         .ok_or(PageError::Fallback("objects without an edit form"))
 }
 
+/// Whether a logged-out visitor of a public install sees an edit form of
+/// `engine_key` (`loadDefaultEditConfiguration()` finds one): an enabled
+/// stored edit form whose view policy is "public", or the builtin default
+/// form when it was never saved (its policy is the most open one,
+/// "public"). Other global policies, users and projects reject them; forms
+/// with custom policies go to PHP.
+pub(crate) async fn logged_out_sees_edit_form<S: WebState>(
+    state: &S,
+    engine_key: &str,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT builtinKey, isDisabled, isEdit, viewPolicy FROM {} WHERE engineKey = ?",
+        database.table("search", "search_editengineconfiguration")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(engine_key)
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let mut has_builtin = false;
+    let mut visible = false;
+    for row in &rows {
+        let builtin = phab_db::rows::opt_text(row, "builtinKey")?;
+        has_builtin |= builtin.as_deref() == Some("default");
+        let policy = phab_db::rows::text(row, "viewPolicy")?;
+        let known = matches!(
+            policy.as_str(),
+            phab_policy::POLICY_PUBLIC
+                | phab_policy::POLICY_USER
+                | phab_policy::POLICY_ADMIN
+                | phab_policy::POLICY_NOONE
+        ) || policy.starts_with("PHID-USER-")
+            || policy.starts_with("PHID-PROJ-");
+        if !known {
+            return Err(PageError::Fallback("forms with custom policies"));
+        }
+        if phab_db::rows::int(row, "isDisabled")? == 0
+            && phab_db::rows::int(row, "isEdit")? != 0
+            && policy == phab_policy::POLICY_PUBLIC
+            && state.config().allow_public()
+        {
+            visible = true;
+        }
+    }
+    Ok(visible || !has_builtin)
+}
+
 /// `getSortKey()`: forms never reordered come last, then by name and ID.
 fn sort_key(order: i64, name: &str, id: i64) -> String {
     let group = if order == 0 { 'B' } else { 'A' };

@@ -61,7 +61,50 @@ pub(crate) struct Engine<'a> {
     pub(crate) application_crumb: Option<(&'static str, &'static str, &'static str)>,
 }
 
+/// The search engines whose list pages Rust draws for logged-out visitors
+/// of a public install, with the builtin queries PHP lists only for
+/// logged-in viewers (`getBuiltinQueryNames()` checks `isLoggedIn()`).
+/// Other engines' pages are PHP's for them.
+const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
+    ("PhabricatorFeedSearchEngine", &["projects"]),
+    ("PhabricatorFileSearchEngine", &["authored"]),
+    ("HeraldRuleSearchEngine", &["authored"]),
+    (
+        "DifferentialRevisionSearchEngine",
+        &[
+            "active",
+            "action-with-needs-changes",
+            "action-not-accepted",
+            "authored",
+        ],
+    ),
+];
+
 impl Engine<'_> {
+    /// The builtin queries PHP hides from logged-out visitors, or `None`
+    /// when Rust doesn't draw the engine's pages for them.
+    fn logged_in_builtins(&self) -> Option<&'static [&'static str]> {
+        LOGGED_OUT_ENGINES
+            .iter()
+            .find(|(class, _)| *class == self.class)
+            .map(|(_, keys)| *keys)
+    }
+
+    /// The builtin queries of the viewer: [`Self::builtins`], without
+    /// those PHP lists only for logged-in viewers.
+    fn builtins_of(&self, logged_out: bool) -> Vec<(&'static str, &'static str)> {
+        let hidden = if logged_out {
+            self.logged_in_builtins().unwrap_or_default()
+        } else {
+            &[]
+        };
+        self.builtins
+            .iter()
+            .filter(|(key, _)| !hidden.contains(key))
+            .copied()
+            .collect()
+    }
+
     /// The builtin query `key`, or the default (the first) one.
     pub(crate) fn builtin(&self, key: Option<&str>) -> Option<(&'static str, &'static str)> {
         match key {
@@ -82,17 +125,35 @@ impl Engine<'_> {
             .iter()
             .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
             .collect();
-        self.navigation_of(&builtins, selected)
+        self.navigation_of(&builtins, selected, false)
+    }
+
+    /// [`Self::navigation()`] of a viewer who may be logged out.
+    pub(crate) fn navigation_for(&self, viewer: &WebUser, selected: Option<&str>) -> Vec<ListItem> {
+        if viewer.is_anonymous() {
+            self.viewer_navigation(&[], selected, true)
+        } else {
+            self.navigation(selected)
+        }
+    }
+
+    /// The side navigation of a search page's [`Frame`]: a logged-out
+    /// visitor's lists the builtin queries PHP gives them, without "Edit
+    /// Queries..." (`addNavigationItems()`).
+    pub(crate) fn frame_navigation(&self, frame: &Frame, selected: Option<&str>) -> Vec<ListItem> {
+        self.viewer_navigation(&frame.named, selected, frame.logged_out)
     }
 
     /// The side navigation of a viewer with these named queries
-    /// ([`load_named_queries()`], of any engine).
-    pub(crate) fn named_navigation(
+    /// ([`load_named_queries()`], of any engine), who may be logged out.
+    pub(crate) fn viewer_navigation(
         &self,
         named: &[NamedQuery],
         selected: Option<&str>,
+        logged_out: bool,
     ) -> Vec<ListItem> {
-        self.navigation_of(&self.enabled_queries(named), selected)
+        let queries = enabled_queries(self.class, &self.builtins_of(logged_out), named);
+        self.navigation_of(&queries, selected, logged_out)
     }
 
     /// `loadEnabledNamedQueries()`: the viewer's and the global named
@@ -106,7 +167,12 @@ impl Engine<'_> {
     }
 
     /// [`Self::navigation()`] listing `queries` (keys and names).
-    fn navigation_of(&self, queries: &[(String, String)], selected: Option<&str>) -> Vec<ListItem> {
+    fn navigation_of(
+        &self,
+        queries: &[(String, String)],
+        selected: Option<&str>,
+        logged_out: bool,
+    ) -> Vec<ListItem> {
         let mut items = vec![ListItem::label("Queries")];
         for (key, name) in queries {
             let mut item = ListItem::link(name.clone(), format!("{}query/{key}/", self.base));
@@ -115,10 +181,12 @@ impl Engine<'_> {
             }
             items.push(item);
         }
-        items.push(ListItem::link(
-            "Edit Queries...",
-            format!("{}query/edit/", self.base),
-        ));
+        if !logged_out {
+            items.push(ListItem::link(
+                "Edit Queries...",
+                format!("{}query/edit/", self.base),
+            ));
+        }
         items.push(ListItem::label("Search"));
         items.push(ListItem::link(
             "Advanced Search",
@@ -135,8 +203,8 @@ impl Engine<'_> {
 
     /// The side navigation of a saved query's page, with "Advanced
     /// Search" selected (`selectFilter('query/<key>', 'query/advanced')`).
-    pub(crate) fn navigation_advanced(&self, named: &[NamedQuery]) -> Vec<ListItem> {
-        let mut items = self.named_navigation(named, None);
+    pub(crate) fn navigation_advanced(&self, frame: &Frame) -> Vec<ListItem> {
+        let mut items = self.frame_navigation(frame, None);
         let advanced = format!("{}query/advanced/", self.base);
         for item in &mut items {
             if item.href.as_deref() == Some(advanced.as_str()) {
@@ -212,9 +280,22 @@ impl Engine<'_> {
         viewer
             .require_application(state, self.application.class)
             .await?;
-        let builtin = self
-            .builtin(key)
-            .ok_or(PageError::Fallback("a saved search query"))?;
+        let builtin = if viewer.is_anonymous() {
+            if self.logged_in_builtins().is_none() {
+                return Err(PageError::Fallback("logged out"));
+            }
+            let builtins = self.builtins_of(true);
+            match key {
+                None => builtins.first().copied(),
+                Some(key) => builtins
+                    .iter()
+                    .find(|(builtin, _)| *builtin == key)
+                    .copied(),
+            }
+        } else {
+            self.builtin(key)
+        }
+        .ok_or(PageError::Fallback("a saved search query"))?;
         // A pinned query is the default one; named queries only change the
         // navigation, which [`Frame`] loads.
         if self.has_pinned_queries(state, viewer).await? {
@@ -224,8 +305,7 @@ impl Engine<'_> {
         // one) is the first enabled query, which may not be the builtin.
         let named = load_named_queries(state, viewer).await?;
         if key.is_none()
-            && self
-                .enabled_queries(&named)
+            && enabled_queries(self.class, &self.builtins_of(viewer.is_anonymous()), &named)
                 .first()
                 .is_none_or(|(first, _)| first != builtin.0)
         {
@@ -721,6 +801,8 @@ pub(crate) struct Frame {
     pub(crate) chrome: Chrome,
     can_use_dashboards: bool,
     pub(crate) named: Vec<NamedQuery>,
+    /// A logged-out visitor of a public install.
+    pub(crate) logged_out: bool,
 }
 
 impl Frame {
@@ -738,6 +820,7 @@ impl Frame {
             )
             .await?,
             named: load_named_queries(state, viewer).await?,
+            logged_out: viewer.is_anonymous(),
         })
     }
 }
@@ -1105,7 +1188,7 @@ pub(crate) fn render_saved<S: WebState>(
     }
     match controller_menu {
         Some(menu) => application_menu.extend(menu),
-        None => application_menu.extend(engine.named_navigation(&frame.named, None)),
+        None => application_menu.extend(engine.frame_navigation(frame, None)),
     }
     let page = Page {
         title: format!("Query: {title}"),
@@ -1137,9 +1220,9 @@ pub(crate) fn render_saved<S: WebState>(
         crumbs_border: true,
         nav: Some(SideNav {
             items: if saved.key.is_some() || saved.advanced {
-                engine.navigation_advanced(&frame.named)
+                engine.navigation_advanced(frame)
             } else {
-                engine.named_navigation(&frame.named, Some(key))
+                engine.frame_navigation(frame, Some(key))
             },
             profile_menu: false,
         }),

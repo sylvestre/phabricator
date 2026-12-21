@@ -1020,6 +1020,7 @@ pub(crate) async fn render<S: WebState>(
             None,
             &listed,
             formation_id,
+            false,
         ));
         footer.push_str(&comment_form(
             resources,

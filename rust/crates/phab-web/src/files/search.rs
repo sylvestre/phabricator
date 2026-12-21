@@ -274,7 +274,8 @@ pub(crate) async fn render<S: WebState>(
         application_menu: None,
         pager,
         results: Box::new(move |resources: &mut Resources| {
-            let children = crate::home_page::global_upload_target(resources, config, storage);
+            let children =
+                crate::home_page::global_upload_target(resources, config, storage, false);
             ObjectList {
                 items,
                 children,

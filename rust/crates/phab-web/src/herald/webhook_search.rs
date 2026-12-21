@@ -153,7 +153,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         // `HeraldController` builds Herald's menu.
         new_user: false,
-        application_menu: Some(RULE_ENGINE.named_navigation(&frame.named, None)),
+        application_menu: Some(RULE_ENGINE.frame_navigation(&frame, None)),
         pager: None,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {

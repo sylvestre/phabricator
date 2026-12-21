@@ -68,7 +68,7 @@ pub(crate) async fn application_menu<S: WebState>(
     viewer: &WebUser,
 ) -> Result<Vec<ListItem>, PageError> {
     let named = search_page::load_named_queries(state, viewer).await?;
-    Ok(ENGINE.named_navigation(&named, None))
+    Ok(ENGINE.viewer_navigation(&named, None, viewer.is_anonymous()))
 }
 
 /// The bucket of a builtin query.
@@ -621,6 +621,12 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the builtin queries PHP gives them ("All
+    // Revisions") and their pages; saved queries, queries built from the
+    // parameters and the forms are PHP's.
+    if viewer.is_anonymous() && (key.is_some_and(|key| key != "all") || has_query_data(query)) {
+        return Err(PageError::Fallback("logged out"));
+    }
     if let Some(saved) = key
         .filter(|key| ENGINE.builtin(Some(key)).is_none() && !matches!(*key, "advanced" | "edit"))
     {

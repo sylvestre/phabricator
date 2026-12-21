@@ -184,6 +184,7 @@ pub(crate) async fn item_page_with_classes<S: WebState>(
             &mut resources,
             state.config(),
             storage,
+            viewer.is_anonymous(),
         ));
     }
     let nav = crate::project_profile::menu_list_items(resolved, highlighted, image.as_deref())?;

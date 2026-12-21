@@ -218,6 +218,9 @@ pub(crate) struct ObjectCurtain {
     subscribers: Vec<UserRef>,
     /// The subscribers' PHIDs, as the edges list them.
     subscriber_phids: Vec<Phid>,
+    /// A logged-out visitor: subscribing, muting and flagging are
+    /// disabled (the listeners' `isLoggedIn()` and `!$user_phid`).
+    logged_out: bool,
 }
 
 impl ObjectCurtain {
@@ -289,6 +292,7 @@ impl ObjectCurtain {
             muted,
             subscribers,
             subscriber_phids,
+            logged_out: viewer.is_anonymous(),
         })
     }
 
@@ -330,6 +334,7 @@ impl ObjectCurtain {
             Action {
                 icon: Some("fa-plus-circle".to_owned()),
                 workflow: true,
+                disabled: self.logged_out,
                 form_csrf: Some(self.csrf.clone()),
                 ..Action::link("Subscribe", format!("/subscriptions/add/{phid}/"))
             }
@@ -348,12 +353,14 @@ impl ObjectCurtain {
             Action {
                 icon: Some("fa-volume-up".to_owned()),
                 workflow: true,
+                disabled: self.logged_out,
                 ..Action::link("Mute Notifications", format!("/subscriptions/mute/{phid}/"))
             }
         };
         let flag = Action {
             icon: Some("fa-flag".to_owned()),
             workflow: true,
+            disabled: self.logged_out,
             ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
         };
         vec![subscription, mute, flag]

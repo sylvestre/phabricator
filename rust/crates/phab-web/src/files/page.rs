@@ -923,7 +923,14 @@ pub(crate) async fn render<S: WebState>(
     let dimensions = dimensions(&file)?;
     // `hasAutomaticCapability()` and `isAutomaticallySubscribed()`: the
     // author.
-    let can_edit = file.author_phid.as_ref() == Some(&viewer.user.phid);
+    let can_edit = !viewer.is_anonymous() && file.author_phid.as_ref() == Some(&viewer.user.phid);
+    // A logged-out visitor gets the "Log In to Comment" button when they
+    // may see the edit form, nothing after a terminated timeline when not.
+    let logged_out_form = if viewer.is_anonymous() {
+        Some(crate::web_edit::logged_out_sees_edit_form(state, "files.file").await?)
+    } else {
+        None
+    };
     let author = match &file.author_phid {
         Some(author) => object_curtain::load_user_refs(state, viewer, std::slice::from_ref(author))
             .await?
@@ -993,7 +1000,12 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     main.push_str(&metadata_box.render(&mut resources));
-    main.push_str(&timeline.render_terminated(&mut resources, &chrome, &phid, false)?);
+    main.push_str(&timeline.render_terminated(
+        &mut resources,
+        &chrome,
+        &phid,
+        logged_out_form == Some(false),
+    )?);
     // `renderCommentPanel()`: the author changes the subscribers; the
     // actions render with the form.
     let comment_actions = can_edit.then(|| {
@@ -1016,25 +1028,32 @@ pub(crate) async fn render<S: WebState>(
         )]
     });
     let view_data = json!([]);
-    main.push_str(&comment::render(
-        &mut resources,
-        &CommentForm {
-            object_phid: &phid,
-            action_uri: format!("/file/edit/{id}/comment/"),
-            comment_id: &comment_id,
-            csrf: &viewer.csrf_token,
-            viewer_image: chrome.profile_image(),
-            draft: &draft,
-            chunk_threshold,
-            submit: "Submit",
-            actions: comment_actions.map(|actions| CommentActions {
-                actions,
-                groups: &[],
-                view_data: &view_data,
-                warning: None,
-            }),
-        },
-    ));
+    if let Some(visible) = logged_out_form {
+        if visible {
+            // The file controller sets no request URI.
+            main.push_str(&comment::login_to_comment(&mut resources, ""));
+        }
+    } else {
+        main.push_str(&comment::render(
+            &mut resources,
+            &CommentForm {
+                object_phid: &phid,
+                action_uri: format!("/file/edit/{id}/comment/"),
+                comment_id: &comment_id,
+                csrf: &viewer.csrf_token,
+                viewer_image: chrome.profile_image(),
+                draft: &draft,
+                chunk_threshold,
+                submit: "Submit",
+                actions: comment_actions.map(|actions| CommentActions {
+                    actions,
+                    groups: &[],
+                    view_data: &view_data,
+                    warning: None,
+                }),
+            },
+        ));
+    }
 
     // `buildCurtainView()`, then the actions of the event listeners.
     let mut actions = vec![if file.is_viewable_in_browser(config) {
@@ -1119,7 +1138,7 @@ pub(crate) async fn render<S: WebState>(
         ],
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;

@@ -300,7 +300,7 @@ fn cursor(query: Option<&str>, paged: bool) -> Result<Option<i64>, PageError> {
 /// to PHP.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -318,6 +318,7 @@ pub(crate) async fn query<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::DIFFERENTIAL)
         .await?;
@@ -370,7 +371,7 @@ pub(crate) async fn query<S: WebState>(
 /// `GET /` and `GET /differential/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Query(params): Query<Params>,
@@ -387,6 +388,7 @@ pub(crate) async fn show<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(
             &*state,

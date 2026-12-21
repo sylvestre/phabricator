@@ -885,6 +885,32 @@ TAIL_PAGES = [
 # As alice or admin: `--viewer-pages timelines <phsid>`.
 TIMELINE_PAGES = ["/D2", "/H28", "/harbormaster/plan/1/"]
 
+# The pages a logged-out visitor reads on a public install
+# (`policy.allow-public`), once `seed-public-install.sh` made some objects
+# public: objects whose policy is public, users, a project or no one, the
+# lists, the home page and pages which require a login (PHP's login page).
+ANONYMOUS_PAGES = [
+    # The home page, the feed, profiles.
+    "/", "/home/", "/feed/", "/feed/query/all/", "/p/alice/", "/p/bob/",
+    # Revisions: public with a secure tag (D9113), with a restricted
+    # reviewer (D9112: PHP's), with public reviewer projects; a custom
+    # policy (D1) and `users` (D50): PHP's login page.
+    "/D9112", "/D9113", "/D9114", "/D9120", "/D9130", "/D9140", "/D9150", "/D9161",
+    "/D1", "/D50", "/D9113/new/", "/D9113?id=1",
+    # Revision lists: "All Revisions" only.
+    "/differential/", "/differential/query/all/", "/differential/query/active/",
+    # Projects: public, `users` and visible to a project.
+    "/project/", "/project/query/all/", "/project/query/active/", "/project/query/joined/",
+    "/project/view/2/", "/project/profile/2/", "/project/view/8/", "/project/profile/9/",
+    "/project/view/1/", "/project/view/3/", "/project/view/6/",
+    # Files: a profile picture (visible to all), `users`, no one.
+    "/F1", "/F5", "/F42", "/F44",
+    # Herald rules.
+    "/H3", "/H9",
+    # Pages which require a login: PHP's login page.
+    "/people/", "/settings/", "/notification/", "/flag/", "/conduit/",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -954,6 +980,9 @@ VIEWER_PAGES = {
     "timelines": TIMELINE_PAGES,
     # Not a viewer: the pages of `wip/fallback-tail`, as alice.
     "tail": TAIL_PAGES,
+    # A logged-out visitor of a public install, after
+    # `seed-public-install.sh`: `--viewer-pages anonymous [<A/token>]`.
+    "anonymous": ANONYMOUS_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
@@ -992,13 +1021,21 @@ def split_response(raw):
 
 # The expiry dates of cookies, which move with the time of the answer.
 COOKIE_DATE = re.compile(r"expires=[^;]+")
+# The random anonymous session a logged-out visitor gets on their first
+# page (`establishSession()` without a user).
+ANONYMOUS_TOKEN = re.compile(r"phsid=A%2F[a-z0-9]+")
+# The session argument of a logged-out visitor: no `phsid` cookie.
+ANONYMOUS = "none"
 
 
 def fetch_phabricator(path, phsid, rust):
     """The page and whether Rust drew it, in the default style: `True`, or
     the reason of Rust's `X-Phab-Fallback`, or `None` (nginx didn't ask Rust,
     or Rust gave no reason)."""
-    headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
+    cookies = [] if phsid == ANONYMOUS else [f"phsid={phsid}"]
+    if rust:
+        cookies.append("phab_ui=rust")
+    headers = ["-b", "; ".join(cookies)] if cookies else []
     if not rust:
         headers += ["-H", "X-Phab-Skip-Rust: 1"]
     done = subprocess.run(
@@ -1016,7 +1053,8 @@ def fetch_phabricator(path, phsid, rust):
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
         body = f"Location: {location}\n{body}"
-    cookies = [COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip())
+    cookies = [ANONYMOUS_TOKEN.sub("phsid=<anonymous>",
+                                   COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip()))
                for line in head.split("\r\n") if line.lower().startswith("set-cookie:")]
     if cookies:
         body = "".join(f"Set-Cookie: {cookie}\n" for cookie in cookies) + body
@@ -1070,6 +1108,10 @@ def phabricator_pages(args):
 def listed_pages(args):
     """The session and pages of the arguments after the options."""
     pages = PHABRICATOR_PAGES
+    if args[:2] == ["--viewer-pages", "anonymous"]:
+        # A logged-out visitor: no session, or an anonymous one
+        # (`A/<token>`, as the visitor's later pages send it).
+        return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES["anonymous"]
     if args[:1] == ["--viewer-pages"]:
         if len(args) < 3 or args[1] not in VIEWER_PAGES:
             raise SystemExit(f"--viewer-pages takes one of {', '.join(VIEWER_PAGES)} "

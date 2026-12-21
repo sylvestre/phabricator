@@ -3,14 +3,17 @@
 //! `AphrontApplicationConfiguration` for every web request).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use phab_auth::csrf::{CsrfKey, CsrfSecret};
 use phab_auth::session::{self, SESSION_COOKIE, Session, SessionType, SessionUser};
 use phab_auth::{Outcome, User, Writes, csrf};
-use phab_core::PhidType;
+use phab_core::{Phid, PhidType};
 use phab_policy::loader::{self, NoExtendedObjects};
 use phab_policy::{ApplicationPolicies, Capability};
 
@@ -23,9 +26,16 @@ const WAIT_FOR_APPROVAL: &str = "auth.wait-for-approval";
 
 /// The viewer of a page: a logged-in, activated user with a full session,
 /// enrolled in multi-factor authentication if the install requires it.
-/// Logged-out viewers, unfinished logins and unverified email addresses
-/// still go to PHP, which shows them the login or verification pages;
-/// Rust has none of these yet (W7, W12).
+/// Unfinished logins and unverified email addresses still go to PHP, which
+/// shows them the login or verification pages; Rust has none of these yet
+/// (W7, W12).
+///
+/// On a public install (`policy.allow-public`), the pages which take a
+/// [`PublicViewer`] also accept a logged-out visitor: an anonymous
+/// [`WebUser`] ([`Self::is_anonymous()`]), whose user has no PHID and whose
+/// policy viewer is [`phab_policy::Viewer::anonymous()`]. Every other page
+/// (the [`WebUser`] extractor, [`WebUser::from_headers()`]) still hands
+/// logged-out visitors to PHP.
 #[derive(Debug, Clone)]
 pub struct WebUser {
     /// The user.
@@ -37,9 +47,204 @@ pub struct WebUser {
     csrf_secret: CsrfSecret,
     csrf_key: CsrfKey,
     session_token: SessionToken,
+    /// A logged-out visitor of a public install.
+    anonymous: bool,
+    /// The path of a logged-out visitor's page, the `next` of the chrome's
+    /// login link, when PHP's encoding of it is Rust's (see
+    /// [`Self::login_next()`]).
+    login_next: Option<String>,
+}
+
+/// The anonymous session token of a request without a `phsid` cookie,
+/// which [`anonymous_session()`] gives the request and sets as a cookie on
+/// the answer once a page used it, as `PhabricatorController` does for
+/// logged-out visitors (`establishSession()` without a user).
+#[derive(Debug, Clone)]
+pub(crate) struct PendingAnonymousSession {
+    token: String,
+    used: Arc<AtomicBool>,
+}
+
+/// The middleware of [`PendingAnonymousSession`]: on a public install, a
+/// request without a session cookie gets a fresh anonymous token; when a
+/// page served the visitor anonymously with it (any answer but a `421`,
+/// which PHP replays and answers with its own token), the answer sets the
+/// cookie, before the other cookies the page set, as
+/// `willBeginExecution()` sets it before the controller runs.
+pub async fn anonymous_session<S: WebState>(mut request: Request, next: Next) -> Response {
+    let Some(state) = request.extensions().get::<Arc<S>>().cloned() else {
+        return next.run(request).await;
+    };
+    let config = state.config();
+    if !config.allow_public()
+        || cookie(request.headers(), SESSION_COOKIE).is_some_and(|token| !token.is_empty())
+    {
+        return next.run(request).await;
+    }
+    let Some((domain, secure)) = crate::cookies::cookie_domain(request.headers(), config) else {
+        return next.run(request).await;
+    };
+    let pending = PendingAnonymousSession {
+        token: session::anonymous_token(),
+        used: Arc::new(AtomicBool::new(false)),
+    };
+    request.extensions_mut().insert(pending.clone());
+    let mut response = next.run(request).await;
+    if !pending.used.load(Ordering::SeqCst) || response.status() == StatusCode::MISDIRECTED_REQUEST
+    {
+        return response;
+    }
+    // `setCookie()`: five years.
+    let now = state.now();
+    let line = crate::cookies::set_cookie_line(
+        (SESSION_COOKIE, &pending.token),
+        Some(now + 60 * 60 * 24 * 365 * 5),
+        now,
+        (&domain, secure),
+    );
+    let Ok(line) = HeaderValue::from_str(&line) else {
+        return crate::fallback_response("an anonymous session cookie");
+    };
+    let headers = response.headers_mut();
+    let later: Vec<HeaderValue> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .cloned()
+        .collect();
+    headers.remove(header::SET_COOKIE);
+    headers.append(header::SET_COOKIE, line);
+    for value in later {
+        headers.append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// The viewer of a page which logged-out visitors of a public install may
+/// see (PHP's `shouldAllowPublic()`): a [`WebUser`], anonymous or not.
+/// Only GET and HEAD requests may be anonymous; a logged-out post, and any
+/// logged-out request on an install which isn't public, goes to PHP.
+#[derive(Debug, Clone)]
+pub struct PublicViewer(pub WebUser);
+
+impl<S: WebState> FromRequestParts<Arc<S>> for PublicViewer {
+    type Rejection = PageError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, PageError> {
+        WebUser::public_from_parts(state.as_ref(), parts)
+            .await
+            .map(Self)
+    }
 }
 
 impl WebUser {
+    /// Whether the viewer is a logged-out visitor of a public install.
+    pub fn is_anonymous(&self) -> bool {
+        self.anonymous
+    }
+
+    /// A logged-out visitor goes to PHP: the branches of a public page
+    /// Rust draws only for users.
+    pub(crate) fn require_logged_in(&self) -> Result<(), PageError> {
+        if self.anonymous {
+            return Err(PageError::Fallback("logged out"));
+        }
+        Ok(())
+    }
+
+    /// The viewer of a page which allows logged-out visitors
+    /// ([`PublicViewer`]).
+    pub(crate) async fn public_from_parts<S: WebState>(
+        state: &S,
+        parts: &Parts,
+    ) -> Result<Self, PageError> {
+        match Self::from_headers(state, &parts.headers).await {
+            Err(PageError::Fallback("logged out")) => {}
+            other => return other,
+        }
+        let config = state.config();
+        // PHP shows the login page to logged-out visitors of private
+        // installs, and to logged-out posts Rust doesn't port.
+        if !config.allow_public() || !matches!(parts.method, Method::GET | Method::HEAD) {
+            return Err(PageError::Fallback("logged out"));
+        }
+        // A cookie which loads no session (stale, or an anonymous one) is
+        // the visitor's token; without one, the token the answer sets.
+        let token = if let Some(token) =
+            cookie(&parts.headers, SESSION_COOKIE).filter(|token| !token.is_empty())
+        {
+            token.to_owned()
+        } else {
+            let pending = parts
+                .extensions
+                .get::<PendingAnonymousSession>()
+                .ok_or(PageError::Fallback("logged out"))?;
+            pending.used.store(true, Ordering::SeqCst);
+            pending.token.clone()
+        };
+        let mut viewer = Self::anonymous(state, token).await?;
+        let path = parts.uri.path();
+        // `getPath()`, which `replaceQueryParam()` encodes: Rust writes
+        // the paths whose only escaped character is the slash.
+        viewer.login_next = path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte))
+            .then(|| path.to_owned());
+        Ok(viewer)
+    }
+
+    /// The path of the page of a logged-out visitor, for the login link of
+    /// the chrome, if Rust encodes it as PHP does.
+    pub(crate) fn login_next(&self) -> Option<&str> {
+        self.login_next.as_deref()
+    }
+
+    /// A logged-out visitor with the session token `token`: the CSRF
+    /// tokens of their forms come from it (`attachAlternateCSRFString()`).
+    async fn anonymous<S: WebState>(state: &S, token: String) -> Result<Self, PageError> {
+        let database = state.database();
+        let csrf_secret = match CsrfSecret::for_logged_out(database, &token).await? {
+            Outcome::Done(secret) => secret,
+            Outcome::Unsupported(reason) => return Err(PageError::Fallback(reason)),
+        };
+        let csrf_key = match csrf::load_key(database).await? {
+            Outcome::Done(key) => key,
+            Outcome::Unsupported(reason) => return Err(PageError::Fallback(reason)),
+        };
+        let now = state.now();
+        let csrf_token = csrf::new_token(&csrf_secret, &csrf_key, now)?;
+        Ok(Self {
+            user: User {
+                id: 0,
+                phid: Phid::new(""),
+                user_name: String::new(),
+                real_name: String::new(),
+                profile_image_phid: None,
+                is_system_agent: false,
+                is_disabled: false,
+                is_admin: false,
+                is_email_verified: false,
+                is_approved: false,
+                is_mailing_list: false,
+            },
+            session: Session {
+                id: 0,
+                phid: Phid::new(""),
+                session_type: SessionType::Web,
+                session_start: 0,
+                session_expires: 0,
+                high_security_until: None,
+                is_partial: false,
+                key_digest: String::new(),
+            },
+            csrf_token,
+            csrf_secret,
+            csrf_key,
+            session_token: SessionToken(token),
+            anonymous: true,
+            login_next: None,
+        })
+    }
+
     /// The session cookie, to call PHP as the user.
     pub fn session_token(&self) -> &SessionToken {
         &self.session_token
@@ -281,6 +486,8 @@ impl WebUser {
             csrf_secret: found.csrf_secret,
             csrf_key,
             session_token: SessionToken(token.to_owned()),
+            anonymous: false,
+            login_next: None,
         })
     }
 }

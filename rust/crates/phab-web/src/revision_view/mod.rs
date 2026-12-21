@@ -991,8 +991,12 @@ pub(crate) async fn render<S: WebState>(
             "policies other than global and custom ones",
         ));
     };
+    // A logged-out visitor of a public install.
+    let logged_out = viewer.is_anonymous();
     // `CAN_EDIT`: the edit actions, and the comment actions which need it.
-    let can_edit = matches!(revision.edit_policy.as_str(), "public" | "users")
+    // Every user passes "public" and "users"; a logged-out visitor passes
+    // neither (the edit capability doesn't allow "public").
+    let can_edit = (!logged_out && matches!(revision.edit_policy.as_str(), "public" | "users"))
         || phab_app_differential::storage::can_edit(
             database,
             config,
@@ -1318,7 +1322,35 @@ pub(crate) async fn render<S: WebState>(
     .await?;
     // `buildTransactions()`: the left diff is the one compared with.
     let left = vs_diff.as_ref().unwrap_or(&target);
-    let timeline = timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
+    let mut timeline =
+        timeline::load(state, viewer, &revision, (left, &target), &comparison).await?;
+    // `isRevisionPrivate()` queries the "secure-revision" project of a
+    // tagged revision with `executeOne()`: when a logged-out visitor can't
+    // see it, PHP's policy exception is its login page.
+    if logged_out
+        && !projects.is_empty()
+        && crate::revision::secure_project(state, &user.viewer())
+            .await?
+            .is_none()
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
+    // A logged-out visitor's comment area (`buildEditEngineCommentView()`):
+    // "Log In to Comment" when they can see an edit form of revisions,
+    // nothing otherwise (`setNoPermission()`), the timeline then ending
+    // (`setShouldTerminate()`). The button's `next` is the request URI,
+    // which Rust writes for pages without a query string.
+    let logged_out_form = if logged_out {
+        if raw_query.is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("a logged-out visitor's query string"));
+        }
+        let visible =
+            crate::web_edit::logged_out_sees_edit_form(state, "differential.revision").await?;
+        timeline.terminate = !visible;
+        Some(visible)
+    } else {
+        None
+    };
     // `isRevisionPrivate()`: tagged with the "secure-revision" project.
     let secure_project = if projects.is_empty() {
         None
@@ -1491,15 +1523,20 @@ pub(crate) async fn render<S: WebState>(
         visible: false,
         min_width: 150,
         max_width: 512,
-        expander_tooltip: Some("Show Paths Panel"),
-        visible_key: Some("nav-collapsed"),
-        width_key: Some("filetree.width"),
+        // `DifferentialFileTreeEngine`: a logged-out visitor's panel has no
+        // settings and no "Add Comment".
+        expander_tooltip: (!logged_out).then_some("Show Paths Panel"),
+        visible_key: (!logged_out).then_some("nav-collapsed"),
+        width_key: (!logged_out).then_some("filetree.width"),
         head: vec![key_item("Table of Contents", "fa-list", "t")],
-        tail: vec![
-            key_item("Add Comment", "fa-comment-o", "x"),
-            key_item("Hide Panel", "fa-chevron-left", "f"),
-            key_item("Keyboard Reference", "fa-keyboard-o", "?"),
-        ],
+        tail: (!logged_out)
+            .then(|| key_item("Add Comment", "fa-comment-o", "x"))
+            .into_iter()
+            .chain([
+                key_item("Hide Panel", "fa-chevron-left", "f"),
+                key_item("Keyboard Reference", "fa-keyboard-o", "?"),
+            ])
+            .collect(),
         footer: chrome.footer().to_owned(),
     };
     let mut failure: Option<PageError> = None;
@@ -1633,6 +1670,7 @@ pub(crate) async fn render<S: WebState>(
                 projects: &projects,
                 subscribers: &subscribers,
                 viewer: &user.phid,
+                logged_out,
             },
         ) {
             Ok(html) => html,
@@ -1699,35 +1737,45 @@ pub(crate) async fn render<S: WebState>(
             repository_view.as_ref(),
             changesets,
             formation_id,
+            logged_out,
         ));
-        match comment::render(
-            resources,
-            &comment::Facts {
-                revision: &revision,
-                reviewers: &reviewers,
-                viewer: &user.phid,
-                authority: &authority,
-                can_edit,
-                active_diff: &active.phid,
-                settings,
-                draft: &draft,
-                projects: &projects,
-                subscribers: &subscribers,
-                handles: &handles,
-                comment_id: &comment_id,
-                csrf: &viewer.csrf_token,
-                viewer_image: &chrome_image(&handles, &user.phid),
-                view_data: &view_data,
-                chunk_threshold: storage.chunk_threshold(),
-                broadcast,
-                secure_member,
-                ai_change_diff,
-            },
-        ) {
-            Ok(html) => footer.push_str(&html),
-            Err(error) => {
-                failure = Some(error);
-                return String::new();
+        if let Some(visible) = logged_out_form {
+            if visible {
+                footer.push_str(&crate::phui::comment::login_to_comment(
+                    resources,
+                    &format!("/D{}", revision.id),
+                ));
+            }
+        } else {
+            match comment::render(
+                resources,
+                &comment::Facts {
+                    revision: &revision,
+                    reviewers: &reviewers,
+                    viewer: &user.phid,
+                    authority: &authority,
+                    can_edit,
+                    active_diff: &active.phid,
+                    settings,
+                    draft: &draft,
+                    projects: &projects,
+                    subscribers: &subscribers,
+                    handles: &handles,
+                    comment_id: &comment_id,
+                    csrf: &viewer.csrf_token,
+                    viewer_image: &chrome_image(&handles, &user.phid),
+                    view_data: &view_data,
+                    chunk_threshold: storage.chunk_threshold(),
+                    broadcast,
+                    secure_member,
+                    ai_change_diff,
+                },
+            ) {
+                Ok(html) => footer.push_str(&html),
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
             }
         }
 
@@ -2239,6 +2287,9 @@ struct CurtainFacts<'a> {
     projects: &'a [Phid],
     subscribers: &'a [Phid],
     viewer: &'a Phid,
+    /// A logged-out visitor: "New Changes", "Subscribe", "Mute
+    /// Notifications" and "Flag For Later" are disabled.
+    logged_out: bool,
 }
 
 /// `buildCurtain()` with the action list's extensions (Mozilla's "New
@@ -2303,6 +2354,8 @@ fn curtain(
                     )
                 },
             ],
+            // `newMenuWithActions()`: disabled when every action is.
+            disabled: locked,
             ..Action::link("Edit Related Revisions...", "#")
         },
         Action {
@@ -2316,13 +2369,15 @@ fn curtain(
                     format!("/search/rel/revision.has-commit/{phid}/"),
                 )
             }],
+            // `newMenuWithActions()`: disabled when every action is.
+            disabled: locked,
             ..Action::link("Edit Related Objects...", "#")
         },
         // Mozilla's `NewChangesLinkEventListener`: disabled on the page
         // it links to.
         Action {
             icon: Some("fa-history".to_owned()),
-            disabled: facts.filter_new,
+            disabled: facts.filter_new || facts.logged_out,
             ..Action::link("New Changes", format!("/D{id}/new/"))
         },
         if facts.auto_subscribed {
@@ -2349,6 +2404,7 @@ fn curtain(
             Action {
                 icon: Some("fa-plus-circle".to_owned()),
                 workflow: true,
+                disabled: facts.logged_out,
                 form_csrf: Some(facts.csrf.to_owned()),
                 ..Action::link("Subscribe", format!("/subscriptions/add/{phid}/"))
             }
@@ -2367,12 +2423,14 @@ fn curtain(
             Action {
                 icon: Some("fa-volume-up".to_owned()),
                 workflow: true,
+                disabled: facts.logged_out,
                 ..Action::link("Mute Notifications", format!("/subscriptions/mute/{phid}/"))
             }
         },
         Action {
             icon: Some("fa-flag".to_owned()),
             workflow: true,
+            disabled: facts.logged_out,
             ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
         },
     ];
