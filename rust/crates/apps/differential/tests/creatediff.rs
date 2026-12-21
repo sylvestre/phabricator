@@ -711,7 +711,7 @@ async fn creates_raw_diffs_like_php() {
          longer be able to view the object."
     );
     for params in [
-        json!({"diff": "Index: x\n===\n"}),
+        json!({"diff": "Modified: x\n===\n"}),
         json!({"diff": diff, "viewPolicy": "PHID-PLCY-abcdefghijklmnopqrst"}),
     ] {
         fallback(&context, "differential.createrawdiff", params).await;

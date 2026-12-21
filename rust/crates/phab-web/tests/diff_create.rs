@@ -508,7 +508,7 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
         ),
         (
             CREATE,
-            &[("diff", "Index: x\n===\n")],
+            &[("diff", "Modified: x\n===\n")],
             "diffs which are not Git diffs",
         ),
         (

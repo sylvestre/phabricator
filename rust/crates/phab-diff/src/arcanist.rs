@@ -304,6 +304,9 @@ struct Parser {
     line: usize,
     changes: Vec<RawChange>,
     keys: Vec<Option<String>>,
+    /// Whether the headers are Subversion's (`Index:`), not Git's: PHP's
+    /// parser is neither `isGit` nor `isMercurial`.
+    svn: bool,
 }
 
 /// A line pattern of `parseIndexHunk()`.
@@ -485,11 +488,31 @@ impl Parser {
         self.changes.len() - 1
     }
 
-    /// The main loop of `parseDiff()`, for `diff --git` headers only.
+    /// The main loop of `parseDiff()`, for `diff --git` headers, or
+    /// Subversion's `Index:` headers (not both).
     fn parse(&mut self) -> Result<(), ParseError> {
+        let first = self.line;
         loop {
             let line = trim_newlines(self.get_line().unwrap_or_default()).to_owned();
-            let Some(paths) = line.strip_prefix("diff --git ") else {
+            if let Some(current) = line.strip_prefix("Index: ")
+                && (self.svn || self.line == first)
+            {
+                if current.is_empty() || current == "/dev/null" {
+                    return Err(ParseError::Unsupported("unusual Subversion paths"));
+                }
+                self.svn = true;
+                let index = self.build_change(Some(current));
+                self.next_line();
+                self.parse_svn_index_hunk(index)?;
+                if self.get_line().is_none() {
+                    return Ok(());
+                }
+                continue;
+            }
+            let Some(paths) = line
+                .strip_prefix("diff --git ")
+                .filter(|_| !self.svn)
+            else {
                 return Err(ParseError::Unsupported("raw diffs which are not Git diffs"));
             };
             let filename = git_common_filename(paths)?;
@@ -507,8 +530,6 @@ impl Parser {
 
     /// `parseIndexHunk()` for Git.
     fn parse_index_hunk(&mut self, index: usize) -> Result<(), ParseError> {
-        static BINARY_DIFF: OnceLock<Regex> = OnceLock::new();
-        static BINARY_CHANGED: OnceLock<Regex> = OnceLock::new();
         let mut line = self.get_line_owned();
         loop {
             let found = line.as_deref().and_then(header);
@@ -566,6 +587,28 @@ impl Parser {
         {
             line = self.next_nonempty_line();
         }
+        self.parse_index_body(index, line)
+    }
+
+    /// `parseIndexHunk()` for Subversion: the `=====` divider (else PHP's
+    /// parse failure), then the body as for Git.
+    fn parse_svn_index_hunk(&mut self, index: usize) -> Result<(), ParseError> {
+        let divider = self.get_line().is_some_and(|line| {
+            let line = line.trim_end_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
+            !line.is_empty() && line.bytes().all(|byte| byte == b'=')
+        });
+        if !divider {
+            return Err(self.did_fail_parse("Expected '=======================' divider line."));
+        }
+        let line = self.next_nonempty_line();
+        self.parse_index_body(index, line)
+    }
+
+    /// The end of `parseIndexHunk()`, from `line`: nothing (another
+    /// header), a binary file, or the hunk targets and the changeset.
+    fn parse_index_body(&mut self, index: usize, line: Option<String>) -> Result<(), ParseError> {
+        static BINARY_DIFF: OnceLock<Regex> = OnceLock::new();
+        static BINARY_CHANGED: OnceLock<Regex> = OnceLock::new();
         let Some(line) = line else {
             return Ok(());
         };
@@ -663,7 +706,16 @@ impl Parser {
     /// `parseHunkTarget()` for Git.
     fn parse_hunk_target(&mut self) -> Result<String, ParseError> {
         static TARGET: OnceLock<Regex> = OnceLock::new();
-        let pattern = regex(&TARGET, r"^[-+]{3} (?:[ab]/)?(?P<path>.*?)(?:\t.*)?$");
+        static SVN_TARGET: OnceLock<Regex> = OnceLock::new();
+        // The remainder: Git's tab, Subversion's `(revision N)`.
+        let pattern = if self.svn {
+            regex(
+                &SVN_TARGET,
+                r"^[-+]{3} (?:[ab]/)?(?P<path>.*?)(?:\s*\(.*\))?$",
+            )
+        } else {
+            regex(&TARGET, r"^[-+]{3} (?:[ab]/)?(?P<path>.*?)(?:\t.*)?$")
+        };
         let line = self
             .get_line()
             .ok_or(ParseError::Unsupported("diffs without hunk targets"))?;
@@ -818,6 +870,7 @@ pub fn parse_diff_keyed(diff: &str) -> Result<Vec<(Option<String>, RawChange)>, 
         line: 0,
         changes: Vec::new(),
         keys: Vec::new(),
+        svn: false,
     };
     if parser.get_line().is_some_and(|line| line.starts_with('#')) {
         return Err(ParseError::Unsupported("diffs with header comments"));
@@ -922,7 +975,10 @@ mod tests {
     fn leaves_other_diffs_to_php() {
         assert_eq!(parse_diff(" \n"), Err(ParseError::Empty));
         for diff in [
-            "Index: x\n===\n",
+            "Index: x\n===\n+++ y\n",
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\nIndex: y\n===\n",
+            "Index: x\n===\n--- x\n+++ x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y b/y\n",
+            "Index: x\n===\n--- x\n+++ x\n@@ -1 +1 @@\n-a\n+b\nProperty changes on: x\n",
             "--- a/x\t2020-01-01\n+++ b/x\t2020-01-01\n@@ -1 +1 @@\n-a\n+b\n",
             "diff --git a/12 b/12\n--- a/12\n+++ b/12\n@@ -1 +1 @@\n-a\n+b\n",
             "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -01 +1 @@\n-a\n+b\n",
@@ -932,6 +988,36 @@ mod tests {
                 "{diff}"
             );
         }
+    }
+
+    #[test]
+    fn parses_subversion_diffs() {
+        let changes = parse_diff(
+            "Index: x\n===================================================================\n--- \
+             x\t(revision 1)\n+++ x\t(working copy)\n@@ -1 +1 @@\n-a\n+b\nIndex: dir/y z\n=====\n\
+             --- dir/y z (revision 0)\n+++ dir/y z (working copy)\n@@ -0,0 +1 @@\n+new\n",
+        )
+        .unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].current_path.as_deref(), Some("x"));
+        assert_eq!(changes[0].old_path.as_deref(), Some("x"));
+        assert_eq!(changes[0].hunks[0].corpus, "-a\n+b\n");
+        assert_eq!(changes[1].current_path.as_deref(), Some("dir/y z"));
+        assert_eq!(changes[1].old_path.as_deref(), Some("dir/y z"));
+        assert_eq!(changes[1].hunks[0].corpus, "+new\n");
+        // A change without a body.
+        let changes = parse_diff("Index: x\n===\n").unwrap();
+        assert_eq!(changes[0].current_path.as_deref(), Some("x"));
+        assert!(changes[0].hunks.is_empty());
+        // No divider: PHP's parse failure.
+        assert_eq!(
+            parse_diff("Index: x\n--- x\n"),
+            Err(ParseError::Failed(
+                "Diff Parse Exception: Expected '=======================' divider line.\n\n              \
+                 1   Index: x\n   >>>        2   --- x\n"
+                    .to_owned()
+            ))
+        );
     }
 
     #[test]
