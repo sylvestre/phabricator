@@ -167,6 +167,32 @@ impl Engine<'_> {
             .is_some())
     }
 
+    /// The checks of a page of the engine which isn't a builtin query
+    /// (`query/advanced/`, or `query/<saved>/` of a saved query): the
+    /// viewer may use the application, and a query they named (whose page
+    /// PHP titles with its name) is PHP's.
+    pub(crate) async fn check_saved<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        saved: Option<&str>,
+    ) -> Result<(), PageError> {
+        viewer
+            .require_application(state, self.application.class)
+            .await?;
+        if let Some(saved) = saved {
+            let named = load_named_queries(state, viewer).await?;
+            if self
+                .enabled_queries(&named)
+                .iter()
+                .any(|(key, _)| key == saved)
+            {
+                return Err(PageError::Fallback("a named saved query"));
+            }
+        }
+        Ok(())
+    }
+
     /// The builtin query of a request for `key` (`None` for the
     /// application's page, the default query): its key and name, or a
     /// fallback for what PHP answers.
@@ -194,10 +220,20 @@ impl Engine<'_> {
         if self.has_pinned_queries(state, viewer).await? {
             return Err(PageError::Fallback("saved search queries"));
         }
+        // The default query (`getDefaultQueryKey()`, without a pinned
+        // one) is the first enabled query, which may not be the builtin.
+        let named = load_named_queries(state, viewer).await?;
+        if key.is_none()
+            && self
+                .enabled_queries(&named)
+                .first()
+                .is_none_or(|(first, _)| first != builtin.0)
+        {
+            return Err(PageError::Fallback("a saved default query"));
+        }
         // A builtin a named query disabled, or a query of the viewer with
         // the builtin's key: PHP's title and form follow
         // `loadEnabledNamedQueries()`, which doesn't name the builtin.
-        let named = load_named_queries(state, viewer).await?;
         if named.iter().any(|row| {
             row.engine == self.class
                 && row.key == builtin.0
@@ -509,27 +545,25 @@ pub(crate) async fn load_named_queries<S: WebState>(
          sequence FROM {} WHERE userPHID IN (?, 'scope.global') ORDER BY id DESC",
         database.table("search", "search_namedquery")
     );
-    let rows: Vec<(i64, String, String, String, String, bool, bool, i64)> =
-        phab_db::sqlx::query_as(&sql)
-            .bind(viewer.user.phid.as_str())
-            .fetch_all(database.pool())
-            .await
-            .map_err(DbError::from)?;
-    let named: Vec<NamedQuery> = rows
-        .into_iter()
-        .map(
-            |(id, engine, key, name, user_phid, is_builtin, is_disabled, sequence)| NamedQuery {
-                id,
-                engine,
-                key,
-                name,
-                user_phid,
-                is_builtin,
-                is_disabled,
-                sequence,
-            },
-        )
-        .collect();
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let mut named = Vec::new();
+    for row in &rows {
+        use phab_db::rows;
+        named.push(NamedQuery {
+            id: rows::int(row, "id")?,
+            engine: rows::text(row, "engineClassName")?,
+            key: rows::text(row, "queryKey")?,
+            name: rows::text(row, "queryName")?,
+            user_phid: rows::text(row, "userPHID")?,
+            is_builtin: rows::flag(row, "isBuiltin")?,
+            is_disabled: rows::flag(row, "isDisabled")?,
+            sequence: rows::int(row, "sequence")?,
+        });
+    }
     // `mpull()` by key keeps one row of a key the viewer and the global
     // scope both have: PHP's.
     let mut keys = std::collections::HashSet::new();
@@ -1033,4 +1067,95 @@ pub(crate) async fn manage<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case(None, Some(None))]
+    #[case(Some(""), Some(None))]
+    #[case(Some("after=12"), Some(Some(PageCursor::After(12))))]
+    #[case(Some("before=9131"), Some(Some(PageCursor::Before(9131))))]
+    #[case(Some("after=0"), None)]
+    #[case(Some("after=012"), None)]
+    #[case(Some("after="), None)]
+    #[case(Some("after=x"), None)]
+    #[case(Some("after=1&before=2"), None)]
+    #[case(Some("order=updated"), None)]
+    #[case(Some("after=1&__ajax__=1"), None)]
+    fn reads_only_one_cursor(#[case] query: Option<&str>, #[case] expected: Option<Option<PageCursor>>) {
+        assert_eq!(PageCursor::parse(query).ok(), expected);
+    }
+
+    #[test]
+    fn pager_links_follow_aphront_cursor_pager_view() {
+        let path = "/differential/query/all/";
+        // The first page: only "Next" when there is more.
+        assert!(Pager::from_cursor(path, None, None, None).is_none());
+        let pager = Pager::from_cursor(path, None, Some("7".to_owned()), None).unwrap();
+        assert_eq!(pager.next.as_deref(), Some("/differential/query/all/?after=7"));
+        assert!(pager.first.is_none() && pager.prev.is_none());
+        // After a cursor, "First" even without results.
+        let pager = Pager::from_cursor(path, Some(PageCursor::After(9)), None, None).unwrap();
+        assert_eq!(pager.first.as_deref(), Some(path));
+        // Before a cursor, "First" only with more results.
+        assert!(Pager::from_cursor(path, Some(PageCursor::Before(9)), None, None).is_none());
+        let pager = Pager::from_cursor(
+            path,
+            Some(PageCursor::Before(9)),
+            Some("10".to_owned()),
+            Some("20".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(pager.first.as_deref(), Some(path));
+        assert_eq!(pager.prev.as_deref(), Some("/differential/query/all/?before=20"));
+        assert_eq!(pager.next.as_deref(), Some("/differential/query/all/?after=10"));
+    }
+
+    fn named(id: i64, key: &str, user: &str, builtin: bool, disabled: bool, sequence: i64) -> NamedQuery {
+        NamedQuery {
+            id,
+            engine: "E".to_owned(),
+            key: key.to_owned(),
+            name: format!("Mine {key}"),
+            user_phid: user.to_owned(),
+            is_builtin: builtin,
+            is_disabled: disabled,
+            sequence,
+        }
+    }
+
+    #[test]
+    fn named_queries_come_first_then_the_other_builtins() {
+        const BUILTINS: &[(&str, &str)] = &[("active", "Active"), ("authored", "Authored"), ("all", "All")];
+        let rows = [
+            // A reordered builtin keeps the builtin's name.
+            named(5, "authored", "PHID-USER-a", true, false, 1),
+            // A disabled builtin is left out.
+            named(6, "all", "PHID-USER-a", true, true, 2),
+            // The viewer's own queries first, by sequence then ID.
+            named(7, "abc", "PHID-USER-a", false, false, 3),
+            named(8, "def", "PHID-USER-a", false, false, 0),
+            // A global query after them.
+            named(2, "glo", "scope.global", false, false, 0),
+            // A builtin the engine doesn't have is dropped.
+            named(9, "gone", "PHID-USER-a", true, false, 0),
+        ];
+        let keys: Vec<(String, String)> = enabled_queries("E", BUILTINS, &rows);
+        let keys: Vec<(&str, &str)> = keys.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
+        assert_eq!(
+            keys,
+            [
+                ("def", "Mine def"),
+                ("abc", "Mine abc"),
+                ("glo", "Mine glo"),
+                ("authored", "Authored"),
+                ("active", "Active"),
+            ]
+        );
+    }
 }

@@ -719,7 +719,7 @@ async fn render_saved<S: WebState>(
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
     let cursor = search_page::PageCursor::parse(query)?;
-    ENGINE.check(state, viewer, None, None).await?;
+    ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = RevisionQuery::load(state, viewer, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let constraints = saved.constraints(
@@ -850,7 +850,7 @@ async fn render_advanced<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let edited = crate::search_form::edited_key(query)?;
-    ENGINE.check(state, viewer, None, None).await?;
+    ENGINE.check_saved(state, viewer, None).await?;
     let controls = match edited {
         Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
             return Err(PageError::Fallback(
@@ -897,7 +897,7 @@ pub(crate) async fn render_advanced_saved<S: WebState>(
     headers: &HeaderMap,
     key: &str,
 ) -> Result<Response, PageError> {
-    ENGINE.check(state, viewer, None, None).await?;
+    ENGINE.check_saved(state, viewer, None).await?;
     let saved = RevisionQuery::load_for_form(state, viewer, key).await?;
     let controls = saved_controls(state, viewer, &saved, false).await?;
     render_results(
