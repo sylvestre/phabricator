@@ -169,16 +169,17 @@ impl WebUser {
         }
         // A cookie which loads no session (stale, or an anonymous one) is
         // the visitor's token; without one, the token the answer sets.
-        let token = match cookie(&parts.headers, SESSION_COOKIE).filter(|token| !token.is_empty()) {
-            Some(token) => token.to_owned(),
-            None => {
-                let pending = parts
-                    .extensions
-                    .get::<PendingAnonymousSession>()
-                    .ok_or(PageError::Fallback("logged out"))?;
-                pending.used.store(true, Ordering::SeqCst);
-                pending.token.clone()
-            }
+        let token = if let Some(token) =
+            cookie(&parts.headers, SESSION_COOKIE).filter(|token| !token.is_empty())
+        {
+            token.to_owned()
+        } else {
+            let pending = parts
+                .extensions
+                .get::<PendingAnonymousSession>()
+                .ok_or(PageError::Fallback("logged out"))?;
+            pending.used.store(true, Ordering::SeqCst);
+            pending.token.clone()
         };
         let mut viewer = Self::anonymous(state, token).await?;
         let path = parts.uri.path();

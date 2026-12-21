@@ -7605,3 +7605,20 @@ sends PHP everything else.
   - `phab-policy` `logged_out_visitors_of_a_public_install`.
 
   Policy decisions are in SECURITY_REVIEW.md, "Ajouts du 21 décembre, visiteurs anonymes".
+- **Checks** (fresh copies of `cebu-20261216.sql`):
+  - Logged-in regression on fab61, without the seed: alice 850 / 10 / 4 and admin
+    (`--viewer-pages admin`) 906 / 22 / 4 (D9115's 4), as before; `COMMON_PAGES` 56 / 20 / 0;
+    after `seed-long-timelines.sh`, `TIMELINE_PAGES` 3 / 0 / 0 as alice and as admin.
+  - Visitors on fab62 after `seed-public-install.sh`: 18 same / 25 PHP's / 0 DIFFERENT, both
+    without a cookie and with an anonymous one.
+    - Same: `/`, `/home/`, the feed (2), `/p/alice/`, `/p/bob/`, D9113, D9114, D9120, D9130,
+      D9140, D9150, D9161, F1, F5, F44, H3, H9.
+    - PHP's: D9112 (restricted reviewer), D1 (custom policy) and D50 (`users`), which get the
+      login page; `/D9113/new/`, `?id=`; the revision lists (a restricted reviewer); projects;
+      F42 (`no-one`); the pages which require a login.
+  - Before: every page a visitor reads was PHP's.
+- Fallback sites: 3,369 → 3,386 (common 222 → 223): explicit "logged out" guards on the branches
+  Rust doesn't draw for visitors.
+- Tests of the touched crates with MySQL (phab-web, phab-auth, phab-policy): 849 passed, 0
+  failed. `cargo +nightly fmt --check`, workspace clippy `-D warnings` and
+  `test-nginx-routing.sh` (0 failures) are clean. No write path changed.

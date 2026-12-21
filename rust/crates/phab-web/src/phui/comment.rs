@@ -716,24 +716,6 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
     format!("{html}{preview}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn actions_without_a_group_come_last() {
-        let actions = vec![
-            ("a".to_owned(), json!({"label": "A <1>", "groupKey": null})),
-            ("b".to_owned(), json!({"label": "B", "groupKey": "review"})),
-        ];
-        assert_eq!(
-            action_options(&actions, &[("review", "Review Actions")]),
-            "<option value=\"+\">Add Action...</option><optgroup label=\"Review Actions\">\
-             <option value=\"b\">B</option></optgroup><option value=\"a\">A &lt;1&gt;</option>"
-        );
-    }
-}
-
 /// `PhabricatorApplicationTransactionCommentView::render()` for a
 /// logged-out visitor: the "Log In to Comment" button, to the login page
 /// with the request URI `uri` (a path without a query string; empty when
@@ -752,4 +734,22 @@ pub(crate) fn login_to_comment(resources: &mut Resources, uri: &str) -> String {
     object_box.flush = true;
     object_box.children = Box::new(move |_| button);
     object_box.render(resources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_without_a_group_come_last() {
+        let actions = vec![
+            ("a".to_owned(), json!({"label": "A <1>", "groupKey": null})),
+            ("b".to_owned(), json!({"label": "B", "groupKey": "review"})),
+        ];
+        assert_eq!(
+            action_options(&actions, &[("review", "Review Actions")]),
+            "<option value=\"+\">Add Action...</option><optgroup label=\"Review Actions\">\
+             <option value=\"b\">B</option></optgroup><option value=\"a\">A &lt;1&gt;</option>"
+        );
+    }
 }

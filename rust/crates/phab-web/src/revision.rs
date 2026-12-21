@@ -844,6 +844,10 @@ fn subscription(
 /// `GET /{monogram}`: path parameters can't share a segment with text, so
 /// revisions (`D123`), buildables (`B123`), Herald rules (`H123`) and
 /// commits (`rXYZabc`, `R12:abc`) share the route.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one branch per monogram, as PHP's routes"
+)]
 pub(crate) async fn by_monogram<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -1133,6 +1137,10 @@ pub(crate) async fn visible_or_rejected<S: WebState>(
 /// viewer's last action) are drawn in both styles (the modern page with
 /// [`comparison_changesets()`]); the raw diff of a comparison is left to
 /// PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the request's variants, then the page, in the controller's order"
+)]
 pub(crate) async fn show<S: WebState>(
     state: Arc<S>,
     viewer: WebUser,
