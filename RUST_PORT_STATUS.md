@@ -6509,3 +6509,21 @@ and remove on the commit form, reviewer edits ("make a reviewer blocking"), and 
 differential transactions not ported (AI change, inline, legacy `updaterevision`).
 
 Parity on fresh copies (same / left to PHP / DIFFERENT):
+
+- Before (fresh `fab60`, `rust-port` at 6094bd4376) → after (fresh `fab61`, this branch):
+  `writes/` (projects, conduit2) 129 / 11 / 0 (140 scenarios) → 137 / 8 / 0 (145):
+  conduit2 66 / 8 → 70 / 6, projects 63 / 3 → 67 / 2. `web-writes/` (dashboard-create,
+  dashboards, diffusion-repository-form, files, commit-edit, lists, revision-edit, spaces,
+  spaces-create, spaces-create-alice) 173 / 17 / 0 (190) → 188 / 15 / 0 (203):
+  dashboard-create 22 / 5 → 29 / 4, dashboards 15 / 2 → 17 / 2, diffusion-repository-form
+  21 / 3 → 23 / 2, commit-edit 8 / 1 → 10 / 0, spaces 18 / 1 → 19 / 2 (two new scenarios, one
+  of them a file left to PHP), spaces-create 9 / 0 → 10 / 0; files, lists, revision-edit and
+  spaces-create-alice unchanged. Verdicts == scenarios everywhere.
+- page-compare `--style phabricator`, admin and alice: `/dashboard/edit/`,
+  `/dashboard/panel/edit/?panelType=text`, `/diffusion/edit/2/`, `/project/edit/1/`,
+  `/spaces/create/`, `/diffusion/commit/edit/102/` (and the 404s of objects the base copy
+  lacks): all `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-conduit`, `phab-db`,
+  `phab-app-project`, `phab-app-dashboard`, `phab-app-diffusion`, `phab-app-differential` and
+  `phab-web`: 1161 passed, 0 failed.
