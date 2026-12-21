@@ -803,8 +803,8 @@ COMMON_PAGES = [
     "/search/hovercard/?phids[]=PHID-DREV-edjtusnk22iepdwjfktk&__ajax__=true",
     "/search/hovercard/?phids[]=PHID-USER-smtgbo5evsea6efnaz7m&__ajax__=true",
     "/search/hovercard/?phids[]=PHID-PROJ-fw4ppopw3mj73juscyek&__ajax__=true",
-    "/search/hovercard/?phids[0]=PHID-DREV-edjtusnk22iepdwjfktk"
-    "&phids[1]=PHID-USER-smtgbo5evsea6efnaz7m&__ajax__=true",
+    "/search/hovercard/?phids%5B0%5D=PHID-DREV-edjtusnk22iepdwjfktk"
+    "&phids%5B1%5D=PHID-USER-smtgbo5evsea6efnaz7m&__ajax__=true",
     "/typeahead/class/PhabricatorSearchDatasource/?q=D1&raw=D1&__ajax__=true",
     "/typeahead/class/PhabricatorSearchDatasource/?q=alice&raw=alice&__ajax__=true",
     "/typeahead/class/DifferentialReviewerDatasource/?q=al&raw=al&__ajax__=true",

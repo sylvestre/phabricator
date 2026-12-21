@@ -57,14 +57,305 @@ The `Unsupported` sites of Conduit methods are almost all malformed input (huge 
 
 ## Probe
 
-`page-compare.py --style phabricator --viewer-pages common <alice's phsid>` compares `COMMON_PAGES`: the GET variants of common pages listed above (pagers, parameters, Ajax endpoints), on a fresh copy. PROBE_RESULTS
+`page-compare.py --style phabricator --viewer-pages common <alice's phsid>` compares `COMMON_PAGES`: the GET variants of common pages listed above (pagers, parameters, Ajax endpoints), on a fresh copy. Rust's own answers (asked directly, `X-Phab-Fallback` read from Rust's response, as nginx hides it once it replays) are what counts: the Ajax endpoints answer without `X-Phab-Style`, so the script reports them as PHP's.
+
+| | Same as PHP | Answered by PHP (page-compare) | of which Rust's 421 | DIFFERENT |
+|---|---|---|---|---|
+| At the tag (fab70, fresh) | 8 | 43 | 32 | 0 |
+| `wip/fallback-audit` (fab71, fresh) | 15 | 36 | 25 | 0 |
+
+The 11 others are the Ajax endpoints Rust already answers (4 hovercards, 6 typeaheads, the notification menu). The 25 left: the default query with parameters (PHP saves a query: 4), the cursor pages of the other lists (projects, Herald rules, notifications, commits, repositories, builds, dashboards, a transcript list's `?before=`: 10), `/file/query/all/?after=98` (its second page holds files attached to other objects, an older fallback of that list), `/D1?__ajax__`, `/D1?large=true`, "Show Older" without quote targets, and parameters on object pages (`/p/…`, `/project/view/…`, `/H…`, `/F…`, Diffusion's browse and history `?offset=`: 7).
+
+Viewers with saved queries: the dump has none, so a copy got alice's named queries (two personal Differential queries, a reordered and a disabled builtin, a fulltext query, one personal query in each of five other engines) and the "Open Documents" search scope (through PHP's `/settings/adjust/`). Before, every page of hers fell back ("saved global searches", then "saved global search scopes"); with `wip/fallback-audit`, of 39 pages (Differential pages, list pages with pagers, home, profiles, saved and advanced queries) 23 are Rust's and the same as PHP, and 16 stay PHP's by design: the default page of an engine whose first query is personal (`/differential/`, `/people/`, `/file/`, `/project/`, `/feed/`, `/herald/`, and their cursor pages), the disabled builtin (`/differential/query/all/` and its pages), saved queries she named, the "Saved Queries" page, the fulltext list, and a diff page PHP redirects.
 
 ## Ported
 
-PORTED
+Branch `wip/fallback-audit`.
+
+1. **Saved and reordered queries** (#1 above, M). `search_page::load_named_queries()` reads the viewer's and the global `search_namedquery` rows; `Engine::enabled_queries()` is `loadEnabledNamedQueries()` (personal queries first, by sequence and ID; builtins renamed, dropped or disabled; the other builtins after). The side navigation of every list page (through `Frame`), the application menu of every Differential page (revision, diff, changeset, edit, diff creation pages) and the header's search scope menu (every page) list them. A viewer's search scope may be any value ("Open Documents" included). Left to PHP: pinned queries (`search_namedqueryconfig`), an engine whose first enabled query isn't its first builtin (PHP's default page is that query), a disabled builtin's page, the page of a saved query the viewer named, the "Saved Queries" page, and two rows of one key.
+2. **Cursor pagers** (#2, S each). `search_page::PageCursor` reads `?after=` or `?before=` alone (PHP passes them to the query without saving one), `Pager::from_cursor()` / `from_conduit()` draw `AphrontCursorPagerView`'s First, Prev and Next. Ported on the revision lists (`all/`, `authored/`, and saved queries: `phab_app_differential::search::list_paged()`, `saved_query_paged()` through `phab_conduit::pager`), and on the people and file lists (through `user.search` and `file.search`). The first page of these lists past 100 items, which fell back ("more than a page of revisions", "more than a page of users"), is Rust's too. A cursor which names no visible object, `0`, other parameters and bucketed queries stay PHP's.
+
+Evidence: page-compare in the Phabricator style on fresh copies (alice and admin lists not regressed, `COMMON_PAGES`), the named-query pages on a copy with alice's named queries (above), unit tests of the cursor reader, the pager links and the named query order (`search_page::tests`).
 
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
 
-AREAS
+| Family | Class | Frequency | Size | Web | Conduit |
+|---|---|---|---|---|---|
+| other | c | rare | M | 747 | 279 |
+| malformed input | c | rare | S | 289 | 305 |
+| not ported | c | rare | M-L | 338 | 58 |
+| forwarded | - | - | - | 152 | 181 |
+| visibility / policies | c | rare | M | 176 | 69 |
+| install config | n | rare | - | 131 | 40 |
+| query strings | c | common | S-M | 106 | 3 |
+| Ajax / workflow | c | medium | S | 104 | 0 |
+| by rule: auth | a | rare | - | 63 | 24 |
+| PHP refuses | c | rare | S-M | 44 | 31 |
+| pagers | c | common | S-M | 58 | 14 |
+| saved queries | c | common | M | 59 | 1 |
+| csrf | c | rare | S | 25 | 2 |
+| PHP fails | b | rare | - | 14 | 5 |
+| order | c | medium | S | 1 | 11 |
+
+### Differential (832 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 223 | transactions of other objects (4); several actions (4); configured revision forms (3); revisions without an author (3); edges of other objects (3); inline comments being edited (3) |
+| malformed input | 212 | IDs which are not integers (10); unusual inline comment attributes (9); unusual revision IDs (8); lists which are not lists (7); values longer than their column (6); unusual diff IDs (5) |
+| not ported | 115 | inline comments which don't load (13); hunks Rust can't read (6); transactions not ported (6); search tokens Rust doesn't evaluate (5); inline comments Rust can't load (4); line maps Rust can't read (4) |
+| visibility / policies | 76 | edits the actor may not make (19); revisions the viewer can't see (4); transactions with custom policies (4); edits by the omnipotent user (4); policies which exclude the actor (4); policies not ported (3) |
+| forwarded | 75 | <reason> (24); <what> (11); <NO_EFFECT> (7); <super::NO_EFFECT> (5); <edit::NO_EFFECT> (4); <EXCLUDED> (3) |
+| install config | 40 | writes on a read-only install (14); a Celerity map Rust can't read (5); an unusual reviewhelper.url (2); an unusual reviewhelper.timeout (2); an unusual bugzilla.timeout (2); unusual phabricator.allowed-uris (2) |
+| PHP refuses | 31 | reviews PHP refuses (3); diffs PHP refuses (2); tags PHP refuses (2); inline comments PHP refuses (2); creations PHP refuses (2); subscriptions PHP refuses (2) |
+| query strings | 18 | query parameters (7); edit forms with parameters (3); a query string (3); fulltext search queries (1); parameters which aren't UTF-8 (1); a search query (1) |
+| Ajax / workflow | 11 | a workflow request (4); Ajax requests for changesets not found (2); previews without Ajax (1); a transaction dialog (1); feedback which isn't an Ajax call (1); workflow requests (1) |
+| pagers | 9 | more than a page of revisions (3); more than a page of changesets (1); cursors of other transactions (1); more than a page of transactions (1); an unusual limit or offset (1); an unusual cursor (1) |
+| saved queries | 8 | unusual saved query parameters (2); saved query tokens Rust doesn't evaluate (1); saved queries with dates (1); saved query parameters only Conduit sets (1); bucketed saved queries (1); saved search queries (1) |
+| by rule: auth | 7 | silent, MFA and lock override edits (2); comments signed with MFA (1); a multi-factor prompt (1); markup cached more than once (1); revisions the actor can't see once updated (1); Bugzilla bug IDs of users without a BMO account (1) |
+| PHP fails | 4 | revisions the viewer can't edit, a policy exception (2); revisions the viewer can't see, a policy exception (2) |
+| order | 2 | order vectors (1); the relevance order (1) |
+| csrf | 1 | invalid CSRF tokens (1) |
+
+### Diffusion (404 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 169 | a form without one of its fields (4); a form post (4); an identity in another encoding (3); a commit which vanished (3); a branch with lint messages (3); a Git command which fails (3) |
+| malformed input | 76 | an unusual integer parameter (6); unusual posts (4); posts which aren't edit form posts (4); a huge limit (3); paths which are not a list (2); paths which are not strings (2) |
+| forwarded | 34 | <reason> (20); <what> (8); <reason.into(> (2); <NO_EFFECT> (1); <code> (1); <error> (1) |
+| not ported | 32 | a Diffusion page not ported (9); file storage Rust can't describe (2); commit authors Rust can't show (2); an unknown lint severity (2); a commit not imported yet, or unknown (2); a commit constraint not ported (2) |
+| query strings | 22 | a query string the pages don't read (7); edit forms with parameters (6); a search query (3); a query string (3); query parameters (2); parameters which are not strings (1) |
+| install config | 19 | writes on a read-only install (7); a Celerity map Rust can't read (2); resources missing from the Celerity map (2); a repository served by a cluster (2); calls proxied to a cluster (2); output stored in chunks (2) |
+| visibility / policies | 16 | a repository the viewer can't see (4); repositories in spaces (2); repositories the viewer can't see (1); a policy the viewer can't see (1); a repository in no space the viewer sees (1); policies other than global ones (1) |
+| pagers | 13 | an unusual cursor (3); more than a page of commits (3); more than a page of repositories (1); more than a page of branches (1); more than a page of tags (1); an unusual offset (1) |
+| PHP refuses | 8 | edits PHP refuses (2); diffs the parser refuses (2); empty names with other validation errors (1); a path PHP refuses (1); a Git command which fails (PHP quotes it in its error) (1); a Git command which fails (PHP raises its error) (1) |
+| saved queries | 6 | saved search queries (3); a saved search query (3) |
+| Ajax / workflow | 4 | a workflow request (2); Ajax and workflow requests (1); an Ajax request (1) |
+| order | 4 | order vectors (2); the relevance order (2) |
+| csrf | 1 | a request with an invalid CSRF token (1) |
+
+### People, settings and auth (339 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 87 | a disabled user (4); this settings panel (3); an address deleted meanwhile (3); event listeners (2); a route PHP doesn't have (2); an action of a settings panel (2) |
+| by rule: auth | 67 | an account which isn't email verified (3); an invite (3); Rust login is off (3); the high security prompt (2); a partial session (2); a provider other than BMO (2) |
+| forwarded | 60 | <reason> (58); <what> (2) |
+| malformed input | 28 | lists which are not lists (3); mail tags which are not an array (2); a visitor who isn't a full user (2); lists of values other than strings (2); IDs which are not integers (2); unusual profile icons (1) |
+| not ported | 26 | a user Rust can't load (3); profile images PHP must cache (2); file storage Rust can't describe (2); accounts of providers Rust doesn't know (2); an unknown or disabled provider (2); profile image cache needs a rebuild (2) |
+| install config | 21 | writes on a read-only install (7); auth.email-domains (4); installs without security.hmac-key (2); mail with a phabricator.production-uri (1); saving settings on a read-only install (1); a Celerity map Rust can't read (1) |
+| Ajax / workflow | 14 | a workflow request (6); dialogs with remarkup in PHP's markup (1); adjustments which aren't Ajax calls (1); Ajax requests without a workflow (1); the time zone form in a workflow (1); an Ajax or Conduit request (1) |
+| PHP refuses | 10 | validation errors PHP raises (3); settings PHP refuses (3); a request on a domain PHP refuses (1); a key PHP's digest refuses (1); an address PHP refuses to remove (1); an address PHP refuses to make primary (1) |
+| query strings | 8 | a query string (8) |
+| pagers | 7 | more than a page of activity logs (2); an unusual limit or offset (2); more than a page of users (1); offsets which aren't numbers (1); a huge limit or offset (1) |
+| csrf | 7 | an invalid CSRF token (4); no session to make a CSRF token for (1); the logged-out CSRF key does not exist yet (1); the CSRF key does not exist yet (1) |
+| visibility / policies | 2 | viewers who can't use files or flags (1); revisions of a user the viewer mostly can't see (1) |
+| saved queries | 2 | saved search queries (1); saved query parameters not ported (1) |
+
+### Dashboards and menus (227 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 83 | icons not in the icon set (4); configured panel forms (4); configured quick-create forms (3); items of other menus (2); the results of query panels (2); query panels with a limit (2) |
+| malformed input | 36 | an unusual tab panel (3); query panels with unusual properties (3); posts which aren't edit form posts (2); tabs which aren't maps (2); nested dashboard panels (2); an unusual text panel (2) |
+| not ported | 26 | a dashboard transaction not ported (4); file storage Rust can't describe (3); tokens Rust can't describe (3); applications not ported (2); a panel transaction not ported (2); search engines Rust doesn't know (2) |
+| visibility / policies | 18 | panels the viewer can't see (2); contexts the viewer can't edit (2); objects the viewer can't see (2); policies Rust doesn't set (2); projects in spaces (1); tokens of applications the viewer can't see (1) |
+| Ajax / workflow | 16 | a workflow request (5); the dialog choosing a panel (3); workflow posts with Rust's own input (2); add dialogs without a panel (2); Quicksand requests (1); the rename dialog (1) |
+| forwarded | 9 | <reason> (8); <what> (1) |
+| query strings | 9 | edit forms with parameters (5); a query string (4) |
+| saved queries | 9 | named queries saved twice (2); saved search queries (2); a saved search query (2); the results of saved queries (2); named queries with numeric names (1) |
+| install config | 7 | writes on a read-only install (5); a Celerity map Rust can't read (1); resources missing from the Celerity map (1) |
+| PHP refuses | 7 | edits PHP refuses (4); tag changes PHP refuses (3) |
+| pagers | 4 | more than a page of repositories (1); more than a page of dashboards (1); more than a page of panels (1); more than a page of portals (1) |
+| csrf | 3 | invalid CSRF tokens (2); Quicksand requests with an invalid CSRF token (1) |
+
+### Search, flags, subscriptions, policies (199 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 51 | handles of other objects (3); users who are away (2); availability from calendar events (2); several flags of one object (2); subscribers other than users (1); subscribers who don't exist (1) |
+| malformed input | 35 | unusual project icons (3); unusual metadata blocks (2); unusual time zones (2); unusual flag colors (2); flags of objects whose handles aren't ported (2); object PHIDs which are not strings (2) |
+| visibility / policies | 34 | a policy value the form doesn't list (3); policies other than custom ones (2); the space section of policy explanations (2); flags of objects the viewer can't see (2); policies of other objects (1); policies of other object types (1) |
+| saved queries | 16 | unusual saved query parameters (8); saved search queries (3); a saved search query (1); saved queries of another search engine (1); named saved queries (1); saved query parameters not ported (1) |
+| not ported | 15 | profile images PHP must cache (3); project searches Rust doesn't run (3); a datasource not ported (2); subscribers Rust can't describe (1); subscribers of an object not ported (1); a project image Rust can't find (1) |
+| Ajax / workflow | 11 | a workflow request (3); the subscribers dialog (2); posts which aren't workflow requests (2); refusals of workflow requests (1); the dialog of a workflow request (1); a workflow request about an object the viewer can't see (1) |
+| forwarded | 11 | <reason> (10); <what> (1) |
+| install config | 10 | writes on a read-only install (6); a Celerity map Rust can't read (2); resources missing from the Celerity map (2) |
+| query strings | 8 | query parameters (4); a search query (3); parameters which aren't UTF-8 (1) |
+| csrf | 2 | invalid CSRF tokens (2) |
+| PHP refuses | 2 | settings PHP refuses (1); a symbol prefix PHP refuses (1) |
+| pagers | 2 | more than a page of flags (2) |
+| order | 1 | order vectors (1) |
+| PHP fails | 1 | rules PHP fails to read (1) |
+
+### Harbormaster (191 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 75 | a form post without one of its fields (3); tags or subscribers of new plans (3); a build step setting which is not text (2); a long Harbormaster timeline (2); a comment in a Harbormaster timeline (2); a transaction by an application (2) |
+| malformed input | 32 | unusual step dependencies (3); values with carriage returns (3); an unusual step dependency (2); log parameters which aren't integers (2); huge integers (2); unit test details which are not text (1) |
+| visibility / policies | 23 | a visible build without its buildable (6); a visible target without its build (3); objects the viewer can't see (3); policies other than global and custom ones (1); buildables without policies (1); viewers who can't use files (1) |
+| not ported | 19 | a step implementation Rust doesn't know (2); a build step transaction not ported (2); a step of an unknown implementation (2); a build plan transaction not ported (2); a build step field not ported (2); dependencies PHP shows as unknown (1) |
+| forwarded | 17 | <reason> (10); <what> (5); <what.into(> (1); <what.to_owned(> (1) |
+| query strings | 7 | edit forms with parameters (3); query parameters (3); a search query (1) |
+| Ajax / workflow | 6 | a workflow request (5); Quicksand requests (1) |
+| install config | 4 | writes on a read-only install (4) |
+| pagers | 3 | more than a page of recent builds (1); an unusual cursor (1); more than a page of build plans (1) |
+| PHP fails | 1 | policy exceptions of steps without a name (1) |
+| by rule: auth | 1 | silent, MFA or lock override transactions (1) |
+| csrf | 1 | invalid CSRF tokens (1) |
+| saved queries | 1 | saved search queries (1) |
+| order | 1 | order vectors (1) |
+
+### Shared (rendering, remarkup, routing) (182 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 60 | installs without a base URI (2); logged out (2); queries saved twice (2); an edit action (2); PHP's Conduit API is not configured (2); proxied requests (2) |
+| malformed input | 30 | unusual date formats (2); unusual themes (2); malformed Git binary patches (2); unusual query configurations (1); orders which aren't posts (1); an AI change text of an unusual type (1) |
+| not ported | 21 | favicons PHP must cache (4); resources Rust can't find (2); remarkup Rust can't render like PHP (2); markup cache entries Rust can't read (2); profile images PHP must cache (2); queries of search engines not ported (1) |
+| forwarded | 21 | <reason> (17); <unsupported.0> (2); <reason: &'static str> (1); <what> (1) |
+| install config | 12 | a Celerity map Rust can't read (5); writes on a read-only install (2); read-only cluster databases (2); an unusual syntax.filemap (1); phabricator.cookie-prefix (1); resources missing from the Celerity map (1) |
+| Ajax / workflow | 10 | Quicksand requests (2); workflow requests without Ajax (2); a workflow request (2); Quicksand requests which aren't form posts (1); workflow requests which aren't form posts (1); workflow form posts without a dialog (1) |
+| PHP fails | 10 | policy exceptions of unusual policies (3); PHP's unhandled exceptions (3); policy exceptions of Ajax requests (an Ajax error) (1); unhandled exceptions in developer mode (their stack trace) (1); exceptions without a controller (1); policy exceptions in developer mode (their stack trace) (1) |
+| csrf | 5 | invalid CSRF tokens (4); invalid CSRF tokens in developer mode (their stack trace) (1) |
+| by rule: auth | 4 | multi-factor authentication is pending (1); a login URI with extra data (1); a registration without an account key (1); markup cached more than once (1) |
+| saved queries | 3 | saved query parameters Rust doesn't serialize (1); a saved revision query (1); saved search queries (1) |
+| visibility / policies | 3 | viewers who can't use files, flags or subscriptions (1); custom policies which don't exist (1); custom monospaced fonts (1) |
+| pagers | 1 | an unusual cursor (1) |
+| query strings | 1 | a search query (1) |
+| PHP refuses | 1 | an error page for this viewer (1) |
+
+### System and other apps (182 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 64 | mail routing rules (6); daemon statuses PHP updates (3); another site (2); a damaged project graph (2); a configuration value of the wrong type (2); callers PHP marks (2) |
+| malformed input | 20 | unusual mail delivery data (6); unusual mail headers (4); unusual bulk job parameters (2); a value with carriage returns (1); keyboard shortcuts which aren't a list (1); keyboard shortcuts which aren't JSON (1) |
+| visibility / policies | 19 | a form post without its policies (3); saving application policies (2); spaces with other policies (1); view policy changes scrambling file secrets (1); saved space queries (1); a saved space query (1) |
+| not ported | 18 | a bulk job type not ported (2); resources Rust can't find (1); file storage Rust can't describe (1); a mail naming objects Rust doesn't link (1); users which don't exist (1); a mail Rust doesn't read (1) |
+| forwarded | 17 | <reason> (11); <format!(> (3); <format!("an integer out of range for {key}"> (1); <format!("the checks of {kind}"> (1); <format!("the checks of the Review Helper options ({key}> (1) |
+| pagers | 13 | an unusual cursor (3); a cursor which doesn't exist (2); an unusual search offset (2); more than a page of spaces (1); two cursors (1); more than a page of mail (1) |
+| query strings | 9 | a query string (4); a search query (2); forms with query parameters (1); query parameters (1); a search query string (1) |
+| install config | 7 | writes on a read-only install (3); a Celerity map Rust can't read (1); a configured pygments.dropdown-choices (1); writing on a read-only install (1); no phabricator.base-uri (1) |
+| Ajax / workflow | 6 | a workflow request (4); posts which aren't workflow requests (1); dialogs of the dialog parameter (1) |
+| PHP refuses | 4 | names PHP refuses (2); a query PHP's compiler rejects (2) |
+| csrf | 3 | an invalid CSRF token (3) |
+| saved queries | 1 | saved search queries (1) |
+| by rule: auth | 1 | Ajax, workflow and high security requests (1) |
+
+### Files (180 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 51 | an upload without a file (2); files outside MySQL (2); a file deleted meanwhile (2); a file the viewer can't load (1); empty or large uploads (1); MIME types with capitals (1) |
+| malformed input | 26 | unusual integers (2); JSON documents nested too deeply for Rust (2); content hashes longer than the column (2); file PHIDs which are not strings (2); uploads which aren't posts (1); posts which aren't plain multipart forms (1) |
+| install config | 25 | writes on a read-only install (5); storage engines other than MySQL (3); encrypted file storage (3); a Celerity map Rust can't read (2); chunks without a user (2); chunks of no file (1) |
+| not ported | 21 | file storage Rust can't describe (4); files which don't load (3); files Rust can't load (2); a document engine Rust doesn't run (2); image sizes Rust can't format (2); file authors Rust can't render (1) |
+| Ajax / workflow | 15 | a workflow request (5); the upload dialog (3); document errors in Ajax (3); a Quicksand request (2); Quicksand requests (1); source documents in Ajax (1) |
+| visibility / policies | 14 | a file the viewer can't see (5); files the viewer can't see (2); files visible through their objects (2); a transform of a file the viewer can't see (1); view policies Rust can't describe (1); view policies which exclude the viewer (1) |
+| forwarded | 10 | <reason> (5); <unsupported.0> (3); <if mode == MODE_DETACH {> (1); <what> (1) |
+| query strings | 9 | query parameters (7); a search query (1); edit forms with parameters (1) |
+| csrf | 4 | invalid CSRF tokens (4) |
+| PHP refuses | 3 | upload errors (1); edits PHP refuses (1); attachments without effect (1) |
+| saved queries | 1 | saved search queries (1) |
+| pagers | 1 | offsets which are not integers (1) |
+
+### Herald (169 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| not ported | 53 | a Herald action not ported (8); a Herald field not ported (6); a Herald rule of an adapter not ported (5); a Herald condition not ported (4); a transcript of an adapter not ported (3); rule authors Rust can't render (2) |
+| other | 41 | an object Herald rule (8); a transcript without object (4); webhooks called by object rules (2); a form post without one of its fields (2); posts (2); test requests about other objects (1) |
+| malformed input | 19 | an unusual webhook transaction (2); values with carriage returns (2); an unusual Herald rule transaction (2); unusual Herald values (2); unusual Herald actions (2); an unusual policy transaction (1) |
+| forwarded | 12 | <reason> (9); <what> (3) |
+| visibility / policies | 9 | policies other than global and custom ones (2); a transcript of an adapter the viewer can't use (2); test requests about objects with transactions of other policies (1); view policy changes scrambling file secrets (1); Herald rules the viewer can't see (1); transactions the viewer can't see (1) |
+| query strings | 8 | query parameters (4); posts and query parameters (2); edit forms with parameters (1); a search query (1) |
+| saved queries | 6 | saved search queries (3); a saved search query (3) |
+| install config | 6 | writes on a read-only install (6) |
+| PHP refuses | 6 | values PHP refuses (2); edits without effect (1); the creation form's errors (1); dry runs PHP refuses (1); edits PHP refuses (1) |
+| pagers | 4 | more than a page of webhooks (1); more than a page of rules (1); cursors the viewer can't load (1); an unusual cursor (1) |
+| Ajax / workflow | 3 | a workflow request (2); Quicksand, Ajax, printable and aural pages (1) |
+| by rule: auth | 1 | silent, MFA or lock override transactions (1) |
+| PHP fails | 1 | rule data PHP fails to decode (1) |
+
+### Feed and notifications (139 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 46 | feed story without transactions (3); feed story without an object (2); rendered feed stories (2); feed story with transactions of another object type (2); a notification query from the URI (1); unread notifications about objects other than revisions (1) |
+| malformed input | 35 | feed story data is not a dictionary (3); feed story with invalid transactions (3); feed.query with unusual filterPHIDs (2); invalid JSON in a column (2); an unusual URI (2); an unusual Bugzilla answer (2) |
+| not ported | 18 | handles Rust can't render (3); feed visibility of a transaction is not ported (3); feed stories Rust can't load (2); notification titles Rust doesn't render (1); feed stories Rust can't render (1); profile images PHP must cache (1) |
+| forwarded | 13 | <reason> (13) |
+| install config | 13 | a Celerity map Rust can't read (2); resources missing from the Celerity map (2); writes on a read-only install (2); an unusual bugzilla.timeout (2); an unusual bugzilla.url (2); no lando.url (1) |
+| pagers | 5 | more than a page of notifications (2); a cursor the viewer can't load (1); a cursor matching several stories (1); an empty email feed without cursor (1) |
+| visibility / policies | 3 | revision tags the viewer can't see (1); policies Rust can't render (1); capabilities Rust can't name (1) |
+| query strings | 2 | query parameters (2) |
+| saved queries | 1 | a saved notification query (1) |
+| Ajax / workflow | 1 | a workflow request (1) |
+| by rule: auth | 1 | markup cached more than once (1) |
+| PHP fails | 1 | feed story which PHP fails to load (1) |
+
+### Projects (109 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 34 | subprojects and milestones (3); project subtypes (2); the project picture form (2); project timelines with other transactions than the creation (2); edit forms of subprojects and parents (2); editing builtin queries (1) |
+| malformed input | 18 | unusual project icons (6); an unusual project transaction (5); unusual project colors (1); a menu which isn't a project's (1); unusual profile icons (1); removing objects which are not users (1) |
+| visibility / policies | 15 | projects the viewer can't edit (3); view policies Rust can't describe (2); policies which exclude the viewer (2); a viewer without an active space (1); projects in spaces (1); join policies Rust can't describe (1) |
+| forwarded | 14 | <reason> (9); <what> (5) |
+| not ported | 10 | a project image Rust can't find (2); profile images PHP must cache (2); handles Rust can't render (1); a project edge not ported (1); a project transaction not ported (1); change details not ported (1) |
+| query strings | 5 | query parameters (4); edit forms with parameters (1) |
+| install config | 4 | project custom fields (2); writes on a read-only install (2) |
+| saved queries | 3 | saved query parameters not ported (1); functions in saved queries (1); saved search queries (1) |
+| order | 2 | order vectors (1); the relevance order (1) |
+| PHP fails | 1 | policy exceptions of subprojects (1) |
+| pagers | 1 | more than a page of projects (1) |
+| Ajax / workflow | 1 | workflow posts with Rust's own input (1) |
+| PHP refuses | 1 | edits PHP refuses (1) |
+
+### Transactions and edit engines (92 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| other | 28 | a removed comment (2); a form with a subtype (2); the fields of the engine (2); defaults of other fields (2); forms PHP would read otherwise (2); a prose diff which failed (1) |
+| not ported | 20 | change details not ported (3); objects which don't load (3); an edit engine not ported (3); file storage Rust can't describe (2); an application not ported (2); a transaction of an object not ported (1) |
+| visibility / policies | 10 | a policy transaction without a value (1); a policy value which is not a string (1); an edit engine the viewer can't use (1); forms the viewer can't see (1); transactions the viewer can't see (1); edit engines with other create policies (1) |
+| malformed input | 9 | unusual field locks (3); change details of unusual values (1); change details which are not text (1); unusual view data (1); subtypes which aren't valid (1); posts which aren't edit form posts (1) |
+| Ajax / workflow | 6 | a transaction dialog (2); the refusals of a transaction dialog (1); posts which aren't workflow requests (1); Quicksand requests (1); the refusals of an edit engine dialog (1) |
+| forwarded | 6 | <reason> (5); <reason.into(> (1) |
+| pagers | 4 | unusual cursors (2); pages of newer transactions (1); pages of older transactions (1) |
+| query strings | 3 | query parameters (1); a search query (1); edit forms with parameters (1) |
+| saved queries | 3 | a saved search query (2); saved search queries (1) |
+| install config | 2 | a Celerity map Rust can't read (1); writes on a read-only install (1) |
+| by rule: auth | 1 | a comment signed with MFA (1) |
+
+### Conduit core (48 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| malformed input | 16 | an unusual limit (2); a huge limit (2); constraints which are not a map (1); constraint lists sent as objects (1); huge integers (1); constraint values which are not PHIDs (1) |
+| other | 8 | saved or builtin queries (1); texts with references (1); identifiers other than IDs and PHIDs (1); configured edit forms (1); writes when they are skipped (1); several transactions of one type (1) |
+| forwarded | 8 | <reason> (8) |
+| pagers | 5 | an unusual cursor (1); a non-numeric cursor (1); a huge cursor (1); a cursor the viewer can't see (1); an unusual offset or limit (1) |
+| by rule: auth | 4 | web session cookie (1); signed request (1); certificate authentication (1); Conduit session (1) |
+| order | 2 | order vectors (1); an order not ported (1) |
+| visibility / policies | 2 | edits by the omnipotent user (1); viewers who can't see the Conduit application (1) |
+| PHP refuses | 1 | internal error (1) |
+| not ported | 1 | method not ported (1) |
+| install config | 1 | cluster request (1) |
+
+### Workers (37 sites)
+
+| Family | Sites | Most frequent reasons (sites) |
+|---|---|---|
+| forwarded | 26 | <reason> (15); <reason.into(> (2); <Unsupported> (2); <error> (2); <unsupported> (2); <reason.to_owned(> (2) |
+| other | 6 | text with uppercase characters beyond ASCII (1); text with U+180E (1); a term corpus which is not UTF-8 (1); a stem which is not UTF-8 (1); a stemmed corpus which is not UTF-8 (1); ranking a query with absent or present fields (1) |
+| malformed input | 2 | retention policies which aren't integers (1); mail parameters which aren't JSON (1) |
+| PHP refuses | 1 | a fulltext query PHP rejects (1) |
+| not ported | 1 | fulltext text Rust can't treat as PHP does (1) |
+| visibility / policies | 1 | the retention of a collector with an automatic policy (1) |
+
