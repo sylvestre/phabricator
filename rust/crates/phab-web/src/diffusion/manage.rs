@@ -716,8 +716,12 @@ async fn basics<S: WebState>(
     let notice = is_new.then(|| {
         NEW_REPOSITORY_NOTICE
             .iter()
-            .map(|message| format!("<p>{message}</p>"))
-            .collect()
+            .fold(String::new(), |mut html, message| {
+                html.push_str("<p>");
+                html.push_str(message);
+                html.push_str("</p>");
+                html
+            })
     });
     let encoding = match repository.detail("encoding") {
         Some(Value::String(encoding)) if !encoding.is_empty() => escape(encoding),
@@ -1656,10 +1660,15 @@ pub(crate) async fn phabricator<S: WebState>(
     // The boxes (`newBox()`), then the curtain and the header; Basics'
     // notice (`PHUIInfoView` of its messages) before its boxes.
     let notice = notice.map(|_| {
-        let items: String = NEW_REPOSITORY_NOTICE
-            .iter()
-            .map(|message| format!("<li>{message}</li>"))
-            .collect();
+        let items: String =
+            NEW_REPOSITORY_NOTICE
+                .iter()
+                .fold(String::new(), |mut html, message| {
+                    html.push_str("<li>");
+                    html.push_str(message);
+                    html.push_str("</li>");
+                    html
+                });
         crate::phui::layout::info_view_icon(
             &mut resources,
             "notice",

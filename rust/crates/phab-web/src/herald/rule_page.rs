@@ -419,25 +419,26 @@ pub(crate) async fn visible_transactions<S: WebState>(
     Ok(transactions
         .iter()
         .zip(visible)
-        .filter_map(|(transaction, visible)| visible.then(|| transaction.clone()))
+        .filter(|(_, visible)| *visible)
+        .map(|(transaction, _)| transaction.clone())
         .collect())
 }
 
 /// [`load_colored_timeline()`] of transactions the viewer sees.
-pub(crate) fn group_shown<'a>(
-    visible: &'a [Transaction],
+pub(crate) fn group_shown(
+    visible: &[Transaction],
     hide: fn(&Transaction) -> bool,
     title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
-) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+) -> Result<Vec<Vec<Shown<'_>>>, PageError> {
     shown_groups(visible.iter().collect(), hide, title)
 }
 
 /// The checks, titles and groups of the visible transactions.
-fn shown_groups<'a>(
-    visible: Vec<&'a Transaction>,
+fn shown_groups(
+    visible: Vec<&Transaction>,
     hide: fn(&Transaction) -> bool,
     title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
-) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+) -> Result<Vec<Vec<Shown<'_>>>, PageError> {
     let mut shown = Vec::new();
     for transaction in visible {
         if transaction.comment_phid.is_some() {

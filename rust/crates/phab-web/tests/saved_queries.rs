@@ -761,6 +761,30 @@ async fn post_phabricator_style(
 }
 
 #[tokio::test]
+async fn the_saved_queries_page_lists_the_builtin_queries() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The fixture's named queries and pins: only the builtins are left.
+    test_db
+        .execute("DELETE FROM `{ns}_search`.search_namedquery")
+        .await;
+    test_db
+        .execute("DELETE FROM `{ns}_search`.search_namedqueryconfig")
+        .await;
+    // A post shows the page too: PHP reads nothing of it. Past the checks
+    // of the queries, the page's chrome needs the profile images PHP
+    // caches, which the fixture lacks; the parity corpus
+    // (`differential-saved-queries-alice`) compares the page itself.
+    for response in [
+        post_phabricator_style(&test_db, "/differential/query/edit/", &[]).await,
+        post_phabricator_style(&test_db, "/differential/query/edit/", &[("__csrf__", "x")]).await,
+    ] {
+        assert_eq!(fallback(&response), Some("profile images PHP must cache"));
+    }
+}
+
+#[tokio::test]
 async fn the_revision_search_form_saves_its_query() {
     let Some(test_db) = setup().await else {
         return;
@@ -857,7 +881,8 @@ async fn the_revision_search_form_saves_its_query() {
             &[("authorPHIDs", "alice")][..],
             "search form parameters Rust doesn't read",
         ),
-        ("/differential/query/edit/", &[][..], "the query editor"),
+        // The "Saved Queries" page of a viewer who saved queries.
+        ("/differential/query/edit/", &[][..], "saved search queries"),
     ] {
         assert_eq!(
             fallback(&post_phabricator_style(&test_db, path, pairs).await),
