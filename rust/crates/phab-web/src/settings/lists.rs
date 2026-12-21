@@ -323,15 +323,22 @@ pub(super) async fn temporary_tokens<S: WebState>(
         .await
 }
 
-/// `PhabricatorActivitySettingsPanel`, in the Phabricator style only.
+/// `PhabricatorActivitySettingsPanel`: the viewer's activity logs, in
+/// either style.
 pub(super) async fn activity<S: WebState>(
     panel: PanelRequest<'_, S>,
 ) -> Result<Response, PageError> {
     require_list(&panel, &[])?;
-    if panel.style != Style::Phabricator {
-        return Err(PageError::Fallback("the activity logs panel"));
-    }
     let logs = crate::people_logs::RelatedLogs::load(panel.state, panel.viewer).await?;
+    if panel.style != Style::Phabricator {
+        let rows = logs.modern_rows(panel.state, panel.viewer).await?;
+        return panel
+            .render(Content {
+                activity_rows: Some(rows),
+                ..Content::default()
+            })
+            .await;
+    }
     panel
         .render(Content {
             activity: Some(logs),

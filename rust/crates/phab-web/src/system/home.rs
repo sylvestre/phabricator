@@ -3,9 +3,9 @@
 //! home page (`PHUIHomeView`): the viewer's active revisions, the active
 //! repositories and the recent activity.
 //!
-//! Menus customized by administrators or the viewer (stored items, which
-//! may pin dashboards as the home page) go to PHP, as do the `/home/menu/`
-//! routes.
+//! In the modern style, menus customized by administrators or the viewer
+//! (stored items, which may pin dashboards as the home page) are drawn as
+//! `/home/menu/view/` draws them ([`crate::profile_menu::customized_home`]).
 
 use std::sync::Arc;
 
@@ -285,11 +285,10 @@ pub(crate) async fn show<S: WebState>(
         return crate::home_page::render(state, &viewer, &headers, uri.path(), uri.query()).await;
     }
     viewer.require_application(state, application::HOME).await?;
-    if uri.query().is_some_and(|query| !query.is_empty()) && params.bucket.is_none() {
-        return Err(PageError::Fallback("a query string"));
-    }
+    // Other parameters than the bucket change nothing: PHP's home page
+    // reads none.
     if has_stored_items(state).await? {
-        return Err(PageError::Fallback("a customized home menu"));
+        return crate::profile_menu::customized_home(state, &viewer, &uri).await;
     }
     let menu = menu(state, &viewer).await?;
     let bucket = params

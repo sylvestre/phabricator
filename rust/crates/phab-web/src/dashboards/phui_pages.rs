@@ -22,7 +22,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use phab_app_dashboard::storage::{self, Dashboard, Panel};
 use phab_core::Phid;
 use serde_json::{Value, json};
@@ -1259,6 +1259,50 @@ pub(crate) async fn render_page<S: WebState>(
     ))
 }
 
+/// `/dashboard/panel/render/<id>/` without Ajax in the modern style: the
+/// panel the viewer can see ([`visible_panel()`], the same policy check)
+/// as the modern panel page draws it, alone ("Standalone View"). The
+/// parameters [`RenderParameters`] reads (header mode, context) only
+/// matter to the Ajax answer: the page ignores them.
+async fn render_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    uri: &axum::http::Uri,
+) -> Result<Response, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    let panel = visible_panel(state, viewer, id).await?;
+    let as_viewer = viewer.user.viewer();
+    let panels = Panels::load(state, &as_viewer, std::slice::from_ref(&panel.phid)).await?;
+    let renderer = super::PanelRenderer {
+        state,
+        viewer: &as_viewer,
+    };
+    let panel_html = renderer
+        .render(
+            panels.visible.get(&panel.phid),
+            true,
+            super::HeaderMode::Normal,
+            None,
+            &[],
+        )
+        .await?;
+    let monogram = panel.monogram();
+    Ok(crate::system::PageBuilder::new(panel.name.clone())
+        .title(format!("Panel \u{b7} {}", panel.name))
+        .icon("fa-window-maximize")
+        .tag("Standalone View")
+        .nav(vec![
+            crate::system::Link::new("Panels", "/dashboard/panel/"),
+            crate::system::Link::new(monogram.clone(), format!("/{monogram}")),
+        ])
+        .section(crate::system::Section::untitled(crate::system::Body::Html(
+            panel_html,
+        )))
+        .build(state, viewer, uri)
+        .into_response())
+}
+
 /// `GET /dashboard/view/{id}/`, in either style.
 pub(crate) async fn dashboard_route<S: WebState>(
     State(state): State<Arc<S>>,
@@ -1279,7 +1323,8 @@ pub(crate) async fn dashboard_route<S: WebState>(
 }
 
 /// `GET` and `POST /dashboard/panel/render/{id}/`: the Phabricator
-/// style's ([`render_page()`]); the modern style has no such page.
+/// style's ([`render_page()`]), its Ajax answer in either style, and the
+/// modern standalone page ([`render_modern()`]).
 pub(crate) async fn render_route<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1287,12 +1332,15 @@ pub(crate) async fn render_route<S: WebState>(
     headers: HeaderMap,
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
+    uri: axum::http::Uri,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    if style != Style::Phabricator {
-        return Err(PageError::Fallback("panel rendering"));
-    }
     let id = super::parse_id(&id)?;
+    // The Ajax answer is the dashboards' protocol, the same in both
+    // styles; the standalone page has a modern rendering.
+    if style != Style::Phabricator && !RenderParameters::parse(query.as_deref(), &body)?.ajax {
+        return render_modern(state.as_ref(), &viewer, id, &uri).await;
+    }
     render_page(
         state.as_ref(),
         &viewer,

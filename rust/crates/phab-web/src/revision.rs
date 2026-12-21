@@ -753,10 +753,8 @@ pub(crate) async fn by_monogram<S: WebState>(
             )
             .await;
         }
-        if lines.is_some() {
-            return Err(PageError::Fallback("lines in the modern style"));
-        }
-        return Ok(crate::files::show(state, viewer, id, uri)
+        let lines = lines.map(crate::files::parse_lines).transpose()?.flatten();
+        return Ok(crate::files::show(state, viewer, id, lines, uri)
             .await?
             .into_response());
     }

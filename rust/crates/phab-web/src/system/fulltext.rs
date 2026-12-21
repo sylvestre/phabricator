@@ -27,11 +27,12 @@
 //! strings other than `offset`.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::storage as dashboards;
 use phab_app_phid::handles::Handle;
 use phab_app_search::compiler::{Operator, Token};
@@ -51,6 +52,7 @@ use crate::search_form::SavedQuery;
 use crate::search_page::{self, Engine as SearchEngine};
 use crate::state::WebState;
 use crate::style::Style;
+use crate::system::{Body, Link, PageBuilder, Section};
 use crate::viewer::WebUser;
 
 /// `PhabricatorSearchApplicationSearchEngine`.
@@ -1085,11 +1087,11 @@ pub(crate) async fn query<S: WebState>(
     RawQuery(raw): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    if style != Style::Phabricator {
-        return Err(PageError::Fallback("fulltext results in the modern style"));
-    }
     if key == "advanced" {
         return Err(PageError::Fallback("the fulltext search form"));
+    }
+    if style != Style::Phabricator {
+        return render_modern(state.as_ref(), &viewer, (&key, raw.as_deref()), &uri).await;
     }
     render(
         state.as_ref(),
@@ -1149,6 +1151,155 @@ fn result_list(
     Ok((list, tags_html))
 }
 
+/// What a results page shows, in either style: the query, its results
+/// and the terms searched for.
+struct Results {
+    saved: SavedQuery,
+    /// The builtin query's title.
+    builtin: Option<&'static str>,
+    items: Vec<Item>,
+    has_more: bool,
+    tokens: Vec<Token>,
+    offset: usize,
+    page_size: usize,
+}
+
+impl Results {
+    /// Runs the query `key`, a builtin or a saved query, at the offset
+    /// of the query string.
+    async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        key: &str,
+        raw: Option<&str>,
+    ) -> Result<Self, PageError> {
+        let offset = offset(raw)?;
+        viewer
+            .require_application(state, ENGINE.application.class)
+            .await?;
+        if phab_app_harbormaster::web::has_named_queries(
+            state.database(),
+            &viewer.user.phid,
+            ENGINE_CLASS,
+        )
+        .await?
+            || ENGINE.has_pinned_queries(state, viewer).await?
+        {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let (saved, builtin) = match ENGINE.builtin(Some(key)) {
+            Some((builtin_key, title)) => {
+                let mut saved = SavedQuery::empty();
+                builtin_key.clone_into(&mut saved.key);
+                if builtin_key == "open" {
+                    saved
+                        .parameters
+                        .insert("statuses".to_owned(), serde_json::json!(["open"]));
+                }
+                (saved, Some(title))
+            }
+            None => (
+                SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?,
+                None,
+            ),
+        };
+        let search = Search::from_saved(&saved)?;
+        let page_size = saved.page_size();
+        let mut items = document_query(state, viewer, &search, offset, page_size + 1).await?;
+        let has_more = items.len() > page_size;
+        items.truncate(page_size);
+        let tokens: Vec<Token> = search
+            .constraint
+            .as_ref()
+            .map(|constraint| constraint.tokens().to_vec())
+            .unwrap_or_default();
+        Ok(Self {
+            saved,
+            builtin,
+            items,
+            has_more,
+            tokens,
+            offset,
+            page_size,
+        })
+    }
+}
+
+/// The results page of the query `key` in the modern style: the same
+/// query and results ([`Results::load()`]), the results as a list with
+/// the terms of the query in bold, and the offset pager's links.
+async fn render_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (key, raw): (&str, Option<&str>),
+    uri: &Uri,
+) -> Result<Response, PageError> {
+    let results = Results::load(state, viewer, key, raw).await?;
+    let mut html = String::new();
+    if !results.tokens.is_empty() {
+        html.push_str("<p class=\"fulltext-tokens\">Searched For:");
+        for token in &results.tokens {
+            let tag = token_tag(token);
+            write!(html, " <span class=\"tag\">{}</span>", escape(&tag.name))
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+        }
+        html.push_str("</p>");
+    }
+    if results.items.is_empty() {
+        html.push_str("<p class=\"muted\">No results found for this query.</p>");
+    } else {
+        html.push_str("<ul class=\"hm-list\">");
+        for item in &results.items {
+            write!(
+                html,
+                "<li{}><p class=\"hm-item\"><a href=\"{}\">{}</a></p>\
+                 <p class=\"hm-attribute muted\">{}{}</p></li>",
+                if item.closed { " class=\"hm-disabled\"" } else { "" },
+                escape(&item.uri),
+                embolden(&item.full_name, &results.tokens)?,
+                escape(item.type_name),
+                if item.closed { " \u{b7} Closed" } else { "" },
+            )
+            .map_err(|error| PageError::Internal(Box::new(error)))?;
+        }
+        html.push_str("</ul>");
+    }
+    if results.offset > 0 || results.has_more {
+        let links = pager_links(
+            uri.path(),
+            results.offset,
+            results.page_size,
+            results.has_more,
+        );
+        if !links.is_empty() {
+            html.push_str("<nav class=\"pager\" aria-label=\"Pages\">");
+            for (label, href, current) in links {
+                if current {
+                    write!(html, " <strong aria-current=\"page\">{}</strong>", escape(&label))
+                } else {
+                    write!(html, " <a href=\"{}\">{}</a>", escape(&href), escape(&label))
+                }
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+            }
+            html.push_str("</nav>");
+        }
+    }
+    let title = results.builtin.unwrap_or("Search Results");
+    let nav = crate::search_engines::FULLTEXT
+        .iter()
+        .map(|(builtin, name)| {
+            Link::new(*name, format!("/search/query/{builtin}/"))
+                .inactive(results.saved.key == *builtin)
+        })
+        .collect();
+    Ok(PageBuilder::new(title)
+        .icon("fa-search")
+        .nav(nav)
+        .section(Section::untitled(Body::Html(html)))
+        .build(state, viewer, uri)
+        .into_response())
+}
+
 /// The results page of the query `key`, a builtin or a saved query.
 async fn render<S: WebState>(
     state: &S,
@@ -1158,46 +1309,15 @@ async fn render<S: WebState>(
     key: &str,
     raw: Option<&str>,
 ) -> Result<Response, PageError> {
-    let offset = offset(raw)?;
-    viewer
-        .require_application(state, ENGINE.application.class)
-        .await?;
-    if phab_app_harbormaster::web::has_named_queries(
-        state.database(),
-        &viewer.user.phid,
-        ENGINE_CLASS,
-    )
-    .await?
-        || ENGINE.has_pinned_queries(state, viewer).await?
-    {
-        return Err(PageError::Fallback("saved search queries"));
-    }
-    let (saved, builtin) = match ENGINE.builtin(Some(key)) {
-        Some((builtin_key, title)) => {
-            let mut saved = SavedQuery::empty();
-            builtin_key.clone_into(&mut saved.key);
-            if builtin_key == "open" {
-                saved
-                    .parameters
-                    .insert("statuses".to_owned(), serde_json::json!(["open"]));
-            }
-            (saved, Some(title))
-        }
-        None => (
-            SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?,
-            None,
-        ),
-    };
-    let search = Search::from_saved(&saved)?;
-    let page_size = saved.page_size();
-    let mut items = document_query(state, viewer, &search, offset, page_size + 1).await?;
-    let has_more = items.len() > page_size;
-    items.truncate(page_size);
-    let tokens: Vec<Token> = search
-        .constraint
-        .as_ref()
-        .map(|constraint| constraint.tokens().to_vec())
-        .unwrap_or_default();
+    let Results {
+        saved,
+        builtin,
+        items,
+        has_more,
+        tokens,
+        offset,
+        page_size,
+    } = Results::load(state, viewer, key, raw).await?;
 
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     // `renderResultList()`, before the page renders.

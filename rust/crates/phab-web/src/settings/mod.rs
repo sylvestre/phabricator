@@ -206,6 +206,8 @@ pub(crate) struct Content {
     sessions: Option<lists::SessionsView>,
     temporary_tokens: Option<lists::TemporaryTokensView>,
     activity: Option<crate::people_logs::RelatedLogs>,
+    /// The activity logs panel in the modern style.
+    activity_rows: Option<Vec<crate::people_logs::ActivityRow>>,
 }
 
 #[derive(Template)]

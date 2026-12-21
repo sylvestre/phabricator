@@ -1451,7 +1451,9 @@ pub(crate) async fn comment_form<S: WebState>(
 /// transactions come from the editor run without writing
 /// ([`edit::preview()`]); what it or the timeline leaves to PHP is a
 /// fallback before anything is written. Previews without Ajax (a redirect)
-/// and in the modern style are left to PHP too.
+/// are left to PHP too. The answer is the comment form's Ajax protocol,
+/// whatever the style: in the modern style PHP's fallback gave the same
+/// JSON.
 async fn preview<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1459,9 +1461,6 @@ async fn preview<S: WebState>(
     id: i64,
     mut form: CommentForm,
 ) -> Result<Response, PageError> {
-    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
-        return Err(PageError::Fallback("previews in the modern style"));
-    }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
