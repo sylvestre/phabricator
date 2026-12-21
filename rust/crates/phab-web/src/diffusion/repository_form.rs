@@ -23,7 +23,8 @@
 //! without the "Configure Form" button (`isEngineConfigurable()` is
 //! false) and the form. The modern style has its own template for Basics,
 //! which posts the same fields (the tags as hidden inputs, unchanged); the
-//! other pages go to PHP in the modern style.
+//! other pages Rust writes are modern dialogs posting the same fields, and
+//! PHP's validation errors are shown on them (nothing written).
 //!
 //! Left to PHP (`421`, before writing): creating repositories (no ID), the
 //! other pages (Policies, Extensions, Symbols: the Rust editor doesn't
