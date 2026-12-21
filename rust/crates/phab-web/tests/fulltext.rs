@@ -322,20 +322,71 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
         "a query PHP's compiler rejects"
     );
     assert_eq!(
-        fallback_reason(
-            test_db,
-            "/search/query/tab000000001/",
-            "phsid=alice-token; phab_ui=rust; phab_style=modern"
-        )
-        .await,
-        "fulltext results in the modern style"
-    );
-    assert_eq!(
         fallback_reason(test_db, "/search/query/advanced/", ALICE).await,
         "the fulltext search form"
     );
     let response = get(test_db, "/search/query/missing00001/", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);
+}
+
+const ALICE_MODERN: &str = "phsid=alice-token; phab_ui=rust; phab_style=modern";
+
+/// The modern style: the same results, filtered by the same policies,
+/// with the terms in bold and the titles escaped.
+async fn results_render_in_the_modern_style(test_db: &TestDatabase) {
+    let alice = page(test_db, "/search/query/tab000000001/", ALICE_MODERN).await;
+    assert!(alice.contains("<title>Search Results"), "{alice}");
+    assert!(
+        alice.contains(
+            "<p class=\"fulltext-tokens\">Searched For: <span class=\"tag\">tab</span></p>"
+        ),
+        "{alice}"
+    );
+    assert!(
+        alice
+            .contains("<a href=\"/D1\">D1: Make the <strong>tab</strong> padding configurable</a>"),
+        "{alice}"
+    );
+    // Bob's secret revision isn't Alice's to see.
+    assert!(!alice.contains("Secret"), "{alice}");
+    assert!(!alice.contains("phui-oi"), "{alice}");
+    let bob = page(
+        test_db,
+        "/search/query/tab000000001/",
+        "phsid=bob-token; phab_style=modern",
+    )
+    .await;
+    assert!(
+        bob.contains("D2: Secret <strong>tab</strong> work"),
+        "{bob}"
+    );
+    let padding = page(test_db, "/search/query/pad000000001/", ALICE_MODERN).await;
+    let escaped = padding
+        .find("D3: Use the <strong>padding</strong> &lt;variable&gt;</a>")
+        .expect("D3, escaped");
+    let older = padding.find("D1: Make the tab").expect("D1");
+    assert!(escaped < older, "{padding}");
+    assert!(!padding.contains("<variable>"), "{padding}");
+    // The published revision is closed.
+    assert!(padding.contains("<li class=\"hm-disabled\">"), "{padding}");
+    assert!(padding.contains(" \u{b7} Closed</p>"), "{padding}");
+    let none = page(test_db, "/search/query/non000000001/", ALICE_MODERN).await;
+    assert!(none.contains("No results found for this query."), "{none}");
+    let all = page(test_db, "/search/query/all/", ALICE_MODERN).await;
+    assert!(all.contains("<title>All Documents"), "{all}");
+    assert!(
+        all.contains("<a href=\"/search/query/all/\" aria-current=\"page\">All Documents</a>"),
+        "{all}"
+    );
+    // What PHP must answer in either style.
+    assert_eq!(
+        fallback_reason(test_db, "/search/query/err000000001/", ALICE_MODERN).await,
+        "a query PHP's compiler rejects"
+    );
+    assert_eq!(
+        fallback_reason(test_db, "/search/query/advanced/", ALICE_MODERN).await,
+        "the fulltext search form"
+    );
 }
 
 /// One set of databases for every check.
@@ -347,5 +398,6 @@ async fn fulltext_results() {
     results_are_filtered_by_policy(&test_db).await;
     results_are_ranked_and_escaped(&test_db).await;
     other_requests_go_to_php(&test_db).await;
+    results_render_in_the_modern_style(&test_db).await;
     test_db.drop_databases().await;
 }

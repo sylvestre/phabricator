@@ -209,6 +209,31 @@
     </table>
     {%- endif %}
     {%- endif %}
+    {%- if let Some(rows) = content.activity_rows %}
+    <header class="settings-box-header">
+      <h2>Account Activity Logs</h2>
+    </header>
+    {%- if rows.is_empty() %}
+    <p class="muted">No data available.</p>
+    {%- else %}
+    <table class="hm-table settings-table">
+      <thead><tr><th>ID</th><th>Action</th><th>Actor</th><th>User</th><th>IP</th><th>Session</th><th>Date</th></tr></thead>
+      <tbody>
+        {%- for row in rows %}
+        <tr>
+          <td>{{ row.id }}</td>
+          <td class="wide"><a href="/people/logs/{{ row.id }}/">{{ row.action }}</a></td>
+          <td>{{ row.actor_html|safe }}</td>
+          <td>{{ row.user_html|safe }}</td>
+          <td>{% if let Some(address) = row.address %}{{ address }}{% endif %}</td>
+          <td><code>{{ row.session }}</code></td>
+          <td><time>{{ row.created }}</time></td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    {%- endif %}
+    {%- endif %}
   </section>
 </div>
 {% endblock %}

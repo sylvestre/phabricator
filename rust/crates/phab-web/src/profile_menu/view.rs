@@ -151,6 +151,19 @@ async fn render<S: WebState>(
     }))
 }
 
+/// `/` in the modern style when the home menu has stored items (the
+/// administrators' or the viewer's): the menu and its default item, as
+/// `/home/menu/view/` draws them.
+pub(crate) async fn customized_home<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+) -> Result<Response, PageError> {
+    render(state, viewer, (MenuRef::Home, None), uri)
+        .await
+        .map(IntoResponse::into_response)
+}
+
 /// The page of `menu` in either style.
 async fn page<S: WebState>(
     state: &S,

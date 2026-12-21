@@ -227,12 +227,12 @@ pub(crate) async fn method<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
-    if style == Style::Phabricator {
-        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
-            return Err(PageError::Fallback(reason));
-        }
-    } else {
-        no_query(&uri)?;
+    // The modern page has no form for a query string to fill: it ignores
+    // it.
+    if style == Style::Phabricator
+        && let Some(reason) = crate::phui::page::unsupported_request(uri.query())
+    {
+        return Err(PageError::Fallback(reason));
     }
     let state = state.as_ref();
     // `withMethods()` on the unfiltered statuses: deprecated methods have
@@ -260,9 +260,6 @@ pub(crate) async fn method<S: WebState>(
     }
     if style == Style::Phabricator {
         return super::conduit_console::render(state, &viewer, &headers, uri.query(), method).await;
-    }
-    if method.documentation_pages != 0 {
-        return Err(PageError::Fallback("a method with documentation pages"));
     }
 
     let mut properties = Vec::new();
@@ -358,7 +355,17 @@ pub(crate) async fn method<S: WebState>(
         escape(&crate::opt_in::off_uri(current))
     );
 
-    Ok(PageBuilder::new(&method.name)
+    // The search and edit engines' documentation pages (constraints,
+    // attachments, transaction types) are drawn by PHP's console only.
+    let engine_documentation = (method.documentation_pages != 0).then(|| {
+        format!(
+            "<p>This method has more documentation (its constraints, attachments or \
+             transaction types) in the old interface: <a href=\"{}\">open the method's \
+             documentation</a>.</p>",
+            escape(&crate::opt_in::off_uri(current))
+        )
+    });
+    let mut page = PageBuilder::new(&method.name)
         .icon("fa-tty")
         .section(
             Section::new(
@@ -389,7 +396,12 @@ pub(crate) async fn method<S: WebState>(
                 }),
             )
             .anchor("parameters"),
-        )
+        );
+    if let Some(html) = engine_documentation {
+        page =
+            page.section(Section::new("Engine Documentation", Body::Html(html)).anchor("engine"));
+    }
+    Ok(page
         .section(Section::new("Call Method", Body::Html(call)).anchor("call"))
         .side(Link::new("Overview", "#overview").icon("fa-list"))
         .side(Link::new("Documentation", "#documentation").icon("fa-book"))

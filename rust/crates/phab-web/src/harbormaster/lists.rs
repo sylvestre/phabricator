@@ -155,8 +155,32 @@ pub(crate) async fn buildables<S: WebState>(
         .into_response())
 }
 
+/// A saved buildable query which constrains nothing (its fields empty, the
+/// default order and page size) lists what "All Buildables" lists; the
+/// others stay with PHP.
+fn require_unconstrained(saved: &crate::search_form::SavedQuery) -> Result<(), PageError> {
+    let is_empty = |value: &serde_json::Value| match value {
+        serde_json::Value::Null => true,
+        serde_json::Value::String(text) => text.is_empty(),
+        serde_json::Value::Array(items) => items.is_empty(),
+        serde_json::Value::Object(map) => map.is_empty(),
+        _ => false,
+    };
+    let unconstrained = saved.parameters.iter().all(|(key, value)| {
+        is_empty(value) || (key == "order" && value.as_str() == Some("newest"))
+    });
+    if unconstrained {
+        Ok(())
+    } else {
+        Err(PageError::Fallback(
+            "a saved buildable query with constraints",
+        ))
+    }
+}
+
 /// `GET /harbormaster/query/<key>/`: the builtin query, "All
-/// Buildables", which the modern page shows as the default one.
+/// Buildables", which the modern page shows as the default one, and saved
+/// queries which constrain nothing.
 pub(crate) async fn buildable_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -171,7 +195,17 @@ pub(crate) async fn buildable_query<S: WebState>(
             .await;
     }
     if key != "all" {
-        return Err(PageError::Fallback("a saved buildable query"));
+        viewer
+            .require_application(&*state, super::APPLICATION)
+            .await?;
+        let saved = crate::search_form::SavedQuery::load(
+            state.as_ref(),
+            &viewer,
+            "HarbormasterBuildableSearchEngine",
+            &key,
+        )
+        .await?;
+        require_unconstrained(&saved)?;
     }
     Ok(show_buildables(state, viewer, query, uri)
         .await?

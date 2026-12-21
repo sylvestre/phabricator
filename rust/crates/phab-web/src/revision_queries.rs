@@ -581,6 +581,93 @@ pub(crate) async fn save_empty_query<S: WebState>(state: &S) -> Result<String, P
     .await
 }
 
+/// The modern "Advanced Search" form of revisions, filled with `saved`:
+/// the fields the form posts back ([`TEXTS`] and [`TOKENIZERS`], the
+/// tokens as PHIDs and functions separated by commas, which
+/// `getStrList()` reads).
+fn modern_advanced_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    saved: &SavedQuery,
+) -> Result<Response, PageError> {
+    use crate::search_form::{Control, Field};
+    let tokens = |key: &'static str, label: &'static str| -> Result<Field, PageError> {
+        Ok(Field::text(key, label, saved.list(key)?.join(", ")))
+    };
+    let select = |key: &'static str,
+                  label: &'static str,
+                  options: &[(&str, &str)],
+                  default: &str|
+     -> Result<Field, PageError> {
+        let value = Some(saved.text(key)?)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| default.to_owned());
+        Ok(Field {
+            key,
+            label,
+            control: Control::Select(
+                options
+                    .iter()
+                    .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+                    .collect(),
+                value,
+            ),
+        })
+    };
+    let fields = vec![
+        Field::text("query", "Query", saved.text("query")?),
+        tokens("responsiblePHIDs", "Responsible Users")?,
+        tokens("authorPHIDs", "Authors")?,
+        tokens("reviewerPHIDs", "Reviewers")?,
+        tokens("repositoryPHIDs", "Repositories")?,
+        tokens("statuses", "Statuses")?,
+        Field::text("createdStart", "Created After", saved.text("createdStart")?),
+        Field::text("createdEnd", "Created Before", saved.text("createdEnd")?),
+        tokens("subscriberPHIDs", "Subscribers")?,
+        tokens("projectPHIDs", "Tags")?,
+        select(
+            "order",
+            "Order By",
+            &[
+                ("newest", "Creation (Newest First)"),
+                ("oldest", "Creation (Oldest First)"),
+                ("relevance", "Relevance"),
+                ("updated", "Date Updated (Latest First)"),
+                ("outdated", "Date Updated (Oldest First)"),
+            ],
+            "newest",
+        )?,
+        select(
+            "bucket",
+            "Bucket",
+            &[
+                ("none", "No Bucketing"),
+                ("action", "Bucket by Required Action"),
+                (
+                    "action-with-needs-changes",
+                    "Bucket by Required Action (Include Needs Changes)",
+                ),
+                (
+                    "action-not-accepted",
+                    "Bucket by Required Action (Exclude Accepted)",
+                ),
+            ],
+            "none",
+        )?,
+    ];
+    Ok(axum::response::IntoResponse::into_response(
+        crate::search_form::advanced_page(
+            state,
+            viewer,
+            uri,
+            ("Revisions", "/differential/"),
+            saved,
+            fields,
+        ),
+    ))
+}
+
 /// `POST /differential/` and `POST /differential/query/<key>/`: the search
 /// form saves its query and redirects to the results
 /// (`processSearchRequest()`).
@@ -611,13 +698,7 @@ pub(crate) async fn post<S: WebState>(
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
-        // What Rust runs and shows like PHP, before saving. The advanced
-        // form is PHP's markup only.
-        if style != Style::Phabricator {
-            return Err(PageError::Fallback(
-                "the advanced search form in the modern style",
-            ));
-        }
+        // What Rust runs and shows like PHP, before saving.
         RevisionQuery::from_parameters("", &parameters, true)?;
         let key = crate::saved_query_store::save(
             state.database(),
@@ -627,6 +708,10 @@ pub(crate) async fn post<S: WebState>(
             state.now(),
         )
         .await?;
+        if style != Style::Phabricator {
+            let saved = SavedQuery { key, parameters };
+            return modern_advanced_page(state, &viewer, &uri, &saved);
+        }
         return crate::revision_list::render_advanced_saved(state, &viewer, &headers, &key).await;
     }
     // `DifferentialRevisionListController`'s crumbs, the search

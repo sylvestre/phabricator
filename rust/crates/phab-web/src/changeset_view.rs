@@ -1364,7 +1364,7 @@ fn state_metadata(changeset: &Changeset, prefix: &str) -> Vec<(String, Value)> {
 /// `newComparisonChangeset()`: the changeset comparing `left`'s new file
 /// with `right`'s, or with `left`'s old file. Its hunks come from
 /// `diff`: call it from a blocking task.
-fn comparison_changeset(
+pub(crate) fn comparison_changeset(
     left: &Changeset,
     right: Option<&Changeset>,
     command: &phab_diff::realign::DiffCommand,

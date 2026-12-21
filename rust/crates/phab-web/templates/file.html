@@ -20,6 +20,14 @@
     <p class="file-preview"><video controls src="{{ uri }}"></video></p>
     {%- when Content::Text with (text) %}
     <pre class="file-text">{{ text }}</pre>
+    {%- when Content::Lines(lines) %}
+    <table class="file-lines">
+      <tbody>
+        {%- for line in lines %}
+        <tr id="L{{ line.number }}"{% if line.selected %} class="file-line-selected"{% endif %}><th scope="row"><a href="#L{{ line.number }}">{{ line.number }}</a></th><td><pre>{{ line.text }}</pre></td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
     {%- when Content::None %}
     {%- endmatch %}
     <h2>File Metadata</h2>

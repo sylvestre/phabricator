@@ -156,6 +156,12 @@ a { color: var(--accent); }
 
 .file-preview img, .file-preview video { max-width: 100%; }
 .file-text { overflow-x: auto; padding: 8px; background: var(--bg); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+.file-lines { border-collapse: collapse; width: 100%; background: var(--bg); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+.file-lines th { padding: 0 8px; text-align: right; color: var(--muted); font-weight: normal; user-select: none; }
+.file-lines th a { color: inherit; text-decoration: none; }
+.file-lines td { width: 100%; }
+.file-lines pre { margin: 0; font: inherit; white-space: pre-wrap; }
+.file-lines .file-line-selected { background: var(--warning-bg); }
 
 .remarkup-object-closed { text-decoration: line-through; }
 .phabricator-remarkup-mention-unknown { color: var(--muted); }

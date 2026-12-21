@@ -341,16 +341,29 @@ async fn conduit_methods(test_db: &TestDatabase) {
     assert!(method.contains("<dt>Returns</dt><dd>string</dd>"));
     assert!(method.contains("<strong>ERR-CONDUIT-CORE:</strong>"));
     assert!(method.contains("href=\"/rust-ui/off?next=%2Fconduit%2Fmethod%2Fconduit.ping%2F\""));
-    let response = get(
+    // A method with engine documentation: the modern page, which links
+    // to PHP's documentation pages.
+    let search = page(
         test_db,
         "/conduit/method/differential.revision.search/",
         ALICE,
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a method with documentation pages"
+    assert!(
+        search.contains("API Method: differential.revision.search"),
+        "{search}"
     );
+    assert!(search.contains("<h2>Engine Documentation</h2>"), "{search}");
+    assert!(
+        search.contains(
+            "href=\"/rust-ui/off?next=%2Fconduit%2Fmethod%2Fdifferential.revision.search%2F\""
+        ),
+        "{search}"
+    );
+    // A query string changes nothing on the modern page.
+    let ping = page(test_db, "/conduit/method/conduit.ping/?x=1", ALICE).await;
+    assert!(ping.contains("API Method: conduit.ping"), "{ping}");
+    assert!(!ping.contains("Engine Documentation"), "{ping}");
     let response = get(test_db, "/conduit/method/no.such.method/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
@@ -518,8 +531,17 @@ async fn the_home_page_and_its_menu(test_db: &TestDatabase) {
                'default', '{}', NULL, 1, 1)",
         )
         .await;
-    let response = get(test_db, "/", ALICE).await;
-    assert_eq!(fallback_reason(&response), "a customized home menu");
+    // A customized menu: the menu and its default item, as
+    // `/home/menu/view/` shows them.
+    let home = page(test_db, "/", ALICE).await;
+    assert!(home.contains("<nav class=\"portal-menu\""), "{home}");
+    assert!(
+        home.contains("<li class=\"portal-label\">Favorites</li>"),
+        "{home}"
+    );
+    // Other query parameters than the bucket are ignored.
+    let again = page(test_db, "/?x=1", ALICE).await;
+    assert!(again.contains("<nav class=\"portal-menu\""), "{again}");
 }
 
 /// The activity logs of People: the list for administrators, an entry

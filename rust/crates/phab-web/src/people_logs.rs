@@ -348,6 +348,50 @@ impl RelatedLogs {
     }
 }
 
+/// A row of the "Activity Logs" settings panel in the modern style.
+pub(crate) struct ActivityRow {
+    pub(crate) id: i64,
+    pub(crate) action: String,
+    /// Handle links, escaped.
+    pub(crate) actor_html: String,
+    pub(crate) user_html: String,
+    /// The address, when the viewer may see it.
+    pub(crate) address: Option<String>,
+    pub(crate) session: String,
+    pub(crate) created: String,
+}
+
+impl RelatedLogs {
+    /// The rows of the modern panel: the same entries and the same
+    /// address rule as [`RelatedLogs::table()`].
+    pub(crate) async fn modern_rows<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+    ) -> Result<Vec<ActivityRow>, PageError> {
+        let handles = handles(state, viewer, &self.logs).await?;
+        Ok(self
+            .logs
+            .iter()
+            .map(|log| ActivityRow {
+                id: log.id,
+                action: type_name(&log.action).to_owned(),
+                actor_html: handle_link(&handles, log.actor_phid.as_deref()).unwrap_or_default(),
+                user_html: handle_link(&handles, Some(&log.user_phid)).unwrap_or_default(),
+                address: log.remote_address_for(viewer).map(str::to_owned),
+                session: log
+                    .session
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .take(6)
+                    .collect(),
+                created: time::format_utc(log.date_created),
+            })
+            .collect())
+    }
+}
+
 /// `GET /people/logs/{id}/`: one entry, for the users who may see it.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,

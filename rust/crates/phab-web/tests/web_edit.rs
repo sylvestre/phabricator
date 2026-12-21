@@ -713,6 +713,16 @@ async fn what_rust_does_not_write_goes_to_php() {
 /// Posts a preview of the comment form of D1 as Bob, as the JavaScript
 /// does, in the Phabricator style.
 async fn preview(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) -> Response {
+    preview_as(test_db, BOB, actions, extra).await
+}
+
+/// [`preview()`] with the cookies `cookie` (Bob's, in a style).
+async fn preview_as(
+    test_db: &TestDatabase,
+    cookie: &str,
+    actions: &str,
+    extra: &[(&str, &str)],
+) -> Response {
     let token = csrf_token(test_db, "PHID-USER-bob", "bob-token").await;
     let mut pairs = vec![
         ("__form__", "1"),
@@ -741,7 +751,7 @@ async fn preview(test_db: &TestDatabase, actions: &str, extra: &[(&str, &str)]) 
         .with_state(state)
         .oneshot(
             Request::post("/differential/revision/edit/1/comment/")
-                .header(header::COOKIE, BOB)
+                .header(header::COOKIE, cookie)
                 .header(header::HOST, "phabricator.test")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(body))
@@ -814,6 +824,20 @@ async fn previews_save_the_draft_and_draw_the_transactions() {
         "{body}"
     );
     assert_eq!(answer["payload"]["previewContent"], json!(""));
+    // In the modern style, the same Ajax answer: PHP's fallback gave the
+    // comment form the same JSON.
+    let response = preview_as(
+        &test_db,
+        "phsid=bob-token; phab_ui=rust; phab_style=modern",
+        accept,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let modern = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8(modern.to_vec()).unwrap(), body);
     // Nothing was written but the draft, whose edge stays.
     assert_eq!(transactions(&test_db).await, Vec::<String>::new());
     assert_eq!(

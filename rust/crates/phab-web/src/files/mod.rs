@@ -155,11 +155,45 @@ fn is_line_range(text: &str) -> bool {
 
 /// How the page shows the file itself.
 pub(crate) enum Content {
-    Image { uri: String, alt: String },
-    Audio { uri: String },
-    Video { uri: String },
+    Image {
+        uri: String,
+        alt: String,
+    },
+    Audio {
+        uri: String,
+    },
+    Video {
+        uri: String,
+    },
     Text(String),
+    /// Text with lines selected (`$<lines>`): each line with its number,
+    /// and whether it is selected.
+    Lines(Vec<Line>),
     None,
+}
+
+/// A line of [`Content::Lines`].
+pub(crate) struct Line {
+    number: usize,
+    text: String,
+    selected: bool,
+}
+
+/// Text split in numbered lines, `lines` (first and last, from 1)
+/// selected.
+fn numbered_lines(text: &str, (first, last): (u64, u64)) -> Vec<Line> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            let number = index + 1;
+            let at = u64::try_from(number).unwrap_or(u64::MAX);
+            Line {
+                number,
+                text: line.to_owned(),
+                selected: (first..=last).contains(&at),
+            }
+        })
+        .collect()
 }
 
 /// A property of the "Details" tab.
@@ -291,12 +325,12 @@ pub(crate) async fn view<S: WebState>(
         )
         .await;
     }
-    Ok(show(state, viewer, id, uri).await?.into_response())
+    Ok(show(state, viewer, id, None, uri).await?.into_response())
 }
 
 /// `GET /file/view/<id>/$<lines>`, `/file/view/<id>/<engine>/` and
 /// `/file/view/<id>/<engine>/$<lines>`: the file's page with an engine
-/// selected or lines highlighted, in the Phabricator style only.
+/// selected or lines highlighted.
 pub(crate) async fn view_selected<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -304,6 +338,7 @@ pub(crate) async fn view_selected<S: WebState>(
     headers: HeaderMap,
     Path(parts): Path<Vec<(String, String)>>,
     RawQuery(query): RawQuery,
+    uri: Uri,
 ) -> Result<Response, PageError> {
     let part = |name: &str| {
         parts
@@ -324,15 +359,18 @@ pub(crate) async fn view_selected<S: WebState>(
         None => None,
     };
     let engine = part("engine");
-    if style != Style::Phabricator {
-        return Err(PageError::Fallback(
-            "engine keys and lines in the modern style",
-        ));
-    }
     let selection = page::Selection {
         engine,
         lines: lines.map(page::parse_lines).transpose()?.flatten(),
     };
+    // The modern page has one view of the file: an engine key changes
+    // nothing (PHP shows its default engine for a key it doesn't know);
+    // the lines are highlighted.
+    if style != Style::Phabricator {
+        return Ok(show(state, viewer, id, selection.lines, uri)
+            .await?
+            .into_response());
+    }
     page::render(
         state.as_ref(),
         &viewer,
@@ -424,6 +462,7 @@ pub(crate) async fn show<S: WebState>(
     state: Arc<S>,
     viewer: WebUser,
     id: i64,
+    lines: Option<(u64, u64)>,
     uri: Uri,
 ) -> Result<Page<FilePage>, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
@@ -461,7 +500,10 @@ pub(crate) async fn show<S: WebState>(
     let handles: HashMap<Phid, Handle> =
         load_handles(state.as_ref(), &scope, &handle_phids).await?;
 
-    let content = content(state.as_ref(), &file, &storage).await?;
+    let content = match (content(state.as_ref(), &file, &storage).await?, lines) {
+        (Content::Text(text), Some(lines)) => Content::Lines(numbered_lines(&text, lines)),
+        (content, _) => content,
+    };
     let can_edit = file.author_phid.as_ref() == Some(&viewer.user.phid);
     let actions = actions(&file, config, can_edit);
 

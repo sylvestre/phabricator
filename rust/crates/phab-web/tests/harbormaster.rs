@@ -698,6 +698,32 @@ async fn lists(test_db: &TestDatabase) {
         fallback(test_db, "/harbormaster/?manual=1", Some(ALICE)).await,
         "a search query"
     );
+    // Saved queries: one which constrains nothing lists the buildables
+    // "All Buildables" lists, with the same policy filtering; one with
+    // constraints stays with PHP; an unknown key doesn't exist.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('HarbormasterBuildableSearchEngine', \
+               '{\"objectPHIDs\":[],\"containerPHIDs\":[],\"statuses\":[],\"manual\":null,\"order\":\"newest\"}', \
+               1, 1, 'emptybuild01'), \
+             ('HarbormasterBuildableSearchEngine', '{\"manual\":true}', 1, 1, 'manualbuild1')",
+        )
+        .await;
+    let saved = page_as(test_db, "/harbormaster/query/emptybuild01/", ALICE).await;
+    assert!(saved.contains("<a href=\"/B2\">D2: Hidden</a>"), "{saved}");
+    assert!(saved.contains("<a href=\"/B1\">D1: Open</a>"), "{saved}");
+    let saved = page_as(test_db, "/harbormaster/query/emptybuild01/", BOB).await;
+    assert!(!saved.contains("/B2"), "{saved}");
+    assert_eq!(
+        fallback(test_db, "/harbormaster/query/manualbuild1/", Some(ALICE)).await,
+        "a saved buildable query with constraints"
+    );
+    assert_eq!(
+        status(test_db, "/harbormaster/query/nosuchquery1/", ALICE).await,
+        StatusCode::NOT_FOUND
+    );
 
     let page = page_as(test_db, "/harbormaster/plan/", ALICE).await;
     let empty = page.find(">Empty</a>").expect("Empty");
