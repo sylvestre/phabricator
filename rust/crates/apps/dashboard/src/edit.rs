@@ -81,6 +81,8 @@ pub enum Change {
         layout: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`).
+        tags: TagChange,
     },
     /// The fields of the panel edit form: the name, a text panel's text
     /// and the policies, each a transaction when it changes.
@@ -101,6 +103,8 @@ pub enum Change {
         name: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`).
+        tags: TagChange,
     },
     /// Sets the panels of a dashboard (`panels`): the list of panel
     /// specifications `PhabricatorDashboardPanelRefList::toDictionary()`
@@ -112,6 +116,109 @@ pub enum Change {
     /// Sets the text of a text panel (`text.text`) through Conduit, whose
     /// string value has no remarkup metadata.
     PanelText(String),
+}
+
+/// A change of the tags of a dashboard or a portal: the `core:edge`
+/// transaction of `PhabricatorProjectObjectHasProjectEdgeType` the
+/// projects field of the edit form makes (`+` and `-` operations, as it
+/// reads them against the `.initial` values), as the tags it adds and
+/// removes; each list holds PHIDs of the project type, in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TagChange {
+    /// The tags added: the posted ones which the object doesn't have yet.
+    pub added: Vec<String>,
+    /// The tags removed: those the object has which the form showed and
+    /// no longer posts.
+    pub removed: Vec<String>,
+}
+
+impl TagChange {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
+const TAG_EDGE: (i64, i64) = (41, 42);
+
+/// Checks that `applyProjectConflictRules()` keeps the tags `tags` (the
+/// object's once the edit applies) as they are: each is a project which
+/// doesn't exist (PHP keeps such PHIDs) or a root project which isn't a
+/// milestone, so no tag is the ancestor or a sibling milestone of another.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for other projects.
+async fn check_tags(request: &ApiRequest<'_>, tags: &[String]) -> Result<(), MethodError> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT phid FROM {} WHERE phid IN ({}) AND (parentProjectPHID IS NOT NULL OR \
+         milestoneNumber IS NOT NULL)",
+        database.table("project", "project"),
+        phab_db::placeholders(tags.len())
+    );
+    let nested = phab_db::bind_all(phab_db::sqlx::query(&sql), tags.iter().map(String::as_str))
+        .fetch_optional(database.pool())
+        .await?;
+    if nested.is_some() {
+        return Err(unsupported("tags which are subprojects or milestones"));
+    }
+    Ok(())
+}
+
+/// The tags of `object`, in the order of their edges.
+async fn current_tags(request: &ApiRequest<'_>, object: &str) -> Result<Vec<String>, MethodError> {
+    let database = &request.context.database;
+    Ok(phab_db::edges::load_edges(database, &[Phid::new(object)], &[TAG_EDGE.0], None)
+        .await?
+        .into_iter()
+        .map(|edge| edge.dst.as_str().to_owned())
+        .collect())
+}
+
+/// The `core:edge` transaction of a tag change, last of the edit form's
+/// (the projects field is an extension's), and the tags once it applies.
+async fn plan_tags(
+    request: &ApiRequest<'_>,
+    (object, phid_type): (Option<&str>, PhidType),
+    tags: &TagChange,
+) -> Result<Option<Planned>, MethodError> {
+    if tags.is_empty() {
+        return Ok(None);
+    }
+    if tags
+        .added
+        .iter()
+        .chain(&tags.removed)
+        .any(|phid| !phid.starts_with("PHID-PROJ-"))
+    {
+        return Err(unsupported("tags which aren't projects"));
+    }
+    let mut all = match object {
+        Some(object) => current_tags(request, object).await?,
+        None => Vec::new(),
+    };
+    if tags.removed.iter().any(|phid| !all.contains(phid))
+        || tags.added.iter().any(|phid| all.contains(phid))
+    {
+        return Err(unsupported("tag changes without effect"));
+    }
+    all.retain(|phid| !tags.removed.contains(phid));
+    all.extend(tags.added.iter().cloned());
+    check_tags(request, &all).await?;
+    let mut planned = Planned::new(
+        phid_type,
+        "core:edge",
+        (json!(tags.removed), json!(tags.added)),
+    );
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
+    Ok(Some(planned))
 }
 
 /// The fields of a query panel's form, as PHP reads them from a post:
@@ -612,6 +719,7 @@ fn plan(
             icon,
             layout,
             policies,
+            ..
         } if kind.phid_type == DASHBOARD => {
             let errors = name_errors(kind, &name);
             if !errors.is_empty() {
@@ -721,7 +829,7 @@ fn plan(
             planned.extend(policy_transactions(kind, object, policies));
             Ok(planned)
         }
-        Change::Portal { name, policies } if kind.phid_type == PORTAL => {
+        Change::Portal { name, policies, .. } if kind.phid_type == PORTAL => {
             let errors = name_errors(kind, &name);
             if !errors.is_empty() {
                 return Err(edit::validation_error(&errors));
@@ -900,6 +1008,8 @@ pub enum NewObject {
         layout: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`), PHIDs of the project type.
+        tags: Vec<String>,
     },
     /// `PhabricatorDashboardPanel::initializeNewPanel()` of a type and the
     /// panel edit form's fields.
@@ -1121,6 +1231,15 @@ pub async fn create(
     };
 
     let mut transactions = transactions;
+    let tags = match &new {
+        NewObject::Dashboard { tags, .. } => TagChange {
+            added: tags.clone(),
+            removed: Vec::new(),
+        },
+        NewObject::Panel { .. } => TagChange::default(),
+    };
+    let tagged = plan_tags(request, (None, kind.phid_type), &tags).await?;
+    transactions.extend(tagged.iter().cloned().map(|planned| created(planned, false)));
     let texts: Vec<&str> = match &new {
         NewObject::Panel {
             panel_type: NewPanelType::Text(text),
@@ -1136,7 +1255,8 @@ pub async fn create(
     )
     .await?
     .map(|(mentions, planned)| {
-        transactions.push(planned);
+        // `applyTransactions()` marks every transaction of a new object.
+        transactions.push(created(planned, false));
         mentions
     });
     let mut publication = Publication::new(
@@ -1155,6 +1275,11 @@ pub async fn create(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if tagged.is_some() {
+        let types = (phid.as_str(), TAG_EDGE.0, TAG_EDGE.1);
+        let lists = (tags.removed.as_slice(), tags.added.as_slice());
+        phab_db::editor::save_edges(&mut transaction, database, types, lists, now).await?;
+    }
     if let Some(mentions) = &mentions {
         mentions
             .write_edges(request, phid.as_str(), &mut transaction)
@@ -1351,6 +1476,10 @@ async fn write(
     {
         return Err(unsupported("texts with files"));
     }
+    let tags = match &change {
+        Change::Dashboard { tags, .. } | Change::Portal { tags, .. } => tags.clone(),
+        _ => TagChange::default(),
+    };
     let planned: Vec<_> = plan(kind, &object, change)?
         .into_iter()
         .filter(|(planned, ..)| !identical(&planned.old, &planned.new))
@@ -1369,8 +1498,10 @@ async fn write(
         sets.push((column, value));
         transactions.push(planned);
     }
-    let texts: Vec<&str> = text.as_deref().into_iter().collect();
     let object_phid = object.phid.as_str().to_owned();
+    let tagged = plan_tags(request, (Some(&object_phid), kind.phid_type), &tags).await?;
+    transactions.extend(tagged.iter().cloned());
+    let texts: Vec<&str> = text.as_deref().into_iter().collect();
     let mentions = plan_mentions(
         request,
         (&object_phid, kind.phid_type),
@@ -1432,6 +1563,11 @@ async fn write(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if tagged.is_some() {
+        let types = (object_phid.as_str(), TAG_EDGE.0, TAG_EDGE.1);
+        let lists = (tags.removed.as_slice(), tags.added.as_slice());
+        phab_db::editor::save_edges(&mut transaction, database, types, lists, now).await?;
+    }
     if let Some(mentions) = &mentions {
         mentions
             .write_edges(request, &object_phid, &mut transaction)
