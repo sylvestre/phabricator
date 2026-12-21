@@ -1597,8 +1597,14 @@ async fn rename(request: &ApiRequest<'_>, target: Target) -> Result<Value, Metho
         // A text panel's `text` field (`PhabricatorDashboardTextPanelType`);
         // other panels have no such type.
         [xaction] if xaction.kind == "text" && target == Target::Panel => {
-            if panel_type(request, object.id).await? != "text" {
-                return Err(unsupported("transactions not ported"));
+            match panel_type(request, object.id).await?.as_str() {
+                "text" => {}
+                // The fields of `PhabricatorDashboardQueryPanelType`.
+                "query" => {
+                    edit::check_types(&raw, &["name", "class", "key", "limit", "view", "edit"])?;
+                    return Err(unsupported("transactions not ported"));
+                }
+                _ => return Err(unsupported("transactions not ported")),
             }
             let text = xaction
                 .value
