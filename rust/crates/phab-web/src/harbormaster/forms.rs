@@ -12,16 +12,25 @@
 //!   (`/harbormaster/plan/edit/<id>/`, `HarbormasterPlanEditController`:
 //!   the name and the policies);
 //! - `/harbormaster/plan/run/<id>/` (`HarbormasterPlanRunController`): the
-//!   dialog, and a post without a buildable, which shows it again with
-//!   PHP's error;
+//!   dialog, a post without a buildable, which shows it again with
+//!   PHP's error, and a post naming a revision (`D<id>`, its active diff)
+//!   or a commit (`rXYZ<hash>`, `R<id>:<hash>`) the viewer sees, which
+//!   creates the manual buildable, its message and a build of the plan,
+//!   schedules the build worker and redirects to the build
+//!   (`phab_app_harbormaster::manual::run()`); names PHP doesn't find
+//!   show the dialog again with "Invalid";
 //! - `/harbormaster/step/delete/<id>/` (`HarbormasterStepDeleteController`).
 //!
 //! Left to PHP (`421`, before writing): objects the viewer can't edit
 //! (PHP raises policy exceptions), posts which aren't form posts (or
 //! dialog posts where PHP asks for one), workflow requests, invalid CSRF
 //! tokens, what the editors leave to PHP (behavior options PHP refuses,
-//! which end in PHP's unhandled exception page), and running a plan on a buildable, which creates
-//! a buildable and its builds.
+//! which end in PHP's unhandled exception page), and runs Rust doesn't
+//! start like PHP: other kinds of names (`B<id>`, users, ...), ambiguous
+//! commit names, revisions without an active diff or that the viewer
+//! can't see, and plans with steps other than the HTTP request, wait,
+//! `arc unit` and `arc lint` ones (whose classes the worker reads; others
+//! may act when the build starts).
 
 use std::sync::Arc;
 
