@@ -67,7 +67,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "inline",
@@ -76,7 +78,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": false,
+        "class": "DifferentialInlineCommentEditField"
       },
       {
         "key": "inline.done",
@@ -85,7 +89,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": false,
+        "class": "DifferentialInlineDoneEditField"
       },
       {
         "key": "ai-change.request",
@@ -94,7 +100,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": false,
+        "class": "PhabricatorConduitEditField"
       },
       {
         "key": "title",
@@ -103,7 +111,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
       },
       {
         "key": "author",
@@ -112,7 +122,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": true,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorDatasourceEditField"
       },
       {
         "key": "summary",
@@ -121,7 +133,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorRemarkupEditField"
       },
       {
         "key": "testPlan",
@@ -130,7 +144,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorRemarkupEditField"
       },
       {
         "key": "reviewers",
@@ -139,7 +155,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorDatasourceEditField"
       },
       {
         "key": "repositoryPHID",
@@ -148,7 +166,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorDatasourceEditField"
       },
       {
         "key": "parents",
@@ -157,7 +177,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "children",
@@ -166,7 +188,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "plan-changes",
@@ -175,7 +199,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "request-review",
@@ -184,7 +210,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "close",
@@ -193,7 +221,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "reopen",
@@ -202,7 +232,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "ai-change.approve",
@@ -211,7 +243,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "DifferentialAIChangeApproveEditField"
       },
       {
         "key": "abandon",
@@ -220,7 +254,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "accept",
@@ -229,7 +265,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "reclaim",
@@ -238,7 +276,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "reject",
@@ -247,7 +287,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "commandeer",
@@ -256,7 +298,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "resign",
@@ -265,7 +309,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorApplyEditField"
       },
       {
         "key": "draft",
@@ -274,7 +320,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorBoolEditField"
       },
       {
         "key": "policy.view",
@@ -283,7 +331,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "policy.edit",
@@ -292,7 +342,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "projectPHIDs",
@@ -301,7 +353,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorProjectsEditField"
       },
       {
         "key": "subscriberPHIDs",
@@ -310,7 +364,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSubscribersEditField"
       },
       {
         "key": "phabricator:auditors",
@@ -319,7 +375,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCustomFieldEditField"
       },
       {
         "key": "differential:bugzilla-bug-id",
@@ -328,7 +386,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCustomFieldEditField"
       },
       {
         "key": "differential:uplift-request",
@@ -337,7 +397,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCustomFieldEditField"
       },
       {
         "key": "comment",
@@ -346,7 +408,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCommentEditField"
       }
     ],
     "transactions.editengine.config": [
@@ -357,7 +421,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
       },
       {
         "key": "preamble",
@@ -366,7 +432,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorRemarkupEditField"
       },
       {
         "key": "policy.view",
@@ -375,7 +443,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       }
     ],
     "files.file": [
@@ -386,7 +456,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
       },
       {
         "key": "alt",
@@ -395,7 +467,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
       },
       {
         "key": "policy.view",
@@ -404,7 +478,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "subscriberPHIDs",
@@ -413,7 +489,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSubscribersEditField"
       },
       {
         "key": "comment",
@@ -422,7 +500,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCommentEditField"
       }
     ],
     "projects.project": [
@@ -433,7 +513,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": true
+        "locked": true,
+        "defaultable": false,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "milestone",
@@ -442,7 +524,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": true
+        "locked": true,
+        "defaultable": false,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "milestone.previous",
@@ -451,7 +535,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": true
+        "locked": true,
+        "defaultable": false,
+        "class": "PhabricatorHandlesEditField"
       },
       {
         "key": "spacePHID",
@@ -460,7 +546,9 @@
         "reorderable": false,
         "lockable": false,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSpaceEditField"
       },
       {
         "key": "name",
@@ -469,7 +557,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorTextEditField"
       },
       {
         "key": "icon",
@@ -478,7 +568,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorIconSetEditField"
       },
       {
         "key": "color",
@@ -487,7 +579,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSelectEditField"
       },
       {
         "key": "slugs",
@@ -496,7 +590,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorStringListEditField"
       },
       {
         "key": "members",
@@ -505,7 +601,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorUsersEditField"
       },
       {
         "key": "policy.view",
@@ -514,7 +612,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "policy.edit",
@@ -523,7 +623,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "policy.join",
@@ -532,7 +634,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorPolicyEditField"
       },
       {
         "key": "std:project:internal:description",
@@ -541,7 +645,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorCustomFieldEditField"
       },
       {
         "key": "subtype",
@@ -550,7 +656,9 @@
         "reorderable": true,
         "lockable": true,
         "hidden": false,
-        "locked": false
+        "locked": false,
+        "defaultable": true,
+        "class": "PhabricatorSelectEditField"
       }
     ]
   }

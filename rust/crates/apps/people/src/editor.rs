@@ -33,6 +33,7 @@ use phab_auth::mail::{self, SERVER_NAME, Setter};
 
 use crate::profile;
 use phab_auth::user::{is_plain, is_tokenizable, name_tokens as tokenize};
+use phab_conduit::remarkup::{self, ObjectMentions};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow, WEB_SOURCE};
@@ -241,6 +242,8 @@ pub(crate) struct Plan {
     transactions: Vec<Planned>,
     group_id: String,
     herald_header: Option<String>,
+    /// The mention edges of the new blurb (`expandRemarkupBlockTransactions()`).
+    mentions: Option<Box<dyn ObjectMentions>>,
 }
 
 impl Plan {
@@ -541,6 +544,9 @@ pub(crate) async fn plan_from(
         real_name,
         profile,
     } = apply_changes(&user, changes, profile)?;
+    let mut transactions = transactions;
+    let origin = (user.phid.as_str(), actor.as_str(), source.content_source());
+    let mentions = plan_blurb_mentions(request, origin, &mut transactions).await?;
     // Through Conduit, PHP saves the profile only for a field transaction
     // with an effect, as the parity corpus shows: a title set to what it
     // is leaves the row alone.
@@ -591,7 +597,40 @@ pub(crate) async fn plan_from(
         transactions,
         group_id: random::random_characters(32),
         herald_header,
+        mentions,
     }))
+}
+
+/// The mention edges of the new blurb, if the edit changes it
+/// (`expandRemarkupBlockTransactions()`): references to revisions and
+/// commits, whose `core:edge` transaction follows the edit's; files it
+/// would attach are left to PHP.
+async fn plan_blurb_mentions(
+    request: &ApiRequest<'_>,
+    origin: (&str, &str, &str),
+    transactions: &mut Vec<Planned>,
+) -> Result<Option<Box<dyn ObjectMentions>>, MethodError> {
+    let blurb = transactions
+        .iter()
+        .find(|planned| planned.field == Some("user:blurb"))
+        .and_then(|planned| planned.new.as_str().map(str::to_owned));
+    let Some(blurb) = blurb.filter(|blurb| !is_plain_blurb(blurb)) else {
+        return Ok(None);
+    };
+    if remarkup::attaches_files(&request.context.config, &blurb) {
+        return Err(unsupported("blurbs which attach files"));
+    }
+    let mentions = remarkup::plan_mentions(request, origin, &[blurb.as_str()]).await?;
+    if let Some(mentions) = &mentions {
+        transactions.push(Planned {
+            phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
+            kind: "core:edge",
+            field: None,
+            old: json!([]),
+            new: json!(mentions.phids()),
+        });
+    }
+    Ok(mentions)
 }
 
 /// The user, profile and transactions after `changes`.
@@ -632,11 +671,6 @@ fn apply_changes(
             };
             if *slot == *new {
                 continue;
-            }
-            // The blurb's remarkup may mention objects or attach files
-            // (`expandRemarkupBlockTransactions()`), which isn't ported.
-            if *key == "user:blurb" && !is_plain_blurb(new) {
-                return Err(unsupported("blurbs which may reference objects"));
             }
             transactions.push(Planned {
                 phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
@@ -773,6 +807,11 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     worker::schedule_task(connection, database, index_task, now).await?;
 
     write_transactions(connection, database, plan, now).await?;
+    if let Some(mentions) = &plan.mentions {
+        mentions
+            .write_edges(request, &user.phid, &mut *connection)
+            .await?;
+    }
 
     // applyExternalEffects(), in the transactions' order.
     for planned in &plan.transactions {
@@ -792,6 +831,19 @@ pub(crate) async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), M
     };
     worker::schedule_task(connection, database, publish_task, now).await?;
     transaction.commit().await?;
+    if let Some(mentions) = &plan.mentions {
+        let mut connection = database.pool().acquire().await?;
+        let origin = remarkup::MentionOrigin {
+            object: &user.phid,
+            actor: &plan.actor,
+            content_source: plan.source.content_source(),
+            group_id: &plan.group_id,
+        };
+        mentions
+            .write_inverse_edits(request, origin, &mut connection)
+            .await?;
+        mentions.queue_publishing(request, &mut connection).await?;
+    }
     Ok(())
 }
 
@@ -844,6 +896,12 @@ async fn write_transactions(
         let mut metadata = serde_json::Map::new();
         if let Some(key) = planned.field {
             metadata.insert("customfield:key".to_owned(), json!(key));
+        }
+        if planned.kind == "core:edge" {
+            metadata.insert(
+                "edge:type".to_owned(),
+                json!(phab_db::edges::OBJECT_MENTIONS_OBJECT),
+            );
         }
         metadata.insert("core.groupID".to_owned(), json!(plan.group_id));
         let metadata = php::json_encode(&serde_json::Value::Object(metadata));

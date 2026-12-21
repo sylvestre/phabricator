@@ -1121,26 +1121,20 @@ pub(crate) async fn lock<S: WebState>(
     send_dialog(state, &viewer, &request, (engine, resources), &dialog).await
 }
 
-/// `getArr('locks')`, when PHP would read the same: no numeric keys
-/// (PHP's arrays make integers of them) unless they are all `0`, `1`, ...
-/// in order (a list), no nested brackets, no repeated key.
+/// `getArr('locks')`, when PHP would read the same: no empty key, no
+/// nested brackets, no repeated key. Numeric keys become integers in
+/// PHP's array, which `json_encode()` writes back as the same strings (a
+/// list when they are `0`, `1`, ... in order, as the editor's `locks_value()`
+/// makes it).
 fn posted_locks(request: &LoginRequest) -> Result<Vec<(String, String)>, PageError> {
     let locks = request.array("locks");
-    let is_list = !locks.is_empty()
-        && locks
-            .iter()
-            .enumerate()
-            .all(|(index, (key, _))| *key == index.to_string());
     let nested = request
         .passthrough_parameters()
         .iter()
         .filter(|(name, _)| name.starts_with("locks["))
         .count();
     if nested != locks.len()
-        || (!is_list
-            && locks.iter().any(|(field, _)| {
-                field.is_empty() || field.bytes().all(|byte| byte.is_ascii_digit())
-            }))
+        || locks.iter().any(|(field, _)| field.is_empty())
         || locks
             .iter()
             .enumerate()
@@ -1151,17 +1145,90 @@ fn posted_locks(request: &LoginRequest) -> Result<Vec<(String, String)>, PageErr
     Ok(locks)
 }
 
-/// `/transactions/editengine/{engineKey}/defaults/{key}/`: its form reads
-/// every defaultable field of the engine.
+/// `/transactions/editengine/{engineKey}/defaults/{key}/`
+/// (`PhabricatorEditEngineConfigurationDefaultsController`): its form
+/// reads every defaultable field of the engine. Its post saves an
+/// `editengine.config.default` transaction for each field
+/// (`readValueFromSubmit()`, then `getValueForDefaults()`, the empty
+/// string being null), those without effect dropped
+/// (`setContinueOnNoEffect()`), then redirects to the form's page.
+///
+/// Rust saves the post of a stored form without defaults yet whose only
+/// posted parameter is the text field `title`: the other fields read
+/// their default values, as the catalog of fields records their classes. The
+/// form itself, workflow requests, other fields and engines are left to
+/// PHP.
 pub(crate) async fn defaults<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     Path((engine_key, key)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let engine = engine(state, &viewer, &engine_key).await?;
-    load_form(state, &viewer, (engine, &key), true).await?;
-    Err(PageError::Fallback("the fields of the engine"))
+    let form = load_form(state, &viewer, (engine, &key), true).await?;
+    let request = LoginRequest::new(method, uri, headers, &body);
+    if !request.is_post() || workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("the fields of the engine"));
+    }
+    if !request.exists("__form__") {
+        // PHP shows the form.
+        return Err(PageError::Fallback("the fields of the engine"));
+    }
+    check_post(state, &viewer, &request, engine)?;
+    if form.id.is_none() || form.property("defaults").is_some() {
+        return Err(PageError::Fallback("forms with defaults"));
+    }
+    let fields = fields::for_form(state.config(), &form)?;
+    // Only the title is read from the post.
+    if request
+        .passthrough_parameters()
+        .iter()
+        .any(|(name, _)| name != "title")
+    {
+        return Err(PageError::Fallback("defaults of other fields"));
+    }
+    let mut changes = Vec::new();
+    for field in fields
+        .iter()
+        .filter(|field| field.form && field.defaultable)
+    {
+        let key = field.key.as_str();
+        let value = match (field.class.as_str(), key) {
+            ("PhabricatorTextEditField", "title") => match request.str("title") {
+                Some(title) if !title.is_empty() => json!(title),
+                // `getValueForDefaults()` of an empty string.
+                Some(_) => Value::Null,
+                None => return Err(PageError::Fallback("defaults without every field")),
+            },
+            (
+                "PhabricatorDatasourceEditField"
+                | "PhabricatorProjectsEditField"
+                | "PhabricatorSubscribersEditField",
+                _,
+            ) => json!([]),
+            (
+                "PhabricatorRemarkupEditField"
+                | "PhabricatorApplyEditField"
+                | "DifferentialAIChangeApproveEditField"
+                | "PhabricatorPolicyEditField",
+                _,
+            )
+            | ("PhabricatorCustomFieldEditField", "differential:bugzilla-bug-id") => Value::Null,
+            // `getValueForStorage()` of an empty map.
+            ("PhabricatorCustomFieldEditField", "differential:uplift-request") => json!("[]"),
+            _ => return Err(PageError::Fallback("defaults of other fields")),
+        };
+        if !value.is_null() {
+            changes.push(Change::Default(key.to_owned(), value));
+        }
+    }
+    apply(state, &viewer, &form, (&changes, false)).await?;
+    let cancel = format!("/transactions/editengine/{engine_key}/view/{key}/");
+    Ok(request.redirect(state.config(), &cancel))
 }
 
 /// `/transactions/editengine/{engineKey}/subtype/{key}/`
@@ -1643,8 +1710,12 @@ async fn edit_post<S: WebState>(
         None | Some("{}" | "[]") => Value::Array(Vec::new()),
         Some(_) => return Err(PageError::Fallback("remarkup metadata")),
     };
-    if preamble.as_deref() != Some(posted_preamble.as_str())
-        && (may_reference(&posted_preamble) || preamble.as_deref().is_some_and(may_reference))
+    // References to revisions and commits get mention edges; users,
+    // projects and files (which `{` embeds) are left to PHP.
+    let changes_preamble = preamble.as_deref() != Some(posted_preamble.as_str());
+    if changes_preamble
+        && may_reference(&posted_preamble)
+        && posted_preamble.contains(['{', '@', '#'])
     {
         return Err(PageError::Fallback("preambles which may reference objects"));
     }
@@ -1706,6 +1777,7 @@ async fn edit_post<S: WebState>(
     };
     let name_default = name == form.name;
     let preamble_default = preamble.as_deref() == Some(posted_preamble.as_str());
+    let posted_preamble_text = posted_preamble.clone();
     let mut changes = vec![
         at_default(Change::Name(name), name_default),
         at_default(Change::Preamble(posted_preamble, control), preamble_default),
@@ -1714,7 +1786,21 @@ async fn edit_post<S: WebState>(
         // Unchanged, the policy of a stored form has no effect.
         changes.push(at_default(Change::ViewPolicy(view_policy), !changes_policy));
     }
-    let id = apply(state, viewer, form, (&changes, create)).await?;
+    require_writes(state)?;
+    let context = web_edit::context(state);
+    let api_request = web_edit::request(state, &context, viewer, serde_json::Map::new());
+    let texts = [posted_preamble_text.as_str()];
+    let mentioning = (changes_preamble && may_reference(&posted_preamble_text))
+        .then_some((&api_request, &texts[..]));
+    let id = editor::apply_mentioning(
+        state.database(),
+        form,
+        (&changes, create),
+        (viewer.user.phid.as_str(), WEB_SOURCE),
+        (state.now(), mentioning),
+    )
+    .await
+    .map_err(project_edit::method_error)?;
     let mut request = request;
     request.set_submit_cookie(state.config(), CONFIG_ENGINE, state.now());
     Ok(request.redirect(state.config(), &view_uri(engine, &id.to_string())))

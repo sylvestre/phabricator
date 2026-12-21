@@ -246,10 +246,9 @@ async fn list_page<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let workflow = request.is_post();
-    if workflow && !crate::workflow::is_workflow(&request) {
-        return Err(PageError::Fallback("posts which aren't workflow requests"));
-    }
+    // The controller never reads `isFormPost()`: a post which isn't a
+    // workflow request gets the page of a GET.
+    let workflow = request.is_post() && crate::workflow::is_workflow(&request);
     let style = if workflow {
         crate::style::Style::Phabricator
     } else {

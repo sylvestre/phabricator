@@ -91,6 +91,38 @@ mod tags;
 mod update;
 
 pub use close_by_commit::{CommitClose, CommitUpdate, PlannedClose};
+
+/// The tags a `projects.add`, `projects.remove` or `projects.set`
+/// transaction (`kind`, with its list of project PHIDs `value`) removes
+/// from and adds to an object tagged `current`, for the editors of other
+/// applications: `None` without effect. Projects the actor can't see,
+/// subprojects, milestones and projects with watchers are left to PHP, as
+/// on revisions.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for what is left to PHP, and database
+/// errors.
+pub async fn plan_object_tags(
+    request: &ApiRequest<'_>,
+    (kind, value): (&str, &Value),
+    current: &[String],
+) -> Result<Option<(Vec<String>, Vec<String>)>, MethodError> {
+    let wanted = lists::parse(kind, value, &["PHID-PROJ-"])?;
+    let new = lists::new_list(current, &wanted);
+    let (added, removed) = (lists::minus(&new, current), lists::minus(current, &new));
+    if added.is_empty() && removed.is_empty() {
+        return Ok(None);
+    }
+    if !added.is_empty() {
+        let refs: Vec<&str> = added.iter().map(String::as_str).collect();
+        if !lists::all_valid(request, &refs).await? {
+            return Err(MethodError::Unsupported("tags PHP refuses"));
+        }
+        tags::check_added(request, &added).await?;
+    }
+    Ok(Some((removed, added)))
+}
 pub use inlines::{decode_attributes, encode_attributes};
 use phab_app_herald::engine::{self, Adapter, Applied, Evaluation, Rule, Subject};
 use phab_conduit::{ApiRequest, Context, Method, MethodError, MethodFuture};

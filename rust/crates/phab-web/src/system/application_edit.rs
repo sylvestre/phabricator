@@ -29,6 +29,7 @@ use super::phabricator_lists::{APPLICATION_ENGINE, APPLICATIONS, APPLICATIONS_DI
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::error_pages::Controller;
+use crate::login::request::LoginRequest;
 use crate::phui::Resources;
 use crate::phui::form::{self, Control, PolicyChoice};
 use crate::phui::page::{self, Chrome};
@@ -257,6 +258,83 @@ async fn fields<S: WebState>(
     Ok(fields)
 }
 
+/// The form's post when every editable policy is posted unchanged: PHP's
+/// editor applies no transaction, and only queues its publish task (with
+/// a feed story, `isNewObject` as the application has no ID), then
+/// redirects to the application. Posts changing a policy write
+/// `phabricator.application-settings`, which Rust reads at startup: they
+/// go to PHP.
+async fn save_unchanged<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    application: &Application,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
+    if !crate::workflow::is_form_post(&request) {
+        return Err(PageError::Fallback("saving application policies"));
+    }
+    crate::web_edit::check_form_post(state, viewer, &request)?;
+    let policies = ApplicationPolicies::from_config(state.config());
+    for (capability, _) in capabilities(application) {
+        if !is_editable(application, &capability) {
+            continue;
+        }
+        let old = application_policy(application, &policies, &capability, false);
+        let new = request.str(&format!("policy:{capability}"));
+        if old.is_empty() || new != Some(old.as_str()) {
+            return Err(PageError::Fallback("saving application policies"));
+        }
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let object = application.phid();
+    let actor = viewer.user.phid.as_str();
+    let data = phab_core::php::json_encode(&serde_json::json!({
+        "objectPHID": object,
+        "actorPHID": actor,
+        "xactionPHIDs": [],
+        "state": {
+            "parentMessageID": null,
+            "isNewObject": true,
+            "heraldEmailPHIDs": [],
+            "heraldForcedEmailPHIDs": [],
+            "heraldHeader": null,
+            "mailToPHIDs": [],
+            "mailCCPHIDs": [],
+            "feedNotifyPHIDs": [],
+            "feedRelatedPHIDs": [object, actor],
+            "feedShouldPublish": true,
+            "mailShouldSend": false,
+            "mustEncrypt": [],
+            "mailStamps": [],
+            "mailUnexpandablePHIDs": [],
+            "mailMutedPHIDs": [],
+            "webhookMap": [],
+            "silent": null,
+            "sendHistory": false,
+            "excludeMailRecipientPHIDs": [],
+            "custom": [],
+            "custom.encoding": [],
+        },
+    }));
+    let database = state.database();
+    let mut connection = database
+        .pool()
+        .acquire()
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let task = phab_db::worker::Task {
+        class: "PhabricatorApplicationTransactionPublishWorker",
+        data: &data,
+        priority: phab_db::worker::PRIORITY_ALERTS,
+        object_phid: Some(&object),
+    };
+    phab_db::worker::schedule_task(&mut connection, database, task, state.now()).await?;
+    let view_uri = format!("/applications/view/{}/", application.class);
+    Ok(request.redirect(state.config(), &view_uri))
+}
+
 /// An option of the modern form's policy selects.
 pub(crate) struct ModernOption {
     value: String,
@@ -299,10 +377,15 @@ fn group_name(kind: &str) -> &'static str {
     }
 }
 
-/// `GET /applications/edit/<class>/`; posts go to PHP.
+/// `GET|POST /applications/edit/<class>/`: posts which save the policies
+/// unchanged are Rust's ([`save_unchanged()`]), others go to PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP's controller in one method: the checks, the form and both styles' pages"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
@@ -312,12 +395,14 @@ pub(crate) async fn edit<S: WebState>(
     headers: HeaderMap,
     Path(class): Path<String>,
     uri: Uri,
+    body: axum::body::Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     if method != Method::GET {
         // The application loads first: its 404 and policy exceptions.
-        load(state, &viewer, &class).await?;
-        return Err(PageError::Fallback("saving application policies"));
+        let application = load(state, &viewer, &class).await?;
+        let request = LoginRequest::new(method, uri, headers, &body);
+        return save_unchanged(state, &viewer, application, request).await;
     }
     if let Some(reason) = page::unsupported_request(uri.query()) {
         return Err(PageError::Fallback(reason));

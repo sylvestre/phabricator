@@ -13,6 +13,8 @@ use phab_db::Database;
 use phab_db::sqlx::MySqlConnection;
 use serde_json::{Map, Value, json};
 
+use phab_app_differential::edit::mentions::{self, Mentions};
+
 use super::{FORM_COLUMNS, Form};
 
 /// `PhabricatorEditEngineConfigurationPHIDType::TYPECONST`.
@@ -44,6 +46,9 @@ pub(crate) enum Change {
     ViewPolicy(String),
     /// `editengine.config.subtype`.
     Subtype(String),
+    /// `editengine.config.default`: the default value of the field with
+    /// this key (`field.key`), the form having none yet.
+    Default(String, Value),
     /// A change of the edit form whose posted value is the one the form
     /// started with: its transaction gets `core.default`
     /// (`setIsDefaultTransaction()`).
@@ -89,6 +94,10 @@ fn locks_value(locks: &[(String, String)]) -> Value {
 /// The old and new values of `change` on `form`, and the transaction
 /// type; applies it to `form` when it has an effect
 /// (`applyInternalEffects()`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per transaction type, as the editor's"
+)]
 fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
     if let Change::FromDefault(inner) = change {
         let mut planned = plan(form, inner, is_new)?;
@@ -145,6 +154,15 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
             json!(form.subtype),
             json!(subtype),
         ),
+        // `getFieldDefault()`.
+        Change::Default(key, value) => (
+            "editengine.config.default",
+            form.property("defaults")
+                .and_then(|defaults| defaults.get(key))
+                .cloned()
+                .unwrap_or(Value::Null),
+            value.clone(),
+        ),
         // Unwrapped at the top of the function.
         Change::FromDefault(_) => return None,
         Change::Preamble(text, _) => (
@@ -178,9 +196,21 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
         Change::Preamble(text, _) => set_property(form, "preamble", json!(text)),
         Change::ViewPolicy(policy) => form.view_policy.clone_from(policy),
         Change::Subtype(subtype) => form.subtype.clone_from(subtype),
+        Change::Default(key, value) => {
+            // `setFieldDefault()`: the defaults as a map.
+            let mut defaults = match form.property("defaults") {
+                Some(Value::Object(map)) => map.clone(),
+                _ => Map::new(),
+            };
+            defaults.insert(key.clone(), value.clone());
+            set_property(form, "defaults", Value::Object(defaults));
+        }
         Change::FromDefault(_) => {}
     }
     let mut planned = Planned::new(FORM, kind, (php::round_trip(&old), php::round_trip(&new)));
+    if let Change::Default(key, _) = change {
+        planned.metadata.insert("field.key".to_owned(), json!(key));
+    }
     if let Change::Preamble(_, control) = change {
         planned
             .metadata
@@ -239,7 +269,10 @@ async fn save(
         .await?;
         return Ok((id, phid.clone()));
     }
-    let phid = Phid::generate(FORM, None);
+    let phid = form
+        .phid
+        .clone()
+        .unwrap_or_else(|| Phid::generate(FORM, None));
     let inserted = phab_db::sqlx::query(&format!(
         "INSERT INTO {table} (phid, engineKey, builtinKey, name, viewPolicy, properties, \
          isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, \
@@ -280,10 +313,42 @@ pub(crate) async fn apply(
     (actor, source): (&str, &'static str),
     now: i64,
 ) -> Result<i64, MethodError> {
+    apply_mentioning(
+        database,
+        form,
+        (changes, create),
+        (actor, source),
+        (now, None),
+    )
+    .await
+}
+
+/// [`apply()`], with the remarkup texts of the edit (the new preamble)
+/// whose references to revisions and commits get mention edges, after the
+/// edit's own transactions (`expandRemarkupBlockTransactions()`), and the
+/// inverse edits of their targets once it is committed.
+pub(crate) async fn apply_mentioning(
+    database: &Database,
+    form: &Form,
+    (changes, create): (&[Change], bool),
+    (actor, source): (&str, &'static str),
+    (now, texts): (i64, Option<(&phab_conduit::ApiRequest<'_>, &[&str])>),
+) -> Result<i64, MethodError> {
+    // A new form's PHID, which the mention edges need before it is saved.
+    let mut form = form.clone();
+    if form.id.is_none() && form.phid.is_none() && texts.is_some() {
+        form.phid = Some(Phid::generate(FORM, None));
+    }
+    let mentions = match (texts, &form.phid) {
+        (Some((request, texts)), Some(phid)) => {
+            Mentions::plan(request, (phid.as_str(), actor, source), texts).await?
+        }
+        _ => None,
+    };
     let mut transaction = database.pool().begin().await?;
     let mut form = match form.id {
         Some(id) => reload(&mut transaction, database, id).await?,
-        None => form.clone(),
+        None => form,
     };
     let is_new = form.id.is_none();
     let mut planned = Vec::new();
@@ -303,6 +368,14 @@ pub(crate) async fn apply(
         }
     }
     form = working;
+    if let Some(mentions) = &mentions {
+        let mut planned_edge =
+            Planned::new(FORM, "core:edge", (json!([]), json!(mentions.phids())));
+        planned_edge
+            .metadata
+            .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+        planned.push(planned_edge);
+    }
     if create {
         for xaction in &mut planned {
             xaction
@@ -319,10 +392,28 @@ pub(crate) async fn apply(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if let (Some(mentions), Some((request, _))) = (&mentions, texts) {
+        mentions
+            .write_edges(request, publication.object.as_str(), &mut transaction)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
+    if let (Some(mentions), Some((request, _))) = (&mentions, texts) {
+        let mut connection = database.pool().acquire().await?;
+        let origin = mentions::Origin {
+            object: &publication.object,
+            actor: &publication.actor,
+            content_source: publication.content_source,
+            group_id: &publication.group_id,
+        };
+        mentions
+            .write_inverse_edits(request, origin, &mut connection)
+            .await?;
+        mentions.queue_publishing(request, &mut connection).await?;
+    }
     Ok(id)
 }
 

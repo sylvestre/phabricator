@@ -351,6 +351,8 @@ function catalog_editengine() {
         'lockable' => (bool)$field->getIsLockable(),
         'hidden' => (bool)$field->getIsHidden(),
         'locked' => (bool)$field->getIsLocked(),
+        'defaultable' => (bool)$field->getIsDefaultable(),
+        'class' => get_class($field),
       );
     }
     $engines[$engine_key] = $fields;

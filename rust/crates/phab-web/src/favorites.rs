@@ -111,12 +111,32 @@ pub(crate) async fn has_application_capability<S: WebState>(
         .map_err(harbormaster::internal)
 }
 
-/// Whether forms of these engines are configured: the builtin forms
-/// may then be renamed, disabled or replaced.
-pub(crate) async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
+/// Whether any form of these engines is stored, builtin or not: a search
+/// page's create menu may then list other forms.
+pub(crate) async fn has_stored_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id FROM {} WHERE engineKey IN (?, ?) LIMIT 1",
+        database.table("search", "search_editengineconfiguration")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(QUICK_CREATE[0].engine)
+        .bind(QUICK_CREATE[1].engine)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
+/// Whether the builtin forms of these engines are configured: they may
+/// then be renamed, disabled or replaced. Other forms of the engines
+/// (`builtinKey` null) leave the builtin forms the menus list as they
+/// are (`PhabricatorEditEngineConfigurationQuery` adds the builtin forms
+/// no stored form overrides).
+pub(crate) async fn has_configured_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE engineKey IN (?, ?) AND builtinKey = 'default' LIMIT 1",
         database.table("search", "search_editengineconfiguration")
     );
     Ok(phab_db::sqlx::query(&sql)

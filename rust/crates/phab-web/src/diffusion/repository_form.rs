@@ -510,12 +510,9 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
         .map(|(_, value)| value)
         .collect();
     let posted = (revision_edit::list(request, TAGS.0), initial);
-    if revision_edit::list_change(TAGS.1, &posted, current)
-        .map_err(PageError::Fallback)?
-        .is_some()
-    {
-        return Err(PageError::Fallback("changes to a repository's tags"));
-    }
+    // The tags' transaction, after the texts' (the editor checks them).
+    transactions
+        .extend(revision_edit::list_change(TAGS.1, &posted, current).map_err(PageError::Fallback)?);
     Ok(transactions)
 }
 

@@ -1281,7 +1281,7 @@ pub(crate) async fn page<S: WebState>(
 
 /// `PhabricatorEnv::getDoclink()` as `PhutilURI` writes it: the name
 /// with `rawurlencode()`.
-fn phui_doclink(name: &str) -> String {
+pub(super) fn phui_doclink(name: &str) -> String {
     format!(
         "https://secure.phabricator.com/diviner/find/?name={}&type=article&jump=1",
         String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(name.as_bytes()))

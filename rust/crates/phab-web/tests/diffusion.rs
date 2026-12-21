@@ -1695,7 +1695,7 @@ async fn repository_form(fixture: &Fixture) {
         (status, why),
         (
             StatusCode::MISDIRECTED_REQUEST,
-            "changes to a repository's tags".to_owned()
+            "tags PHP refuses".to_owned()
         )
     );
     // A callsign PHP refuses: PHP's form again with its errors, which the

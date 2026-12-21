@@ -442,10 +442,6 @@ async fn edits_uris() {
             json!(1),
             json!([{"type": "uri", "value": "https://host/x?y"}]),
         ),
-        edit(
-            json!(1),
-            json!([{"type": "io", "value": "x"}, {"type": "display", "value": "y"}]),
-        ),
     ] {
         let response = call(&context, params.clone()).await;
         assert!(
@@ -453,6 +449,27 @@ async fn edits_uris() {
             "{params}: {response:?}"
         );
     }
+
+    // Several validation errors, in the order of the transaction types
+    // (`getTransactionTypes()`), whatever the order of the transactions.
+    assert_eq!(
+        call(
+            &context,
+            edit(
+                json!(1),
+                json!([{"type": "display", "value": "y"}, {"type": "io", "value": "x"}]),
+            ),
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "Validation errors:\n  - Value \"x\" is not a valid IO setting for this URI. \
+             Available types for this URI are: default, none, observe, mirror.\n  - Value \"y\" \
+             is not a valid display setting for this URI. Available types for this URI are: \
+             default, always, never."
+                .to_owned(),
+        ))
+    );
 
     // An empty URI, which Conduit doesn't check, and a new URI.
     for params in [

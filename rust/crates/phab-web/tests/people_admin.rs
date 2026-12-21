@@ -773,7 +773,9 @@ async fn profiles(test_db: &TestDatabase) {
     .await;
     assert_eq!(
         fallback_reason(&response),
-        "blurbs which may reference objects"
+        // Without Differential's planner of mentions, which the server
+        // registers.
+        "texts with references"
     );
     // Real name and title change; the icon and the blurb don't. The profile
     // row is created, the name tokens follow the new name.

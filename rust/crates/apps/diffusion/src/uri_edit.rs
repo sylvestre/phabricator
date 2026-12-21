@@ -15,8 +15,7 @@
 //! [`create_from_web()`]). Left to PHP: creating URIs from Conduit, the `repository`
 //! type, URIs `PhutilURI` may read differently (see
 //! [`crate::remote_uri`]), repositories served by a cluster, empty URIs,
-//! URIs and repositories the viewer can't see or edit, and several
-//! validation errors at once. Conduit gets `newObjectFromIdentifier()`'s
+//! URIs and repositories the viewer can't see or edit. Conduit gets `newObjectFromIdentifier()`'s
 //! exception for unknown URIs. Edits without effect save the URI as PHP's
 //! editors do (Conduit's and the web pages' continue on no effect).
 
@@ -278,8 +277,17 @@ fn plan(
 ) -> Result<(Vec<Planned>, UriRow, Vec<String>), MethodError> {
     let mut edited = row.clone();
     let mut transactions = Vec::new();
-    let mut errors = Vec::new();
+    // `validateTransaction()` runs for each type in the order of
+    // `getTransactionTypes()`: the URI's, the I/O's, the display's.
+    let mut ranked: Vec<(usize, Vec<String>)> = Vec::new();
     for change in changes {
+        let rank = match &change {
+            Change::Uri(_) => 0,
+            Change::Io(_) => 1,
+            Change::Display(_) => 2,
+            Change::Disable(_) => 3,
+        };
+        let mut errors = Vec::new();
         let (kind, old, new) = match change {
             Change::Uri(uri) => {
                 // An empty URI is a missing field error, which Conduit's
@@ -322,7 +330,10 @@ fn plan(
             }
         };
         transactions.push(Planned::new(URI_PHID_TYPE, kind, (old, new)));
+        ranked.push((rank, errors));
     }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    let errors = ranked.into_iter().flat_map(|(_, errors)| errors).collect();
     Ok((transactions, edited, errors))
 }
 
@@ -564,8 +575,7 @@ pub async fn attached_uris(
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP as on edits (repositories the viewer can't see or edit,
 /// other than Git or served by a cluster, URIs `PhutilURI` may read
-/// differently or longer than their column) and several validation
-/// errors.
+/// differently or longer than their column).
 pub async fn create_from_web(
     request: &ApiRequest<'_>,
     repository_phid: &str,
@@ -689,10 +699,8 @@ async fn create(
     }
     let (mut transactions, mut edited, more) = plan(&new, &uris, others)?;
     errors.extend(more);
-    match errors.as_slice() {
-        [] => {}
-        [_] => return Ok(Err(errors)),
-        _ => return Err(unsupported("several validation errors")),
+    if !errors.is_empty() {
+        return Ok(Err(errors));
     }
     edited.uri.clone_from(&uri);
     // A new object's URI is null before its transaction.
@@ -802,10 +810,8 @@ impl UriEdit {
             return Err(unsupported("empty URIs on edits"));
         }
         let (transactions, edited, errors) = plan(&row, &uris, changes)?;
-        match errors.as_slice() {
-            [] => {}
-            [_] => return Err(edit::validation_error(&errors)),
-            _ => return Err(unsupported("several validation errors")),
+        if !errors.is_empty() {
+            return Err(edit::validation_error(&errors));
         }
         let transactions: Vec<Planned> = transactions
             .into_iter()

@@ -115,6 +115,21 @@ pub(crate) async fn custom_policy_exists<S: WebState>(
         .is_some())
 }
 
+/// Whether the project `phid` exists.
+pub(crate) async fn project_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("project", "project")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some())
+}
+
 /// `getDefaultLimit()` of the projects the viewer is a member of.
 const DEFAULT_PROJECTS: usize = 5;
 
@@ -137,6 +152,31 @@ impl Policies {
         rules: &[(&str, &str, &str)],
     ) -> Result<Self, PageError> {
         Self::load_in(state, viewer, values, rules, Spaced::Yes).await
+    }
+
+    /// [`Self::load()`] where values naming projects which don't exist
+    /// (a form posted with one, which PHP refuses) aren't listed: PHP's
+    /// control keeps such a value without an option for it.
+    pub(crate) async fn load_with_missing_projects<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        values: &[&str],
+        rules: &[(&str, &str, &str)],
+    ) -> Result<Self, PageError> {
+        let mut kept = Vec::new();
+        let mut unknown = Vec::new();
+        for value in values {
+            if Phid::new(*value).phid_type() == PhidType::PROJECT
+                && !project_exists(state, value).await?
+            {
+                unknown.push((*value).to_owned());
+            } else {
+                kept.push(*value);
+            }
+        }
+        let mut policies = Self::load(state, viewer, &kept, rules).await?;
+        policies.unknown = unknown;
+        Ok(policies)
     }
 
     /// [`Self::load()`] for an object which isn't in a space (spaces

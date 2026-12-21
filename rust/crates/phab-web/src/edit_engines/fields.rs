@@ -39,6 +39,12 @@ pub(crate) struct Field {
     pub(crate) hidden: bool,
     /// `getIsLocked()`.
     pub(crate) locked: bool,
+    /// `getIsDefaultable()`.
+    #[serde(default)]
+    pub(crate) defaultable: bool,
+    /// The field's class.
+    #[serde(default)]
+    pub(crate) class: String,
 }
 
 impl Field {
@@ -170,6 +176,9 @@ pub(crate) fn for_form(config: &Config, form: &Form) -> Result<Vec<Field>, PageE
                 lockable: false,
                 hidden: false,
                 locked: false,
+                // `PhabricatorInstructionsEditField`, whose value is null.
+                defaultable: false,
+                class: "PhabricatorInstructionsEditField".to_owned(),
             },
         );
     }

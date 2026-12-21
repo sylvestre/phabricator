@@ -12,8 +12,9 @@
 //! `trackOnly` (rules without functions or regular expressions, which PHP
 //! compiles, and which aren't integers, which PHP's arrays key as
 //! integers), `stagingAreaURI` (plain `http`, `https` and `git` URIs) and
-//! `copyTimeLimit`, once each. Left to PHP: creating repositories, the
-//! other types (policies, projects, symbols...), empty names, repositories
+//! `copyTimeLimit`, once each, and the tags (`projects.add`, `.remove`,
+//! `.set`, last; see `plan_object_tags()`). Left to PHP: creating
+//! repositories, the other types (policies, symbols...), empty names, repositories
 //! the viewer can't see or edit (PHP raises policy exceptions),
 //! repositories served by a cluster or without a local path, the
 //! validation errors of the new types, and several validation errors at
@@ -21,6 +22,7 @@
 //! the web forms.
 
 use phab_app_differential::edit::mentions::{self, Mentions, Origin};
+use phab_app_differential::edit::plan_object_tags;
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::files::RemarkupChange;
@@ -56,6 +58,8 @@ enum Change {
     Refs(RefList, Vec<String>),
     StagingUri(String),
     CopyTimeLimit(String),
+    /// `projects.add`, `projects.remove` or `projects.set`, planned apart.
+    Tags,
 }
 
 /// The ref lists of the Branches page.
@@ -116,6 +120,8 @@ fn changes(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Vec<Chang
                 "trackOnly" => Change::Refs(RefList::TrackOnly, edit::string_list(&xaction.value)?),
                 "stagingAreaURI" => Change::StagingUri(text()?),
                 "copyTimeLimit" => Change::CopyTimeLimit(text()?),
+                // Planned apart (`RepositoryEdit::run()`); a placeholder.
+                "projects.add" | "projects.remove" | "projects.set" => Change::Tags,
                 _ => return Err(unsupported("transactions not ported")),
             })
         })
@@ -648,6 +654,8 @@ async fn plan(
         // (`filterTransactions()`): it leaves the repository as it was.
         let unchanged = edited.clone();
         let (kind, old, new) = match change {
+            // Planned apart, without validation errors of their own.
+            Change::Tags => continue,
             Change::Name(name) => {
                 if name.is_empty() {
                     // A missing field error, which edits drop.
@@ -872,6 +880,98 @@ fn keep_control(transactions: &mut [Planned], control: Option<&Value>) {
     }
 }
 
+/// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
+const TAG_EDGE: (i64, i64) = (41, 42);
+
+/// The tags (`projects.*`), last as the form posts them: the projects
+/// they remove and add, `None` without them or without effect.
+async fn plan_tags(
+    request: &ApiRequest<'_>,
+    repository: &str,
+    raw: &[RawTransaction],
+) -> Result<Option<(Vec<String>, Vec<String>)>, MethodError> {
+    match raw
+        .iter()
+        .position(|xaction| xaction.kind.starts_with("projects."))
+    {
+        None => Ok(None),
+        Some(index) if index + 1 == raw.len() => {
+            let xaction = &raw[index];
+            let current = current_tags(request, repository).await?;
+            plan_object_tags(request, (&xaction.kind, &xaction.value), &current).await
+        }
+        Some(_) => Err(unsupported("tags before other transactions")),
+    }
+}
+
+/// The `core:edge` transaction of the tags, in the slim format of edges.
+fn tag_transaction((removed, added): &(Vec<String>, Vec<String>)) -> Planned {
+    let mut planned = Planned::new(
+        PhidType::REPOSITORY,
+        "core:edge",
+        (json!(removed), json!(added)),
+    );
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
+    planned
+}
+
+/// Saves the repository: Lisk saves every column; only these change.
+async fn save_row(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    edited: &Row,
+    now: i64,
+) -> Result<(), MethodError> {
+    phab_db::sqlx::query(&format!(
+        "UPDATE {} SET name = ?, callsign = ?, repositorySlug = ?, details = ?, \
+         dateModified = ? WHERE id = ?",
+        database.table("repository", "repository")
+    ))
+    .bind(&edited.name)
+    .bind(edited.callsign.as_deref())
+    .bind(edited.slug.as_deref())
+    .bind(php::json_encode(&php::round_trip(&Value::Object(
+        edited.details.clone(),
+    ))))
+    .bind(now)
+    .bind(edited.id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// The edges of the tags, with their inverses.
+async fn write_tags(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    repository: &str,
+    tags: Option<&(Vec<String>, Vec<String>)>,
+    now: i64,
+) -> Result<(), MethodError> {
+    if let Some((removed, added)) = tags {
+        let types = (repository, TAG_EDGE.0, TAG_EDGE.1);
+        phab_db::editor::save_edges(connection, database, types, (removed, added), now).await?;
+    }
+    Ok(())
+}
+
+/// The projects the repository is tagged with.
+async fn current_tags(request: &ApiRequest<'_>, phid: &str) -> Result<Vec<String>, MethodError> {
+    let edges = phab_db::edges::load_edges(
+        &request.context.database,
+        &[phab_core::Phid::new(phid)],
+        &[TAG_EDGE.0],
+        None,
+    )
+    .await?;
+    Ok(edges
+        .into_iter()
+        .map(|edge| edge.dst.as_str().to_owned())
+        .collect())
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
@@ -898,6 +998,7 @@ impl RepositoryEdit {
                 _ => None,
             })
             .collect();
+        let tag_change = plan_tags(request, &row.phid, &raw).await?;
         let (transactions, edited, errors) = plan(request, &row, changes).await?;
         match errors.as_slice() {
             [] => {}
@@ -908,6 +1009,7 @@ impl RepositoryEdit {
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
+        transactions.extend(tag_change.as_ref().map(tag_transaction));
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
         transactions.extend(mentions.as_ref().map(mention_transaction));
@@ -928,26 +1030,19 @@ impl RepositoryEdit {
         publication.content_source = source;
         let now = request.now;
         let mut transaction = database.pool().begin().await?;
-        // Lisk saves every column; only these change.
-        phab_db::sqlx::query(&format!(
-            "UPDATE {} SET name = ?, callsign = ?, repositorySlug = ?, details = ?, \
-             dateModified = ? WHERE id = ?",
-            database.table("repository", "repository")
-        ))
-        .bind(&edited.name)
-        .bind(edited.callsign.as_deref())
-        .bind(edited.slug.as_deref())
-        .bind(php::json_encode(&php::round_trip(&Value::Object(
-            edited.details.clone(),
-        ))))
-        .bind(now)
-        .bind(row.id)
-        .execute(&mut *transaction)
-        .await?;
+        save_row(&mut transaction, database, &edited, now).await?;
         let table = database.table("repository", "repository_transaction");
         publication
             .write_transactions(&mut transaction, &table, now)
             .await?;
+        write_tags(
+            &mut transaction,
+            database,
+            &row.phid,
+            tag_change.as_ref(),
+            now,
+        )
+        .await?;
         if let Some(mentions) = &mentions {
             mentions
                 .write_edges(request, &row.phid, &mut transaction)

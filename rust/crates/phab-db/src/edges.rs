@@ -69,6 +69,8 @@ pub fn edge_database(phid_type: PhidType) -> Option<&'static str> {
         PhidType::MAIL => "metamta",
         PhidType::HERALD_RULE => "herald",
         phid_type if phid_type == PhidType::new(*b"HWBH") => "herald",
+        // Edit engine forms (PhabricatorSearchDAO).
+        phid_type if phid_type == PhidType::new(*b"FORM") => "search",
         // Dashboards, panels and portals (PhabricatorDashboardDAO).
         phid_type
             if [*b"DSHB", *b"DSHP", *b"PRTL"]

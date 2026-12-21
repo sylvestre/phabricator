@@ -323,7 +323,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         location(&post(&test_db, BOB, &format!("{BASE}/lock/1/"), &locks).await),
         view("1")
     );
-    let unusual = [("locks[1]", "locked")];
+    let unusual = [("locks[]", "locked")];
     assert_eq!(
         fallback_reason(&post(&test_db, BOB, &format!("{BASE}/lock/1/"), &unusual).await),
         "unusual field locks"
@@ -413,7 +413,9 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
     assert_eq!(response.status(), StatusCode::OK);
     let page = body_of(response).await;
     assert!(page.contains("<li>Form name is required.</li>"), "{page}");
-    let fields = form("Mention", "See D1.");
+    // Mentioned users are PHP's (revisions get mention edges, which the
+    // parity corpus checks: this database has no Differential tables).
+    let fields = form("Mention", "Ask @bob about D1.");
     assert_eq!(
         fallback_reason(&post(&test_db, BOB, &format!("{BASE}/edit/"), &fields).await),
         "preambles which may reference objects"
