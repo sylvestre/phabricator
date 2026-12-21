@@ -453,68 +453,189 @@ async fn load_notifications<S: WebState>(
     Ok((shown, loaded))
 }
 
-/// The viewer's notifications (the unread ones only when `unread`), when
-/// they fit on one page of `limit` (`/notification/`'s list): the shown
-/// ones with whether they are unread, and every story PHP loads (all of
-/// them, as one page holds every row). More rows go to PHP, which pages
-/// them.
-pub(crate) async fn load_page<S: WebState>(
+/// `PhabricatorNotificationQuery` of the viewer's notifications, paged
+/// by chronological key: a row with its story once the filter found it
+/// visible, and every story the filter loaded (`loadAllFromRows()`,
+/// whose comments PHP renders), in order.
+struct Notifications<'a, S> {
+    state: &'a S,
+    viewer: &'a WebUser,
+    unread: bool,
+    loaded: std::sync::Mutex<Vec<VisibleStory>>,
+}
+
+/// A notification row, whether the viewer viewed it, and its story once
+/// visible.
+type NotificationRow = (story::StoryRow, bool, Option<VisibleStory>);
+
+impl<S: WebState> Notifications<'_, S> {
+    /// The stories of `rows` the viewer sees in notifications, and those
+    /// the query loaded.
+    async fn stories(
+        &self,
+        rows: Vec<NotificationRow>,
+        record: bool,
+    ) -> Result<Vec<NotificationRow>, phab_conduit::MethodError> {
+        use phab_conduit::MethodError;
+        let stories = story::load_visible(
+            self.state.database(),
+            self.state.config(),
+            &self.viewer.user.viewer(),
+            rows.iter().map(|(row, _, _)| row.clone()).collect(),
+            self.state.now(),
+            story::Unported::Fail,
+        )
+        .await
+        .map_err(|error| match error {
+            StoryError::Unsupported(reason) => MethodError::Unsupported(reason),
+            other => MethodError::internal(other),
+        })?;
+        let mut visible: HashMap<u64, VisibleStory> = stories
+            .visible
+            .into_iter()
+            .map(|story| (story.row.chronological_key, story))
+            .collect();
+        let mut hidden: HashMap<u64, VisibleStory> = stories
+            .hidden
+            .into_iter()
+            .map(|story| (story.row.chronological_key, story))
+            .collect();
+        let mut loaded = self
+            .loaded
+            .lock()
+            .map_err(|_| MethodError::internal("a poisoned lock"))?;
+        let mut shown = Vec::new();
+        for (row, viewed, _) in rows {
+            let key = row.chronological_key;
+            if let Some(story) = visible.remove(&key) {
+                if record {
+                    loaded.push(story.clone());
+                }
+                shown.push((row, viewed, Some(story)));
+            } else if let Some(story) = hidden.remove(&key)
+                && record
+            {
+                loaded.push(story);
+            }
+        }
+        Ok(shown)
+    }
+}
+
+impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S> {
+    type Row = NotificationRow;
+
+    fn query_class(&self) -> &'static str {
+        "PhabricatorNotificationQuery"
+    }
+
+    fn id(row: &Self::Row) -> u64 {
+        row.0.chronological_key
+    }
+
+    async fn load(
+        &self,
+        ids: Option<&[u64]>,
+        after: Option<u64>,
+        direction: phab_conduit::pager::Direction,
+        limit: Option<usize>,
+    ) -> Result<Vec<Self::Row>, phab_conduit::MethodError> {
+        // The cursor (`withKeys()`): the viewer's notification of the key.
+        let (after, order, limit) = match ids {
+            Some([key]) => (key.checked_add(1), Order::Newest, Some(1)),
+            Some(_) => return Err(phab_conduit::MethodError::Unsupported("several cursors")),
+            None => (
+                after,
+                match direction {
+                    phab_conduit::pager::Direction::Forward => Order::Newest,
+                    phab_conduit::pager::Direction::Backward => Order::Oldest,
+                },
+                limit,
+            ),
+        };
+        let rows = story::load_notification_page(
+            self.state.database(),
+            NotificationPage {
+                user: &self.viewer.user.phid,
+                unread: self.unread,
+                after,
+                order,
+                limit: limit.unwrap_or(usize::MAX >> 1),
+            },
+        )
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(row, _)| ids.is_none_or(|ids| ids.contains(&row.chronological_key)))
+            .map(|(row, viewed)| (row, viewed, None))
+            .collect())
+    }
+
+    async fn filter(
+        &self,
+        rows: Vec<Self::Row>,
+    ) -> Result<Vec<Self::Row>, phab_conduit::MethodError> {
+        self.stories(rows, true).await
+    }
+
+    async fn filter_cursor(
+        &self,
+        rows: Vec<Self::Row>,
+    ) -> Result<Vec<Self::Row>, phab_conduit::MethodError> {
+        self.stories(rows, false).await
+    }
+}
+
+/// The viewer's notifications (the unread ones only when `unread`) on the
+/// page the pager's `cursor` names (`/notification/`'s list), `size` at a
+/// time: the shown ones with whether they are unread, every story PHP
+/// loads, and the chronological keys of the pager's next and previous
+/// links. A cursor which isn't one of the viewer's notifications is left
+/// to PHP.
+pub(crate) async fn load_paged<S: WebState>(
     state: &S,
     viewer: &WebUser,
     unread: bool,
-    limit: usize,
-) -> Result<(Vec<(VisibleStory, bool)>, Vec<VisibleStory>), PageError> {
-    let database = state.database();
-    let rows = story::load_notification_page(
-        database,
-        NotificationPage {
-            user: &viewer.user.phid,
-            unread,
-            after: None,
-            order: Order::Newest,
-            limit: limit + 1,
-        },
-    )
-    .await?;
-    if rows.len() > limit {
-        return Err(PageError::Fallback("more than a page of notifications"));
-    }
-    let has_viewed: HashMap<u64, bool> = rows
-        .iter()
-        .map(|(row, viewed)| (row.chronological_key, *viewed))
-        .collect();
-    let keys: Vec<u64> = rows.iter().map(|(row, _)| row.chronological_key).collect();
-    let stories = story::load_visible(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        rows.into_iter().map(|(row, _)| row).collect(),
-        state.now(),
-        story::Unported::Fail,
-    )
-    .await
-    .map_err(story_error)?;
-    let mut visible: HashMap<u64, VisibleStory> = stories
-        .visible
+    (cursor, size): (Option<crate::search_page::PageCursor>, usize),
+) -> Result<
+    (
+        Vec<(VisibleStory, bool)>,
+        Vec<VisibleStory>,
+        (Option<u64>, Option<u64>),
+    ),
+    PageError,
+> {
+    let query = Notifications {
+        state,
+        viewer,
+        unread,
+        loaded: std::sync::Mutex::default(),
+    };
+    let paging = crate::search_page::PageCursor::paging(cursor, size);
+    let (start, direction) = paging.start();
+    let found = phab_conduit::pager::execute(&query, start, direction, size + 1)
+        .await
+        .map_err(|error| match error {
+            phab_conduit::MethodError::Conduit { .. } => {
+                PageError::Fallback("invalid cursors or overheated queries")
+            }
+            other => crate::harbormaster::method_error(other),
+        })?;
+    let paged = paging.pager().slice(found);
+    let keys = (
+        paged.next.as_ref().map(|row| row.0.chronological_key),
+        paged.previous.as_ref().map(|row| row.0.chronological_key),
+    );
+    let shown = paged
+        .items
         .into_iter()
-        .map(|story| (story.row.chronological_key, story))
+        .filter_map(|(_, viewed, story)| Some((story?, !viewed)))
         .collect();
-    let mut hidden: HashMap<u64, VisibleStory> = stories
-        .hidden
-        .into_iter()
-        .map(|story| (story.row.chronological_key, story))
-        .collect();
-    let mut shown = Vec::new();
-    let mut loaded = Vec::new();
-    for key in keys {
-        if let Some(story) = visible.remove(&key) {
-            loaded.push(story.clone());
-            shown.push((story, !has_viewed[&key]));
-        } else if let Some(story) = hidden.remove(&key) {
-            loaded.push(story);
-        }
-    }
-    Ok((shown, loaded))
+    let loaded = query
+        .loaded
+        .into_inner()
+        .map_err(|_| PageError::Fallback("a poisoned lock"))?;
+    Ok((shown, loaded, keys))
 }
 
 /// `GET|POST /notification/panel/`.

@@ -357,6 +357,16 @@ impl PageCursor {
     /// query casts back to the same ID. Other parameters (PHP builds and
     /// saves a query from them), both cursors and `0` are PHP's.
     pub(crate) fn parse(query: Option<&str>) -> Result<Option<Self>, PageError> {
+        Self::parse_digits(query, 18)
+    }
+
+    /// [`Self::parse()`] of a query whose cursors are chronological keys
+    /// (`%s`, not cast: up to 20 digits, as an unsigned 64-bit key).
+    pub(crate) fn parse_key(query: Option<&str>) -> Result<Option<Self>, PageError> {
+        Self::parse_digits(query, 20)
+    }
+
+    fn parse_digits(query: Option<&str>, digits: usize) -> Result<Option<Self>, PageError> {
         if let Some(reason) = page::unsupported_request(query) {
             return Err(PageError::Fallback(reason));
         }
@@ -373,7 +383,7 @@ impl PageCursor {
         };
         if value.is_empty()
             || value.starts_with('0')
-            || value.len() > 18
+            || value.len() > digits
             || !value.bytes().all(|byte| byte.is_ascii_digit())
         {
             return Err(PageError::Fallback("an unusual cursor"));

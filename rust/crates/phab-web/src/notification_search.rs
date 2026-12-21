@@ -8,8 +8,8 @@
 //! mentions take the first metadata IDs.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
-//! notification panel leave it: any query string, and more than a page
-//! of notifications (PHP pages them).
+//! notification panel leave it: any query string but the pager's
+//! cursor, and cursors which aren't the viewer's notifications.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -80,9 +80,18 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages, by chronological key.
+    let cursor = search_page::PageCursor::parse_key(query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let unread = key == "unread";
-    let (shown, loaded) = notification_panel::load_page(state, viewer, unread, PAGE_SIZE).await?;
+    let (shown, loaded, (next, previous)) =
+        notification_panel::load_paged(state, viewer, unread, (cursor, PAGE_SIZE)).await?;
+    let pager = search_page::Pager::from_cursor(
+        path,
+        cursor,
+        next.map(|key| key.to_string()),
+        previous.map(|key| key.to_string()),
+    );
     // `loadAllFromRows()`: the comments of every loaded story.
     let texts: Vec<&str> = loaded
         .iter()
@@ -161,7 +170,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |_: &mut Resources| list),
     };
     search_page::render(

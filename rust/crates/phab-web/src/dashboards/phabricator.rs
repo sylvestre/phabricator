@@ -4,7 +4,8 @@
 //! their results as each engine's `renderResultList()` lists them.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! any query string, more than a page of results, configured forms of
+//! any query string but the pager's cursor, portal lists of more than a
+//! page, dashboard and panel lists of more than ten, configured forms of
 //! the edit engines (the crumbs' create actions), dashboards with tags,
 //! and authors who aren't users.
 
@@ -15,7 +16,7 @@ use axum::response::Response;
 use phab_app_dashboard::storage::{self, Dashboard, ListFilter, Panel, Portal};
 use phab_core::Phid;
 
-use super::lists::visible_page;
+use super::lists::{visible_page, visible_paged};
 use crate::error::PageError;
 use crate::hovercard::Handle;
 use crate::phui::Resources;
@@ -280,20 +281,21 @@ pub(crate) async fn dashboards<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, None).await?;
     if has_form_configurations(state, "dashboard").await? {
         return Err(PageError::Fallback("configured dashboard forms"));
     }
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Dashboard) -> i64 = |dashboard| dashboard.id;
-    let (shown, next) = visible_page(state, &viewer.user.viewer(), (None, id), |before, limit| {
+    let paged = visible_paged(state, &viewer.user.viewer(), (cursor, id), |before, limit| {
         storage::dashboard_page(database, &list_filter, (before, limit))
     })
     .await?;
-    if next.is_some() {
-        return Err(PageError::Fallback("more than a page of dashboards"));
-    }
+    let pager = search_page::Pager::from_paged(path, cursor, &paged, id);
+    let shown = paged.items;
     let phids: Vec<Phid> = shown
         .iter()
         .map(|dashboard| dashboard.phid.clone())
@@ -383,7 +385,7 @@ pub(crate) async fn dashboards<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,
@@ -426,17 +428,18 @@ pub(crate) async fn panels<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = PANEL_ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = PANEL_ENGINE.check(state, viewer, key, None).await?;
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Panel) -> i64 = |panel| panel.id;
-    let (shown, next) = visible_page(state, &viewer.user.viewer(), (None, id), |before, limit| {
+    let paged = visible_paged(state, &viewer.user.viewer(), (cursor, id), |before, limit| {
         storage::panel_page(database, &list_filter, (before, limit))
     })
     .await?;
-    if next.is_some() {
-        return Err(PageError::Fallback("more than a page of panels"));
-    }
+    let pager = search_page::Pager::from_paged(path, cursor, &paged, id);
+    let shown = paged.items;
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
     let mut items = Vec::new();
@@ -501,7 +504,7 @@ pub(crate) async fn panels<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

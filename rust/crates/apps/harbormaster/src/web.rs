@@ -172,22 +172,33 @@ pub struct Page<T> {
     pub items: Vec<T>,
     /// The `after` cursor of the next page, if there is one.
     pub next: Option<i64>,
+    /// The `before` cursor of the previous page, if there is one.
+    pub previous: Option<i64>,
+}
+
+/// The paging of a list's page `size` long after the row `after` (the
+/// first page for `None`).
+///
+/// # Errors
+///
+/// None in practice: the cursor is digits.
+pub fn paging_after(size: usize, after: Option<i64>) -> Result<Paging, MethodError> {
+    let after = after.map(|after| json!(after.to_string()));
+    Paging::parse(None, after.as_ref(), None, size)
 }
 
 async fn page<T: Object>(
     request: &ApiRequest<'_>,
     clauses: Clauses,
-    size: usize,
-    after: Option<i64>,
+    paging: &Paging,
 ) -> Result<Page<T>, MethodError> {
-    let after = after.map(|after| json!(after.to_string()));
-    let paging = Paging::parse(None, after.as_ref(), None, size)?;
     let paged = Query::<T>::new(request, clauses, Order::Newest)
-        .page(&paging)
+        .page(paging)
         .await?;
     Ok(Page {
         items: paged.items,
         next: paged.next.map(|row| row.id()),
+        previous: paged.previous.map(|row| row.id()),
     })
 }
 
@@ -195,10 +206,9 @@ async fn page<T: Object>(
 /// (`HarbormasterBuildableSearchEngine`), `size` at a time.
 pub async fn buildables_page(
     request: &ApiRequest<'_>,
-    size: usize,
-    after: Option<i64>,
+    paging: &Paging,
 ) -> Result<Page<Buildable>, MethodError> {
-    page(request, Clauses::default(), size, after).await
+    page(request, Clauses::default(), paging).await
 }
 
 /// The plans with these statuses (all of them for `None`), `size` at a
@@ -206,13 +216,12 @@ pub async fn buildables_page(
 pub async fn plans_page(
     request: &ApiRequest<'_>,
     statuses: Option<&[String]>,
-    size: usize,
-    after: Option<i64>,
+    paging: &Paging,
 ) -> Result<Page<Plan>, MethodError> {
     let clauses = statuses.map_or_else(Clauses::default, |statuses| {
         in_clause("plan.planStatus", statuses)
     });
-    page(request, clauses, size, after).await
+    page(request, clauses, paging).await
 }
 
 /// The builds with these statuses and initiators (any for `None`),
@@ -221,8 +230,7 @@ pub async fn builds_page(
     request: &ApiRequest<'_>,
     statuses: Option<&[String]>,
     initiators: Option<&[String]>,
-    size: usize,
-    after: Option<i64>,
+    paging: &Paging,
 ) -> Result<Page<Build>, MethodError> {
     let mut clauses = Clauses::default();
     if let Some(statuses) = statuses {
@@ -231,7 +239,7 @@ pub async fn builds_page(
     if let Some(initiators) = initiators {
         clauses.in_list("b.initiatorPHID", search::strings(initiators));
     }
-    page(request, clauses, size, after).await
+    page(request, clauses, paging).await
 }
 
 /// The builds of a plan, newest first, `size` at a time.
@@ -241,7 +249,7 @@ pub async fn builds_of_plan(
     size: usize,
 ) -> Result<Page<Build>, MethodError> {
     let clauses = in_clause("b.buildPlanPHID", &[plan.as_str().to_owned()]);
-    page(request, clauses, size, None).await
+    page(request, clauses, &paging_after(size, None)?).await
 }
 
 /// The buildables of these objects, newest first

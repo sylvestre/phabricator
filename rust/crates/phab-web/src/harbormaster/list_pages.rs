@@ -8,7 +8,8 @@
 //! crumb), and their builtin queries.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it
-//! (any query string, the pager's next pages too): objects the viewer
+//! (any query string but the pager's cursor, which the build plans,
+//! sorted by name, leave to PHP too): objects the viewer
 //! can't see (their handles), initiators other than users, plans with
 //! tags, and configured plan forms for viewers who may create plans
 //! (whose crumb lists the edit engine's forms).
@@ -140,11 +141,16 @@ pub(crate) async fn buildables<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
-    let (key, title) = BUILDABLES.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = BUILDABLES.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
-    let page = harbormaster::buildables_page(&scope.request(), PAGE_SIZE, None)
-        .await
-        .map_err(method_error)?;
+    let page = harbormaster::buildables_page(
+        &scope.request(),
+        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
+    )
+    .await
+    .map_err(|error| cursor_error(error, cursor))?;
     // `getHarbormasterBuildableDisplayPHID()`: a diff shows its revision.
     let objects: Vec<Phid> = page
         .items
@@ -227,7 +233,12 @@ pub(crate) async fn buildables<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: next_page(path, page.next),
+        pager: Pager::from_cursor(
+            path,
+            cursor,
+            page.next.map(|id| id.to_string()),
+            page.previous.map(|id| id.to_string()),
+        ),
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,
@@ -298,12 +309,18 @@ fn buildable_controls() -> Vec<Control> {
     ]
 }
 
-/// The cursor pager's next page.
-fn next_page(path: &str, next: Option<i64>) -> Option<Pager> {
-    next.map(|after| Pager {
-        next: Some(format!("{path}?after={after}")),
-        ..Pager::default()
-    })
+/// A query's error: PHP's exception for a cursor which names no object
+/// is left to PHP.
+fn cursor_error(
+    error: phab_conduit::MethodError,
+    cursor: Option<search_page::PageCursor>,
+) -> PageError {
+    match error {
+        phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
+            PageError::Fallback("an invalid cursor")
+        }
+        other => method_error(other),
+    }
 }
 
 /// `/harbormaster/build/` or `/harbormaster/build/query/<key>/`.
@@ -318,7 +335,9 @@ pub(crate) async fn builds<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
-    let (key, title) = BUILDS.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = BUILDS.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     let request = scope.request();
     let statuses: Vec<String> = build_statuses(key)
@@ -330,11 +349,10 @@ pub(crate) async fn builds<S: WebState>(
         &request,
         (!statuses.is_empty()).then_some(&statuses[..]),
         (key == "initiated").then_some(&initiators[..]),
-        PAGE_SIZE,
-        None,
+        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
     )
     .await
-    .map_err(method_error)?;
+    .map_err(|error| cursor_error(error, cursor))?;
     // `HarbormasterBuildView`: the buildables' objects and the
     // initiators, by their handles.
     let buildables = harbormaster::buildables_by_phid(
@@ -412,7 +430,12 @@ pub(crate) async fn builds<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: next_page(path, page.next),
+        pager: Pager::from_cursor(
+            path,
+            cursor,
+            page.next.map(|id| id.to_string()),
+            page.previous.map(|id| id.to_string()),
+        ),
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,
@@ -492,7 +515,9 @@ pub(crate) async fn plans<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
-    let (key, title) = PLANS.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = PLANS.check(state, viewer, key, None).await?;
     // `addActionToCrumbs()`: viewers who may create plans get the edit
     // engine's forms.
     let create = search_page::CreateForm {
@@ -509,12 +534,12 @@ pub(crate) async fn plans<S: WebState>(
     let page = harbormaster::plans_page(
         &scope.request(),
         (key == "active").then_some(&active[..]),
-        PAGE_SIZE,
-        None,
+        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
     )
     .await
-    .map_err(method_error)?;
-    if page.next.is_some() {
+    .map_err(|error| cursor_error(error, cursor))?;
+    if cursor.is_some() || page.next.is_some() {
+        // The query pages by ID, the list sorts the page by name.
         return Err(PageError::Fallback("more than a page of build plans"));
     }
     // The query's default order (`getBuiltinOrders()`): by name, then the
