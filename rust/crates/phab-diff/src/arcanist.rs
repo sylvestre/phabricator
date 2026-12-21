@@ -509,10 +509,7 @@ impl Parser {
                 }
                 continue;
             }
-            let Some(paths) = line
-                .strip_prefix("diff --git ")
-                .filter(|_| !self.svn)
-            else {
+            let Some(paths) = line.strip_prefix("diff --git ").filter(|_| !self.svn) else {
                 return Err(ParseError::Unsupported("raw diffs which are not Git diffs"));
             };
             let filename = git_common_filename(paths)?;
@@ -1008,7 +1005,7 @@ mod tests {
         // A change without a body.
         let changes = parse_diff("Index: x\n===\n").unwrap();
         assert_eq!(changes[0].current_path.as_deref(), Some("x"));
-        assert!(changes[0].hunks.is_empty());
+        assert_eq!(changes[0].hunks.len(), 0);
         // No divider: PHP's parse failure.
         assert_eq!(
             parse_diff("Index: x\n--- x\n"),

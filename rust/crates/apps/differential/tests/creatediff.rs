@@ -453,7 +453,10 @@ async fn creates_diffs_like_php() {
         .await;
     for (base, expected) in [
         ("abcdef0", "PHID-REPO-open uuid-open"),
-        ("abcdef0123456789abcdef0123456789abcdef01", "PHID-REPO-open uuid-open"),
+        (
+            "abcdef0123456789abcdef0123456789abcdef01",
+            "PHID-REPO-open uuid-open",
+        ),
         ("fedcba0123456789abcdef0123456789abcdef01", "- -"),
         ("abcdef", "- -"),
     ] {
