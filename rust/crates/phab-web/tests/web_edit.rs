@@ -1093,7 +1093,7 @@ async fn the_custom_policy_dialog_saves_a_policy() {
 }
 
 #[tokio::test]
-async fn custom_policies_php_refuses_go_to_php() {
+async fn custom_policies_php_refuses() {
     let Some(test_db) = setup().await else {
         return;
     };
@@ -1108,10 +1108,6 @@ async fn custom_policies_php_refuses_go_to_php() {
         ),
         ("default", "deny"),
     ];
-    assert_eq!(
-        fallback_reason(&post(&test_db, path, DAVE, &lunar).await),
-        "rule types not ported"
-    );
     let empty = [
         ("__form__", "1"),
         ("__csrf__", token.as_str()),
@@ -1169,9 +1165,10 @@ async fn custom_policies_php_refuses_go_to_php() {
         ),
         ("default", "deny"),
     ];
+    // A rule of another object type: PHP's exception.
     assert_eq!(
         fallback_reason(&post(&test_db, "/policy/edit/type/PROJ/", DAVE, &reviewers).await),
-        "rule types not ported"
+        "PHP's unhandled exceptions"
     );
     assert_eq!(
         fallback_reason(&post(&test_db, "/policy/edit/type/REPO/", DAVE, &reviewers).await),
@@ -1188,6 +1185,13 @@ async fn custom_policies_php_refuses_go_to_php() {
             .await
         ),
         "the project selection"
+    );
+    // The moon's rule applies to every object type.
+    let response = post(&test_db, path, DAVE, &lunar).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        lines(&test_db, "SELECT rules AS line FROM `{ns}_policy`.policy").await,
+        [r#"[{"action":"allow","rule":"PhabricatorLunarPhasePolicyRule","value":"full"}]"#]
     );
 }
 

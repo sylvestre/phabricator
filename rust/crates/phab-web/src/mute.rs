@@ -4,9 +4,10 @@
 //! revision's editor ([`phab_app_differential::edit::mute`]), with its
 //! Herald run, mail and feed decisions.
 //!
-//! Left to PHP (`421`, before writing): other objects (PHP answers 400 for
-//! those which can't be subscribed to), revisions the viewer can't see,
-//! Quicksand requests and workflow requests without Ajax, posts which
+//! Revisions which don't exist get PHP's 400, those the viewer can't see
+//! its policy exception (as a page). Left to PHP (`421`, before writing):
+//! other objects (PHP answers 400 for those which can't be subscribed to),
+//! the policy exceptions of workflow requests, Quicksand requests and workflow requests without Ajax, posts which
 //! aren't form posts or whose CSRF token is invalid (but Ajax ones: PHP's
 //! exception), read-only installs and what the editor leaves to PHP. The
 //! workflow requests of PHP's pages (the dialog, its post) are answered
@@ -64,6 +65,7 @@ pub(crate) async fn mute<S: WebState>(
     if phid.phid_type() != PhidType::REVISION {
         return Err(PageError::Fallback("muting other objects"));
     }
+    let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let workflow = crate::workflow::is_workflow(&request);
     if workflow {
@@ -73,7 +75,22 @@ pub(crate) async fn mute<S: WebState>(
     let found = storage::load_revisions(state.database(), std::slice::from_ref(&phid))
         .await?
         .pop();
-    let revision = web_edit::load_revision(state, &viewer, found).await?;
+    // No object: `Aphront400Response`, whatever the request.
+    let Some(found) = found else {
+        return Ok(crate::flags::bad_request(state, &page_headers));
+    };
+    // One the viewer can't see: the object query's policy exception.
+    let revision = if workflow {
+        web_edit::load_revision(state, &viewer, Some(found)).await?
+    } else {
+        crate::revision::visible_or_rejected(
+            state,
+            &viewer,
+            found,
+            crate::subscriptions::controller,
+        )
+        .await?
+    };
     let object_uri = format!("/D{}", revision.id);
     // `$is_mute`: the viewer hasn't muted it yet.
     let is_mute = !is_muted(state, &revision.phid, &viewer.user.phid).await?;

@@ -49,10 +49,17 @@
   }
  },
  {
-  "name": "web: diff page: post an unusual revision ID (left to PHP)",
+  "name": "web: diff page: post a revision ID followed by a letter",
   "path": "/differential/diff/8/",
   "fields": {
    "revisionID": "1x"
+  }
+ },
+ {
+  "name": "web: diff page: post a revision ID starting with a letter",
+  "path": "/differential/diff/8/",
+  "fields": {
+   "revisionID": "x1"
   }
  }
 ]

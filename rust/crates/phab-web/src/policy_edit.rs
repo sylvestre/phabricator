@@ -199,7 +199,7 @@ struct Shown<'a> {
 }
 
 /// `PhabricatorLunarPhasePolicyRule`, which applies to every object and
-/// comes last (`getRuleOrder()` 1000): Rust saves none.
+/// comes last (`getRuleOrder()` 1000).
 const LUNAR: (&str, &str, &str) = ("PhabricatorLunarPhasePolicyRule", "when the moon", "select");
 
 /// `getValueControlTemplate()` of a rule class.
@@ -418,9 +418,19 @@ async fn edit<S: WebState>(
             // PHP's loose comparisons and warnings.
             _ => return Err(PageError::Fallback("unusual rule actions")),
         }
-        let class = rule.get("rule").and_then(Value::as_str).unwrap_or_default();
-        if !rules.iter().any(|(known, ..)| *known == class) {
-            return Err(PageError::Fallback("rule types not ported"));
+        let Some(class) = rule.get("rule").and_then(Value::as_str) else {
+            return Err(PageError::Fallback("unusual rule classes"));
+        };
+        if class != LUNAR.0 && !rules.iter().any(|(known, ..)| *known == class) {
+            // A rule of another object type, or no rule.
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Exception",
+                    message: format!("Invalid rule class '{class}'!"),
+                    controller: crate::system::policy::controller(),
+                    node_ids: 1,
+                },
+            )));
         }
     }
     let default = request.str("default").map(|text| json!(text));

@@ -13,5 +13,5 @@
   {"name": "web: unknown comment action", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "nope", "value": true, "initialValue": null}], "comment": "Unknown action.", "comment_metadata": "{}"}},
   {"name": "web: foist D1 upon dave", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "author", "value": ["PHID-USER-5fhrwkaff4cbtd44svtw"], "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
   {"name": "web: comment on a revision that doesn't exist", "path": "/differential/revision/edit/9999/comment/", "fields": {"editengine.actions": [], "comment": "Hello?", "comment_metadata": "{}"}},
-  {"name": "web: empty comment from a workflow (left to PHP: the dialog)", "path": "/differential/revision/edit/1/comment/", "fields": {"__ajax__": "true", "__wflow__": "true", "editengine.actions": [], "comment": "", "comment_metadata": "{}"}}
+  {"name": "web: empty comment from a workflow (the dialog)", "path": "/differential/revision/edit/1/comment/", "fields": {"__ajax__": "true", "__wflow__": "true", "editengine.actions": [], "comment": "", "comment_metadata": "{}"}}
 ]

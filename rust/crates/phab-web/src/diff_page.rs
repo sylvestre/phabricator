@@ -324,11 +324,10 @@ pub(crate) async fn attach<S: WebState>(
     }
     // `getInt()`: `(int)` of the select's value, which is empty or an ID.
     let revision_id = match request.str("revisionID") {
-        None | Some("") => 0,
-        Some(value) if value.len() <= 18 && value.bytes().all(|byte| byte.is_ascii_digit()) => {
-            crate::search_form::int_cast(value)
+        None => 0,
+        Some(value) => {
+            int_of_leading_digits(value).ok_or(PageError::Fallback("unusual revision IDs"))?
         }
-        Some(_) => return Err(PageError::Fallback("unusual revision IDs")),
     };
     let path = if revision_id == 0 {
         format!("/differential/revision/attach/{}/to/", diff.id)
@@ -339,6 +338,24 @@ pub(crate) async fn attach<S: WebState>(
         )
     };
     Ok(redirect(state, &path))
+}
+
+/// PHP's `(int)` of a string, when Rust casts it the same: its leading
+/// digits (`"12x"` is 12), or 0 when it starts with a letter. Numbers PHP
+/// reads as floats (a fraction or an exponent after the digits), signs,
+/// whitespace and digits beyond `i64` are `None`.
+fn int_of_leading_digits(value: &str) -> Option<i64> {
+    let end = value
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(value.len());
+    if end == 0 {
+        return (value.is_empty() || value.starts_with(|c: char| c.is_ascii_alphabetic()))
+            .then_some(0);
+    }
+    if end > 18 || matches!(value[end..].chars().next(), Some('.' | 'e' | 'E')) {
+        return None;
+    }
+    value[..end].parse().ok()
 }
 
 /// Whether the diff has a buildable, whose builds and coverage the page
@@ -770,6 +787,24 @@ pub(crate) async fn changeset_query<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revision_ids_are_cast_as_php() {
+        for (value, cast) in [
+            ("", Some(0)),
+            ("12", Some(12)),
+            ("1x", Some(1)),
+            ("007 ", Some(7)),
+            ("x1", Some(0)),
+            ("1e3", None),
+            ("1.5", None),
+            (" 1", None),
+            ("-1", None),
+            ("1234567890123456789", None),
+        ] {
+            assert_eq!(int_of_leading_digits(value), cast, "{value}");
+        }
+    }
 
     #[test]
     fn change_types_are_named_like_php() {

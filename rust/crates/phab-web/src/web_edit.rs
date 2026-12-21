@@ -896,6 +896,7 @@ async fn no_effect_dialog<S: WebState>(
         "The action you are taking has no effect:",
         "The actions you are taking have no effect:",
     );
+    let workflow = crate::workflow::is_workflow(request);
     let (title, head, tail, submit) = if found.any_effect {
         (
             pick("Action With No Effect", "Actions With No Effect"),
@@ -921,7 +922,7 @@ async fn no_effect_dialog<S: WebState>(
             None,
         )
     };
-    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+    if !workflow && crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
         let mut dialog = crate::modern_dialog::ModernDialog::new(
             state,
             viewer,
@@ -980,6 +981,9 @@ async fn no_effect_dialog<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
+    if workflow {
+        return crate::workflow::dialog(state, viewer, request, &dialog).await;
+    }
     crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
 }
 
@@ -990,14 +994,15 @@ async fn no_effect_dialog<S: WebState>(
 async fn empty_comment_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (headers, uri): (&HeaderMap, &Uri),
+    (headers, request): (&HeaderMap, &LoginRequest),
     id: i64,
 ) -> Result<Response, PageError> {
-    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+    let workflow = crate::workflow::is_workflow(request);
+    if !workflow && crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
         let dialog = crate::modern_dialog::ModernDialog::new(
             state,
             viewer,
-            uri,
+            &request.uri,
             "Empty Comment".to_owned(),
             format!("/D{id}"),
         )
@@ -1013,6 +1018,9 @@ async fn empty_comment_dialog<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
+    if workflow {
+        return crate::workflow::dialog(state, viewer, request, &dialog).await;
+    }
     crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
 }
 
@@ -1022,11 +1030,13 @@ async fn empty_comment_dialog<S: WebState>(
 async fn validation_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (headers, uri): (&HeaderMap, &Uri),
+    (headers, request): (&HeaderMap, &LoginRequest),
     (id, messages): (i64, &[String]),
 ) -> Result<Response, PageError> {
     let title = "Validation Errors".to_owned();
-    if crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+    let workflow = crate::workflow::is_workflow(request);
+    if !workflow && crate::style::Style::from_headers(headers) != crate::style::Style::Phabricator {
+        let uri = &request.uri;
         let dialog =
             crate::modern_dialog::ModernDialog::new(state, viewer, uri, title, format!("/D{id}"))
                 .items(messages.to_vec());
@@ -1046,6 +1056,9 @@ async fn validation_dialog<S: WebState>(
         cancel_text: "Cancel".to_owned(),
         ..Dialog::default()
     };
+    if workflow {
+        return crate::workflow::dialog(state, viewer, request, &dialog).await;
+    }
     crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
 }
 
@@ -1366,6 +1379,15 @@ pub(crate) async fn comment_form<S: WebState>(
         .ok_or(PageError::Fallback("unusual revision IDs"))?;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri, headers, &body);
+    // The edit engine loads the revision first: PHP's 404 page for one
+    // which doesn't exist (workflow requests get it as JSON, left to PHP).
+    if !request.exists("__ajax__")
+        && storage::load_revisions_by_id(state.database(), &[id])
+            .await?
+            .is_empty()
+    {
+        return Err(PageError::NotFound);
+    }
     // `isPreviewRequest()`: a truthy `__preview__`, which the form posts
     // with Ajax.
     if request
@@ -1405,23 +1427,17 @@ pub(crate) async fn comment_form<S: WebState>(
             crate::workflow::redirect(state.as_ref(), &viewer, &request, Some(&path)).await
         }
         Posted::Saved => Ok(back(state.as_ref(), request, id)),
-        // PHP's dialogs, as JSON: nothing is written yet.
-        Posted::EmptyComment | Posted::NoEffect(_) if workflow => Err(PageError::Fallback(
-            "the no-effect dialogs of workflow requests",
-        )),
+        // PHP's dialogs; as JSON to workflow requests. Nothing is written.
         Posted::EmptyComment => {
-            let page = (&page_headers, &request.uri);
+            let page = (&page_headers, &request);
             empty_comment_dialog(state.as_ref(), &viewer, page, id).await
         }
         Posted::NoEffect(found) => {
             let page = (&page_headers, &request);
             no_effect_dialog(state.as_ref(), &viewer, page, (id, &found)).await
         }
-        Posted::Invalid(_) if workflow => Err(PageError::Fallback(
-            "the validation dialogs of workflow requests",
-        )),
         Posted::Invalid(messages) => {
-            let page = (&page_headers, &request.uri);
+            let page = (&page_headers, &request);
             validation_dialog(state.as_ref(), &viewer, page, (id, &messages)).await
         }
     }
