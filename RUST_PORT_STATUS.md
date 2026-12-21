@@ -6897,3 +6897,51 @@ revision-edit, spaces, spaces-create(-alice), submit-cookie-alice, file-attachme
   warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-conduit`,
   `phab-app-project`, `phab-app-diffusion`, `phab-app-differential`, `phab-app-dashboard`,
   `phab-app-files`, `phab-app-people` and `phab-web`: 1150 passed, 0 failed.
+
+## 2026-12-21: revision stacks (branch `wip/revision-stacks`)
+
+Parent and child revisions (the "depends on" edges 5 and 6), which moz-phab writes through
+`differential.revision.edit` (`parents.add`, `parents.set`, `children.*`) and through "Depends
+on D123" in summaries. Most of it was already Rust's; the cases left to PHP are now Rust's:
+
+- **Every dependency cycle** (`apps/differential/src/edit/cycles.rs`): PHP's edge editor writes
+  the edges, then `AbstractDirectedGraph::detectCycles()` walks the graph from each source of the
+  new edges (the revision first), depth first along every path, each node's edges newest first
+  (`PhabricatorEdgeQuery`'s `dateCreated DESC, seq DESC`: the new edges, the last added first,
+  before the old ones), and the first edge back to a node of the path is the cycle. Rust walks
+  the same graph without writing (all edges, no policy, as `PhabricatorEdgeGraph`), and refuses
+  the edit before writing with PHP's message (`Graph cycle detected (type=5, cycle=…)`). This
+  replaces the two known shapes (a revision depending on itself, a parent depending only on the
+  revision): longer cycles, children making cycles, a revision with itself among other parents,
+  and dependencies from summaries. The walk is bounded (100,000 steps, then PHP).
+- **Parents with "Depends on"** in the summary or test plan: `combineTransactions()` merges the
+  dependency's edge transaction (`+`) into the parents' (type 5 both), at the parents' place:
+  the set, the additions, the dependencies, less the removals (`getEdgeTransactionNewValue()`).
+  This is moz-phab's "revision on top of D9102 that depends on D2".
+- **Children with "Depends on"**: two edge transactions (the children's at its place, the
+  dependency after the texts), the second editor's cycle walk seeing the first's edges
+  (`cycles::detect_after()`).
+- **Parents and children the actor can't see, which don't exist, or are users**: PHP writes the
+  edges without checking (no edge validation), and gives the inverse transaction only to the
+  revisions the actor sees; Rust now does the same. Other PHID types stay PHP's ("Edges are not
+  available…" at write time).
+- **Values which aren't PHIDs**: `checkEdgeList()`'s exception (`D2`, `nope`, `""`) when the edge
+  is the only transaction of an existing revision, and `ConduitPHIDListParameterType`'s errors
+  (a number in the list, a string or an object for the list) in JSON calls.
+- **The relationship dialogs**: every "Circular Dependency" dialog of parents and children, with
+  the cycle above (`relationships.rs::find_cycle()`).
+- **The revision page's "Stack" tab**: revisions of the stack the viewer can't see are drawn as
+  PHP draws them (a restricted handle, no status, no author, not counted as open); they were left
+  to PHP (alice's `/D5`, whose parent D4 she can't see, now in page-compare's list).
+
+Still PHP's: related commits in the relationship dialogs (`revision.has-commit` edges, not
+ported), the dialogs' hidden or unknown revisions ("Invalid Relationship", policy exception),
+edge lists PHP refuses with other transactions or in new revisions (their order against the
+validation errors), form-encoded values which aren't strings, PHIDs of other types, stack tabs
+with nodes which aren't revisions, and stacks with cycles.
+
+New scenarios: `writes/stack.json` (26: cycles of every shape, several parents, removals with
+dependencies, parents with dependencies, children with dependencies, closed and nonexistent
+revisions, users, monograms, numbers, strings and objects), `writes/stack-alice.json` (5:
+revisions alice can't see as parents, children and dependencies, and a cycle through one),
+`web-writes/relationships.json` (4 cycles); the mozphab scenario renamed.
