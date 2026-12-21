@@ -72,14 +72,14 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 
 ### What is left to PHP, by class (`wip/sweep`, 2026-12-21)
 
-At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `wip/sweep` ports 6 writes and 26 web writes (RUST_PORT_STATUS.md's 2026-12-21 section). The 90 that are left fall into four groups. "Done" means classes (a), (b) and the stacks agent's are all that's left.
+At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `wip/sweep` ports 6 writes and 26 web writes (RUST_PORT_STATUS.md's 2026-12-21 section). Merged in from `rust-port`, `wip/revision-stacks` took the 2 stack writes, and `wip/commits-hg` took commit relationships, the 2 Mercurial scenarios and the manual plan run on D1. `wip/commits-hg` also added 9 web-write scenarios that it leaves to PHP. After the merge, the full run leaves 4 writes and 89 web writes to PHP (writes 1118 / 4 / 0, web writes 1827 / 89 / 0). "Done" means only classes (a) and (b) are left.
 
 | Class | Writes | Web writes | Scenarios |
 |---|---|---|---|
 | (a) PHP by rule | 0 | 30 | `login-bmo` 7, `login-once` 4, `login-pages` 4, `login-finish` 2, `emailverify-alice` 2, `conduit-tokens(-alice)` 6 (arc handshake, certificate page, bad CSRF without a controller), `settings-alice` 2 (another user's tokens, token termination), `auth-actions(-alice)` 2 (unlinking another user's external account), `people-create` 1 (the welcome mail writes a one-time login token) |
 | (b) PHP fails or can't be reproduced | 0 | 3 | `diffusion-picture` "without a choice" and "without `__form__`", `people-admin` "picture form without a choice": the form builds the builtin images with PHP's image library, and two PHP runs already differ |
-| Stacks agent (`wip/revision-stacks`) | 2 | 1 | `writes/mozphab`, `writes/stack` (parents by monogram), `web-writes/relationships` (commit relationships) |
-| (c) portable | 4 | 50 | below |
+| Added by `wip/commits-hg`, left by it | 0 | 9 | `diffusion-hg` 7: rVCT's URI page and the activate, publish and update pages (Phabricator style not drawn yet, portable, S–M); `manage/` and `manage/basics/` (a working copy's raw error: class (b) unless the error is reproduced); `manage/history/` (the repository's transactions, M). `harbormaster-forms` 2: manual runs on `@alice` and on B1 (portable, M) |
+| (c) portable | 4 | 47 | below |
 
 (c), with sizes S (< 1 h), M (half a day) and L (a day or more):
 
@@ -99,13 +99,12 @@ At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `
 | `differential-comment-edits-alice` | a comment edit mentioning someone; editing a removed comment | the comment editor's remarkup effects; PHP's error for removed comments | M |
 | `fallbacks` | blank comment dialog, comments on drafts, a configured revision form, "foist upon" | the comment form's remaining paths | M |
 | `file-lightbox`, `file-attachments` (web and Conduit) | a lightbox comment; attaching through the object's editor; a description with a file attached elsewhere | the file comment editor; attachment through other editors | M |
-| `harbormaster-forms` | run a build plan manually | the build creation Rust has for Herald, from a form | M |
 | `herald-transactions` | remove another user's comment on D1 | the comment removal editor | M |
 | `lists` | make a reviewer blocking (adds and removes) | list edits that both add and remove | M |
 | `revision-edit` | edit everything with the edit form; change the author | the transactions the form editor doesn't write yet | M |
 | `differential-diffs`, `differential-diff-attach-alice` | a diff that isn't UTF-8; a new revision from a diff; a post without `__form__` | encoding detection; the revision creation path of the diff page; the form page | M |
 | `differential-inline-editor-alice` | save an inline edit | the inline editor's remaining operation | M |
-| `diffusion-admin`, `diffusion-repository-form` | Mercurial rVCT (2); two validation errors at once; a URI PhutilURI reads differently; tags on R2 | Mercurial checks; PhutilURI parsing; repository tag edges | M each |
+| `diffusion-admin`, `diffusion-repository-form` | two validation errors at once; a URI PhutilURI reads differently; tags on R2 | several errors in one answer; PhutilURI parsing; repository tag edges | M each |
 | `changeset-view-state-alice` | another encoding, hiding a comparison, highlighting a comparison | the changeset renderer's view state | L |
 | `menu-item-forms` | add a form item | the form menu item type | M |
 | writes: `ai-change`, `commit-edit`, `legacy-alice`, `file-attachments` | request and approve in one edit; mentions with subscriber edits; `differential.updaterevision` with all of arc's fields; files attached to other objects | editor paths Rust lacks; each is a separate transaction family | M each |
