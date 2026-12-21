@@ -3255,7 +3255,9 @@ async fn temporary_tokens_and_activity_logs_render_in_the_phabricator_style() {
              INSERT INTO `{{ns}}_user`.user_log (id, actorPHID, userPHID, action, oldValue, \
                newValue, details, dateCreated, dateModified, remoteAddr, session) VALUES \
              (7, '{ALICE_PHID}', '{ALICE_PHID}', 'login', 'null', 'null', '[]', {NOW}, {NOW}, \
-               '10.0.0.1', 'abcdefghij')"
+               '10.0.0.1', 'abcdefghij'), \
+             (8, NULL, 'PHID-USER-someone', 'logout', 'null', 'null', '[]', {NOW}, {NOW}, \
+               '10.0.0.9', 'zzzzzz')"
         ))
         .await;
     assert_page_contains(
@@ -3280,14 +3282,34 @@ async fn temporary_tokens_and_activity_logs_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // The modern style has no page for them.
-    for path in [
+    // The modern style has no page for temporary tokens (by rule); the
+    // activity logs are its settings table.
+    let response = get(
+        &test_db,
         "/settings/user/alice/page/tokens/",
+        Some(ALICE_MODERN),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "the temporary tokens panel");
+    let response = get(
+        &test_db,
         "/settings/user/alice/page/activity/",
-    ] {
-        let response = get(&test_db, path, Some(ALICE_MODERN)).await;
-        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
-    }
+        Some(ALICE_MODERN),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("<h2>Account Activity Logs</h2>"), "{page}");
+    assert!(
+        page.contains("<td>7</td>\n          <td class=\"wide\"><a href=\"/people/logs/7/\">Login</a></td>"),
+        "{page}"
+    );
+    assert!(page.contains("<td>10.0.0.1</td>"), "{page}");
+    assert!(page.contains("<td><code>abcdef</code></td>"), "{page}");
+    assert!(!page.contains("phui-box"), "{page}");
+    // Another user's entry isn't Alice's to see.
+    assert!(!page.contains("/people/logs/8/"), "{page}");
+    assert!(!page.contains("10.0.0.9"), "{page}");
     test_db.drop_databases().await;
 }
 
@@ -4524,9 +4546,26 @@ async fn file_pages_render_in_both_styles() {
         page.contains("<div class=\"document-engine-text\">"),
         "{page}"
     );
-    // The modern style leaves them to PHP.
+    // The modern style highlights the lines of text it shows; an engine
+    // key changes nothing on its page.
+    for path in ["/F4$1", "/file/view/4/$1", "/file/view/4/hexdump/$1-3"] {
+        let response = get(&test_db, path, Some(ALICE_MODERN)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "<tr id=\"L1\" class=\"file-line-selected\"><th scope=\"row\"><a href=\"#L1\">1</a></th><td><pre>hello</pre></td></tr>"
+            ),
+            "{path}: {page}"
+        );
+    }
+    let page = text(get(&test_db, "/file/view/4/hexdump/", Some(ALICE_MODERN)).await).await;
+    assert!(page.contains("<pre class=\"file-text\">hello</pre>"), "{page}");
+    // A file the modern page doesn't show as text: its page, without lines.
     let response = get(&test_db, "/F8$1", Some(ALICE_MODERN)).await;
-    assert_eq!(fallback_reason(&response), "lines in the modern style");
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(!page.contains("file-lines"), "{page}");
     // The source engine's standalone page shows the same view.
     assert_page_contains(
         &test_db,
@@ -7829,6 +7868,27 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // The modern style: the standalone page of a panel the viewer sees,
+    // the policy exception of one they don't, and the Ajax answer, the
+    // same in both styles.
+    let response = get(&test_db, "/dashboard/panel/render/1/", Some(ALICE_MODERN)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("<title>Panel \u{b7} Notes \u{b7} Phabricator</title>"), "{page}");
+    assert!(page.contains("<li class=\"tag\">Standalone View</li>"), "{page}");
+    assert!(page.contains("<a href=\"/W1\">W1</a>"), "{page}");
+    assert!(page.contains("Hello"), "{page}");
+    assert!(!page.contains("phui-crumb"), "{page}");
+    let response = get(&test_db, "/dashboard/panel/render/3/", Some(ALICE_MODERN)).await;
+    assert_ne!(response.status(), StatusCode::OK);
+    assert_ne!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert!(!text(response).await.contains("Bobs"));
+    let ajax = "/dashboard/panel/render/1/?__ajax__=1&parentPanelPHIDs=&headerMode=normal";
+    let phabricator = text(get(&test_db, ajax, Some(ALICE)).await).await;
+    assert!(phabricator.starts_with("for (;;);"), "{phabricator}");
+    assert!(phabricator.contains("panelMarkup"), "{phabricator}");
+    let modern = text(get(&test_db, ajax, Some(ALICE_MODERN)).await).await;
+    assert_eq!(modern, phabricator);
     // The dialogs choosing a panel: for a column of the dashboard, and
     // for a tab of the tab panel.
     assert_page_contains(

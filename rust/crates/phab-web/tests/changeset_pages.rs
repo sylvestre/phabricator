@@ -240,8 +240,49 @@ async fn revisions_show_one_of_their_diffs() {
     // A diff of another revision, or none, is the newest one.
     let page = text(get(&test_db, "/D1?id=8").await).await;
     assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
-    // Comparisons are PHP's.
-    let response = get(&test_db, "/D1?vs=7").await;
+    // A comparison: what changed between the new files of diffs 7 and 9,
+    // drawn in the modern style.
+    let page = text(get(&test_db, "/D1?vs=7").await).await;
+    assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
+    assert!(
+        page.contains("Showing the changes between Diff 7 and Diff 9."),
+        "{page}"
+    );
+    assert!(page.contains("href=\"/D1?id=9\">Show the diff alone</a>"), "{page}");
+    // The left side is diff 7's new file (`y = 2`), the right diff 9's.
+    assert!(
+        page.contains("<span class=\"bright\"><span class=\"hl-number\">2</span>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<span class=\"bright\"><span class=\"hl-number\">3</span>"),
+        "{page}"
+    );
+    assert!(!page.contains("int y = 1"), "{page}");
+    // Inline comments on the new files of both diffs show on their side;
+    // one on the old side of diff 9, which isn't shown, doesn't.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-a', 'PHID-XACT-a', 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, \
+               'Now <three>', '{}', 0, 1, 1, 'PHID-DREV-one', 12, 1, 2, 0, NULL, 0, NULL, '{}'), \
+             ('PHID-XCMT-b', 'PHID-XACT-b', 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, \
+               'Was two', '{}', 0, 1, 1, 'PHID-DREV-one', 10, 1, 2, 0, NULL, 0, NULL, '{}'), \
+             ('PHID-XCMT-c', 'PHID-XACT-c', 'PHID-USER-alice', 'public', 'PHID-USER-alice', 1, \
+               'Old side', '{}', 0, 1, 1, 'PHID-DREV-one', 12, 0, 2, 0, NULL, 0, NULL, '{}')",
+        )
+        .await;
+    let page = text(get(&test_db, "/D1?vs=7").await).await;
+    assert!(page.contains("Now &lt;three&gt;"), "{page}");
+    assert!(!page.contains("<three>"), "{page}");
+    assert!(page.contains("Was two"), "{page}");
+    assert!(!page.contains("Old side"), "{page}");
+    // The raw diff of a comparison stays with PHP.
+    let response = get(&test_db, "/D1?vs=7&download=true").await;
     assert_eq!(fallback_reason(&response), "comparisons between diffs");
     let page = text(get(&test_db, "/D1?vs=8").await).await;
     assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
@@ -286,7 +327,8 @@ async fn new_changes_show_why_everything_is_shown() {
         "{page}"
     );
 
-    // The diff changed since: a comparison, which PHP shows.
+    // The diff changed since: a comparison with the diff of Alice's last
+    // action.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_transaction SET dateCreated = 30 \
@@ -294,7 +336,10 @@ async fn new_changes_show_why_everything_is_shown() {
         )
         .await;
     let response = get(&test_db, "/D1/new/").await;
-    assert_eq!(fallback_reason(&response), "comparisons between diffs");
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
+    assert!(page.contains("Showing the changes between Diff 7 and Diff 9."), "{page}");
 
     // `id` and `vs` don't go with `/new/`.
     for path in ["/D1/new/?vs=7", "/D1/new/?id=7"] {

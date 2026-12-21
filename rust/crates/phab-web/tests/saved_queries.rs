@@ -855,6 +855,71 @@ async fn the_revision_search_form_saves_its_query() {
     assert_eq!(response.status(), StatusCode::FOUND);
 }
 
+#[tokio::test]
+async fn the_revision_advanced_search_posted_without_form_renders_in_the_modern_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Not a form post: PHP saves the query the request makes and shows
+    // its form; the modern style shows its own form, filled with it.
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("authorPHIDs[]", "viewer()"),
+            ("statuses[]", "open()"),
+            ("statuses[]", "abandoned"),
+            ("order", "updated"),
+        ])
+        .finish();
+    let request = Request::post("/differential/query/advanced/")
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let response = send(&test_db, request).await;
+    assert_eq!(fallback(&response), None);
+    let page = text(response).await;
+    assert!(page.contains("<h1>Revisions: Advanced Search</h1>"), "{page}");
+    assert!(
+        page.contains("<input type=\"text\" name=\"authorPHIDs\" value=\"viewer()\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<input type=\"text\" name=\"statuses\" value=\"open(), abandoned\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<option value=\"updated\" selected>Date Updated (Latest First)</option>"),
+        "{page}"
+    );
+    assert!(page.contains("<option value=\"none\" selected>No Bucketing</option>"), "{page}");
+    // The form posts back as a form, to the same path.
+    assert!(page.contains("<input type=\"hidden\" name=\"__form__\" value=\"1\">"), "{page}");
+    assert!(page.contains("action=\"/differential/query/advanced/\""), "{page}");
+    // The query is saved, as PHP saves it.
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey FROM `{ns}_search`.search_savedquery \
+         WHERE parameters LIKE '%\"authorPHIDs\":[\"viewer()\"]%'",
+    )
+    .await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(
+        page.contains(&format!("<a href=\"/differential/query/{}/\">Show Results</a>", saved[0])),
+        "{page}"
+    );
+    // A fulltext query reads as a saved query's key: still PHP's.
+    let body = "query=crash";
+    let request = Request::post("/differential/query/advanced/")
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    assert_eq!(
+        fallback(&send(&test_db, request).await),
+        Some("requests which aren't form posts")
+    );
+}
+
 /// Sends `request` in the Phabricator style (no style cookie).
 async fn send_phabricator_style(test_db: &TestDatabase, request: Request<Body>) -> Response {
     let mut config = Config::default();
