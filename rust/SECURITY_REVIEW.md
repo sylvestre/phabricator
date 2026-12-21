@@ -643,6 +643,11 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Fichiers attachés à des projets** : un fichier est visible par qui voit un projet auquel il est attaché (règle de PHP), la visibilité du projet étant calculée par `visible_projects` (politiques, ancêtres, membres). L'attachement par la boîte de dialogue du « curtain » sur un projet passe par l'éditeur de projets, sans capacité requise (`TYPE_FILE`), l'utilisateur voyant déjà le projet et le fichier ; seule la transaction `core:file` explicite est acceptée seule.
 - **Page d'un diff postée sans `__form__`** : rendue comme une lecture, sans écriture ni vérification CSRF (PHP fait de même : `isFormPost()` est faux).
 
+**Ajouts du 21 décembre, audit des replis** (branche `wip/fallback-audit` ; `rust/crates/phab-web/src/{search_page,revision_list,people_search}.rs`, `files/search.rs`, `phui/page.rs`, `rust/crates/apps/differential/src/search.rs`) :
+
+- **Requêtes nommées dans la navigation et le menu de portée de la recherche** : Rust lit `search_namedquery` pour le seul PHID du lecteur et la portée globale (`scope.global`), comme `PhabricatorNamedQueryQuery` dont la politique (capacité automatique) donne exactement ces lignes ; seuls la clé et le nom sont affichés, le nom échappé. Aucune requête d'un autre utilisateur n'est lue. Les requêtes épinglées, une requête par défaut nommée, un intégré désactivé et la page « Saved Queries » restent à PHP. Deux lignes de même clé (personnelle et globale) partent à PHP.
+- **Pages de curseur des listes** (`?after=`, `?before=`) : le curseur doit être un entier sans zéro initial ; il passe par le même pager que Conduit (`newInternalCursorFromExternalCursor()` : l'objet du curseur doit être visible du lecteur, sinon PHP répond avec son exception). Les liens « First », « Prev » et « Next » ne nomment que des objets de la page affichée, donc visibles (comme `executeWithCursorPager()`). Aucune écriture.
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.

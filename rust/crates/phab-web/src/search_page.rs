@@ -74,13 +74,43 @@ impl Engine<'_> {
         }
     }
 
-    /// The side navigation (`addNavigationItems()`), with `selected`
-    /// selected.
+    /// The side navigation (`addNavigationItems()`) of a viewer who saved
+    /// and reordered no query of the engine, with `selected` selected.
     pub(crate) fn navigation(&self, selected: Option<&str>) -> Vec<ListItem> {
+        let builtins: Vec<(String, String)> = self
+            .builtins
+            .iter()
+            .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+            .collect();
+        self.navigation_of(&builtins, selected)
+    }
+
+    /// The side navigation of a viewer with these named queries
+    /// ([`load_named_queries()`], of any engine).
+    pub(crate) fn named_navigation(
+        &self,
+        named: &[NamedQuery],
+        selected: Option<&str>,
+    ) -> Vec<ListItem> {
+        self.navigation_of(&self.enabled_queries(named), selected)
+    }
+
+    /// `loadEnabledNamedQueries()`: the viewer's and the global named
+    /// queries of the engine, builtins renamed as the engine names them
+    /// (or dropped when it has no such builtin), in their order
+    /// (`getNamedQuerySortVector()`: the viewer's own first, then by
+    /// sequence and ID), then the builtins no row names; builtins
+    /// disabled by a row are left out. Keys and names.
+    pub(crate) fn enabled_queries(&self, named: &[NamedQuery]) -> Vec<(String, String)> {
+        enabled_queries(self.class, self.builtins, named)
+    }
+
+    /// [`Self::navigation()`] listing `queries` (keys and names).
+    fn navigation_of(&self, queries: &[(String, String)], selected: Option<&str>) -> Vec<ListItem> {
         let mut items = vec![ListItem::label("Queries")];
-        for (key, name) in self.builtins {
-            let mut item = ListItem::link(*name, format!("{}query/{key}/", self.base));
-            if selected == Some(*key) {
+        for (key, name) in queries {
+            let mut item = ListItem::link(name.clone(), format!("{}query/{key}/", self.base));
+            if selected == Some(key.as_str()) {
                 item.view.classes.push("phui-list-item-selected".to_owned());
             }
             items.push(item);
@@ -105,8 +135,8 @@ impl Engine<'_> {
 
     /// The side navigation of a saved query's page, with "Advanced
     /// Search" selected (`selectFilter('query/<key>', 'query/advanced')`).
-    pub(crate) fn navigation_advanced(&self) -> Vec<ListItem> {
-        let mut items = self.navigation(None);
+    pub(crate) fn navigation_advanced(&self, named: &[NamedQuery]) -> Vec<ListItem> {
+        let mut items = self.named_navigation(named, None);
         let advanced = format!("{}query/advanced/", self.base);
         for item in &mut items {
             if item.href.as_deref() == Some(advanced.as_str()) {
@@ -137,6 +167,32 @@ impl Engine<'_> {
             .is_some())
     }
 
+    /// The checks of a page of the engine which isn't a builtin query
+    /// (`query/advanced/`, or `query/<saved>/` of a saved query): the
+    /// viewer may use the application, and a query they named (whose page
+    /// PHP titles with its name) is PHP's.
+    pub(crate) async fn check_saved<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        saved: Option<&str>,
+    ) -> Result<(), PageError> {
+        viewer
+            .require_application(state, self.application.class)
+            .await?;
+        if let Some(saved) = saved {
+            let named = load_named_queries(state, viewer).await?;
+            if self
+                .enabled_queries(&named)
+                .iter()
+                .any(|(key, _)| key == saved)
+            {
+                return Err(PageError::Fallback("a named saved query"));
+            }
+        }
+        Ok(())
+    }
+
     /// The builtin query of a request for `key` (`None` for the
     /// application's page, the default query): its key and name, or a
     /// fallback for what PHP answers.
@@ -159,14 +215,28 @@ impl Engine<'_> {
         let builtin = self
             .builtin(key)
             .ok_or(PageError::Fallback("a saved search query"))?;
-        if phab_app_harbormaster::web::has_named_queries(
-            state.database(),
-            &viewer.user.phid,
-            self.class,
-        )
-        .await?
-            || self.has_pinned_queries(state, viewer).await?
+        // A pinned query is the default one; named queries only change the
+        // navigation, which [`Frame`] loads.
+        if self.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        // The default query (`getDefaultQueryKey()`, without a pinned
+        // one) is the first enabled query, which may not be the builtin.
+        let named = load_named_queries(state, viewer).await?;
+        if key.is_none()
+            && self
+                .enabled_queries(&named)
+                .first()
+                .is_none_or(|(first, _)| first != builtin.0)
         {
+            return Err(PageError::Fallback("a saved default query"));
+        }
+        // A builtin a named query disabled, or a query of the viewer with
+        // the builtin's key: PHP's title and form follow
+        // `loadEnabledNamedQueries()`, which doesn't name the builtin.
+        if named.iter().any(|row| {
+            row.engine == self.class && row.key == builtin.0 && (!row.is_builtin || row.is_disabled)
+        }) {
             return Err(PageError::Fallback("saved search queries"));
         }
         Ok(builtin)
@@ -273,11 +343,243 @@ pub(crate) struct Pager {
     pub(crate) next: Option<String>,
 }
 
-/// The chrome of a search page, and whether it offers to add the results
-/// to a dashboard.
+/// The cursor `AphrontCursorPagerView::readFromRequest()` reads from a
+/// builtin query's URI (`?after=<id>` or `?before=<id>`, which PHP's
+/// search controller passes to the query without saving one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageCursor {
+    After(u64),
+    Before(u64),
+}
+
+impl PageCursor {
+    /// The cursor of a query string holding only one, as digits PHP's
+    /// query casts back to the same ID. Other parameters (PHP builds and
+    /// saves a query from them), both cursors and `0` are PHP's.
+    pub(crate) fn parse(query: Option<&str>) -> Result<Option<Self>, PageError> {
+        if let Some(reason) = page::unsupported_request(query) {
+            return Err(PageError::Fallback(reason));
+        }
+        let pairs: Vec<(String, String)> =
+            form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+        let [(key, value)] = pairs.as_slice() else {
+            return if pairs.is_empty() {
+                Ok(None)
+            } else {
+                Err(PageError::Fallback("a search query"))
+            };
+        };
+        if value.is_empty()
+            || value.starts_with('0')
+            || value.len() > 18
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(PageError::Fallback("an unusual cursor"));
+        }
+        let id = value
+            .parse()
+            .map_err(|_| PageError::Fallback("an unusual cursor"))?;
+        match key.as_str() {
+            "after" => Ok(Some(Self::After(id))),
+            "before" => Ok(Some(Self::Before(id))),
+            _ => Err(PageError::Fallback("a search query")),
+        }
+    }
+
+    /// The pager of a query's results (`$pager->setAfterID()`, or
+    /// `setBeforeID()`), as `phab_conduit::pager` reads it, `size` at a
+    /// time.
+    pub(crate) fn paging(cursor: Option<Self>, size: usize) -> phab_conduit::pager::Paging {
+        let text = |id: u64| {
+            Some(phab_conduit::pager::Cursor {
+                text: id.to_string(),
+                truthy: true,
+            })
+        };
+        phab_conduit::pager::Paging {
+            size: phab_conduit::pager::PageSize {
+                shown: size.into(),
+                value: size,
+            },
+            after: match cursor {
+                Some(Self::After(id)) => text(id),
+                _ => None,
+            },
+            before: match cursor {
+                Some(Self::Before(id)) => text(id),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl PageCursor {
+    /// Adds the cursor to the parameters of a search method's call
+    /// (`after` or `before`).
+    pub(crate) fn insert_param(
+        cursor: Option<Self>,
+        params: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
+        match cursor {
+            Some(Self::After(id)) => params.insert("after".to_owned(), id.to_string().into()),
+            Some(Self::Before(id)) => params.insert("before".to_owned(), id.to_string().into()),
+            None => None,
+        };
+    }
+}
+
+impl Pager {
+    /// [`Self::from_cursor()`] with the cursors a search method answered
+    /// (`cursor.after` names the next page, `cursor.before` the previous
+    /// one, as `buildConduitResponse()` reads them from the same pager).
+    pub(crate) fn from_conduit(
+        path: &str,
+        cursor: Option<PageCursor>,
+        result: &serde_json::Value,
+    ) -> Option<Self> {
+        let id = |key: &str| {
+            result
+                .pointer(&format!("/cursor/{key}"))
+                .and_then(|value| match value {
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    serde_json::Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+        };
+        Self::from_cursor(path, cursor, id("after"), id("before"))
+    }
+
+    /// `AphrontCursorPagerView`'s links on the page of `path` read from
+    /// `cursor`, once `executeWithCursorPager()` named the IDs of the next
+    /// and previous pages; `None` when `willShowPagingControls()` is false.
+    pub(crate) fn from_cursor(
+        path: &str,
+        cursor: Option<PageCursor>,
+        next: Option<String>,
+        previous: Option<String>,
+    ) -> Option<Self> {
+        // getFirstPageURI(): after a cursor, or before one with more
+        // results (whose previous page the query then names).
+        let first = match cursor {
+            Some(PageCursor::After(_)) => true,
+            Some(PageCursor::Before(_)) => previous.is_some(),
+            None => false,
+        };
+        let pager = Self {
+            first: first.then(|| path.to_owned()),
+            prev: previous.map(|id| format!("{path}?before={id}")),
+            next: next.map(|id| format!("{path}?after={id}")),
+        };
+        (pager.first.is_some() || pager.prev.is_some() || pager.next.is_some()).then_some(pager)
+    }
+}
+
+/// `loadEnabledNamedQueries()` of the engine `class`, whose builtin
+/// queries are `builtins`: see [`Engine::enabled_queries()`].
+pub(crate) fn enabled_queries(
+    class: &str,
+    builtins: &[(&'static str, &'static str)],
+    named: &[NamedQuery],
+) -> Vec<(String, String)> {
+    let mut builtins: Vec<(&str, &str)> = builtins.to_vec();
+    let mut kept: Vec<(&NamedQuery, String)> = Vec::new();
+    for row in named.iter().filter(|row| row.engine == class) {
+        let builtin = builtins.iter().position(|(key, _)| *key == row.key);
+        if row.is_builtin {
+            if let Some(index) = builtin {
+                kept.push((row, builtins[index].1.to_owned()));
+            }
+        } else {
+            kept.push((row, row.name.clone()));
+        }
+        if let Some(index) = builtin {
+            builtins.remove(index);
+        }
+    }
+    kept.sort_by_key(|(row, _)| (row.is_global(), row.sequence, row.id));
+    kept.into_iter()
+        .filter(|(row, _)| !(row.is_builtin && row.is_disabled))
+        .map(|(row, name)| (row.key.clone(), name))
+        .chain(
+            builtins
+                .into_iter()
+                .map(|(key, name)| (key.to_owned(), name.to_owned())),
+        )
+        .collect()
+}
+
+/// A row of `search_namedquery` the viewer sees
+/// (`PhabricatorNamedQueryQuery` of their PHID and the global scope: the
+/// rows' automatic capabilities let them see both).
+#[derive(Debug, Clone)]
+pub(crate) struct NamedQuery {
+    pub(crate) id: i64,
+    pub(crate) engine: String,
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) user_phid: String,
+    pub(crate) is_builtin: bool,
+    pub(crate) is_disabled: bool,
+    pub(crate) sequence: i64,
+}
+
+impl NamedQuery {
+    /// `isGlobal()`.
+    fn is_global(&self) -> bool {
+        self.is_builtin || self.user_phid == "scope.global"
+    }
+}
+
+/// The named queries of the viewer and the global ones, of every engine.
+pub(crate) async fn load_named_queries<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<NamedQuery>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, engineClassName, queryKey, queryName, userPHID, isBuiltin, isDisabled, \
+         sequence FROM {} WHERE userPHID IN (?, 'scope.global') ORDER BY id DESC",
+        database.table("search", "search_namedquery")
+    );
+    let rows = phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    let mut named = Vec::new();
+    for row in &rows {
+        use phab_db::rows;
+        named.push(NamedQuery {
+            id: rows::int(row, "id")?,
+            engine: rows::text(row, "engineClassName")?,
+            key: rows::text(row, "queryKey")?,
+            name: rows::text(row, "queryName")?,
+            user_phid: rows::text(row, "userPHID")?,
+            is_builtin: rows::flag(row, "isBuiltin")?,
+            is_disabled: rows::flag(row, "isDisabled")?,
+            sequence: rows::int(row, "sequence")?,
+        });
+    }
+    // `mpull()` by key keeps one row of a key the viewer and the global
+    // scope both have: PHP's.
+    let mut keys = std::collections::HashSet::new();
+    if !named
+        .iter()
+        .all(|row| keys.insert((row.engine.as_str(), row.key.as_str())))
+    {
+        return Err(PageError::Fallback("named queries sharing a key"));
+    }
+    Ok(named)
+}
+
+/// The chrome of a search page, whether it offers to add the results to a
+/// dashboard, and the viewer's named queries, which its navigation lists.
 pub(crate) struct Frame {
     pub(crate) chrome: Chrome,
     can_use_dashboards: bool,
+    pub(crate) named: Vec<NamedQuery>,
 }
 
 impl Frame {
@@ -294,6 +596,7 @@ impl Frame {
                 "PhabricatorDashboardApplication",
             )
             .await?,
+            named: load_named_queries(state, viewer).await?,
         })
     }
 }
@@ -515,7 +818,7 @@ pub(crate) fn render_saved<S: WebState>(
     }
     match controller_menu {
         Some(menu) => application_menu.extend(menu),
-        None => application_menu.extend(engine.navigation(None)),
+        None => application_menu.extend(engine.named_navigation(&frame.named, None)),
     }
     let page = Page {
         title: format!("Query: {title}"),
@@ -547,9 +850,9 @@ pub(crate) fn render_saved<S: WebState>(
         crumbs_border: true,
         nav: Some(SideNav {
             items: if saved.key.is_some() || saved.advanced {
-                engine.navigation_advanced()
+                engine.navigation_advanced(&frame.named)
             } else {
-                engine.navigation(Some(key))
+                engine.named_navigation(&frame.named, Some(key))
             },
             profile_menu: false,
         }),
@@ -762,4 +1065,122 @@ pub(crate) async fn manage<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case(None, true, None)]
+    #[case(Some(""), true, None)]
+    #[case(Some("after=12"), true, Some(PageCursor::After(12)))]
+    #[case(Some("before=9131"), true, Some(PageCursor::Before(9131)))]
+    #[case(Some("after=0"), false, None)]
+    #[case(Some("after=012"), false, None)]
+    #[case(Some("after="), false, None)]
+    #[case(Some("after=x"), false, None)]
+    #[case(Some("after=1&before=2"), false, None)]
+    #[case(Some("order=updated"), false, None)]
+    #[case(Some("after=1&__ajax__=1"), false, None)]
+    fn reads_only_one_cursor(
+        #[case] query: Option<&str>,
+        #[case] read: bool,
+        #[case] expected: Option<PageCursor>,
+    ) {
+        match PageCursor::parse(query) {
+            Ok(cursor) => assert!(read && cursor == expected),
+            Err(error) => assert!(!read && matches!(error, PageError::Fallback(_))),
+        }
+    }
+
+    #[test]
+    fn pager_links_follow_aphront_cursor_pager_view() {
+        let path = "/differential/query/all/";
+        // The first page: only "Next" when there is more.
+        assert!(Pager::from_cursor(path, None, None, None).is_none());
+        let pager = Pager::from_cursor(path, None, Some("7".to_owned()), None).unwrap();
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/differential/query/all/?after=7")
+        );
+        assert!(pager.first.is_none() && pager.prev.is_none());
+        // After a cursor, "First" even without results.
+        let pager = Pager::from_cursor(path, Some(PageCursor::After(9)), None, None).unwrap();
+        assert_eq!(pager.first.as_deref(), Some(path));
+        // Before a cursor, "First" only with more results.
+        assert!(Pager::from_cursor(path, Some(PageCursor::Before(9)), None, None).is_none());
+        let pager = Pager::from_cursor(
+            path,
+            Some(PageCursor::Before(9)),
+            Some("10".to_owned()),
+            Some("20".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(pager.first.as_deref(), Some(path));
+        assert_eq!(
+            pager.prev.as_deref(),
+            Some("/differential/query/all/?before=20")
+        );
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/differential/query/all/?after=10")
+        );
+    }
+
+    fn named(
+        id: i64,
+        key: &str,
+        user: &str,
+        builtin: bool,
+        disabled: bool,
+        sequence: i64,
+    ) -> NamedQuery {
+        NamedQuery {
+            id,
+            engine: "E".to_owned(),
+            key: key.to_owned(),
+            name: format!("Mine {key}"),
+            user_phid: user.to_owned(),
+            is_builtin: builtin,
+            is_disabled: disabled,
+            sequence,
+        }
+    }
+
+    #[test]
+    fn named_queries_come_first_then_the_other_builtins() {
+        const BUILTINS: &[(&str, &str)] = &[
+            ("active", "Active"),
+            ("authored", "Authored"),
+            ("all", "All"),
+        ];
+        let rows = [
+            // A reordered builtin keeps the builtin's name.
+            named(5, "authored", "PHID-USER-a", true, false, 1),
+            // A disabled builtin is left out.
+            named(6, "all", "PHID-USER-a", true, true, 2),
+            // The viewer's own queries first, by sequence then ID.
+            named(7, "abc", "PHID-USER-a", false, false, 3),
+            named(8, "def", "PHID-USER-a", false, false, 0),
+            // A global query after them.
+            named(2, "glo", "scope.global", false, false, 0),
+            // A builtin the engine doesn't have is dropped.
+            named(9, "gone", "PHID-USER-a", true, false, 0),
+        ];
+        let keys: Vec<(String, String)> = enabled_queries("E", BUILTINS, &rows);
+        let keys: Vec<(&str, &str)> = keys.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
+        assert_eq!(
+            keys,
+            [
+                ("def", "Mine def"),
+                ("abc", "Mine abc"),
+                ("glo", "Mine glo"),
+                ("authored", "Authored"),
+                ("active", "Active"),
+            ]
+        );
+    }
 }

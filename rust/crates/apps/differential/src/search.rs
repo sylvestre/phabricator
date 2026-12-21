@@ -1327,6 +1327,48 @@ pub async fn list_page(
     Ok((found, next))
 }
 
+/// [`list_page()`] as `executeWithCursorPager()` runs it from the web
+/// pager's `after` or `before` (`paging`): the page, and the revisions
+/// the pager's next and previous links name.
+///
+/// # Errors
+///
+/// What [`list_page()`] leaves to PHP.
+pub async fn list_paged(
+    request: &ApiRequest<'_>,
+    author: Option<&Phid>,
+    paging: &Paging,
+) -> Result<pager::Paged<Revision>, MethodError> {
+    let query = Revisions {
+        request,
+        constraints: Constraints {
+            authors: author.map(|author| vec![author.as_str().to_owned()]),
+            ..Constraints::default()
+        },
+        order: Order::Newest,
+        memory: std::sync::Mutex::default(),
+    };
+    paged(&query, paging).await
+}
+
+/// `executeWithCursorPager()` of a revision query: up to a page and one
+/// more from the cursor, cut by `AphrontCursorPagerView`.
+async fn paged(
+    query: &Revisions<'_>,
+    paging: &Paging,
+) -> Result<pager::Paged<Revision>, MethodError> {
+    let (cursor, direction) = paging.start();
+    let found = pager::execute(query, cursor, direction, paging.size.value + 1)
+        .await
+        .map_err(|error| match error {
+            MethodError::Conduit { .. } => {
+                MethodError::Unsupported("invalid or overheated queries")
+            }
+            other => other,
+        })?;
+    Ok(paging.pager().slice(found))
+}
+
 /// The constraints of a saved query of the web search form, once PHP's
 /// datasources evaluated their tokens (`getValueForQuery()`): PHIDs and
 /// statuses; an empty list is no constraint (`if ($map[...])`).
@@ -1349,20 +1391,21 @@ pub struct SavedConstraints {
 }
 
 /// A page of the results of a saved query of the web search form, as
-/// [`list_page()`] pages the builtin ones, in the query's `order` (the
-/// first builtin one, `newest`, when it names none).
+/// [`list_paged()`] pages the builtin ones, in the query's `order` (the
+/// first builtin one, `newest`, when it names none), from the web pager's
+/// `after` or `before` (`paging`).
 ///
 /// # Errors
 ///
 /// `MethodError::Unsupported` for what PHP's query does differently
 /// (subprojects, the `relevance` order, invalid cursors), and PHP's
 /// error for an order it doesn't know.
-pub async fn saved_query_page(
+pub async fn saved_query_paged(
     request: &ApiRequest<'_>,
     saved: SavedConstraints,
     order: Option<&str>,
-    (size, after): (usize, Option<i64>),
-) -> Result<(Vec<Revision>, Option<i64>), MethodError> {
+    paging: &Paging,
+) -> Result<pager::Paged<Revision>, MethodError> {
     let list = |values: Vec<String>| (!values.is_empty()).then_some(values);
     let mut constraints = Constraints {
         responsibles: list(saved.responsibles),
@@ -1382,21 +1425,7 @@ pub async fn saved_query_page(
         order,
         memory: std::sync::Mutex::default(),
     };
-    let cursor = after.map(|id| pager::Cursor {
-        text: id.to_string(),
-        truthy: id != 0,
-    });
-    let mut found = pager::execute(&query, cursor.as_ref(), Direction::Forward, size + 1)
-        .await
-        .map_err(|error| match error {
-            MethodError::Conduit { .. } => {
-                MethodError::Unsupported("invalid or overheated queries")
-            }
-            other => other,
-        })?;
-    let next = (found.len() > size).then(|| found[size - 1].id);
-    found.truncate(size);
-    Ok((found, next))
+    paged(&query, paging).await
 }
 
 /// `differential.revision.search`.

@@ -7385,3 +7385,38 @@ Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`; `fab61` for
   forms to PHP's form.
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings` and `test-nginx-routing.sh` (0 failures) are clean.
+
+## 2026-12-21: fallback audit (branch `wip/fallback-audit`)
+
+The corpora are nearly exhausted, but Rust still answers many requests with a fallback the
+corpora don't exercise. `rust/FALLBACK_AUDIT.md` is the audit: every fallback site
+(`rust/scripts/fallback-sites.py`: 3,330 at `fabrique-20261221.4`, 2,307 web 421s and 1,023
+`Unsupported`), by area and family, with a class ((a) by rule 87, (b) PHP fails 19, (c) portable
+2,720, (n) configuration Mozilla doesn't use 171, forwarded 333) and a frequency (common 241,
+medium 116, rare 2,640), then a hand-written ranking of what real users hit.
+
+- **Probe**: `page-compare.py --viewer-pages common <alice's phsid>` compares `COMMON_PAGES`, GET
+  variants of common pages (list pagers, query strings, Ajax endpoints). page-compare now prints
+  the `X-Phab-Fallback` reason when it sees one. At the tag (fresh fab70): 8 same / 43 PHP's
+  (32 of them Rust's 421s; the others are Ajax endpoints Rust answers without `X-Phab-Style`).
+- **Ported**, the two most common families:
+  - saved and reordered queries (`search_namedquery`): the navigation of list pages, the
+    application menu of every Differential page and the header's search scope menu list them
+    (`loadEnabledNamedQueries()`); any search scope. Before, a viewer who saved a Differential
+    query got PHP for every Differential page, and one who saved a global search or chose "Open
+    Documents" got PHP for every page. Pinned queries, a personal default query, disabled
+    builtins' pages, named saved queries' pages and "Saved Queries" stay PHP's;
+  - cursor pagers (`?after=`, `?before=`, and the first page past 100 items) of the revision lists
+    (builtin and saved queries), the people list and the file list.
+- **Checks** on fresh copies from `cebu-20261216.sql`: fab71, `COMMON_PAGES` 15 same / 36 PHP's
+  (25 Rust's 421s) / 0 DIFFERENT; alice 850 / 10 / 4 and admin 906 / 22 / 4 (D9115's 4), as at the
+  tag. On a copy where alice has named queries in seven engines and the "Open Documents" scope
+  (seeded with SQL and PHP's `/settings/adjust/`): 39 pages, 23 same, 16 PHP's by design, 0
+  DIFFERENT (before: all 39 PHP's).
+- Next (FALLBACK_AUDIT.md): the pagers of the other lists (projects, Herald rules,
+  notifications, commits, repositories, builds, dashboards: S each), the default query with
+  parameters (a GET which saves a query: M), logged-out viewers on a public install (L).
+- Tests of the touched crates (`phab-web`, `phab-app-differential`) with MySQL: 917 passed, 0
+  failed (the styles test which asserted the file list's `?after=1` fallback now asserts Rust's
+  page). `cargo +nightly fmt --check`, workspace clippy `-D warnings` and `test-nginx-routing.sh`
+  (0 failures) are clean.
