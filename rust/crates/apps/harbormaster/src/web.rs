@@ -224,6 +224,22 @@ pub async fn plans_page(
     page(request, clauses, paging).await
 }
 
+/// Every plan with these statuses (all of them for `None`) the viewer
+/// sees, newest first (the list pages them in its own order).
+///
+/// # Errors
+///
+/// The query's.
+pub async fn all_plans(
+    request: &ApiRequest<'_>,
+    statuses: Option<&[String]>,
+) -> Result<Vec<Plan>, MethodError> {
+    let clauses = statuses.map_or_else(Clauses::default, |statuses| {
+        in_clause("plan.planStatus", statuses)
+    });
+    Query::new(request, clauses, Order::Newest).all().await
+}
+
 /// The builds with these statuses and initiators (any for `None`),
 /// newest first, `size` at a time (`HarbormasterBuildSearchEngine`).
 pub async fn builds_page(

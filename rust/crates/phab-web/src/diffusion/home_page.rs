@@ -148,12 +148,13 @@ async fn is_flagged<S: WebState>(
 }
 
 /// `renderSearchForm()`: the "Pattern Search" form of the header, which
-/// searches `path`.
+/// searches `path`, with the request's `grep` as its value (none without
+/// one; an empty `?grep=` is an empty value).
 pub(super) fn search_form(
     resources: &mut Resources,
     viewer: &WebUser,
     context: &Context,
-    path: &str,
+    (path, grep): (&str, Option<&str>),
 ) -> String {
     resources.require("diffusion-icons-css");
     resources.require("diffusion-css");
@@ -173,7 +174,8 @@ pub(super) fn search_form(
             .with("name", "grep")
             .with("class", "diffusion-search-input")
             .with("sigil", "diffusion-search-input")
-            .with("placeholder", "Pattern Search"),
+            .with("placeholder", "Pattern Search")
+            .with("value", grep.map(str::to_owned)),
         None,
     );
     let form = page::form(
@@ -436,7 +438,7 @@ pub(crate) async fn render<S: WebState>(
     // `loadDiffusionContext()`, then the controller.
     resources.require("diffusion-repository-css");
     resources.require("diffusion-css");
-    let search = search_form(&mut resources, viewer, &context, "/");
+    let search = search_form(&mut resources, viewer, &context, ("/", None));
     let locate = locate_file(&mut resources, &context);
     // `buildNormalContent()`: the branch menu renders now.
     let branch_button = normal.as_ref().and_then(|normal| {

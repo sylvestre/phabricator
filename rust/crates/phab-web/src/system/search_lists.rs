@@ -2,10 +2,11 @@
 //! `PhabricatorSpacesNamespaceSearchEngine` and
 //! `PhabricatorWorkerBulkJobSearchEngine` on [`crate::search_page`], for
 //! installs without them: the engines' new user view (spaces) or their
-//! empty lists.
+//! empty lists; the spaces the viewer sees.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! spaces or bulk jobs the viewer can see (their items aren't ported).
+//! bulk jobs the viewer can see (their items aren't ported), and cursors
+//! of spaces outside the list.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -15,7 +16,7 @@ use phab_policy::Capability;
 use crate::error::PageError;
 use crate::phui::form::{Control, Token};
 use crate::phui::page::Application;
-use crate::phui::views::{Button, CrumbAction, Icon, ObjectList};
+use crate::phui::views::{Button, CrumbAction, Icon, ObjectItem, ObjectList};
 use crate::phui::{Attrs, Resources, TagView, div};
 use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
@@ -139,6 +140,10 @@ fn big_info(
 /// `/spaces/` (`key` is `None`) or `/spaces/query/<key>/` in the
 /// Phabricator style, when the viewer sees no space: the new user view on
 /// the default page, an empty list otherwise.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn spaces<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -148,17 +153,57 @@ pub(crate) async fn spaces<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let default_page = key.is_none();
-    let (key, title) = SPACE_ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
+    let (key, title) = SPACE_ENGINE.check(state, viewer, key, None).await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("spaces", "spaces_namespace"),
+        "PhabricatorSpacesNamespaceQuery",
+    )
+    .await?;
     let condition = if key == "active" {
-        "WHERE isArchived = 0"
+        "WHERE isArchived = 0 ORDER BY id DESC"
     } else {
-        ""
+        "ORDER BY id DESC"
     };
     let found = super::spaces::load(state.database(), condition).await?;
     let visible = super::spaces::allowed(state, viewer, &found, Capability::VIEW).await?;
-    if visible.into_iter().any(|visible| visible) {
-        return Err(PageError::Fallback("spaces the viewer can see"));
-    }
+    let found: Vec<super::spaces::Space> = found
+        .into_iter()
+        .zip(visible)
+        .filter_map(|(space, visible)| visible.then_some(space))
+        .collect();
+    let (shown, pager) = if errors.is_empty() {
+        let sliced = search_page::page_list(
+            &found,
+            |space| space.id,
+            cursor,
+            crate::search_form::PAGE_SIZE,
+        )?;
+        let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |space| space.id);
+        (sliced.items, pager)
+    } else {
+        (Vec::new(), None)
+    };
+    // `renderNewUserView()`: the default page without results.
+    let new_user = default_page && shown.is_empty();
+    let items: Vec<ObjectItem> = shown
+        .iter()
+        .map(|space| ObjectItem {
+            object_name: Some(format!("S{}", space.id)),
+            header: space.name.clone(),
+            href: Some(format!("/S{}", space.id)),
+            icons: if space.is_default {
+                vec![("fa-certificate".to_owned(), "Default Space".to_owned())]
+            } else {
+                Vec::new()
+            },
+            disabled: space.is_archived,
+            ..ObjectItem::default()
+        })
+        .collect();
     let can_create = crate::favorites::has_application_capability(
         state,
         &viewer.user.viewer(),
@@ -196,11 +241,11 @@ pub(crate) async fn spaces<S: WebState>(
         }],
         result_actions: Vec::new(),
         table: false,
-        new_user: default_page,
+        new_user,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
-            if default_page {
+            if new_user {
                 big_info(
                     resources,
                     (
@@ -213,6 +258,7 @@ pub(crate) async fn spaces<S: WebState>(
                 )
             } else {
                 ObjectList {
+                    items,
                     no_data: Some("No spaces found.".to_owned()),
                     ..ObjectList::default()
                 }
@@ -220,7 +266,7 @@ pub(crate) async fn spaces<S: WebState>(
             }
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -229,6 +275,7 @@ pub(crate) async fn spaces<S: WebState>(
         &frame,
         resources,
         query,
+        errors,
     )
 }
 

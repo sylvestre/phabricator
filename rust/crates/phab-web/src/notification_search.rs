@@ -72,6 +72,10 @@ fn controls(key: &str) -> Vec<Control> {
 
 /// `/notification/` (`key` is `None`) or `/notification/query/<key>/` in
 /// the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -84,6 +88,37 @@ pub(crate) async fn render<S: WebState>(
     let (cursor, base) = search_page::PageCursor::parse_key_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let unread = key == "unread";
+    if let Some(cursor) = cursor
+        && cursor_names_no_notification(state, viewer, cursor).await?
+    {
+        let frame = search_page::Frame::load(state, viewer, headers).await?;
+        let query = search_page::Query {
+            key,
+            title,
+            controls: controls(key),
+            crumb_actions: Vec::new(),
+            result_actions: Vec::new(),
+            table: false,
+            new_user: false,
+            application_menu: None,
+            pager: None,
+            results: Box::new(|_: &mut Resources| String::new()),
+        };
+        return search_page::render_errors(
+            state,
+            viewer,
+            headers,
+            path,
+            &ENGINE,
+            &frame,
+            Resources::new(0),
+            query,
+            vec![search_page::invalid_cursor_message(
+                cursor,
+                "PhabricatorNotificationQuery",
+            )],
+        );
+    }
     let (shown, loaded, ((next, previous), head)) =
         notification_panel::load_paged(state, viewer, unread, (cursor, PAGE_SIZE)).await?;
     let pager = search_page::Pager::from_cursor(
@@ -174,4 +209,27 @@ pub(crate) async fn render<S: WebState>(
     search_page::render(
         state, viewer, headers, path, &ENGINE, &frame, resources, query,
     )
+}
+
+/// Whether the cursor names none of the viewer's notifications: the
+/// cursor's query (`withKeys()` for the viewer) loads nothing and PHP
+/// raises its invalid cursor exception. A notification whose story the
+/// viewer can't see is left to the pager (PHP's).
+async fn cursor_names_no_notification<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    cursor: search_page::PageCursor,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE userPHID = ? AND chronologicalKey = ? LIMIT 1",
+        database.table("feed", "feed_storynotification")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .bind(cursor.id())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_none())
 }

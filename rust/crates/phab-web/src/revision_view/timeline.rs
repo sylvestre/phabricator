@@ -1447,6 +1447,9 @@ pub(super) enum Page {
     /// transactions before this ID (all of them without one), without
     /// hiding.
     Older(Option<i64>),
+    /// `/transactions/showolder/` before a cursor: the transactions just
+    /// newer than this ID, without hiding.
+    Newer(i64),
 }
 
 /// Loads the transactions, their comments and inline comments.
@@ -1473,19 +1476,20 @@ pub(super) async fn load_page<S: WebState>(
     page: Page,
 ) -> Result<Timeline, PageError> {
     let database = state.database();
-    let before = match page {
-        Page::Older(Some(_)) => " AND id < ?",
-        Page::Older(None) | Page::Revision => "",
+    let (before, order) = match page {
+        Page::Older(Some(_)) => (" AND id < ?", "DESC"),
+        Page::Newer(_) => (" AND id > ?", "ASC"),
+        Page::Older(None) | Page::Revision => ("", "DESC"),
     };
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
            transactionType, oldValue, newValue, contentSource, metadata, dateCreated \
-         FROM {} WHERE objectPHID = ?{before} ORDER BY id DESC LIMIT {}",
+         FROM {} WHERE objectPHID = ?{before} ORDER BY id {order} LIMIT {}",
         database.table("differential", "differential_transaction"),
         PAGE_SIZE + 1
     );
     let mut query = phab_db::sqlx::query(&sql).bind(revision.phid.as_str());
-    if let Page::Older(Some(after)) = page {
+    if let Page::Older(Some(after)) | Page::Newer(after) = page {
         // The pager loads the transaction of its cursor, as the viewer
         // (`newInternalCursorFromExternalCursor()`): PHP fails or raises
         // the policy exception of its object when it doesn't load; the
@@ -1516,11 +1520,21 @@ pub(super) async fn load_page<S: WebState>(
         .map_err(DbError::from)?;
     let next_page = if found.len() > PAGE_SIZE {
         found.truncate(PAGE_SIZE);
-        found.last().map(|row| rows::int(row, "id")).transpose()?
+        // Before a cursor (loaded oldest first), the cursor of the "Show
+        // Older Changes" link is the page's oldest transaction too.
+        if matches!(page, Page::Newer(_)) {
+            found.first()
+        } else {
+            found.last()
+        }
+        .map(|row| rows::int(row, "id"))
+        .transpose()?
     } else {
         None
     };
-    found.reverse();
+    if !matches!(page, Page::Newer(_)) {
+        found.reverse();
+    }
     let mut transactions = Vec::new();
     let mut comment_phids = Vec::new();
     for row in &found {

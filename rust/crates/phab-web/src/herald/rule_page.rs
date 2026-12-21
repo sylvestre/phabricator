@@ -347,7 +347,7 @@ async fn load_timeline<'a, S: WebState>(
     state: &S,
     scope: &Scope,
     object: &Phid,
-    (transactions, after): (&'a [Transaction], Option<i64>),
+    (transactions, cursor): (&'a [Transaction], Option<TimelineCursor>),
 ) -> Result<(Vec<Vec<Shown<'a>>>, Option<i64>), PageError> {
     let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
     let visible = phab_app_differential::storage::visible_subjects(
@@ -367,12 +367,14 @@ async fn load_timeline<'a, S: WebState>(
     // The pager loads its cursor as the viewer
     // (`newInternalCursorFromExternalCursor()`): PHP fails when it
     // doesn't load; the links' cursors are transactions of the rule.
-    if let Some(after) = after
-        && !visible.iter().any(|transaction| transaction.id == after)
+    if let Some(cursor) = cursor
+        && !visible
+            .iter()
+            .any(|transaction| transaction.id == cursor.id())
     {
         return Err(PageError::Fallback("a cursor outside the timeline"));
     }
-    let (page, next) = page_of(visible, after);
+    let (page, next) = page_at(visible, cursor);
     let groups = shown_groups(page, should_hide, |transaction| {
         Ok(("fa-pencil", None, title(transaction, object)?))
     })?;
@@ -383,6 +385,51 @@ async fn load_timeline<'a, S: WebState>(
 /// `AphrontCursorPagerView` of 100): of the visible transactions, oldest
 /// first, the newest page of those before `after` (by ID), and when older
 /// ones remain, the next page's cursor, the page's oldest transaction.
+/// The cursor of a timeline's page: `after` names older transactions,
+/// `before` newer ones (a link nobody draws, which PHP answers all the
+/// same).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimelineCursor {
+    After(i64),
+    Before(i64),
+}
+
+impl TimelineCursor {
+    /// The transaction the cursor names.
+    pub(crate) fn id(self) -> i64 {
+        match self {
+            Self::After(id) | Self::Before(id) => id,
+        }
+    }
+}
+
+/// [`page_of()`] of a cursor either way: before a cursor
+/// (`setIsQueryOrderReversed()`), the 100 transactions just newer than it,
+/// and when more remain (`getHasMoreResults()`), the cursor of the "Show
+/// Older Changes" link, the page's oldest transaction (`setNextPageID()`
+/// of the last result).
+pub(crate) fn page_at(
+    visible: Vec<&Transaction>,
+    cursor: Option<TimelineCursor>,
+) -> (Vec<&Transaction>, Option<i64>) {
+    match cursor {
+        None => page_of(visible, None),
+        Some(TimelineCursor::After(after)) => page_of(visible, Some(after)),
+        Some(TimelineCursor::Before(before)) => {
+            let mut newer: Vec<&Transaction> = visible
+                .into_iter()
+                .filter(|transaction| transaction.id > before)
+                .collect();
+            if newer.len() <= TRANSACTION_PAGE {
+                return (newer, None);
+            }
+            newer.truncate(TRANSACTION_PAGE);
+            let next = newer.first().map(|transaction| transaction.id);
+            (newer, next)
+        }
+    }
+}
+
 pub(crate) fn page_of(
     visible: Vec<&Transaction>,
     after: Option<i64>,
@@ -679,7 +726,7 @@ pub(crate) async fn older_events<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    (phid, after, quote): (&Phid, Option<i64>, (Option<&str>, Option<&str>)),
+    (phid, cursor, quote): (&Phid, Option<TimelineCursor>, (Option<&str>, Option<&str>)),
     resources: &mut Resources,
 ) -> Result<String, PageError> {
     let (scope, rule) = visible_rule(state, viewer, phid).await?;
@@ -689,7 +736,7 @@ pub(crate) async fn older_events<S: WebState>(
         &rule.phid,
     )
     .await?;
-    let (groups, next) = load_timeline(state, &scope, &rule.phid, (&transactions, after)).await?;
+    let (groups, next) = load_timeline(state, &scope, &rule.phid, (&transactions, cursor)).await?;
     let authors: Vec<Phid> = groups
         .iter()
         .flatten()

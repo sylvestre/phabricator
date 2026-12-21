@@ -68,5 +68,85 @@
    "__metablock__": "1",
    "viewData": "[]"
   }
+ },
+ {
+  "name": "the second page of build plan 1's long timeline",
+  "path": "/transactions/showolder/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/?after=23",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "build plan 1's timeline after another cursor, with a quote target",
+  "path": "/transactions/showolder/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/?after=60&quoteTargetID=UQ0_9&quoteRef=x",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "build plan 1's timeline before its first transaction (a page, more remain)",
+  "path": "/transactions/showolder/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/?before=1",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "build plan 1's timeline before a cursor (less than a page)",
+  "path": "/transactions/showolder/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/?before=50",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "H28's timeline before a cursor (more remain)",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?before=5",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "H28's timeline before a cursor (less than a page)",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?before=200",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "D2's long timeline before a cursor (more remain)",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?before=1204&quoteTargetID=UQ0_2&quoteRef=D2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
+  }
+ },
+ {
+  "name": "D2's long timeline before a cursor (less than a page)",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?before=1350&quoteTargetID=UQ0_2&quoteRef=D2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
+  }
  }
 ]

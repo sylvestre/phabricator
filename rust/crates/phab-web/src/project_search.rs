@@ -248,19 +248,34 @@ pub(crate) async fn render<S: WebState>(
         watcher: (key == "watching").then(|| viewer_phid.clone()),
         active_only: key != "all",
     };
-    let sliced = phab_app_project::web::list_paged(
-        &scope.request(),
-        &list_query,
-        &search_page::PageCursor::paging(cursor, crate::search_form::PAGE_SIZE),
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("project", "project"),
+        "PhabricatorProjectQuery",
     )
-    .await
-    .map_err(|error| match error {
-        // PHP's exception for a cursor which names no project.
-        phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
-            PageError::Fallback("an invalid cursor")
+    .await?;
+    let sliced = if errors.is_empty() {
+        phab_app_project::web::list_paged(
+            &scope.request(),
+            &list_query,
+            &search_page::PageCursor::paging(cursor, crate::search_form::PAGE_SIZE),
+        )
+        .await
+        .map_err(|error| match error {
+            // PHP's exception for a cursor the viewer can't load.
+            phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
+                PageError::Fallback("an invalid cursor")
+            }
+            other => crate::harbormaster::method_error(other),
+        })?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
         }
-        other => crate::harbormaster::method_error(other),
-    })?;
+    };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |project| project.id);
     let projects = sliced.items;
     // `withSpaceIsArchived(false)`; the list has no milestones, whose
@@ -371,7 +386,7 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }

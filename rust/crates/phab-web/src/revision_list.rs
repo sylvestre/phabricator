@@ -626,11 +626,11 @@ pub(crate) async fn render<S: WebState>(
     {
         return render_saved(state, viewer, headers, path, saved, query).await;
     }
-    if key.is_none() && has_query_data(query) {
+    if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows it;
         // what Rust leaves to PHP is checked before writing.
         ENGINE.check_saved(state, viewer, None).await?;
-        request_cursor(path, query)?;
+        search_page::request_cursor(path, query)?;
         if ENGINE.has_pinned_queries(state, viewer).await? {
             return Err(PageError::Fallback("saved search queries"));
         }
@@ -650,12 +650,29 @@ pub(crate) async fn render<S: WebState>(
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let bucket = bucket(key);
     let mut pager = None;
-    let results = if let Some(bucket) = bucket {
-        if cursor.is_some() {
-            // A bucketed query shows every result (`getPageSize()`).
-            return Err(PageError::Fallback("a cursor on a bucketed query"));
-        }
-        Results::Groups(queue::bucket_groups(state, viewer, bucket).await?)
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("differential", "differential_revision"),
+        "DifferentialRevisionQuery",
+    )
+    .await?;
+    let results = if bucket.is_some() && !errors.is_empty() {
+        Results::Groups(Vec::new())
+    } else if let Some(bucket) = bucket {
+        // A bucketed query pages by the bucket's page size, before
+        // bucketing.
+        let (groups, next, previous) =
+            queue::bucket_groups_paged(state, viewer, bucket, cursor).await?;
+        pager = search_page::Pager::from_cursor(
+            &base,
+            cursor,
+            next.map(|id| id.to_string()),
+            previous.map(|id| id.to_string()),
+        );
+        Results::Groups(groups)
+    } else if !errors.is_empty() {
+        Results::List(Vec::new())
     } else {
         let scope = crate::harbormaster::Scope::new(state, viewer);
         let author = (key == "authored").then_some(&viewer.user.phid);
@@ -678,6 +695,7 @@ pub(crate) async fn render<S: WebState>(
     };
     if matches!(&results, Results::List(revisions) if revisions.is_empty())
         && path == "/differential/"
+        && errors.is_empty()
     {
         return Err(PageError::Fallback("the new user view"));
     }
@@ -686,7 +704,15 @@ pub(crate) async fn render<S: WebState>(
         state,
         viewer,
         headers,
-        (path, key, title, Saved::default()),
+        (
+            path,
+            key,
+            title,
+            Saved {
+                query_errors: errors,
+                ..Saved::default()
+            },
+        ),
         controls,
         (results, pager),
     )
@@ -721,48 +747,6 @@ fn create_diff() -> CrumbAction {
     }
 }
 
-/// The pager's cursor of a default page with query data, and the URI its
-/// links alter: the request's, without `after` and `before`, as
-/// `PhutilURI` writes it back (plain parameters only).
-fn request_cursor(
-    path: &str,
-    query: Option<&str>,
-) -> Result<(Option<search_page::PageCursor>, String), PageError> {
-    let plain = |text: &str| {
-        text.bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-    };
-    let mut cursors = Vec::new();
-    let mut others = Vec::new();
-    for pair in query
-        .unwrap_or_default()
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-    {
-        match pair.split_once('=') {
-            Some(("after" | "before", _)) => cursors.push(pair),
-            Some((name, value)) if plain(name) && plain(value) => others.push(pair),
-            _ => others.push(""),
-        }
-    }
-    let (cursor, _) = search_page::PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
-    let base = if others.iter().all(|pair| !pair.is_empty()) {
-        format!("{path}?{}", others.join("&"))
-    } else {
-        // Links Rust can't write like `PhutilURI`: only without a pager.
-        String::new()
-    };
-    Ok((cursor, base))
-}
-
-/// Whether a `GET` of the default page has query data
-/// (`getPassthroughRequestData()` but the pager's and NUX's exempt keys).
-fn has_query_data(query: Option<&str>) -> bool {
-    form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
-        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
-    })
-}
-
 /// `/differential/query/<key>/` of a query somebody saved without naming
 /// it, which PHP shows as an "Advanced Search" with its form open.
 async fn render_saved<S: WebState>(
@@ -788,7 +772,7 @@ async fn render_saved_of<S: WebState>(
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
     let (cursor, base) = if from_request {
-        request_cursor(path, query)?
+        search_page::request_cursor(path, query)?
     } else {
         search_page::PageCursor::parse_on(path, Some(key), query)?
     };
@@ -1026,11 +1010,14 @@ async fn render_results<S: WebState>(
     // The advanced search runs no query: it renders no results.
     if let Results::List(revisions) = &results
         && !saved.advanced
+        && saved.query_errors.is_empty()
     {
         list_items = Some(build_items(&mut resources, chrome, revisions, &facts));
     }
     let facts_ref = &facts;
     let results_ref = &results;
+    // `newOverflowingView()`: a bucketed query with paging controls.
+    let overflowing = matches!(results, Results::Groups(_)) && pager.is_some();
     let children = Box::new(move |resources: &mut Resources| {
         match results_ref {
             Results::List(_) => ObjectList {
@@ -1040,6 +1027,14 @@ async fn render_results<S: WebState>(
             .render(resources),
             Results::Groups(groups) => {
                 let mut html = String::new();
+                if overflowing {
+                    html.push_str(&crate::phui::layout::info_list_flush(
+                        resources,
+                        "warning",
+                        Some("Buckets Overflowing"),
+                        &[crate::diffusion::commit_list::OVERFLOWING.to_owned()],
+                    ));
+                }
                 for (name, no_data, revisions) in groups {
                     // A list view with a header, in its own box.
                     let items = build_items(resources, chrome, revisions, facts_ref);

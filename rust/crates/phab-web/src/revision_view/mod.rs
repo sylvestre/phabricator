@@ -566,7 +566,10 @@ pub(crate) async fn older_events<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     (revision, view_data): (&Revision, &Value),
-    (after, quote): (Option<i64>, (&str, &str)),
+    (cursor, quote): (
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (&str, &str),
+    ),
     resources: &mut Resources,
 ) -> Result<String, PageError> {
     let unusual = || PageError::Fallback("unusual view data");
@@ -605,7 +608,15 @@ pub(crate) async fn older_events<S: WebState>(
         viewer,
         revision,
         ((left, right), &comparison),
-        timeline::Page::Older(after),
+        match cursor {
+            None => timeline::Page::Older(None),
+            Some(crate::herald::rule_page::TimelineCursor::After(after)) => {
+                timeline::Page::Older(Some(after))
+            }
+            Some(crate::herald::rule_page::TimelineCursor::Before(before)) => {
+                timeline::Page::Newer(before)
+            }
+        },
     )
     .await?;
     let handles = load_handles(state, viewer, &timeline.handles()).await?;

@@ -261,13 +261,25 @@ pub(crate) async fn render<S: WebState>(
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("herald", "herald_rule"), "HeraldRuleQuery")
+            .await?;
     let mut page = load_rule_list(state, &scope, viewer, key).await?;
-    let sliced = search_page::page_list(
-        &std::mem::take(&mut page.rules),
-        |rule| rule.id,
-        cursor,
-        crate::search_form::PAGE_SIZE,
-    )?;
+    let rules = std::mem::take(&mut page.rules);
+    let sliced = if errors.is_empty() {
+        search_page::page_list(
+            &rules,
+            |rule| rule.id,
+            cursor,
+            crate::search_form::PAGE_SIZE,
+        )?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
+        }
+    };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |rule| rule.id);
     page.rules = sliced.items;
     let authors: Vec<Phid> = page
@@ -318,8 +330,8 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }
 
@@ -468,17 +480,33 @@ pub(crate) async fn render_transcripts<S: WebState>(
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = TRANSCRIPT_ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
-    if let Some(cursor) = cursor {
-        let id =
-            i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))?;
-        check_cursor(state, &scope, id).await?;
-    }
-    let (sliced, page) = super::lists::load_transcript_paged(state, &scope, cursor).await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("herald", "herald_transcript"),
+        "HeraldTranscriptQuery",
+    )
+    .await?;
+    let loaded = if errors.is_empty() {
+        if let Some(cursor) = cursor {
+            let id =
+                i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))?;
+            check_cursor(state, &scope, id).await?;
+        }
+        Some(super::lists::load_transcript_paged(state, &scope, cursor).await?)
+    } else {
+        None
+    };
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     let resources = Resources::new(0);
-    let items = transcript_items(&frame.chrome, &page)?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |row| row.id);
+    let (items, pager) = match &loaded {
+        Some((sliced, page)) => (
+            transcript_items(&frame.chrome, page)?,
+            search_page::Pager::from_paged(&base, cursor, sliced, |row| row.id),
+        ),
+        None => (Vec::new(), None),
+    };
     let query = search_page::Query {
         key,
         title,
@@ -514,7 +542,7 @@ pub(crate) async fn render_transcripts<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -523,5 +551,6 @@ pub(crate) async fn render_transcripts<S: WebState>(
         &frame,
         resources,
         query,
+        errors,
     )
 }

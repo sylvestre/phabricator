@@ -5,12 +5,13 @@
 //! Ajax answer (`AphrontAjaxResponse`) byte for byte with PHP's.
 //!
 //! Ported: revisions, with the revision page's timeline
-//! (`revision_view::timeline`), and Herald rules, with the rule page's
-//! (`herald::rule_older_events()`); each page holds 100 transactions and
-//! links to the next. Left to PHP (`421`):
+//! (`revision_view::timeline`), Herald rules, with the rule page's
+//! (`herald::rule_older_events()`), and build plans, with the plan page's
+//! (`harbormaster::phabricator::plan_older_events()`); each page holds 100
+//! transactions and links to the next. Left to PHP (`421`):
 //! other objects,
-//! objects which don't load or the viewer can't see (PHP's 404), pages
-//! before a cursor (`before`),
+//! objects which don't load or the viewer can't see (PHP's 404), both
+//! cursors at once,
 //! requests without the quote target the pages send, view data unlike the
 //! revision page's, what the timeline leaves to PHP, and viewers whose
 //! resources PHP serves otherwise.
@@ -27,10 +28,15 @@ use phab_policy::application;
 use serde_json::{Value, json};
 
 use crate::error::PageError;
+use crate::herald::rule_page::TimelineCursor;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `GET` or `POST /transactions/showolder/<phid>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn show_older<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -45,29 +51,58 @@ pub(crate) async fn show_older<S: WebState>(
         return Err(PageError::Fallback("Quicksand requests"));
     }
     let is_rule = phid.starts_with("PHID-HRUL-");
-    if !phid.starts_with("PHID-DREV-") && !is_rule {
+    let is_plan = phid.starts_with("PHID-HMCP-");
+    if !phid.starts_with("PHID-DREV-") && !is_rule && !is_plan {
         return Err(PageError::Fallback("timelines of objects not ported"));
     }
-    if !is_rule {
+    if !is_rule && !is_plan {
         viewer
             .require_application(state, application::DIFFERENTIAL)
             .await?;
     }
-    // `AphrontCursorPagerView::readFromRequest()`.
-    if parameters
-        .get("before")
-        .is_some_and(|before| !before.is_empty())
-    {
-        return Err(PageError::Fallback("pages of newer transactions"));
-    }
-    let after = match parameters.get("after").map(String::as_str) {
-        None | Some("") => None,
-        Some(text) if text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit()) => Some(
-            text.parse::<i64>()
-                .map_err(|_| PageError::Fallback("unusual cursors"))?,
-        ),
-        Some(_) => return Err(PageError::Fallback("unusual cursors")),
+    // `AphrontCursorPagerView::readFromRequest()`: `after`, or `before`
+    // (newer transactions); both at once slice the page oddly, PHP's.
+    let id = |name: &str| match parameters.get(name).map(String::as_str) {
+        None | Some("") => Ok(None),
+        Some(text) if text.len() < 10 && text.bytes().all(|byte| byte.is_ascii_digit()) => text
+            .parse::<i64>()
+            .map(Some)
+            .map_err(|_| PageError::Fallback("unusual cursors")),
+        Some(_) => Err(PageError::Fallback("unusual cursors")),
     };
+    let after = match (id("after")?, id("before")?) {
+        (Some(_), Some(_)) => return Err(PageError::Fallback("two cursors")),
+        (Some(after), None) => Some(TimelineCursor::After(after)),
+        (None, Some(before)) => Some(TimelineCursor::Before(before)),
+        (None, None) => None,
+    };
+    if is_plan {
+        let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+        crate::hovercard::viewer_time_zone(state, &viewer).await?;
+        let mut resources = crate::phui::Resources::new(block);
+        let timeline = crate::harbormaster::phabricator::plan_older_events(
+            state,
+            &viewer,
+            &headers,
+            (
+                &Phid::new(&phid),
+                after,
+                (
+                    parameters.get("quoteTargetID").map(String::as_str),
+                    parameters.get("quoteRef").map(String::as_str),
+                ),
+            ),
+            &mut resources,
+        )
+        .await
+        .map_err(|error| match error {
+            PageError::NotFound | PageError::PolicyDenied => {
+                PageError::Fallback("objects which don't load")
+            }
+            other => other,
+        })?;
+        return answer(state, &headers, &resources, &timeline);
+    }
     if is_rule {
         let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
         crate::hovercard::viewer_time_zone(state, &viewer).await?;

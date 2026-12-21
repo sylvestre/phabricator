@@ -7545,3 +7545,65 @@ cache (#8), and the medium-frequency workflow requests the other branch didn't t
   a cursor which isn't the rule's stays PHP's). `cargo +nightly fmt --check`, workspace clippy
   `-D warnings` and `test-nginx-routing.sh` (0 failures) are clean. No write path changed: no
   write corpus touched.
+
+## 2026-12-21: the fallback tail (branch `wip/fallback-tail`)
+
+What `rust/FALLBACK_AUDIT.md`'s ranking still marked as left in rows #2, #3, #6 and #7 (merged
+from `wip/timelines-images` a095db7466).
+
+- **PHP's invalid cursor page** (`PhabricatorInvalidQueryCursorException`, `search_page.rs`
+  `invalid_cursor()` and `render_errors()`): a cursor which names no row of the list's table
+  draws "Query Errors" in the search box (`setFormErrors()`, a titled `PHUIInfoView` between the
+  info view and the form: `ObjectBox::form_errors`), no results, no "Use Results", no pager,
+  with ``Cursor "N" does not identify a valid object in query "<QueryClass>".``. On every list
+  Rust pages: notifications and feed (by `chronologicalKey`), revisions, people, projects,
+  files, Herald rules and transcripts, commits, repositories, buildables, builds, build plans,
+  dashboards, panels, spaces.
+- **Pagers left** (#2): build plans by name (`apps/harbormaster/src/web.rs::all_plans()`, then
+  `ORDER BY name, id DESC` and `page_list()`); spaces (`system/search_lists.rs`: the spaces the
+  viewer sees by ID, "S1" items with the default space's icon, archived ones disabled); the
+  bucketed queries with cursors, "Active Audits" (`diffusion/commit_list.rs`) and Differential's
+  dashboard, `active` and `action-not-accepted` (`queue.rs::bucket_groups_paged()`): buckets
+  over a page of 1,000 objects and PHP's "Buckets Overflowing" warning when the pager shows. The
+  dashboard panel's bucketed revisions past a page stay PHP's.
+- **Default query with parameters** (#3), people (`people_search.rs`, `search_form.rs::RequestQuery`):
+  `/people/?nameLike=…` reads the fields as `buildSavedQueryFromRequest()` (the engine's field
+  order, unknown keys ignored), saves the same `search_savedquery` row as PHP (digest key,
+  duplicate ignored) and draws the saved query with "Save Query"; the saved queries' pages
+  (`/people/query/<key>/`) too. The MFA constraint, dates, fulltext queries, IDs and orders
+  Rust doesn't run stay PHP's, checked before writing. Other engines (projects, commits,
+  Herald, files, feed) left.
+- **Diffusion directory browse with parameters** (#6, `diffusion/phabricator.rs::check_browse()`):
+  the parameters PHP's controller doesn't read are ignored; an empty `?grep=` is the search
+  form's empty value; a non-empty `grep` (the code search page), `offset` and `lint` stay
+  PHP's. `before`, `view` and line ranges are file pages' parameters (file pages are PHP's).
+- **Older timeline pages** (#7, `timeline_ajax.rs`, `harbormaster/phabricator.rs`,
+  `herald/rule_page.rs::page_at()`, `revision_view/timeline.rs::Page::Newer`): build plans'
+  older pages, and `before` cursors for revisions, Herald rules and build plans (the 100
+  transactions just newer than the cursor, `setIsQueryOrderReversed()`, with the link to the
+  page's oldest when more remain); both cursors at once stay PHP's. Steps' and dashboards'
+  older pages left.
+- **Scripts**: `page-compare.py --viewer-pages tail` (`TAIL_PAGES`, as alice: the pages
+  above); `parity/ajax/long-timelines.json` gains build plan pages and `before` cursors (on a
+  copy seeded by `seed-long-timelines.sh`).
+- **Checks** on a fresh fab71 from `cebu-20261216.sql`: alice 850 / 10 / 4 and admin 906 / 22 /
+  4 (D9115's 4), as before; `COMMON_PAGES` 56 / 20 / 0 → 60 / 16 / 0 (the invalid cursor pages
+  of notifications, twice, and dashboards, and `/diffusion/2/browse/master/?x=1`);
+  `TAIL_PAGES` 42 / 0 / 0; `show-older.json` 167 / 6 / 0, as before. People's GET writes: the
+  rows Rust writes equal PHP's for six parameter sets as alice and as admin (`/people/?mfa=true`
+  as admin is PHP's, nothing written by Rust). On a seeded throwaway copy (fab70): 130 extra
+  build plans (some disabled or admin-only), lists and cursors 8 / 0 / 0 as alice and admin;
+  three spaces (default, admin-only, archived with an HTML name) 6 / 0 / 0 as both; three
+  commits raised concerns, the bucketed pages 10 / 0 / 0; 18 saved people queries and their
+  pages 19 / 1 / 0 (the 1: the MFA query, PHP's); after
+  `seed-long-timelines.sh`, `long-timelines.json` 14 / 1 / 0 as alice and admin (before 6 / 1
+  / 0; the 1 left is a cursor of another rule).
+- Fallback sites: 3,369 at a095db7466 → 3,380 (common 222 → 226). Broad guards removed ("more
+  than a page of build plans", "spaces the viewer can see", "a cursor on a bucketed query"
+  twice, "more than a page of commits", "pages of newer transactions") and narrow ones added
+  on the newly ported paths (see FALLBACK_AUDIT.md).
+- Tests of the touched crates with MySQL (phab-web, phab-app-harbormaster): 730 passed, 0
+  failed (styles tests now assert the spaces list, the invalid cursor page, `before` pages and
+  the approval queue's 404 for non-administrators). `cargo +nightly fmt --check`, workspace
+  clippy `-D warnings` and `test-nginx-routing.sh` (0 failures) are clean.
+

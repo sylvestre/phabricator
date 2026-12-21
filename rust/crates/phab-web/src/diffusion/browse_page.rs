@@ -345,7 +345,7 @@ pub(super) async fn render<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check(&context, query)?;
+    phabricator::check_browse(&context, query)?;
     if context.commit.is_some() {
         return Err(PageError::Fallback("browsing a symbolic commit"));
     }
@@ -385,7 +385,12 @@ pub(super) async fn render<S: WebState>(
     } else {
         context.path.as_str()
     };
-    let search = super::home_page::search_form(&mut resources, viewer, &context, path);
+    let grep = form_urlencoded::parse(query.unwrap_or("").as_bytes())
+        .filter(|(key, _)| key == "grep")
+        .last()
+        .map(|(_, value)| value.into_owned());
+    let search =
+        super::home_page::search_form(&mut resources, viewer, &context, (path, grep.as_deref()));
     Chrome::will_render(&mut resources);
 
     // The two-column view renders its footer first.

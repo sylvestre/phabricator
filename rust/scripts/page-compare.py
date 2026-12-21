@@ -846,6 +846,37 @@ COMMON_PAGES = [
     "/D1?large=true&id=1", "/project/profile/1/?x=1",
 ]
 
+# `wip/fallback-tail`: cursors which name no object (PHP's "Query Errors"
+# box), bucketed queries with cursors (the overflowing buckets warning),
+# build plans paged by name, the spaces list, the default people query
+# with parameters (PHP saves it: Rust saves the same row; the saved query's
+# key follows from its parameters) and the saved query's page, and a
+# directory's browse page with parameters its controller doesn't read.
+# As alice: `--viewer-pages tail <phsid>`.
+TAIL_PAGES = [
+    "/notification/?after=13", "/notification/query/all/?before=13",
+    "/dashboard/query/all/?after=1", "/dashboard/panel/query/all/?after=99999",
+    "/project/query/all/?after=999999", "/people/?after=999999",
+    "/differential/query/all/?after=999999", "/differential/?after=999999",
+    "/herald/query/all/?after=99999", "/herald/transcript/?after=9999999",
+    "/file/?after=999999", "/diffusion/commit/query/all/?after=999999",
+    "/diffusion/query/all/?after=99999", "/feed/?before=12",
+    "/harbormaster/query/all/?after=999999", "/harbormaster/build/?after=999999",
+    "/harbormaster/plan/?after=999999", "/spaces/query/all/?after=1",
+    "/differential/?after=54", "/differential/?before=7",
+    "/differential/query/active/?after=9111", "/differential/query/active/?before=1",
+    "/differential/query/action-not-accepted/?after=3",
+    "/diffusion/commit/?after=101", "/diffusion/commit/query/active/?before=1",
+    "/harbormaster/plan/", "/harbormaster/plan/query/all/",
+    "/spaces/", "/spaces/query/all/", "/spaces/query/active/",
+    "/people/?nameLike=al", "/people/query/4UREkl1lJjpf/",
+    "/people/?usernames=alice,bob", "/people/?isAdmin=true&order=oldest",
+    "/people/?username=alice", "/people/?isDisabled=false&isBot=",
+    "/people/?utm_source=x", "/people/?isSystemAgent=1",
+    "/people/?nameLike=a&after=40", "/people/query/4UREkl1lJjpf/?after=40",
+    "/diffusion/2/browse/master/?grep=", "/diffusion/2/browse/master/dir/?utm_source=x",
+]
+
 # Timelines longer than PHP's first page (100 transactions), on a copy
 # seeded by `seed-long-timelines.sh` once the other lists are compared: D2
 # (alice sees the newest page, admin the events from his latest comment),
@@ -921,6 +952,8 @@ VIEWER_PAGES = {
     "common": COMMON_PAGES,
     # Not a viewer: the seeded long timelines, as alice or admin.
     "timelines": TIMELINE_PAGES,
+    # Not a viewer: the pages of `wip/fallback-tail`, as alice.
+    "tail": TAIL_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

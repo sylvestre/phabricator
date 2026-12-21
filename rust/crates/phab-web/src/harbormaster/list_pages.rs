@@ -145,12 +145,23 @@ pub(crate) async fn buildables<S: WebState>(
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = BUILDABLES.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
-    let page = harbormaster::buildables_page(
-        &scope.request(),
-        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("harbormaster", "harbormaster_buildable"),
+        "HarbormasterBuildableQuery",
     )
-    .await
-    .map_err(|error| cursor_error(error, cursor))?;
+    .await?;
+    let page = if errors.is_empty() {
+        harbormaster::buildables_page(
+            &scope.request(),
+            &search_page::PageCursor::paging(cursor, PAGE_SIZE),
+        )
+        .await
+        .map_err(|error| cursor_error(error, cursor))?
+    } else {
+        empty_page()
+    };
     // `getHarbormasterBuildableDisplayPHID()`: a diff shows its revision.
     let objects: Vec<Phid> = page
         .items
@@ -248,7 +259,7 @@ pub(crate) async fn buildables<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -257,7 +268,17 @@ pub(crate) async fn buildables<S: WebState>(
         &frame,
         Resources::new(0),
         query,
+        errors,
     )
+}
+
+/// The page of a query which raised an exception: nothing.
+fn empty_page<T>() -> harbormaster::Page<T> {
+    harbormaster::Page {
+        items: Vec::new(),
+        next: None,
+        previous: None,
+    }
 }
 
 /// `buildSearchForm()` of the buildables' builtin query.
@@ -345,14 +366,25 @@ pub(crate) async fn builds<S: WebState>(
         .map(|status| (*status).to_owned())
         .collect();
     let initiators = [viewer.user.phid.as_str().to_owned()];
-    let page = harbormaster::builds_page(
-        &request,
-        (!statuses.is_empty()).then_some(&statuses[..]),
-        (key == "initiated").then_some(&initiators[..]),
-        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("harbormaster", "harbormaster_build"),
+        "HarbormasterBuildQuery",
     )
-    .await
-    .map_err(|error| cursor_error(error, cursor))?;
+    .await?;
+    let page = if errors.is_empty() {
+        harbormaster::builds_page(
+            &request,
+            (!statuses.is_empty()).then_some(&statuses[..]),
+            (key == "initiated").then_some(&initiators[..]),
+            &search_page::PageCursor::paging(cursor, PAGE_SIZE),
+        )
+        .await
+        .map_err(|error| cursor_error(error, cursor))?
+    } else {
+        empty_page()
+    };
     // `HarbormasterBuildView`: the buildables' objects and the
     // initiators, by their handles.
     let buildables = harbormaster::buildables_by_phid(
@@ -445,8 +477,8 @@ pub(crate) async fn builds<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &BUILDS, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &BUILDS, &frame, resources, query, errors,
     )
 }
 
@@ -516,7 +548,7 @@ pub(crate) async fn plans<S: WebState>(
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let (cursor, _base) = search_page::PageCursor::parse_on(path, key, query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PLANS.check(state, viewer, key, None).await?;
     // `addActionToCrumbs()`: viewers who may create plans get the edit
     // engine's forms.
@@ -529,22 +561,25 @@ pub(crate) async fn plans<S: WebState>(
     }
     .crumb_action(state, viewer)
     .await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("harbormaster", "harbormaster_buildplan"),
+        "HarbormasterBuildPlanQuery",
+    )
+    .await?;
     let scope = Scope::new(state, viewer);
     let active = ["active".to_owned()];
-    let page = harbormaster::plans_page(
-        &scope.request(),
-        (key == "active").then_some(&active[..]),
-        &search_page::PageCursor::paging(cursor, PAGE_SIZE),
-    )
-    .await
-    .map_err(|error| cursor_error(error, cursor))?;
-    if cursor.is_some() || page.next.is_some() {
-        // The query pages by ID, the list sorts the page by name.
-        return Err(PageError::Fallback("more than a page of build plans"));
-    }
+    let mut plans = if errors.is_empty() {
+        harbormaster::all_plans(&scope.request(), (key == "active").then_some(&active[..]))
+            .await
+            .map_err(method_error)?
+    } else {
+        Vec::new()
+    };
     // The query's default order (`getBuiltinOrders()`): by name, then the
-    // newest first, as MySQL collates the names.
-    let mut plans = page.items;
+    // newest first, as MySQL collates the names; it pages by the cursor
+    // plan's name and ID, so the list is paged in that order.
     if !plans.is_empty() {
         let database = state.database();
         let sql = format!(
@@ -561,6 +596,13 @@ pub(crate) async fn plans<S: WebState>(
             .collect::<Result<Vec<i64>, _>>()?;
         plans.sort_by_key(|plan| order.iter().position(|id| *id == plan.id));
     }
+    let (plans, pager) = if errors.is_empty() {
+        let sliced = search_page::page_list(&plans, |plan| plan.id, cursor, PAGE_SIZE)?;
+        let pager = Pager::from_paged(&base, cursor, &sliced, |plan| plan.id);
+        (sliced.items, pager)
+    } else {
+        (Vec::new(), None)
+    };
     let plan_phids: Vec<Phid> = plans.iter().map(|plan| plan.phid.clone()).collect();
     if !phab_db::edges::load_edges(
         state.database(),
@@ -602,7 +644,7 @@ pub(crate) async fn plans<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,
@@ -612,7 +654,7 @@ pub(crate) async fn plans<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -621,6 +663,7 @@ pub(crate) async fn plans<S: WebState>(
         &frame,
         Resources::new(0),
         query,
+        errors,
     )
 }
 

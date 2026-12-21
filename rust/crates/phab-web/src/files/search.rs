@@ -191,7 +191,14 @@ pub(crate) async fn render<S: WebState>(
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
-    let (rows, result) = load(state, viewer, key, cursor).await?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("file", "file"), "PhabricatorFileQuery")
+            .await?;
+    let (rows, result) = if errors.is_empty() {
+        load(state, viewer, key, cursor).await?
+    } else {
+        (Vec::new(), serde_json::Value::Null)
+    };
     let database = state.database();
     let config = state.config();
     let phids: Vec<Phid> = rows.iter().map(|file| file.phid.clone()).collect();
@@ -276,7 +283,7 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }
