@@ -33,10 +33,15 @@ fn is_plain_user(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte))
 }
 
-/// Characters of paths every step reads alike.
+/// Characters of paths every step reads alike: `parse_url()` keeps a path
+/// as it is up to its query or fragment (it only replaces control
+/// characters, which [`RemoteUri::parse`] refuses), `PhutilURI` neither
+/// decodes nor encodes it, and the Git pattern's path is `.*`. Markup like
+/// `<b>&amp;"x"` is kept as written; `%` (refused before) and the query and
+/// fragment marks are not paths.
 fn is_plain_path(text: &str) -> bool {
     text.bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"/._~+-".contains(&byte))
+        .all(|byte| byte.is_ascii_graphic() && !b"?#%".contains(&byte))
 }
 
 /// `^[a-zA-Z0-9]+[a-zA-Z0-9\.\-]*\z`, which `PhutilURI` requires of hosts.
@@ -324,6 +329,14 @@ mod tests {
         ] {
             assert_eq!(RemoteUri::parse(uri), None, "{uri}");
         }
+        // Markup in a path is kept as written, as `parse_url()` does.
+        let markup = "https://example.com/<b>&amp;\"x\".git";
+        assert_eq!(round_trip(markup).as_deref(), Some(markup));
+        assert_eq!(validation_error(markup), Some(None));
+        assert_eq!(
+            normalized_git(markup, &[]).as_deref(),
+            Some("example.com/<b>&amp;\"x\"")
+        );
     }
 
     #[test]
