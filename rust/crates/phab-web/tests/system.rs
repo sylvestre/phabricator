@@ -824,10 +824,13 @@ async fn chooser_dialogs(test_db: &TestDatabase) {
     assert!(body.contains("Brainf*ck"), "{body}");
     let response = workflow("/services/encoding/?__wflow__=true&__ajax__=true").await;
     let body = text(response).await;
-    assert!(body.contains("Choose Encoding"), "{body}");
+    let json: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("Ajax")).expect("JSON");
+    let dialog = json["payload"]["dialog"].as_str().expect("a dialog");
+    assert!(dialog.contains("Choose Encoding"), "{dialog}");
     assert!(
-        body.contains("<option value=\"7bit\">7bit</option><option value=\"8bit\">8bit</option>"),
-        "{body}"
+        dialog.contains("<option value=\"7bit\">7bit</option><option value=\"8bit\">8bit</option>"),
+        "{dialog}"
     );
 }
 

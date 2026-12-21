@@ -1084,8 +1084,11 @@ async fn muting_writes_the_muted_by_edge() {
     let data: serde_json::Value = serde_json::from_str(&data[1]).unwrap();
     assert_eq!(data["state"]["mailMutedPHIDs"], json!([]));
 
-    let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
+    // Other subscribable objects are PHP's; the others are PHP's 400.
+    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "muting other objects");
+    let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // A revision which doesn't exist: PHP's 400, nothing written.
     let response = post(&test_db, "/subscriptions/mute/PHID-DREV-nope/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);

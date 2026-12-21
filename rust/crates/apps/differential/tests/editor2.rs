@@ -669,14 +669,19 @@ async fn refuses_inline_done_like_php() {
             "{value}"
         );
     }
-    // A `done` `phutil_utf8_strtolower()` can't take is left to PHP.
+    // A `done` `phutil_utf8_strtolower()` can't take: PHP's `TypeError`.
     let params = json!({"objectIdentifier": "D2", "transactions": [
         inline_done("PHID-XCMT-r1", &json!([true])),
     ]});
-    assert!(matches!(
-        edit(&context, ALICE, params).await,
-        Response::Fallback(_)
-    ));
+    let response = edit(&context, ALICE, params).await;
+    let Response::Envelope(envelope) = response else {
+        panic!("expected PHP's TypeError, got {response:?}");
+    };
+    assert_eq!(envelope.error_code.as_deref(), Some("TypeError"));
+    assert_eq!(
+        envelope.error_info.as_deref(),
+        Some("mb_convert_case(): Argument #1 ($string) must be of type string, array given")
+    );
     // Inline comments can not be marked while creating a revision.
     let params = json!({"transactions": [
         {"type": "update", "value": "PHID-DIFF-new"},
