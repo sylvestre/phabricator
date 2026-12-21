@@ -1,138 +1,92 @@
 //! The implicit `core:file` transaction (`newFileTransaction()`): the files
 //! the new remarkup references or embeds, which the revision then
-//! references (`PhabricatorFileAttachment::MODE_REFERENCE`).
+//! references (`PhabricatorFileAttachment::MODE_REFERENCE`), or has
+//! attached when the comment's metadata lists them (`attachedFilePHIDs`),
+//! and the explicit attachment of the "Referenced Files" curtain
+//! (`PhabricatorFileUICurtainAttachController`). The values and rows are
+//! `phab_conduit::files`'.
 
-use std::future::Future;
-use std::pin::Pin;
-
+use phab_conduit::files::{self as shared, FileEdit, RemarkupChange};
 use phab_conduit::{ApiRequest, MethodError};
-use phab_core::php;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::Plan;
 
-/// What [`FileFinder`] returns.
-pub type FilesFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Vec<(i64, String)>, MethodError>> + Send + 'a>>;
+pub use phab_conduit::files::{FileFinder, FilesFuture};
 
-/// `PhabricatorEmbedFileRemarkupRule::loadObjects()`: the IDs and PHIDs of
-/// the files with these IDs the actor can see. The files application
-/// provides it, as it depends on this one.
-pub type FileFinder = for<'a> fn(&'a ApiRequest<'a>, Vec<i64>) -> FilesFuture<'a>;
-
-/// `PhabricatorFileAttachment::MODE_REFERENCE`.
-const MODE_REFERENCE: &str = "reference";
-
-/// The planned transaction: its PHID and the files it references.
+/// The planned transaction: its PHID and values.
 pub(super) struct Planned {
     pub(super) phid: String,
-    pub(super) added: Vec<String>,
+    pub(super) edit: FileEdit,
 }
 
-/// The files of `texts` with an intent to attach (outside quotes) the
-/// actor can see, in order (`extractFilePHIDsFromEmbeddedFiles()`).
-async fn referenced(
-    request: &ApiRequest<'_>,
-    finder: Option<FileFinder>,
-    texts: &[&str],
-) -> Result<Vec<String>, MethodError> {
-    let engine =
-        phab_remarkup::phabricator::engine(crate::markup::engine_config(&request.context.config));
-    let mut phids: Vec<String> = Vec::new();
-    for text in texts {
-        let ids: Vec<i64> = engine
-            .prepare(text.as_bytes(), phab_remarkup::Mode::Html)
-            .file_attach_intent_ids()
-            .iter()
-            .filter_map(|id| std::str::from_utf8(id).ok()?.parse().ok())
-            .collect();
-        if ids.is_empty() {
-            continue;
-        }
-        let Some(finder) = finder else {
-            return Err(MethodError::Unsupported("references to files"));
-        };
-        let found = finder(request, ids.clone()).await?;
-        for id in ids {
-            for (_, phid) in found.iter().filter(|(found, _)| *found == id) {
-                if !phids.contains(phid) {
-                    phids.push(phid.clone());
-                }
-            }
-        }
-    }
-    Ok(phids)
-}
-
-/// The files the new texts reference which the old ones didn't. Files the
-/// revision has already are left to PHP.
+/// The files the texts reference, against the revision's attachments
+/// (none when it is new). The editor expands the remarkup before it
+/// generates the old values (`adjustTransactionValues()`): the texts'
+/// remarkup changes have no old value, so a file the old text referenced
+/// too counts, unless the revision has it.
 pub(super) async fn plan(
     request: &ApiRequest<'_>,
     finder: Option<FileFinder>,
-    revision_phid: &str,
-    (new, old): (&[&str], Option<&str>),
+    (revision_phid, is_new): (&str, bool),
+    texts: &[&str],
+    attached: &[String],
 ) -> Result<Option<Planned>, MethodError> {
-    let mut added = referenced(request, finder, new).await?;
-    if let Some(old) = old {
-        let before = referenced(request, finder, &[old]).await?;
-        added.retain(|phid| !before.contains(phid));
-    }
-    if added.is_empty() {
-        return Ok(None);
-    }
-    let database = &request.context.database;
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE objectPHID = ? AND filePHID IN ({}) LIMIT 1",
-        database.table("file", "file_attachment"),
-        phab_db::placeholders(added.len())
-    );
-    let query = phab_db::sqlx::query(&sql).bind(revision_phid);
-    if phab_db::bind_all(query, added.iter().map(String::as_str))
-        .fetch_optional(database.pool())
-        .await?
-        .is_some()
-    {
-        return Err(MethodError::Unsupported("files the revision has already"));
-    }
-    Ok(Some(Planned {
+    let changes: Vec<RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| RemarkupChange { old: None, new })
+        .collect();
+    let object = (!is_new).then_some(revision_phid);
+    let edit = shared::plan_with(request, finder, object, &changes, attached).await?;
+    Ok(edit.map(|edit| Planned {
         phid: super::transaction_phid(),
-        added,
+        edit,
     }))
 }
 
-/// The transaction (`newFileTransactionInternalValues()`: the changed
-/// attachments before and after) and the attachments.
+/// The transaction of `PhabricatorFileUICurtainAttachController` and
+/// `PhabricatorFileDetachController`: `file` in `mode` (attach or
+/// detach), against the revision's attachments, if it has an effect.
+pub(super) async fn plan_explicit(
+    request: &ApiRequest<'_>,
+    revision_phid: &str,
+    (file, mode): (&str, &str),
+) -> Result<Option<Planned>, MethodError> {
+    let existing = shared::attachments(&request.context.database, revision_phid).await?;
+    let wanted = [(file.to_owned(), mode.to_owned())];
+    let (old, new) = shared::internal_values(&existing, &wanted);
+    if old.is_empty() && new.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Planned {
+        phid: super::transaction_phid(),
+        edit: FileEdit {
+            old,
+            new,
+            implicit: false,
+        },
+    }))
+}
+
+/// The transaction and the attachments.
 pub(super) async fn write(
     request: &ApiRequest<'_>,
     plan: &Plan,
     planned: &Planned,
     connection: &mut phab_db::sqlx::MySqlConnection,
 ) -> Result<(), MethodError> {
-    let new: Map<String, Value> = planned
-        .added
-        .iter()
-        .map(|phid| (phid.clone(), json!(MODE_REFERENCE)))
-        .collect();
-    let new = php::json_encode(&Value::Object(new));
-    let metadata =
-        php::json_encode(&json!({"attach.implicit": true, "core.groupID": plan.group_id}));
-    let row = (planned.phid.as_str(), "core:file", "[]", &*new, &*metadata);
+    let old = phab_core::php::json_encode(&planned.edit.old_value());
+    let new = phab_core::php::json_encode(&planned.edit.new_value());
+    let metadata = super::group_metadata(plan, Value::Object(planned.edit.metadata()));
+    let row = (planned.phid.as_str(), "core:file", &*old, &*new, &*metadata);
     super::insert_transaction(request, plan, connection, row).await?;
-    let database = &request.context.database;
-    for file in &planned.added {
-        phab_db::sqlx::query(&format!(
-            "INSERT INTO {} (objectPHID, filePHID, attachmentMode, attacherPHID, dateCreated, \
-             dateModified) VALUES (?, ?, ?, ?, ?, ?)",
-            database.table("file", "file_attachment")
-        ))
-        .bind(plan.revision.phid.as_str())
-        .bind(file)
-        .bind(MODE_REFERENCE)
-        .bind(&plan.actor)
-        .bind(request.now)
-        .bind(request.now)
-        .execute(&mut *connection)
-        .await?;
+    if plan.capture.is_some() {
+        return Ok(());
     }
-    Ok(())
+    let database = &request.context.database;
+    let object = plan.revision.phid.as_str();
+    planned
+        .edit
+        .write(connection, database, (object, &plan.actor), request.now)
+        .await
 }

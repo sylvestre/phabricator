@@ -6,7 +6,7 @@
 //! repository (no mail, no feed, no Herald).
 //!
 //! Ported edit types: `name`, `callsign`, `shortName`, `description`
-//! (without mentions, references or files, which add transactions),
+//! (with the mention edges and file references it adds),
 //! `status`, `publish`, `encoding` (the encodings `mb_convert_encoding()`
 //! is known to accept), `defaultBranch`, `fetchRefs`, `permanentRefs` and
 //! `trackOnly` (rules without functions or regular expressions, which PHP
@@ -23,6 +23,7 @@
 use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
+use phab_conduit::files::RemarkupChange;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
 use phab_db::editor::CONDUIT_SOURCE;
@@ -683,10 +684,7 @@ async fn plan(
             Change::Description(description) => {
                 // Repositories aren't subscribable: mentioned users have
                 // no effect. Referenced revisions and commits get mention
-                // edges (`RepositoryEdit::run()`); files would be attached.
-                if phab_conduit::remarkup::attaches_files(&request.context.config, &description) {
-                    return Err(unsupported("descriptions with files"));
-                }
+                // edges, embedded files are referenced (`RepositoryEdit::run()`).
                 let old = row.details.get("description").cloned();
                 edited
                     .details
@@ -746,7 +744,7 @@ async fn plan(
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP, and PHP's validation errors.
 pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
-    RepositoryEdit::run(request, source, false).await
+    RepositoryEdit::run(request, source, None).await
 }
 
 /// [`apply`] for the edit form of `DiffusionRepositoryEditEngine`, whose
@@ -761,7 +759,22 @@ pub async fn apply_form(
     request: &ApiRequest<'_>,
     source: &'static str,
 ) -> Result<Value, MethodError> {
-    RepositoryEdit::run(request, source, true).await
+    RepositoryEdit::run(request, source, Some(&json!([]))).await
+}
+
+/// [`apply_form`] with the description's posted remarkup metadata (its
+/// `remarkup.control`), whose `attachedFilePHIDs` the editor attaches when
+/// the description embeds them.
+///
+/// # Errors
+///
+/// As [`apply`].
+pub async fn apply_form_with_metadata(
+    request: &ApiRequest<'_>,
+    source: &'static str,
+    control: &Value,
+) -> Result<Value, MethodError> {
+    RepositoryEdit::run(request, source, Some(control)).await
 }
 
 /// The validation errors [`apply_form()`] would raise for the same
@@ -820,6 +833,45 @@ fn mention_transaction(mentions: &Mentions) -> Planned {
     planned
 }
 
+/// The files the descriptions embed (`core:file`; the description is
+/// modular, but its old value is generated after the expansion: none), the
+/// metadata's `attachedFilePHIDs` attached when embedded.
+async fn plan_files(
+    request: &ApiRequest<'_>,
+    repository: &str,
+    texts: &[&str],
+    control: Option<&Value>,
+) -> Result<Option<phab_conduit::files::FileEdit>, MethodError> {
+    let changes: Vec<RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| RemarkupChange { old: None, new })
+        .collect();
+    let attached: Vec<String> = control
+        .and_then(|control| control.get("attachedFilePHIDs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    phab_conduit::files::plan(request, Some(repository), &changes, &attached).await
+}
+
+/// The web form's remarkup metadata, kept on the description's
+/// transaction (`remarkup.control`).
+fn keep_control(transactions: &mut [Planned], control: Option<&Value>) {
+    let Some(control) = control else {
+        return;
+    };
+    for planned in transactions {
+        if planned.kind == "repo:description" {
+            planned
+                .metadata
+                .insert("remarkup.control".to_owned(), control.clone());
+        }
+    }
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
@@ -827,7 +879,7 @@ impl RepositoryEdit {
     async fn run(
         request: &ApiRequest<'_>,
         source: &'static str,
-        form: bool,
+        control: Option<&Value>,
     ) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
@@ -859,15 +911,13 @@ impl RepositoryEdit {
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
         transactions.extend(mentions.as_ref().map(mention_transaction));
-        if form {
-            for planned in &mut transactions {
-                if planned.kind == "repo:description" {
-                    planned
-                        .metadata
-                        .insert("remarkup.control".to_owned(), json!([]));
-                }
-            }
-        }
+        let files = plan_files(request, &row.phid, &texts, control).await?;
+        transactions.extend(
+            files
+                .as_ref()
+                .map(|edit| edit.planned(PhidType::REPOSITORY)),
+        );
+        keep_control(&mut transactions, control);
         // Conduit's editor and the web forms' continue on no effect
         // (`setContinueOnNoEffect()`): they save the repository, apply the
         // final effects and queue the publish task anyway.
@@ -902,6 +952,10 @@ impl RepositoryEdit {
             mentions
                 .write_edges(request, &row.phid, &mut transaction)
                 .await?;
+        }
+        if let Some(files) = &files {
+            let by = (row.phid.as_str(), publication.actor.as_str());
+            files.write(&mut transaction, database, by, now).await?;
         }
         transaction.commit().await?;
         // applyFinalEffects(), in PHP's transaction too; then the inverse
@@ -948,7 +1002,7 @@ impl Method for RepositoryEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request, CONDUIT_SOURCE, false))
+        Box::pin(Self::run(request, CONDUIT_SOURCE, None))
     }
 }
 

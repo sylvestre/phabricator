@@ -374,6 +374,20 @@ async fn plan_mentions(
     Ok(Some((mentions, planned)))
 }
 
+/// The files the texts of an edit of `object` (none when it creates it)
+/// embed, as `newFileTransaction()` adds them after the mention edges.
+async fn plan_files(
+    request: &ApiRequest<'_>,
+    object: Option<&str>,
+    texts: &[&str],
+) -> Result<Option<phab_conduit::files::FileEdit>, MethodError> {
+    let changes: Vec<phab_conduit::files::RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| phab_conduit::files::RemarkupChange { old: None, new })
+        .collect();
+    phab_conduit::files::plan(request, object, &changes, &[]).await
+}
+
 /// The inverse edits of `mentions` once the edit is committed, then the
 /// sub-editors' publish tasks, which follow the object's.
 async fn write_mentions(
@@ -1166,9 +1180,6 @@ pub async fn create(
             let mut transactions = vec![create(PANEL), named(PANEL, "dashpanel:name")];
             let properties = match panel_type {
                 NewPanelType::Text(text) => {
-                    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
-                        return Err(unsupported("texts with files"));
-                    }
                     let mut xaction = Planned::new(PANEL, "text.text", (Value::Null, json!(text)));
                     remarkup_metadata(&mut xaction);
                     // The form starts with an empty text.
@@ -1251,6 +1262,12 @@ pub async fn create(
         transactions.push(created(planned, false));
         mentions
     });
+    let files = plan_files(request, None, &texts).await?;
+    transactions.extend(
+        files
+            .as_ref()
+            .map(|edit| created(edit.planned(kind.phid_type), false)),
+    );
     let mut publication = Publication::new(
         database,
         actor.clone(),
@@ -1275,6 +1292,12 @@ pub async fn create(
     if let Some(mentions) = &mentions {
         mentions
             .write_edges(request, phid.as_str(), &mut transaction)
+            .await?;
+    }
+    if let Some(files) = &files {
+        let attacher = publication.actor.as_str();
+        files
+            .write(&mut transaction, database, (phid.as_str(), attacher), now)
             .await?;
     }
     publication
@@ -1489,13 +1512,8 @@ async fn update_row(
 }
 
 /// The text a panel edit sets, whose remarkup changes are expanded before
-/// the transactions without effect are dropped; texts which embed files
-/// (`newFileTransaction()`) are PHP's.
-fn panel_text(
-    request: &ApiRequest<'_>,
-    kind: &Kind,
-    change: &Change,
-) -> Result<Option<String>, MethodError> {
+/// the transactions without effect are dropped.
+fn panel_text(kind: &Kind, change: &Change) -> Option<String> {
     let text = match change {
         Change::Panel {
             text: Some(text), ..
@@ -1505,12 +1523,9 @@ fn panel_text(
         {
             text
         }
-        _ => return Ok(None),
+        _ => return None,
     };
-    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
-        return Err(unsupported("texts with files"));
-    }
-    Ok(Some(text.clone()))
+    Some(text.clone())
 }
 
 /// Writes `change` on `object`: its transactions with an effect, as
@@ -1525,7 +1540,7 @@ async fn write(
     // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
     // continue on no effect: PHP raises its exception.
     let continues = !matches!(change, Change::PanelArchived(_));
-    let text = panel_text(request, kind, &change)?;
+    let text = panel_text(kind, &change);
     let tags = match &change {
         Change::Dashboard { tags, .. } | Change::Portal { tags, .. } => tags.clone(),
         _ => TagChange::default(),
@@ -1563,6 +1578,8 @@ async fn write(
         transactions.push(planned);
         mentions
     });
+    let files = plan_files(request, Some(&object_phid), &texts).await?;
+    transactions.extend(files.as_ref().map(|edit| edit.planned(kind.phid_type)));
     let mut publication = Publication::new(
         database,
         actor,
@@ -1587,6 +1604,12 @@ async fn write(
     if let Some(mentions) = &mentions {
         mentions
             .write_edges(request, &object_phid, &mut transaction)
+            .await?;
+    }
+    if let Some(files) = &files {
+        let attacher = publication.actor.as_str();
+        files
+            .write(&mut transaction, database, (&object_phid, attacher), now)
             .await?;
     }
     publication

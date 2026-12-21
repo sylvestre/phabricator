@@ -201,7 +201,8 @@ async fn renames_panels_and_portals() {
     );
     saves_edits_without_effect(&test_db, &context).await;
 
-    // Left to PHP: a panel alice can't edit, texts with files,
+    // Left to PHP: a panel alice can't edit, texts with files without the
+    // files application (which finds the files the actor can see),
     // monograms and malformed PHIDs.
     for (method, params) in [
         ("dashboard.panel.edit", rename(json!(2), json!("X"))),

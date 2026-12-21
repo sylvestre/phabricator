@@ -542,7 +542,7 @@ async fn the_edit_form_writes_what_changed() {
     let (status, _) = get(&test_db, "/project/edit/1/?parent=2").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
 
-    let changes = vec![("std:project:internal:description", "Builds {F1}.")];
+    let changes = vec![("std:project:internal:description", "Builds\r\n{F1}.")];
     let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
     assert_eq!(fallback_reason(&response), "description changes");
     // A policy which excludes Bob: the modern form again with PHP's error

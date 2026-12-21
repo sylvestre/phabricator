@@ -1,0 +1,56 @@
+[
+  {
+    "name": "web: alice confirms attaching F9001 to D1",
+    "path": "/file/ui/curtain/attach/{D1}/PHID-FILE-parity000001/",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@admin}', 'paritykey00000000001', NULL, '{}', 'paritymail0000000001', 'users', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@alice}', 'paritykey00000000002', NULL, '{}', 'paritymail0000000002', 'no-one', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) VALUES ('{D1}', 'PHID-FILE-parity000001', NULL, 'reference', 1700000000, 1700000000)"
+    ],
+    "fields": {
+      "__dialog__": "1",
+      "confirm": "1"
+    }
+  },
+  {
+    "name": "web: alice comments on D1 with her private F9002",
+    "path": "/differential/revision/edit/1/comment/",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@admin}', 'paritykey00000000001', NULL, '{}', 'paritymail0000000001', 'users', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@alice}', 'paritykey00000000002', NULL, '{}', 'paritymail0000000002', 'no-one', 1, NULL, 0, NULL, 0)"
+    ],
+    "fields": {
+      "editengine.actions": [],
+      "comment": "Mine: {F9002}",
+      "comment_metadata": "{}"
+    }
+  },
+  {
+    "name": "web: alice comments on D1 attaching her private F9002",
+    "path": "/differential/revision/edit/1/comment/",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@admin}', 'paritykey00000000001', NULL, '{}', 'paritymail0000000001', 'users', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@alice}', 'paritykey00000000002', NULL, '{}', 'paritymail0000000002', 'no-one', 1, NULL, 0, NULL, 0)"
+    ],
+    "fields": {
+      "editengine.actions": [],
+      "comment": "Mine: {F9002}",
+      "comment_metadata": "{\"attachedFilePHIDs\": [\"PHID-FILE-parity000002\"]}"
+    }
+  },
+  {
+    "name": "web: alice describes space S1 with F9002",
+    "path": "/spaces/edit/1/",
+    "sql": [
+      "INSERT INTO phabricator_spaces.spaces_namespace (id, phid, namespaceName, viewPolicy, editPolicy, isDefaultNamespace, description, isArchived, dateCreated, dateModified) VALUES (1, 'PHID-SPCE-parity000001', 'Default', 'users', 'users', 1, 'The default space.', 0, 1, 1)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@admin}', 'paritykey00000000001', NULL, '{}', 'paritymail0000000001', 'users', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, '{@alice}', 'paritykey00000000002', NULL, '{}', 'paritymail0000000002', 'no-one', 1, NULL, 0, NULL, 0)"
+    ],
+    "fields": {
+      "name": "Everyone",
+      "description": "See {F9002}.",
+      "viewPolicy": "users",
+      "editPolicy": "users"
+    }
+  }
+]

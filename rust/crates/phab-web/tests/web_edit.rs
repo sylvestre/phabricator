@@ -348,6 +348,65 @@ async fn comments_are_written_from_the_web() {
     );
 }
 
+/// Inserts F1 (Alice's, visible to users) and F2 (Alice's, visible to no
+/// one else).
+async fn insert_files(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-1', 'one.txt', 'text/plain', 1, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key1xxxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 1), \
+             (2, 'PHID-FILE-2', 'two.txt', 'text/plain', 1, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key2xxxxxxxxxxxxxxxx', '{}', 'k', 'no-one', 0, 0, NULL, 1)",
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn comments_reference_and_attach_the_files_they_embed() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    // Bob drops F1 on the text area (it is attached), and names F2, which he
+    // can't see (it is neither referenced nor attached).
+    let response = comment(
+        &test_db,
+        "[]",
+        &[
+            ("comment", "See {F1} and {F2}."),
+            (
+                "comment_metadata",
+                r#"{"attachedFilePHIDs":["PHID-FILE-1","PHID-FILE-2"]}"#,
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let attachments = "SELECT CONCAT_WS(' ', objectPHID, filePHID, attachmentMode, attacherPHID) \
+                       AS line FROM `{ns}_file`.file_attachment ORDER BY id";
+    assert_eq!(
+        lines(&test_db, attachments).await,
+        ["PHID-DREV-1 PHID-FILE-1 attach PHID-USER-bob"]
+    );
+    let files = "SELECT CONCAT_WS(' ', oldValue, newValue, metadata) AS line \
+                 FROM `{ns}_differential`.differential_transaction \
+                 WHERE transactionType = 'core:file'";
+    let written = lines(&test_db, files).await;
+    assert_eq!(written.len(), 1);
+    assert!(
+        written[0].starts_with(r#"[] {"PHID-FILE-1":"attach"} {"attach.implicit":true,"#),
+        "{written:?}"
+    );
+    // A comment which embeds it again changes nothing: the revision has it.
+    let response = comment(&test_db, "[]", &[("comment", "Again {F1}.")]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(&test_db, files).await.len(), 1);
+    assert_eq!(lines(&test_db, attachments).await.len(), 1);
+}
+
 #[tokio::test]
 async fn actions_the_viewer_cant_take_are_dropped() {
     let Some(test_db) = setup().await else {
@@ -612,11 +671,8 @@ async fn what_rust_does_not_write_goes_to_php() {
         (vec![("__preview__", "1")], "previews without Ajax"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
-            vec![(
-                "comment_metadata",
-                r#"{"attachedFilePHIDs":["PHID-FILE-1"]}"#,
-            )],
-            "comments with attached files or unusual metadata",
+            vec![("comment_metadata", r#"{"attachedFilePHIDs":[1]}"#)],
+            "comments with unusual metadata",
         ),
     ] {
         let response = comment(&test_db, accept, &extra).await;

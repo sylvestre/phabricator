@@ -591,7 +591,8 @@ async fn leaves_the_rest_to_php() {
     };
     let edit = |identifier: Value, transactions: Value| json!({"objectIdentifier": identifier, "transactions": transactions});
     for (method, params) in [
-        // Policies, descriptions with files.
+        // Policies; descriptions with files, without the files
+        // application, which finds the files the actor can see.
         (
             "project.edit",
             edit(

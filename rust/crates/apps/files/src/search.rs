@@ -222,7 +222,7 @@ async fn visible_by_attachment(
 pub fn embedded_files<'a>(
     request: &'a ApiRequest<'a>,
     ids: Vec<i64>,
-) -> phab_app_differential::edit::FilesFuture<'a> {
+) -> phab_conduit::files::FilesFuture<'a> {
     Box::pin(async move {
         let files = crate::load_by_ids(&request.context.database, &ids).await?;
         Ok(visible_files(request, files)

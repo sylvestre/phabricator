@@ -623,7 +623,7 @@ async fn load_users<S: WebState>(
         None => return Err(PageError::Fallback("availability from calendar events")),
     }
     for user in phab_auth::user::load_users_by_phid(database, phids).await? {
-        let image_uri = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+        let image_uri = crate::profile_images::uri(database, state.config(), &user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let date_created = profile::date_created(database, &user.phid)

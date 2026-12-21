@@ -29,6 +29,18 @@ pub(crate) fn optional_string<'a>(
     }
 }
 
+/// The type `PhutilTypeSpec::getTypeOf()` names for a scalar parameter
+/// which isn't a string: an integer, a float or a boolean. Strings, null
+/// and arrays (whose names PHP spells out) are `None`.
+fn refused_type(value: Option<&Value>) -> Option<&'static str> {
+    match value? {
+        Value::Bool(_) => Some("bool"),
+        Value::Number(number) if number.is_f64() => Some("float"),
+        Value::Number(_) => Some("int"),
+        _ => None,
+    }
+}
+
 /// The acting user's PHID.
 pub(crate) fn author<'a>(request: &'a ApiRequest<'_>) -> Result<&'a str, MethodError> {
     request
@@ -58,7 +70,11 @@ impl FileUpload {
 
     async fn run(&self, request: &ApiRequest<'_>) -> Result<Value, MethodError> {
         storage::require_writes(request)?;
-        let name = optional_string(request, "name", "file names which are not strings")?;
+        let refused_name = refused_type(request.value("name"));
+        let name = match refused_name {
+            Some(_) => None,
+            None => optional_string(request, "name", "file names which are not strings")?,
+        };
         let can_cdn = request
             .value("canCDN")
             .is_some_and(phab_core::php::is_truthy);
@@ -75,6 +91,15 @@ impl FileUpload {
             ));
         }
         let data = decode(data)?;
+        // `readPropertiesFromParameters()` checks the name's type once the
+        // data is stored (`PhutilTypeSpec::checkMap()`).
+        if let Some(kind) = refused_name {
+            storage::write_refused_data(request, &data).await?;
+            return Err(storage::core_error(format!(
+                "Parameter 'name' has invalid type. Expected type 'optional string', got type \
+                 '{kind}'."
+            )));
+        }
         let properties = Properties {
             name,
             author: Some(author(request)?),

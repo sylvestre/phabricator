@@ -454,7 +454,7 @@ pub(crate) async fn author_images<S: WebState>(
     let database = state.database();
     let mut images = HashMap::new();
     for user in phab_auth::user::load_users_by_phid(database, authors).await? {
-        let image = phab_app_people::profile_image::cached_uri(database, state.config(), &user)
+        let image = crate::profile_images::uri(database, state.config(), &user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         images.insert(user.phid.clone(), (user.user_name.clone(), image));
