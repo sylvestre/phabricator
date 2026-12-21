@@ -104,7 +104,6 @@ pub(crate) fn encode(value: &Value) -> Result<String, MethodError> {
             Value::Number(number) if !number.is_i64() && !number.is_u64() => {
                 !number.as_f64().is_some_and(prints_alike)
             }
-            Value::Number(_) => false,
             Value::Array(items) => items.iter().any(has_float),
             Value::Object(entries) => entries.values().any(has_float),
             _ => false,

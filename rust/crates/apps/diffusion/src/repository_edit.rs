@@ -485,8 +485,8 @@ fn old_rules(details: &Map<String, Value>, list: RefList) -> Result<Vec<Value>, 
 /// PHP compiles ([`php_regexp_compiles()`]).
 fn check_rules(list: RefList, rules: &[String]) -> Result<(), MethodError> {
     for rule in rules {
-        let valid_regexp = list != RefList::Fetch
-            && rule_regexp(rule).and_then(php_regexp_compiles) == Some(true);
+        let valid_regexp =
+            list != RefList::Fetch && rule_regexp(rule).and_then(php_regexp_compiles) == Some(true);
         if rule.contains('(') && !valid_regexp {
             return Err(unsupported("ref rules with functions"));
         }
@@ -999,14 +999,24 @@ mod tests {
         for key in ["0", "12", "-3"] {
             assert!(is_integer_key(key), "{key}");
         }
-        for key in ["012", "-0", "a1", "", "master", "1.5", "9223372036854775808"] {
+        for key in [
+            "012",
+            "-0",
+            "a1",
+            "",
+            "master",
+            "1.5",
+            "9223372036854775808",
+        ] {
             assert!(!is_integer_key(key), "{key}");
         }
         assert!(is_plain_remote_uri("https://stage.example.com/parity.git"));
         assert!(is_plain_remote_uri("git://host:9418/a"));
         assert!(!is_plain_remote_uri("file:///tmp/x"));
         assert!(is_plain_remote_uri("ssh://host/x"));
-        assert!(is_plain_remote_uri("ssh://git@stage.example.com/parity.git"));
+        assert!(is_plain_remote_uri(
+            "ssh://git@stage.example.com/parity.git"
+        ));
         assert!(is_plain_remote_uri("https://user@host/x"));
         assert!(!is_plain_remote_uri("ssh://git@host:/x"));
         assert!(!is_plain_remote_uri("ssh://@host/x"));

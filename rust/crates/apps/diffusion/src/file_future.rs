@@ -88,9 +88,11 @@ pub async fn run(
         .exec_with_timeout(argv.clone(), None, timeout)
         .await?;
     if !output.success() {
-        return Err(command_exception(&argv, &output).ok_or(MethodError::Unsupported(
-            "a Git command which fails (PHP quotes it in its error)",
-        ))?);
+        return Err(
+            command_exception(&argv, &output).unwrap_or(MethodError::Unsupported(
+                "a Git command which fails (PHP quotes it in its error)",
+            )),
+        );
     }
     Ok(output.stdout)
 }

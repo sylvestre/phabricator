@@ -695,30 +695,8 @@ fn page_errors(
                     "repo:track-only"
                 };
                 for rule in rules {
-                    if let Some(regexp) = repository_edit::rule_regexp(rule) {
-                        // Expressions PHP compiles are saved; its warnings
-                        // are left to PHP.
-                        if repository_edit::php_regexp_compiles(regexp) != Some(true) {
-                            return Err(PageError::Fallback("ref rules with regular expressions"));
-                        }
-                        continue;
-                    }
-                    if rule.starts_with("regexp(") {
-                        return Err(PageError::Fallback("ref rules with regular expressions"));
-                    }
-                    // `/^([^(]+)\(.*\)\z/`.
-                    let function = rule
-                        .split_once('(')
-                        .filter(|(name, rest)| !name.is_empty() && rest.ends_with(')'))
-                        .map(|(name, _)| name);
-                    if let Some(function) = function {
-                        errors.push(invalid(
-                            kind,
-                            format!(
-                                "Matching function \"{function}(...)\" is not recognized. Valid \
-                                 functions are: regexp(...)."
-                            ),
-                        ));
+                    if let Some(message) = function_error(rule)? {
+                        errors.push(invalid(kind, message));
                     }
                 }
             }
@@ -726,6 +704,31 @@ fn page_errors(
         }
     }
     Ok(errors)
+}
+
+/// The error of a permanent or track-only ref rule which is a function
+/// PHP doesn't know (`/^([^(]+)\(.*\)\z/`). Regular expressions PHP
+/// compiles are valid; the others (PHP's warnings) are left to PHP.
+fn function_error(rule: &str) -> Result<Option<String>, PageError> {
+    if let Some(regexp) = repository_edit::rule_regexp(rule) {
+        if repository_edit::php_regexp_compiles(regexp) != Some(true) {
+            return Err(PageError::Fallback("ref rules with regular expressions"));
+        }
+        return Ok(None);
+    }
+    if rule.starts_with("regexp(") {
+        return Err(PageError::Fallback("ref rules with regular expressions"));
+    }
+    let function = rule
+        .split_once('(')
+        .filter(|(name, rest)| !name.is_empty() && rest.ends_with(')'))
+        .map(|(name, _)| name);
+    Ok(function.map(|function| {
+        format!(
+            "Matching function \"{function}(...)\" is not recognized. Valid functions are: \
+             regexp(...)."
+        )
+    }))
 }
 
 /// `getStrList()`: the text split on `[\s,]+`, without empty parts.

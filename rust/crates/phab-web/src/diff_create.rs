@@ -554,15 +554,17 @@ async fn create_diff<S: WebState>(
             info: Some(message),
             ..
         }) if create_raw_diff::is_plain_exception(&message) => {
-            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-                class: "Exception",
-                message,
-                controller: crate::error_pages::Controller::new(
-                    &crate::phui::page::DIFFERENTIAL_DIALOG,
-                    "/differential/",
-                ),
-                node_ids: 0,
-            })));
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Exception",
+                    message,
+                    controller: crate::error_pages::Controller::new(
+                        &crate::phui::page::DIFFERENTIAL_DIALOG,
+                        "/differential/",
+                    ),
+                    node_ids: 0,
+                },
+            )));
         }
         // PHP shows the form with its other validation errors.
         Err(MethodError::Conduit { .. }) => return Err(PageError::Fallback("diffs PHP refuses")),

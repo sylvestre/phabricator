@@ -148,7 +148,9 @@ async fn resolve_usernames(
     let unknown: Vec<&String> = changes
         .iter()
         .filter_map(|change| match change {
-            Change::Members(_, items) => items.iter().find(|item| is_name(item) && find(item).is_none()),
+            Change::Members(_, items) => items
+                .iter()
+                .find(|item| is_name(item) && find(item).is_none()),
             _ => None,
         })
         .collect();

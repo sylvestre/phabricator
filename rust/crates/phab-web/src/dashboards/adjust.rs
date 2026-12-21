@@ -216,8 +216,8 @@ pub(super) async fn posted_panel<S: WebState>(
     request: &LoginRequest,
     field: &str,
 ) -> Result<Panel, PageError> {
-    let phid =
-        posted_panel_phid(request, field).ok_or(PageError::Fallback("add dialogs without a panel"))?;
+    let phid = posted_panel_phid(request, field)
+        .ok_or(PageError::Fallback("add dialogs without a panel"))?;
     visible_panel(state, viewer, &phid)
         .await?
         .ok_or(PageError::Fallback("panels the viewer can't see"))

@@ -1220,14 +1220,16 @@ pub(crate) async fn subtype<S: WebState>(
             if workflow::is_workflow(&request) {
                 return Err(PageError::Fallback("subtypes which aren't valid"));
             }
-            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-                class: "PhabricatorApplicationTransactionValidationException",
-                message: format!(
-                    "Validation errors:\n  - Subtype \"{subtype}\" is not a valid subtype."
-                ),
-                controller: controller(engine),
-                node_ids: 0,
-            })));
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "PhabricatorApplicationTransactionValidationException",
+                    message: format!(
+                        "Validation errors:\n  - Subtype \"{subtype}\" is not a valid subtype."
+                    ),
+                    controller: controller(engine),
+                    node_ids: 0,
+                },
+            )));
         }
         apply(
             state,

@@ -424,8 +424,9 @@ async fn creates_plans_and_empties_names() {
     );
     let all = rows(&test_db, transactions).await;
     assert!(
-        all.last()
-            .is_some_and(|row| row.contains(r#"behavior "always" "never" {"behavior-key":"restartable","core.create":true"#)),
+        all.last().is_some_and(|row| row.contains(
+            r#"behavior "always" "never" {"behavior-key":"restartable","core.create":true"#
+        )),
         "{all:?}"
     );
     // Behaviors before the name are left to PHP.

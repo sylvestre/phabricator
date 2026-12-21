@@ -1563,20 +1563,7 @@ async fn panel_install<S: WebState>(
                 storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
             match visible(state, viewer, found).await? {
                 // PHP's unhandled exception: a policy check of nothing.
-                None => {
-                    return Err(unhandled(
-                        "TypeError",
-                        format!(
-                            "PhabricatorPolicyFilter::hasCapability(): Argument #2 ($object) \
-                             must be of type PhabricatorPolicyInterface, null given, called in \
-                             {} on line 70",
-                            phab_core::php::source_path(
-                                "src/applications/dashboard/controller/\
-                                 PhabricatorDashboardQueryPanelInstallController.php"
-                            )
-                        ),
-                    ));
-                }
+                None => return Err(missing_dashboard()),
                 Some((_, false)) => errors
                     .push("You must select a dashboard you have permission to edit.".to_owned()),
                 Some((dashboard, true)) => editable = Some((phid, dashboard)),
@@ -1626,8 +1613,30 @@ async fn panel_install<S: WebState>(
         WEB_SOURCE,
     )
     .await
-    .map_err(|error| match error {
-        // The controller catches nothing: PHP's unhandled exception.
+    .map_err(install_error)?;
+    dialogs::redirect(state, viewer, request, &dashboard.uri()).await
+}
+
+/// The `TypeError` of `PhabricatorDashboardQueryPanelInstallController`
+/// for a dashboard it didn't load: a policy check of nothing.
+fn missing_dashboard() -> PageError {
+    unhandled(
+        "TypeError",
+        format!(
+            "PhabricatorPolicyFilter::hasCapability(): Argument #2 ($object) must be of type \
+             PhabricatorPolicyInterface, null given, called in {} on line 70",
+            phab_core::php::source_path(
+                "src/applications/dashboard/controller/\
+                 PhabricatorDashboardQueryPanelInstallController.php"
+            )
+        ),
+    )
+}
+
+/// The errors of the panel editor, which the install controller doesn't
+/// catch: PHP's unhandled exception.
+fn install_error(error: MethodError) -> PageError {
+    match error {
         MethodError::Conduit {
             info: Some(message),
             ..
@@ -1643,8 +1652,7 @@ async fn panel_install<S: WebState>(
             message,
         ),
         error => method_error(error),
-    })?;
-    dialogs::redirect(state, viewer, request, &dashboard.uri()).await
+    }
 }
 
 /// PHP's page of an exception a dashboard controller doesn't catch.
