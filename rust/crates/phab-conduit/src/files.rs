@@ -360,6 +360,32 @@ pub async fn plan_with(
     }))
 }
 
+/// The explicit `core:file` transaction of
+/// `PhabricatorFileUICurtainAttachController` and
+/// `PhabricatorFileDetachController`: `file` in `mode` (attach or
+/// detach), against the object's attachments, if it has an effect.
+///
+/// # Errors
+///
+/// Database errors.
+pub async fn plan_explicit(
+    request: &ApiRequest<'_>,
+    object: &str,
+    (file, mode): (&str, &str),
+) -> Result<Option<FileEdit>, MethodError> {
+    let existing = attachments(&request.context.database, object).await?;
+    let wanted = [(file.to_owned(), mode.to_owned())];
+    let (old, new) = internal_values(&existing, &wanted);
+    if old.is_empty() && new.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(FileEdit {
+        old,
+        new,
+        implicit: false,
+    }))
+}
+
 /// Encodes a value as the transaction tables store it.
 pub fn encode(value: &Value) -> String {
     php::json_encode(value)

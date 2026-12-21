@@ -7,8 +7,8 @@
 //!
 //! The diff page's "Attach To" form posts to the page, which redirects to
 //! the revision edit form with the diff (`/differential/revision/attach/`),
-//! as PHP's does; posts which aren't form posts and invalid CSRF tokens go
-//! to PHP. Left to PHP too: saved and custom changeset queries.
+//! as PHP's does; a post which isn't a form post shows the page in the
+//! Phabricator style, and invalid CSRF tokens go to PHP. Left to PHP too: saved and custom changeset queries.
 //!
 //! In the Phabricator style, the diff page is PHP's: the properties box
 //! with the form, the table of contents and the changesets' placeholders
@@ -305,6 +305,7 @@ pub(crate) async fn attach<S: WebState>(
     viewer
         .require_application_or_reject(state, application::DIFFERENTIAL, dialog)
         .await?;
+    let page_headers = headers.clone();
     let request =
         crate::login::request::LoginRequest::new(axum::http::Method::POST, uri, headers, &body);
     let id = parse_id(&id)?;
@@ -313,7 +314,23 @@ pub(crate) async fn attach<S: WebState>(
         return Ok(redirect(state, &format!("/D{revision_id}?id={}", diff.id)));
     }
     if !crate::workflow::is_form_post(&request) {
-        return Err(PageError::Fallback("posts which aren't form posts"));
+        // `isFormPost()` is false: the page, its select on the posted
+        // revision (`getInt('revisionID')` reads the post too).
+        if Style::from_headers(&page_headers) != Style::Phabricator
+            || request.uri.query().is_some()
+            || !request.array("revisionID").is_empty()
+        {
+            return Err(PageError::Fallback("posts which aren't form posts"));
+        }
+        let query = match request.str("revisionID") {
+            None => None,
+            Some(value) if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
+                Some(format!("revisionID={value}"))
+            }
+            Some(_) => return Err(PageError::Fallback("unusual revision IDs")),
+        };
+        let page = phabricator_page(state, &viewer, &diff, &page_headers, query.as_deref()).await?;
+        return Ok(crate::style::unwritten(page));
     }
     crate::workflow::validate_csrf_in(state, &viewer, &request, dialog)?;
     if crate::workflow::is_ajax(&request) || crate::workflow::is_workflow(&request) {

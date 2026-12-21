@@ -445,10 +445,7 @@ async fn what_rust_does_not_write_goes_to_php() {
         .await;
     let cases: &[(&[(&str, &str)], &str)] = &[
         (&[], "edits without effect"),
-        (
-            &[("author[0]", "PHID-USER-bob")],
-            "changes to the author or repository",
-        ),
+        (&[("author[0]", "PHID-PROJ-1")], "authors PHP refuses"),
         (&[("policy.edit", "admin")], MODERN_ERRORS),
         // No one may see the revision with a policy which doesn't exist,
         // but its author.
@@ -471,10 +468,6 @@ async fn what_rust_does_not_write_goes_to_php() {
             "texts with attached files",
         ),
         (&[("summary", "Reviewers: dave")], MODERN_ERRORS),
-        (
-            &[("reviewers[0]", "blocking(PHID-USER-bob)")],
-            "list changes which add and remove",
-        ),
         // The modern form again, as a get shows it.
         (&[("editEngine", "<none>")], MODERN_FORM),
         (&[("__csrf__", "bad")], "invalid CSRF tokens"),

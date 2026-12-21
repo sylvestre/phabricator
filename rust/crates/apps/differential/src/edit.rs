@@ -486,14 +486,18 @@ struct Wanted {
     author_actions: Vec<AuthorAction>,
     /// "Close Revision".
     close: bool,
-    /// "Commandeer Revision".
+    /// "Commandeer Revision", or the author transaction.
     commandeer: bool,
+    /// The author transaction's new author ("Foist Upon", the edit form's
+    /// author), which commandeering's code plans: `commandeer` is set too.
+    new_author: Option<String>,
     /// The buildable whose status Harbormaster publishes, and the status.
     buildable: Option<(String, Option<String>)>,
     /// The stored custom fields set.
     custom_fields: Vec<custom_fields::Wanted>,
-    /// An `ai-change.request` or `ai-change.approve`.
-    ai_change: Option<ai_change::Wanted>,
+    /// An `ai-change.request` or `ai-change.approve`, or a request then
+    /// an approval, next to each other.
+    ai_change: Vec<ai_change::Wanted>,
     /// A new title.
     title: Option<String>,
     /// The new summary or test plan, or both for a new revision.
@@ -565,6 +569,12 @@ struct Wanted {
     /// The explicit `core:file` transaction of the curtain's attach and
     /// detach dialogs: a file and its mode. It needs no capability.
     file_change: Option<(String, String)>,
+    /// The old and new texts of a comment edited or removed
+    /// (`PhabricatorApplicationTransactionCommentEditor`), whose support
+    /// transactions alone are applied (`getExpandedSupportTransactions()`):
+    /// the implicit CC of the comment and the subscription of the users it
+    /// mentions anew.
+    support_comment: Option<(String, String)>,
 }
 
 /// A value of the `transactions` parameter which PHP reads or refuses in
@@ -646,9 +656,10 @@ fn wanted(
                     wanted.form_comment = true;
                     continue;
                 }
-                // The edit form's comment of whitespace is saved as any
-                // comment is.
-                if (is_new || *source != Source::EditForm) && is_empty_comment(text) {
+                // The forms' comment of whitespace is saved as any comment
+                // is.
+                let from_form = matches!(source, Source::EditForm | Source::Web { .. });
+                if (is_new || !from_form) && is_empty_comment(text) {
                     return Err(MethodError::Unsupported("empty comments"));
                 }
                 wanted.comment = Some(text.clone());
@@ -675,6 +686,15 @@ fn wanted(
                 }
                 wanted.texts.push((field, text.clone()));
                 wanted.order.push(Action::Text(field));
+            }
+            // `differential.revision.author`: a user's PHID, once, without
+            // commandeering; other values are left to PHP.
+            (Some("author"), Some(Value::String(phid)))
+                if !wanted.commandeer && lists::is_phid_of(phid, &["PHID-USER-"]) =>
+            {
+                wanted.commandeer = true;
+                wanted.new_author = Some(phid.clone());
+                wanted.order.push(Action::Commandeer);
             }
             (Some("update"), Some(value)) if wanted.update.is_none() => {
                 wanted.update = Some(update::parse(value)?);
@@ -915,7 +935,12 @@ fn wanted_field(
         return Ok(());
     }
     if matches!(kind, "ai-change.request" | "ai-change.approve") {
-        if wanted.ai_change.is_some() {
+        // A request directly followed by an approval is Rust's; other
+        // repeats are left to PHP.
+        let follows_request = kind == "ai-change.approve"
+            && matches!(wanted.ai_change.as_slice(), [ai_change::Wanted::Request(_)])
+            && wanted.order.last() == Some(&Action::AiChange);
+        if !wanted.ai_change.is_empty() && !follows_request {
             return Err(MethodError::Unsupported("transactions not ported"));
         }
         let parsed = ai_change::parse(kind, value, typing)?;
@@ -925,8 +950,10 @@ fn wanted_field(
                 of_inline: false,
             });
         }
-        wanted.ai_change = Some(parsed);
-        wanted.order.push(Action::AiChange);
+        wanted.ai_change.push(parsed);
+        if !follows_request {
+            wanted.order.push(Action::AiChange);
+        }
         return Ok(());
     }
     let Some(field) = custom_fields::Field::of_conduit_key(kind) else {
@@ -950,10 +977,19 @@ fn wanted_list(
     typing: Option<bool>,
 ) -> Result<(), MethodError> {
     let unsupported = || MethodError::Unsupported("transactions not ported");
-    let Some((list, "add" | "remove" | "set")) = kind.split_once('.') else {
+    let Some((list, operation @ ("add" | "remove" | "set" | "edit"))) = kind.split_once('.') else {
         return Err(unsupported());
     };
+    // `.edit` is no Conduit type: only the web's reviewers say it.
+    if operation == "edit" && (list != "reviewers" || typing.is_some()) {
+        return Err(unsupported());
+    }
     match list {
+        // The web forms' one transaction which adds and removes.
+        "reviewers" if wanted.reviewers.is_none() && operation == "edit" => {
+            wanted.reviewers = Some(reviewers::parse_edit(value)?);
+            wanted.order.push(Action::Reviewers);
+        }
         "reviewers" if wanted.reviewers.is_none() => {
             wanted.reviewers = Some(reviewers::parse(kind, value)?);
             wanted.order.push(Action::Reviewers);
@@ -1396,23 +1432,34 @@ async fn plan_subscription(
     let database = &context.database;
     // shouldImplyCC(): only comments, inline ones too, subscribe their
     // author.
-    let commented =
-        wanted.comment.is_some() || wanted.form_comment || !wanted.inline_texts.is_empty();
+    let commented = wanted.comment.is_some()
+        || wanted.form_comment
+        || !wanted.inline_texts.is_empty()
+        || wanted.support_comment.is_some();
     let implicit = commented && implies_subscription(database, revision, facts, actor).await?;
     // Only new mentions count: text a field had mentioned no one anew.
     let mut mentioned: Vec<(String, bool, bool, bool)> = Vec::new();
-    for text in new_texts(wanted) {
+    let support = wanted.support_comment.as_ref();
+    for text in new_texts(wanted)
+        .into_iter()
+        .chain(support.map(|(_, new)| new.as_str()))
+    {
         for user in mentioned_users(request, text).await? {
             if !mentioned.iter().any(|known| known.0 == user.0) {
                 mentioned.push(user);
             }
         }
     }
-    for (_, old) in old_texts {
+    for old in old_texts
+        .iter()
+        .map(|(_, old)| old)
+        .chain(support.map(|(old, _)| old))
+    {
         let before = mentioned_users(request, old).await?;
         mentioned.retain(|user| !before.iter().any(|known| known.0 == user.0));
     }
-    facts.mentioned = if mentioned.is_empty() {
+    // The support edit's own expansion finds no remarkup: no mention stamp.
+    facts.mentioned = if mentioned.is_empty() || support.is_some() {
         json!([])
     } else {
         // array_diff() keeps the PHID keys.
@@ -1880,8 +1927,8 @@ struct Actions {
     inline_state: Option<(usize, inline_state::Planned)>,
     /// The `core:customfield` transactions with an effect.
     custom_fields: Vec<custom_fields::Planned>,
-    /// The `mozilla.ai-change.request` or `.approve` transaction.
-    ai_change: Option<ai_change::Planned>,
+    /// The `mozilla.ai-change.request` and `.approve` transactions.
+    ai_change: Vec<ai_change::Planned>,
     /// The `differential.revision.wrong` transaction and the status.
     wrong: Option<(String, String)>,
     /// The `differential.builds.wrong` transaction and the builds.
@@ -1907,6 +1954,9 @@ struct Actions {
 struct Commandeer {
     phid: String,
     old_author: String,
+    /// The author transaction's new author; `None` for commandeering, whose
+    /// new author is the actor.
+    new_author: Option<String>,
     swap: Option<reviewers::Planned>,
 }
 
@@ -3583,7 +3633,7 @@ async fn plan_remarkup(
 /// old texts of the fields the edit sets. Unchanged texts are dropped
 /// from `wanted`, when their remarkup would have no effect either (PHP
 /// expands the remarkup of every text before it drops those without
-/// effect); an existing revision gets one text with effect.
+/// effect).
 async fn load_target(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
@@ -3624,9 +3674,6 @@ async fn load_target(
     wanted
         .order
         .retain(|action| !matches!(action, Action::Text(field) if unchanged.contains(field)));
-    if !is_new && wanted.texts.len() > 1 {
-        return Err(MethodError::Unsupported("transactions not ported"));
-    }
     Ok((revision, facts, old_texts))
 }
 
@@ -3657,17 +3704,28 @@ type ActorClose = (String, PropertyEdits);
 async fn check_commandeer(
     request: &ApiRequest<'_>,
     revision: &Revision,
-    actor: &str,
+    (actor, new_author): (&str, Option<&str>),
 ) -> Result<String, MethodError> {
     let old_author = revision
         .author_phid
         .as_ref()
         .map(|author| author.as_str().to_owned())
         .ok_or(MethodError::Unsupported("revisions without an author"))?;
-    // Abandoned revisions may be commandeered (PHI985).
-    let closed = revision.is_closed() && revision.status != "abandoned";
-    if closed || old_author == actor {
-        return Err(MethodError::Unsupported("commandeering PHP refuses"));
+    if let Some(new_author) = new_author {
+        // The author transaction's `validateTransactions()`: the same
+        // author has no effect, and the new one must be a user.
+        if new_author == old_author {
+            return Err(MethodError::Unsupported("author changes without effect"));
+        }
+        if !lists::all_valid(request, &[new_author]).await? {
+            return Err(MethodError::Unsupported("authors PHP refuses"));
+        }
+    } else {
+        // Abandoned revisions may be commandeered (PHI985).
+        let closed = revision.is_closed() && revision.status != "abandoned";
+        if closed || old_author == actor {
+            return Err(MethodError::Unsupported("commandeering PHP refuses"));
+        }
     }
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
@@ -3684,19 +3742,21 @@ async fn check_commandeer(
 fn plan_commandeer(
     (revision, facts): (&mut Revision, &mut Facts),
     before: &reviewers::Map,
-    (actor, old_author): (&str, String),
+    (actor, old_author, new_author): (&str, String, Option<String>),
 ) -> Commandeer {
-    let swap = reviewers::swapped(before, actor, &old_author).map(|new| {
+    let author = new_author.as_deref().unwrap_or(actor);
+    let swap = reviewers::swapped(before, author, &old_author).map(|new| {
         let planned = reviewers::apply(revision, &mut facts.reviewers, before.clone(), new);
         facts
             .inserted_reviewers
             .extend(planned.inserted.iter().cloned());
         planned
     });
-    revision.author_phid = Some(Phid::new(actor));
+    revision.author_phid = Some(Phid::new(author));
     Commandeer {
         phid: transaction_phid(),
         old_author,
+        new_author,
         swap,
     }
 }
@@ -3750,7 +3810,7 @@ async fn plan_review_actions(
         check_close(request, revision, actor).await?;
     }
     let mut old_author = if wanted.commandeer {
-        Some(check_commandeer(request, revision, actor).await?)
+        Some(check_commandeer(request, revision, (actor, wanted.new_author.as_deref())).await?)
     } else {
         None
     };
@@ -3832,7 +3892,7 @@ async fn plan_review_actions(
                     commandeer = Some(plan_commandeer(
                         (revision, facts),
                         &before,
-                        (actor, old_author),
+                        (actor, old_author, wanted.new_author.clone()),
                     ));
                 }
             }
@@ -3866,7 +3926,7 @@ type StateEdits = (
     Option<(usize, inline_state::Planned)>,
     Option<String>,
     Option<BuildableStatus>,
-    Option<ai_change::Planned>,
+    Vec<ai_change::Planned>,
     Vec<(String, Value)>,
 );
 
@@ -3947,21 +4007,31 @@ async fn plan_states(
     // can add its errors to the validation exception.
     let explains = matches!(source, Source::Conduit | Source::Web { .. })
         && wanted.order == [Action::AiChange]
+        && wanted.ai_change.len() == 1
         && wanted.inlines.is_empty()
         && wanted.inline_done.is_empty()
         && wanted
             .comment
             .as_deref()
             .is_none_or(|comment| !comment.trim().is_empty());
-    let ai_change = match &wanted.ai_change {
-        Some(edit) => {
-            let (planned, property) =
-                ai_change::plan(request, (revision, facts), edit, (actor, explains)).await?;
-            properties.push(property);
-            Some(planned)
+    // Each is validated against the revision before the edit; a request's
+    // property is then the one the approval writes on
+    // (`applyInternalEffects()` in order).
+    let mut ai_change = Vec::new();
+    let mut requested: Option<Value> = None;
+    for edit in &wanted.ai_change {
+        let (planned, (key, mut data)) =
+            ai_change::plan(request, (revision, facts), edit, (actor, explains)).await?;
+        match (&requested, edit) {
+            (Some(request_data), ai_change::Wanted::Approve(_)) => {
+                data = ai_change::approved(request_data, &data);
+            }
+            (_, ai_change::Wanted::Request(_)) => requested = Some(data.clone()),
+            _ => {}
         }
-        None => None,
-    };
+        properties.push((key, data));
+        ai_change.push(planned);
+    }
     Ok((inline_state, close, buildable, ai_change, properties))
 }
 
@@ -4199,6 +4269,10 @@ fn invalid_type(request: &ApiRequest<'_>) -> Option<MethodError> {
 }
 
 /// Plans the `wanted` transactions.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the editor's steps in PHP's order, from validation to publication"
+)]
 async fn plan_wanted(
     request: &ApiRequest<'_>,
     finder: Option<FileFinder>,
@@ -4211,7 +4285,9 @@ async fn plan_wanted(
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, (is_new, explains), &actor).await?;
-    ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
+    for edit in &wanted.ai_change {
+        ai_change::check_readable(Some(edit), is_new)?;
+    }
     let by = (drafts, source.saves_without_effect(), actor.as_str());
     let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;
     let mut subscription = plan_subscription(
@@ -4222,6 +4298,9 @@ async fn plan_wanted(
         &actor,
     )
     .await?;
+    if wanted.support_comment.is_some() && subscription.is_none() {
+        return Err(MethodError::Unsupported(NO_SUPPORT));
+    }
     let by = (actor.as_str(), commit.is_some());
     let (reviews, (author_actions, void), commandeer, close, reviewer_edit, update_void) =
         plan_review_actions(request, &wanted, (&mut revision, &mut facts), by).await?;
@@ -4944,17 +5023,15 @@ async fn write_commandeer(
     let Some(commandeer) = &plan.actions.commandeer else {
         return Ok(());
     };
+    let (kind, new_author) = match &commandeer.new_author {
+        Some(author) => ("differential.revision.author", author),
+        None => ("differential.revision.commandeer", &plan.actor),
+    };
     let (old, new) = (
         php::json_encode(&json!(commandeer.old_author)),
-        php::json_encode(&json!(plan.actor)),
+        php::json_encode(&json!(new_author)),
     );
-    let row = (
-        commandeer.phid.as_str(),
-        "differential.revision.commandeer",
-        &*old,
-        &*new,
-        metadata,
-    );
+    let row = (commandeer.phid.as_str(), kind, &*old, &*new, metadata);
     insert_transaction(request, plan, connection, row).await?;
     if let Some(swap) = &commandeer.swap {
         let (old, new) = (reviewers::encode(&swap.old), reviewers::encode(&swap.new));
@@ -5027,7 +5104,7 @@ async fn write_metadata_action(
             }
         }
         Action::AiChange => {
-            if let Some(edit) = &actions.ai_change {
+            for edit in &actions.ai_change {
                 let metadata = group_metadata(plan, json!({}));
                 ai_change::write(request, plan, edit, &metadata, connection).await?;
             }
@@ -5720,6 +5797,71 @@ pub async fn apply_file_change(
     let mut plan = plan_wanted(request, None, editor, (wanted, false)).await?;
     write(request, &mut plan).await?;
     Ok(result(&plan))
+}
+
+/// What [`plan_comment_support()`] reports when a comment edit has no
+/// support transaction.
+const NO_SUPPORT: &str = "comment edits without support transactions";
+
+/// The support transactions of a comment edit, planned
+/// ([`plan_comment_support()`]) and not written yet.
+pub struct CommentSupport(Plan);
+
+/// The edit `PhabricatorApplicationTransactionCommentEditor::applyEdit()`
+/// makes after saving a new version of a comment of the revision of the
+/// request's `objectIdentifier`, from `old` to `new`: the revision
+/// editor's support transactions (`getExpandedSupportTransactions()`),
+/// the actor's implicit CC and the subscription of the users the new text
+/// mentions and the old one didn't, applied by a web editor which
+/// continues on no effect. `None` when there is none, as PHP then applies
+/// nothing. Texts with other remarkup effects (references, files) are
+/// [`MethodError::Unsupported`]. Nothing is written.
+///
+/// # Errors
+///
+/// What isn't ported, before anything is written.
+pub async fn plan_comment_support(
+    request: &ApiRequest<'_>,
+    (old, new): (&str, &str),
+) -> Result<Option<CommentSupport>, MethodError> {
+    if !mentions_only_users(&request.context.config, new) {
+        return Err(MethodError::Unsupported("comments with remarkup effects"));
+    }
+    let editor = Editor::of_request(Source::EditForm, false);
+    let wanted = Wanted {
+        support_comment: Some((old.to_owned(), new.to_owned())),
+        from_web: true,
+        ..Wanted::default()
+    };
+    match plan_wanted(request, None, editor, (wanted, false)).await {
+        Ok(plan) => Ok(Some(CommentSupport(plan))),
+        Err(MethodError::Unsupported(NO_SUPPORT)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes the support transactions [`plan_comment_support()`] planned.
+///
+/// # Errors
+///
+/// Database errors.
+pub async fn write_comment_support(
+    request: &ApiRequest<'_>,
+    support: CommentSupport,
+) -> Result<(), MethodError> {
+    let mut plan = support.0;
+    write(request, &mut plan).await
+}
+
+/// Whether the only remarkup effect of `text` is mentioning users: no
+/// object reference, file, dependency or revert.
+pub fn mentions_only_users(config: &phab_core::Config, text: &str) -> bool {
+    let engine = phab_remarkup::phabricator::engine(crate::markup::engine_config(config));
+    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
+    prepared.object_references().is_empty()
+        && prepared.file_attach_intent_ids().is_empty()
+        && dependencies::depends_on(text).is_empty()
+        && monograms::REVERTS.parse(text).is_empty()
 }
 
 /// [`apply()`] for the comment form, which also publishes the actor's

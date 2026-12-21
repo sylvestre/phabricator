@@ -712,8 +712,8 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
         (ATTACH, &[("update[]", "<none>")], MODERN_ERROR),
         (
             ATTACH,
-            &[("author[0]", "PHID-USER-alice")],
-            "changes to the author or repository",
+            &[("author[0]", "PHID-PROJ-1")],
+            "authors PHP refuses",
         ),
         (
             "/differential/revision/attach/1/to/1/",

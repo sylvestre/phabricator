@@ -16,6 +16,10 @@ use crate::storage::{Reviewer, Revision};
 pub(super) struct Wanted {
     pub(super) operation: Operation,
     pub(super) tokens: Vec<(String, String)>,
+    /// With [`Operation::Add`], the reviewers the same transaction removes
+    /// first (`-`): the web forms' `reviewers.edit`, whose `+` and `-`
+    /// Conduit can't say together.
+    pub(super) removed: Vec<String>,
 }
 
 /// Reviewers and their statuses, in the order of a PHP array.
@@ -46,7 +50,31 @@ pub(super) fn parse(kind: &str, value: &Value) -> Result<Wanted, MethodError> {
         .iter()
         .map(|item| item.as_str().and_then(token).ok_or_else(unsupported))
         .collect::<Result<_, _>>()?;
-    Ok(Wanted { operation, tokens })
+    Ok(Wanted {
+        operation,
+        tokens,
+        removed: Vec::new(),
+    })
+}
+
+/// The web forms' `reviewers.edit`: `{"+": [...], "-": [...]}`, as
+/// `PhabricatorPHIDListEditField::getValueForTransaction()` makes it from
+/// a tokenizer's value and initial value.
+pub(super) fn parse_edit(value: &Value) -> Result<Wanted, MethodError> {
+    let unsupported = || MethodError::Unsupported("reviewers other than user and project PHIDs");
+    let Value::Object(map) = value else {
+        return Err(unsupported());
+    };
+    if map.keys().any(|key| key != "+" && key != "-") {
+        return Err(unsupported());
+    }
+    let added = parse("reviewers.add", map.get("+").unwrap_or(&json!([])))?;
+    let removed = parse("reviewers.remove", map.get("-").unwrap_or(&json!([])))?;
+    Ok(Wanted {
+        operation: Operation::Add,
+        tokens: added.tokens,
+        removed: removed.tokens.into_iter().map(|(phid, _)| phid).collect(),
+    })
 }
 
 fn status_of<'a>(map: &'a Map, phid: &str) -> Option<&'a str> {
@@ -73,6 +101,7 @@ pub(super) fn new_value(old: &Map, wanted: &Wanted) -> Map {
             reviewers.retain(|(phid, _)| !wanted.tokens.iter().any(|(gone, _)| gone == phid));
         }
         Operation::Add => {
+            reviewers.retain(|(phid, _)| !wanted.removed.contains(phid));
             for (phid, status) in &wanted.tokens {
                 put(&mut add, phid, status);
             }
@@ -199,6 +228,7 @@ pub(super) fn herald_value(old: &Map, tokens: Vec<(String, String)>) -> Option<M
     let wanted = Wanted {
         operation: Operation::Add,
         tokens,
+        removed: Vec::new(),
     };
     let new = new_value(old, &wanted);
     has_effect(old, &new).then_some(new)
@@ -214,6 +244,7 @@ pub(super) fn swapped(old: &Map, new_author: &str, old_author: &str) -> Option<M
         &Wanted {
             operation: Operation::Remove,
             tokens: token(new_author),
+            removed: Vec::new(),
         },
     );
     let new = new_value(
@@ -221,6 +252,7 @@ pub(super) fn swapped(old: &Map, new_author: &str, old_author: &str) -> Option<M
         &Wanted {
             operation: Operation::Add,
             tokens: token(old_author),
+            removed: Vec::new(),
         },
     );
     has_effect(old, &new).then_some(new)
@@ -357,7 +389,27 @@ mod tests {
         Wanted {
             operation,
             tokens: map(tokens),
+            removed: Vec::new(),
         }
+    }
+
+    #[test]
+    fn edits_remove_then_add() {
+        let old = map(&[("bob", "added"), ("carol", "accepted")]);
+        let wanted = parse_edit(&json!({
+            "+": ["blocking(PHID-USER-bob)"],
+            "-": ["PHID-USER-bob"],
+        }))
+        .unwrap();
+        let old_phids = map(&[("PHID-USER-bob", "added"), ("PHID-USER-carol", "accepted")]);
+        assert_eq!(
+            new_value(&old_phids, &wanted),
+            map(&[
+                ("PHID-USER-carol", "accepted"),
+                ("PHID-USER-bob", "blocking")
+            ])
+        );
+        let _ = old;
     }
 
     #[test]

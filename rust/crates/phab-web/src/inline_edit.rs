@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
 use axum::response::Response;
 use phab_app_differential::edit::{decode_attributes, encode_attributes};
 use phab_app_differential::storage::{self, Revision};
@@ -36,9 +36,11 @@ use phab_db::rows;
 use phab_policy::application;
 use serde_json::{Map, Value, json};
 
+use crate::changeset_inlines::{self, Context, PhpInt};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, internal};
 use crate::login::request::LoginRequest;
+use crate::phui::{Attrs, Resources, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -67,6 +69,10 @@ struct Inline {
     revision_phid: Option<Phid>,
     transaction_phid: Option<Phid>,
     changeset_id: i64,
+    is_new_file: bool,
+    line_number: i64,
+    line_length: i64,
+    reply_to: Option<String>,
     fixed_state: Option<String>,
     content: String,
     is_deleted: bool,
@@ -89,6 +95,31 @@ impl Inline {
     fn is_draft(&self) -> bool {
         self.transaction_phid.is_none()
     }
+
+    /// The comment as the detail view reads it.
+    fn view(&self) -> changeset_inlines::Inline {
+        changeset_inlines::Inline {
+            id: self.id,
+            phid: self.phid.as_str().to_owned(),
+            changeset_id: self.changeset_id,
+            is_new_file: self.is_new_file,
+            line: PhpInt::Str(self.line_number),
+            length: PhpInt::Str(self.line_length),
+            author: self.author_phid.clone(),
+            content: self.content.clone(),
+            transaction_phid: self
+                .transaction_phid
+                .as_ref()
+                .map(|phid| phid.as_str().to_owned()),
+            fixed_state: self.fixed_state.clone(),
+            reply_to: self.reply_to.clone(),
+            attributes: self.attributes.clone(),
+            is_hidden: false,
+            ghost: None,
+            context: None,
+            synthetic_author: None,
+        }
+    }
 }
 
 /// The inline comment with this ID, if the viewer can see it
@@ -101,7 +132,8 @@ async fn load_inline<S: WebState>(
     let database = state.database();
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, revisionPHID, transactionPHID, \
-           changesetID, fixedState, content, isDeleted, attributes FROM {} \
+           changesetID, isNewFile, lineNumber, lineLength, replyToCommentPHID, fixedState, \
+           content, isDeleted, attributes FROM {} \
          WHERE id = ? AND changesetID IS NOT NULL",
         database.table("differential", "differential_transaction_comment")
     );
@@ -122,6 +154,10 @@ async fn load_inline<S: WebState>(
         revision_phid: rows::opt_phid(&row, "revisionPHID")?,
         transaction_phid: rows::opt_phid(&row, "transactionPHID")?,
         changeset_id: rows::int(&row, "changesetID")?,
+        is_new_file: rows::flag(&row, "isNewFile")?,
+        line_number: rows::int(&row, "lineNumber")?,
+        line_length: rows::int(&row, "lineLength")?,
+        reply_to: rows::opt_text(&row, "replyToCommentPHID")?,
         fixed_state: rows::opt_text(&row, "fixedState")?,
         content: rows::opt_text(&row, "content")?.unwrap_or_default(),
         is_deleted: rows::flag(&row, "isDeleted")?,
@@ -193,6 +229,141 @@ async fn load_for_done<S: WebState>(
     if !(is_owner || (is_author && inline.is_draft())) {
         return Err(PageError::Fallback(
             "inline comments the viewer may not mark done",
+        ));
+    }
+    Ok(inline)
+}
+
+/// `save`: the content state saved and committed, and the comment as PHP
+/// draws it (`buildRenderedCommentResponse()`), rendered before anything
+/// is written. Its context (`needInlineContext()`) only says whether it can
+/// suggest edits; Rust computes it as PHP does and doesn't write PHP's cache
+/// of it. Suggestions are left to PHP.
+async fn save_op<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    revision_id: i64,
+) -> Result<Response, PageError> {
+    let comment_id =
+        int_param(request, "id")?.ok_or(PageError::Fallback("inline comments which don't load"))?;
+    let on_right = request.bool("on_right");
+    let renderer = Renderer::of(request.str("renderer"));
+    let setup = answer_setup(state, viewer, request).await?;
+    let actor = viewer.user.phid.clone();
+    let revision = visible_revision(state, viewer, revision_id).await?;
+    let mut inline = load_editable(state, viewer, comment_id, &revision).await?;
+    if !request.bool("hasContentState") {
+        // updateCommentContentState() throws.
+        return Err(PageError::Fallback("saves without a content state"));
+    }
+    let posted = ContentState::from_request(request);
+    if posted.has_suggestion {
+        return Err(PageError::Fallback("inline comments with suggestions"));
+    }
+    if inline
+        .attributes
+        .get("documentEngineKey")
+        .is_some_and(|key| !key.is_null())
+    {
+        return Err(PageError::Fallback("inline comments of document engines"));
+    }
+    inline.content.clone_from(&posted.text);
+    inline
+        .attributes
+        .insert("inline.state".to_owned(), posted.storage_map());
+    inline.attributes.insert("editing".to_owned(), json!(false));
+    inline.is_deleted = false;
+    inline
+        .attributes
+        .insert("inline.state.committed".to_owned(), posted.storage_map());
+    has_draft_content(state, &revision, &actor).await?;
+    let can_suggest = inline.reply_to.is_none() && has_context(state, &inline).await?;
+
+    let view_inline = inline.view();
+    let mut resources = Resources::new(setup.block);
+    let markup = changeset_inlines::markup(
+        state,
+        viewer,
+        &mut resources,
+        std::slice::from_ref(&view_inline),
+    )
+    .await?;
+    let context = Context {
+        viewer: actor.clone(),
+        owner: revision.author_phid.clone(),
+        can_mark_done: false,
+        names: std::collections::HashMap::from([(actor.clone(), viewer.user.user_name.clone())]),
+        markup,
+        suggestions: std::collections::HashMap::new(),
+        side_unknown: request.str("on_right").is_none(),
+    };
+    let row = match renderer {
+        Renderer::OneUp => changeset_inlines::render_one_up_scaffold(
+            &mut resources,
+            &context,
+            &view_inline,
+            on_right,
+        )?,
+        Renderer::TwoUp => changeset_inlines::render_two_up_scaffold(
+            &mut resources,
+            &context,
+            &[(&view_inline, on_right)],
+        )?,
+    };
+    let view = phutil_tag("table", &Attrs::new(), Some(&row));
+    let payload = json!({
+        "inline": {
+            "id": inline.id.to_string(),
+            "state": view_inline.content_state_map(),
+            "canSuggestEdit": can_suggest,
+        },
+        "view": view,
+    });
+    let response = answer(state, headers, &resources, payload)?;
+    save(state, inline, &revision, &actor).await?;
+    Ok(response)
+}
+
+/// Whether the comment has a context (`getInlineContext()`), as
+/// `newInlineContextMap()` builds it: a changeset of one hunk from the
+/// files' first lines.
+async fn has_context<S: WebState>(state: &S, inline: &Inline) -> Result<bool, PageError> {
+    let changeset =
+        phab_diff::storage::load_changesets_by_id(state.database(), &[inline.changeset_id])
+            .await
+            .map_err(|error| match error {
+                phab_diff::storage::StorageError::Database(error) => internal(error),
+                _ => PageError::Fallback("hunks Rust can't read"),
+            })?
+            .pop();
+    let Some(changeset) = changeset else {
+        return Ok(false);
+    };
+    Ok(changeset_inlines::inline_context(
+        &changeset,
+        inline.is_new_file,
+        inline.line_number,
+        inline.line_length,
+    )?
+    .is_some())
+}
+
+/// `canEditInlineComment()` of the viewer's draft on the revision.
+async fn load_editable<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    revision: &Revision,
+) -> Result<Inline, PageError> {
+    let inline = load_inline(state, viewer, id).await?;
+    if inline.author_phid != viewer.user.phid
+        || !inline.is_draft()
+        || inline.revision_phid.as_ref() != Some(&revision.phid)
+    {
+        return Err(PageError::Fallback(
+            "inline comments the viewer may not edit",
         ));
     }
     Ok(inline)
@@ -549,6 +720,10 @@ pub(crate) async fn edit<S: WebState>(
         "delete" | "undelete" | "refdelete" | "cancel" | "draft" => {
             edit_draft(state, &viewer, &request, op, revision_id).await
         }
+        "save" => {
+            let headers = request.headers().clone();
+            save_op(state, &headers, &viewer, &request, revision_id).await
+        }
         _ => Err(PageError::Fallback("inline comment operations not ported")),
     }
 }
@@ -722,6 +897,92 @@ async fn write_versioned_draft<S: WebState>(
         .await
         .map_err(database_error)?;
     Ok(())
+}
+
+/// What the answers need: the viewer's metadata block, the storage
+/// engines' chunk threshold and the "Monospaced Textareas" setting.
+pub(crate) struct AnswerSetup {
+    pub(crate) block: i64,
+    pub(crate) chunk_threshold: Option<i64>,
+    pub(crate) monospaced: bool,
+}
+
+/// Checks what PHP's answer depends on before anything is written.
+pub(crate) async fn answer_setup<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<AnswerSetup, PageError> {
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    // The language and the postprocessor of the answer's resources.
+    crate::hovercard::viewer_time_zone(state, viewer).await?;
+    let database = state.database();
+    let user = phab_app_settings::preferences::load(database, &viewer.user.phid)
+        .await
+        .map_err(internal)?;
+    let global = phab_app_settings::preferences::load_global(database)
+        .await
+        .map_err(internal)?;
+    let monospaced = match crate::hovercard::setting(&user, global.as_ref(), "monospaced-textareas")
+    {
+        None => false,
+        Some(Value::String(value)) => value == "enabled",
+        Some(_) => return Err(PageError::Fallback("unusual textarea settings")),
+    };
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    Ok(AnswerSetup {
+        block,
+        chunk_threshold,
+        monospaced,
+    })
+}
+
+/// An `AphrontAjaxResponse` of `payload` with the resources the views
+/// required.
+pub(crate) fn answer<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    resources: &Resources,
+    payload: Value,
+) -> Result<Response, PageError> {
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let answer = resources
+        .ajax_answer(&map, state.config(), "default", payload)
+        .ok_or(PageError::Fallback("resources Rust can't find"))?;
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&Value::Object(answer))
+    );
+    let mut response = crate::datasource::ajax_response(state, headers, body);
+    // PHP's markup, which the parity scripts compare.
+    response.headers_mut().insert(
+        HeaderName::from_static("x-phab-style"),
+        HeaderValue::from_static("phabricator"),
+    );
+    Ok(response)
+}
+
+/// The renderer of the changeset the editor is in
+/// (`getHTMLRendererByKey()`): unified (`1up`) or side by side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Renderer {
+    OneUp,
+    TwoUp,
+}
+
+impl Renderer {
+    pub(crate) fn of(key: Option<&str>) -> Self {
+        if key == Some("1up") {
+            Self::OneUp
+        } else {
+            Self::TwoUp
+        }
+    }
 }
 
 #[cfg(test)]

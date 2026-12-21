@@ -384,7 +384,7 @@ async fn inline_comment_editor() {
         (vec![("op", "new")], "inline comment operations not ported"),
         (
             vec![("op", "save"), ("id", "30")],
-            "inline comment operations not ported",
+            "saves without a content state",
         ),
         (
             vec![("op", "refdelete"), ("id", "30")],

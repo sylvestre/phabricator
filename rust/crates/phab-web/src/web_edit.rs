@@ -326,9 +326,14 @@ pub(crate) fn list_transaction(
     match (added.is_empty(), removed.is_empty()) {
         (false, true) => Ok(json!({"type": format!("{edit_type}.add"), "value": added})),
         (true, false) => Ok(json!({"type": format!("{edit_type}.remove"), "value": removed})),
-        // Both are one transaction, which Conduit can't say; neither is
-        // an edit without effect.
+        // Both are one transaction, which Conduit can't say: the editor
+        // takes the reviewers' from the web (`reviewers.edit`).
+        (false, false) if edit_type == "reviewers" => Ok(json!({
+            "type": "reviewers.edit",
+            "value": {"+": added, "-": removed},
+        })),
         (false, false) => Err("list changes which add and remove"),
+        // Neither is an edit without effect.
         (true, true) => Err("list changes without effect"),
     }
 }
@@ -376,6 +381,14 @@ fn transactions(form: &CommentForm) -> Result<(Vec<Value>, bool), &'static str> 
         } else if let Some((_, edit_type)) = LISTS.iter().find(|(key, _)| *key == action.kind) {
             needs_edit = true;
             transactions.push(list_transaction(edit_type, action)?);
+        } else if action.kind == "author" {
+            // "Foist Upon": the single value of the author's datasource
+            // field (`head()` of the tokens); an empty one is left to PHP.
+            let author = strings(&action.value)
+                .and_then(|tokens| tokens.first().copied())
+                .ok_or("foisting upon no one")?;
+            needs_edit = true;
+            transactions.push(json!({"type": "author", "value": author}));
         } else {
             return Err("comment actions not ported");
         }
@@ -757,6 +770,19 @@ async fn drop_unavailable_actions<S: WebState>(
     Ok(())
 }
 
+/// Drops the "Foist Upon" action of `form` unless the viewer is the
+/// revision's author: only then has the author field a comment action
+/// label, and PHP's form ignores the action otherwise.
+fn drop_unavailable_foist(viewer: &WebUser, revision: &storage::Revision, form: &mut CommentForm) {
+    let is_author = revision
+        .author_phid
+        .as_ref()
+        .is_some_and(|author| author.as_str() == viewer.user.phid.as_str());
+    if !is_author {
+        form.actions.retain(|action| action.kind != "author");
+    }
+}
+
 /// Drops the "Approve AI Change" action of `form` when the viewer can't
 /// take it on `revision` (`isActionAvailable()`: the field then has no
 /// comment action label, so PHP's form ignores it).
@@ -797,15 +823,15 @@ pub(crate) async fn comment<S: WebState>(
         .await?
         .pop();
     let revision = load_revision(state, viewer, found).await?;
-    if revision.status == "draft" {
-        return Err(PageError::Fallback("comments on drafts"));
-    }
-    if has_configured_forms(state).await? {
+    // A configured form may lock or hide the fields of actions; a comment
+    // alone is the same on every form.
+    if !form.actions.is_empty() && has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured revision forms"));
     }
     let actor = viewer.user.phid.as_str();
     drop_unavailable_actions(state, viewer, id, &mut form).await?;
     drop_unavailable_approval(state, viewer, &revision, &mut form).await?;
+    drop_unavailable_foist(viewer, &revision, &mut form);
     // The editor explains its refusal of an approval alone (with a
     // comment), which no other transaction adds errors to.
     let approval_alone = form.actions.len() == 1 && form.actions[0].kind == "ai-change.approve";
@@ -1504,6 +1530,7 @@ async fn preview<S: WebState>(
     let draft = DraftProperties::from_request(request)?;
     drop_unavailable_actions(state, viewer, id, &mut form).await?;
     drop_unavailable_approval(state, viewer, &revision, &mut form).await?;
+    drop_unavailable_foist(viewer, &revision, &mut form);
     let (transactions, needs_edit) = transactions(&form).map_err(PageError::Fallback)?;
     if needs_edit {
         let can_edit = storage::can_edit(
@@ -2011,7 +2038,13 @@ mod tests {
             reviewers(json!(["b", "b"]), Value::Null),
             Ok(vec![json!({"type": "reviewers.set", "value": ["b"]})])
         );
-        assert!(reviewers(json!(["blocking(a)"]), json!(["a"])).is_err());
+        assert_eq!(
+            reviewers(json!(["blocking(a)"]), json!(["a"])),
+            Ok(vec![json!({
+                "type": "reviewers.edit",
+                "value": {"+": ["blocking(a)"], "-": ["a"]},
+            })])
+        );
         assert!(reviewers(json!(["a"]), json!(["a"])).is_err());
         assert!(reviewers(json!("a"), json!([])).is_err());
     }

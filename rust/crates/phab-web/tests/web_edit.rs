@@ -1306,7 +1306,7 @@ async fn custom_policies_php_refuses() {
 }
 
 #[tokio::test]
-async fn drafts_go_to_php() {
+async fn comments_on_drafts_are_written() {
     let Some(test_db) = setup().await else {
         return;
     };
@@ -1322,7 +1322,21 @@ async fn drafts_go_to_php() {
         ],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "comments on drafts");
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT content AS line \
+             FROM `{ns}_differential`.differential_transaction_comment"
+        )
+        .await,
+        vec!["Early look.".to_owned()]
+    );
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

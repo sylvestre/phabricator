@@ -534,6 +534,16 @@ pub(crate) async fn submit<S: WebState>(
         let Some(comment) = comment_form(state.as_ref(), &form, lists, id).await? else {
             return Ok(see_other(&format!("/D{id}")));
         };
+        // This page leaves drafts' comment forms to PHP's form, which
+        // shows their state.
+        let is_draft =
+            phab_app_differential::storage::load_revisions_by_id(state.database(), &[id])
+                .await?
+                .first()
+                .is_some_and(|revision| revision.status == "draft");
+        if is_draft {
+            return post_to_php(state.as_ref(), &viewer, id, &comment).await;
+        }
         return match web_edit::comment(state.as_ref(), &viewer, id, comment.clone()).await {
             Ok(web_edit::Posted::Saved) => Ok(see_other(&format!("/D{id}"))),
             // PHP explains it.

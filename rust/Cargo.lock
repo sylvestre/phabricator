@@ -1797,6 +1797,7 @@ dependencies = [
  "form_urlencoded",
  "hex",
  "phab-app-differential",
+ "phab-app-project",
  "phab-auth",
  "phab-conduit",
  "phab-core",

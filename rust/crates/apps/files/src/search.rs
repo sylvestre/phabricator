@@ -125,8 +125,8 @@ impl OtherObjects {
     }
 }
 
-/// The objects of these PHIDs the viewer can see: revisions and
-/// repositories, and the `others` the caller checked; other objects are
+/// The objects of these PHIDs the viewer can see: revisions, repositories
+/// and projects, and the `others` the caller checked; other objects are
 /// left to PHP.
 async fn visible_objects(
     request: &ApiRequest<'_>,
@@ -143,8 +143,10 @@ async fn visible_objects(
             .collect()
     };
     if phids.iter().any(|phid| {
-        !matches!(phid.phid_type(), PhidType::REVISION | PhidType::REPOSITORY)
-            && !others.checks(phid)
+        !matches!(
+            phid.phid_type(),
+            PhidType::REVISION | PhidType::REPOSITORY | PhidType::PROJECT
+        ) && !others.checks(phid)
     }) {
         return Err(MethodError::Unsupported("files attached to other objects"));
     }
@@ -178,6 +180,20 @@ async fn visible_objects(
     .map_err(MethodError::internal)?
     {
         visible.insert(repo.phid);
+    }
+    let projects =
+        phab_app_project::storage::load_by_phid(database, &of_type(PhidType::PROJECT)).await?;
+    if !projects.is_empty() {
+        let (projects, _) = phab_app_project::policy::visible_projects(
+            database,
+            &context.config,
+            &request.viewer,
+            projects,
+            request.now,
+        )
+        .await
+        .map_err(MethodError::internal)?;
+        visible.extend(projects.into_iter().map(|project| project.phid));
     }
     Ok(visible)
 }
