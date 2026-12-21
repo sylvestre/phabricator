@@ -142,7 +142,7 @@ pub(crate) async fn buildables<S: WebState>(
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = BUILDABLES.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     let page = harbormaster::buildables_page(
@@ -234,7 +234,7 @@ pub(crate) async fn buildables<S: WebState>(
         new_user: false,
         application_menu: None,
         pager: Pager::from_cursor(
-            path,
+            &base,
             cursor,
             page.next.map(|id| id.to_string()),
             page.previous.map(|id| id.to_string()),
@@ -336,7 +336,7 @@ pub(crate) async fn builds<S: WebState>(
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = BUILDS.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     let request = scope.request();
@@ -431,7 +431,7 @@ pub(crate) async fn builds<S: WebState>(
         new_user: false,
         application_menu: None,
         pager: Pager::from_cursor(
-            path,
+            &base,
             cursor,
             page.next.map(|id| id.to_string()),
             page.previous.map(|id| id.to_string()),
@@ -516,7 +516,7 @@ pub(crate) async fn plans<S: WebState>(
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, _base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PLANS.check(state, viewer, key, None).await?;
     // `addActionToCrumbs()`: viewers who may create plans get the edit
     // engine's forms.

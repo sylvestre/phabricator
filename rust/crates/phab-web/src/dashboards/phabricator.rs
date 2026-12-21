@@ -282,7 +282,7 @@ pub(crate) async fn dashboards<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, None).await?;
     if has_form_configurations(state, "dashboard").await? {
         return Err(PageError::Fallback("configured dashboard forms"));
@@ -294,7 +294,7 @@ pub(crate) async fn dashboards<S: WebState>(
         storage::dashboard_page(database, &list_filter, (before, limit))
     })
     .await?;
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, id);
     let shown = paged.items;
     let phids: Vec<Phid> = shown
         .iter()
@@ -429,7 +429,7 @@ pub(crate) async fn panels<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PANEL_ENGINE.check(state, viewer, key, None).await?;
     let database = state.database();
     let list_filter = filter(viewer, key);
@@ -438,7 +438,7 @@ pub(crate) async fn panels<S: WebState>(
         storage::panel_page(database, &list_filter, (before, limit))
     })
     .await?;
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, id);
     let shown = paged.items;
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);

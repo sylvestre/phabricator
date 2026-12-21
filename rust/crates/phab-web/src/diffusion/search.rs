@@ -156,7 +156,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     if crate::favorites::has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured repository forms"));
@@ -183,7 +183,7 @@ pub(crate) async fn render<S: WebState>(
     )
     .await?;
     let pager = search_page::Pager::from_cursor(
-        path,
+        &base,
         cursor,
         ids.next.map(|id| id.to_string()),
         ids.previous.map(|id| id.to_string()),

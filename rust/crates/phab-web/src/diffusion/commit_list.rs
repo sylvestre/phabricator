@@ -1149,7 +1149,7 @@ pub(crate) async fn phabricator<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let me = viewer.user.phid.clone();
     let (list_query, size) = match key {
@@ -1173,7 +1173,7 @@ pub(crate) async fn phabricator<S: WebState>(
     if key == "active" && paged.next.is_some() {
         return Err(PageError::Fallback("more than a page of commits"));
     }
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, |commit| commit.id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |commit| commit.id);
     let listed = paged.items;
     let context = Context::load(state, viewer, &listed).await?;
     let handles = FuelHandles::load(state, viewer, &context, &listed).await?;

@@ -101,7 +101,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=<key>` and `?before=<key>`: the pager's pages.
-    let cursor = search_page::PageCursor::parse_key(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_key_on(path, key, query)?;
     let (after, before) = match cursor {
         Some(search_page::PageCursor::After(key)) => (Some(key), None),
         Some(search_page::PageCursor::Before(key)) => (None, Some(key)),
@@ -143,7 +143,7 @@ pub(crate) async fn render<S: WebState>(
     let previous = keys
         .filter(|_| after.is_some() || (before.is_some() && feed.has_more))
         .map(|(first, _)| first.to_string());
-    let pager = search_page::Pager::from_cursor(path, cursor, next, previous);
+    let pager = search_page::Pager::from_cursor(&base, cursor, next, previous);
     let query = search_page::Query {
         result_actions: Vec::new(),
         key,

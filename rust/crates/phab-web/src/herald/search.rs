@@ -258,7 +258,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     let mut page = load_rule_list(state, &scope, viewer, key).await?;
@@ -268,7 +268,7 @@ pub(crate) async fn render<S: WebState>(
         cursor,
         crate::search_form::PAGE_SIZE,
     )?;
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, |rule| rule.id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |rule| rule.id);
     page.rules = paged.items;
     let authors: Vec<Phid> = page
         .rules
@@ -465,7 +465,7 @@ pub(crate) async fn render_transcripts<S: WebState>(
         return Err(PageError::Fallback(reason));
     }
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = TRANSCRIPT_ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     if let Some(cursor) = cursor {
@@ -477,7 +477,7 @@ pub(crate) async fn render_transcripts<S: WebState>(
 
     let resources = Resources::new(0);
     let items = transcript_items(&frame.chrome, &page)?;
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, |row| row.id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |row| row.id);
     let query = search_page::Query {
         key,
         title,

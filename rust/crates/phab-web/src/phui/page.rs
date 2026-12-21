@@ -2092,11 +2092,36 @@ pub(crate) fn unsupported_request(query: Option<&str>) -> Option<&'static str> {
     None
 }
 
+/// The query string of a page whose controller reads no parameter (an
+/// object's page): any parameter, like a link's tracking ones, draws the
+/// same page, but for those `AphrontRequest` reads itself (`__ajax__`,
+/// `__print__`... every key starting with `__`), which are PHP's.
+pub(crate) fn ignored_parameters(query: Option<&str>, reason: &'static str) -> Result<(), PageError> {
+    if let Some(reason) = unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    for (key, _) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key.is_empty() || key.starts_with("__") {
+            return Err(PageError::Fallback(reason));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn object_pages_ignore_parameters_but_php_own() {
+        assert!(ignored_parameters(None, "x").is_ok());
+        assert!(ignored_parameters(Some("utm_source=mail&x=1"), "x").is_ok());
+        for query in ["__ajax__=1", "__print__=1", "__profile__=page", "=1", "a=1&__x=2"] {
+            assert!(ignored_parameters(Some(query), "x").is_err(), "{query}");
+        }
+    }
 
     #[test]
     fn formation_views_are_recognized() {

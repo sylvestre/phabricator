@@ -81,13 +81,13 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages, by chronological key.
-    let cursor = search_page::PageCursor::parse_key(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_key_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let unread = key == "unread";
     let (shown, loaded, ((next, previous), head)) =
         notification_panel::load_paged(state, viewer, unread, (cursor, PAGE_SIZE)).await?;
     let pager = search_page::Pager::from_cursor(
-        path,
+        &base,
         cursor,
         next.map(|key| key.to_string()),
         previous.map(|key| key.to_string()),

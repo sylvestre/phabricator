@@ -214,7 +214,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
     if !spaces.any_active() {
@@ -261,7 +261,7 @@ pub(crate) async fn render<S: WebState>(
         }
         other => crate::harbormaster::method_error(other),
     })?;
-    let pager = search_page::Pager::from_paged(path, cursor, &paged, |project| project.id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |project| project.id);
     let projects = paged.items;
     // `withSpaceIsArchived(false)`; the list has no milestones, whose
     // space is their parent's.

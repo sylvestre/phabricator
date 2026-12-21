@@ -633,7 +633,7 @@ pub(crate) async fn render<S: WebState>(
         return render_manage(state, viewer, headers, query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let bucket = bucket(key);
     let mut pager = None;
@@ -654,7 +654,7 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(crate::harbormaster::method_error)?;
         pager = search_page::Pager::from_cursor(
-            path,
+            &base,
             cursor,
             page.next.as_ref().map(|revision| revision.id.to_string()),
             page.previous
@@ -720,7 +720,7 @@ async fn render_saved<S: WebState>(
 ) -> Result<Response, PageError> {
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, Some(key), query)?;
     ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = RevisionQuery::load(state, viewer, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
@@ -737,7 +737,7 @@ async fn render_saved<S: WebState>(
     .await
     .map_err(crate::harbormaster::method_error)?;
     let pager = search_page::Pager::from_cursor(
-        path,
+        &base,
         cursor,
         page.next.as_ref().map(|revision| revision.id.to_string()),
         page.previous
