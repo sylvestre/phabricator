@@ -16,6 +16,7 @@ use phab_app_differential::storage::{self, Revision};
 use phab_app_differential::{details, merge_conflict};
 use phab_app_project as project;
 use phab_core::{Config, Phid, PhidType};
+use phab_diff::{ChangeType, Changeset};
 use phab_db::edges;
 use phab_policy::{Viewer, application};
 use phab_remarkup::{Markup, Mode};
@@ -118,6 +119,8 @@ pub(crate) struct RevisionPage {
     summary: Option<Markup>,
     test_plan: Option<Markup>,
     diff_id: Option<i64>,
+    /// The diff the one shown is compared with (`?vs=`, `/new/`).
+    versus_id: Option<i64>,
     changesets: Vec<String>,
     /// The "Commits" tab: the diff's `local:commits`.
     local_commits: Option<crate::local_commits::LocalCommits>,
@@ -569,6 +572,145 @@ pub(crate) async fn changesets<S: WebState>(
     Ok((Some(diff.id), rendered))
 }
 
+/// The changesets of `target` compared with those of `versus`, as the
+/// Phabricator style's comparison pairs them (`loadChangesetsAndVsMap()`):
+/// a file both diffs change shows what changed between their new files,
+/// a file only `target` changes shows as it is, and a file only `versus`
+/// changed shows reverted (its new file against its old one). The inline
+/// comments the viewer may see show on the side of the file they were
+/// made on, when that side is shown.
+async fn comparison_changesets<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    (target, versus): (&Phid, &Phid),
+    searchfox: Option<Tree>,
+) -> Result<(Option<i64>, Vec<String>), PageError> {
+    let database = state.database();
+    let internal = |error: phab_diff::storage::StorageError| PageError::Internal(Box::new(error));
+    let load = |phid: &Phid| {
+        let phid = phid.as_str().to_owned();
+        async move {
+            phab_diff::storage::load_diff_by_phid(database, &phid)
+                .await
+                .map_err(internal)
+        }
+    };
+    let (Some(target), Some(versus)) = (load(target).await?, load(versus).await?) else {
+        return Ok((None, Vec::new()));
+    };
+    let target_changesets = phab_diff::storage::load_changesets(database, target.id)
+        .await
+        .map_err(internal)?;
+    let mut versus_changesets = phab_diff::storage::load_changesets(database, versus.id)
+        .await
+        .map_err(internal)?;
+    let ids: Vec<i64> = target_changesets
+        .iter()
+        .chain(&versus_changesets)
+        .map(|changeset| changeset.id)
+        .collect();
+    let mut inlines = inlines(state, viewer, &ids).await?;
+    // What each shown changeset compares: the target's (with the versus
+    // changeset of the same file) and the files only `versus` has.
+    let mut shown: Vec<(Changeset, Option<Changeset>)> = Vec::new();
+    for changeset in target_changesets {
+        let paired = versus_changesets
+            .iter()
+            .position(|other| other.filename == changeset.filename)
+            .map(|at| versus_changesets.remove(at));
+        shown.push((changeset, paired));
+    }
+    let reverted = versus_changesets;
+    let options = phab_diff::view::ViewOptions {
+        diff_command: diff_command(),
+        ..phab_diff::view::ViewOptions::default()
+    };
+    let rendered = tokio::task::spawn_blocking(move || {
+        let mut built: Vec<(Changeset, Vec<diff_html::Inline>)> = Vec::new();
+        let side = |inlines: Vec<diff_html::Inline>, new_on: bool| -> Vec<diff_html::Inline> {
+            // Comments on the side `new_on` names show on the left (old)
+            // side of the comparison.
+            inlines
+                .into_iter()
+                .filter(|inline| inline.is_new_file == new_on)
+                .map(|mut inline| {
+                    inline.is_new_file = false;
+                    inline
+                })
+                .collect()
+        };
+        for (changeset, paired) in shown {
+            let own = inlines.remove(&changeset.id).unwrap_or_default();
+            match paired {
+                None => built.push((changeset, own)),
+                Some(other) => {
+                    let comparison = crate::changeset_view::comparison_changeset(
+                        &other,
+                        Some(&changeset),
+                        &options.diff_command,
+                    );
+                    match comparison {
+                        Ok(mut comparison) => {
+                            comparison.file_type = changeset.file_type;
+                            comparison.change_type = ChangeType::Change;
+                            // The right side is `changeset`'s new file, the
+                            // left `other`'s new file.
+                            let mut shown_inlines: Vec<diff_html::Inline> =
+                                own.into_iter().filter(|inline| inline.is_new_file).collect();
+                            shown_inlines.extend(side(
+                                inlines.remove(&other.id).unwrap_or_default(),
+                                true,
+                            ));
+                            built.push((comparison, shown_inlines));
+                        }
+                        Err(_) => built.push((changeset, own)),
+                    }
+                }
+            }
+        }
+        for changeset in reverted {
+            let own = inlines.remove(&changeset.id).unwrap_or_default();
+            let Ok(mut comparison) =
+                crate::changeset_view::comparison_changeset(&changeset, None, &options.diff_command)
+            else {
+                continue;
+            };
+            comparison.file_type = changeset.file_type;
+            comparison.change_type = ChangeType::Change;
+            // Left: its new file; right: its old file.
+            let shown_inlines: Vec<diff_html::Inline> = own
+                .into_iter()
+                .map(|mut inline| {
+                    inline.is_new_file = !inline.is_new_file;
+                    inline
+                })
+                .collect();
+            built.push((comparison, shown_inlines));
+        }
+        let mut order: Vec<Changeset> = built.iter().map(|(changeset, _)| changeset.clone()).collect();
+        phab_diff::sort_for_display(&mut order);
+        order
+            .iter()
+            .filter_map(|sorted| {
+                built
+                    .iter()
+                    .find(|(changeset, _)| changeset.id == sorted.id)
+            })
+            .map(|(changeset, inlines)| match phab_diff::view::build(changeset, &options) {
+                Ok(view) => diff_html::changeset_with_inlines(&view, inlines, searchfox.as_ref()),
+                Err(error) => {
+                    tracing::warn!(%error, changeset = changeset.id, "comparison failed to render");
+                    "<section class=\"changeset\"><p class=\"changeset-shield\">This file could not be shown.</p></section>"
+                        .to_owned()
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    Ok((Some(target.id), rendered))
+}
+
 /// The ID of `D123`; `D0123` is not a monogram.
 pub(crate) fn parse_monogram(monogram: &str) -> Option<i64> {
     monogram
@@ -962,8 +1104,9 @@ pub(crate) async fn visible_or_rejected<S: WebState>(
 /// `GET /D{id}` and `GET /D{id}/new/` (`filter_new`): the revision, one of
 /// its diffs (`?id=`) or its raw diff (`?download`). Comparisons between
 /// diffs (`?vs=`, and what `/new/` shows when the diff changed since the
-/// viewer's last action) are drawn in the Phabricator style; the modern
-/// page and the raw diff of a comparison are left to PHP.
+/// viewer's last action) are drawn in both styles (the modern page with
+/// [`comparison_changesets()`]); the raw diff of a comparison is left to
+/// PHP.
 pub(crate) async fn show<S: WebState>(
     state: Arc<S>,
     viewer: WebUser,
@@ -1021,7 +1164,7 @@ pub(crate) async fn show<S: WebState>(
         .and_then(|id| diffs.iter().find(|diff| diff.id == id))
         .or(last);
     let versus = old_id.filter(|id| *id != 0 && has_diff(*id));
-    if versus.is_some() && (params.download || style != Style::Phabricator) {
+    if versus.is_some() && params.download {
         return Err(PageError::Fallback("comparisons between diffs"));
     }
     // `getOldDiffID()` found the diff of the viewer's last action.
@@ -1052,7 +1195,19 @@ pub(crate) async fn show<S: WebState>(
         .await;
     }
     let diff_phid = target.map(|diff| &diff.phid);
-    let mut page = page(state.as_ref(), &viewer, revision, diff_phid, &uri).await?;
+    // The diff compared with, unless it is the one shown.
+    let versus_diff = versus
+        .filter(|id| target.is_none_or(|target| target.id != *id))
+        .and_then(|id| diffs.iter().find(|diff| diff.id == id))
+        .map(|diff| (diff.id, &diff.phid));
+    let mut page = page(
+        state.as_ref(),
+        &viewer,
+        revision,
+        (diff_phid, versus_diff),
+        &uri,
+    )
+    .await?;
     if let Some((title, message_html)) = notice {
         page.warnings.insert(
             0,
@@ -1091,7 +1246,7 @@ async fn page<S: WebState>(
     state: &S,
     viewer: &WebUser,
     revision: Revision,
-    diff_phid: Option<&Phid>,
+    (diff_phid, versus): (Option<&Phid>, Option<(i64, &Phid)>),
     uri: &Uri,
 ) -> Result<RevisionPage, PageError> {
     let database = state.database();
@@ -1121,10 +1276,14 @@ async fn page<S: WebState>(
     let searchfox = repository
         .as_ref()
         .and_then(|repository| state.searchfox_trees().tree_for(repository));
-    let (diff_id, changesets) = match diff_phid {
-        Some(diff) => changesets(state, &as_viewer, diff, searchfox.clone()).await?,
-        None => (None, Vec::new()),
+    let (diff_id, changesets) = match (diff_phid, versus) {
+        (Some(diff), Some((_, versus))) => {
+            comparison_changesets(state, &as_viewer, (diff, versus), searchfox.clone()).await?
+        }
+        (Some(diff), None) => changesets(state, &as_viewer, diff, searchfox.clone()).await?,
+        (None, _) => (None, Vec::new()),
     };
+    let versus_id = versus.filter(|_| diff_id.is_some()).map(|(id, _)| id);
     let (local_commits, submitted_with) = match diff_id {
         Some(diff_id) => (
             crate::local_commits::load(state, &as_viewer, revision.id, diff_id).await?,
@@ -1175,6 +1334,7 @@ async fn page<S: WebState>(
         summary,
         test_plan,
         diff_id,
+        versus_id,
         changesets,
         local_commits,
         submitted_with,
