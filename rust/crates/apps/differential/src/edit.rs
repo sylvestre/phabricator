@@ -190,6 +190,25 @@ impl Source {
         )
     }
 
+    /// The files the comment form's metadata lists as dropped on the text
+    /// area (`attachedFilePHIDs`), which the editor attaches when the
+    /// texts reference them.
+    fn attached_files(&self) -> Vec<String> {
+        match self {
+            Self::Web {
+                remarkup_control, ..
+            } => remarkup_control
+                .get("attachedFilePHIDs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The metadata the comment transaction starts with.
     fn comment_metadata(&self) -> Value {
         match self {
@@ -2909,10 +2928,10 @@ async fn plan_text(
     Ok(old)
 }
 
-/// The texts of a new revision: files they embed are left to PHP, and so
-/// is a missing test plan, which PHP requires by default
-/// (`differential.require-test-plan-field`). Their mentions, references,
-/// dependencies and reverts are planned as an existing revision's.
+/// The texts of a new revision: a missing test plan, which PHP requires by
+/// default (`differential.require-test-plan-field`), is left to PHP. Their
+/// mentions, references, files, dependencies and reverts are planned as an
+/// existing revision's.
 fn check_new_texts(request: &ApiRequest<'_>, wanted: &Wanted) -> Result<(), MethodError> {
     let config = &request.context.config;
     let required = config
@@ -2924,13 +2943,6 @@ fn check_new_texts(request: &ApiRequest<'_>, wanted: &Wanted) -> Result<(), Meth
         .any(|(field, text)| *field == TextField::TestPlan && !text.is_empty());
     if required && !has_plan {
         return Err(MethodError::Unsupported("creations PHP refuses"));
-    }
-    let engine = phab_remarkup::phabricator::engine(crate::markup::engine_config(config));
-    for (_, text) in &wanted.texts {
-        let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
-        if !prepared.file_attach_intent_ids().is_empty() {
-            return Err(MethodError::Unsupported("files in new revisions"));
-        }
     }
     Ok(())
 }
@@ -3474,13 +3486,12 @@ fn applied_order(
 async fn plan_remarkup(
     request: &ApiRequest<'_>,
     finder: Option<FileFinder>,
-    (wanted, revision): (&Wanted, &Revision),
-    old_texts: &[(TextField, String)],
+    (wanted, revision, is_new): (&Wanted, &Revision, bool),
+    attached: &[String],
 ) -> Result<(Vec<Link>, Option<files::Planned>), MethodError> {
     let links = plan_links(request, wanted, revision).await?;
-    let old = old_texts.first().map(|(_, old)| old.as_str());
-    let new = (&new_texts(wanted)[..], old);
-    let file_edit = files::plan(request, finder, revision.phid.as_str(), new).await?;
+    let object = (revision.phid.as_str(), is_new);
+    let file_edit = files::plan(request, finder, object, &new_texts(wanted), attached).await?;
     Ok((links, file_edit))
 }
 
@@ -4007,8 +4018,14 @@ async fn plan_wanted(
     )
     .await?;
     let custom = plan_custom_fields(request, &wanted, &revision, &actor).await?;
-    let (links, file_edit) =
-        plan_remarkup(request, finder, (&wanted, &revision), &old_texts).await?;
+    let attached = source.attached_files();
+    let (links, file_edit) = plan_remarkup(
+        request,
+        finder,
+        (&wanted, &revision, is_new),
+        &attached,
+    )
+    .await?;
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
     let mute = mute::plan(&wanted, &mut facts, &actor)?;
     let policy_edits = policies::plan(request, &wanted, (&mut revision, &facts)).await?;

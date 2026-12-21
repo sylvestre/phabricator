@@ -38,6 +38,9 @@ pub fn register(registry: &mut phab_conduit::Registry) {
 /// Registers the Files methods, detecting MIME types with `mime`; without
 /// it, uploads which need a MIME type detected are left to PHP.
 pub fn register_with(registry: &mut phab_conduit::Registry, mime: Option<mime::MimeCommand>) {
+    // The files remarkup embeds, which the editors of other applications
+    // reference or attach (`newFileTransaction()`).
+    phab_conduit::files::set_file_finder(search::embedded_files);
     let mime = mime.map(std::sync::Arc::new);
     registry.register(info::FileInfo);
     registry.register(search::FileSearch);

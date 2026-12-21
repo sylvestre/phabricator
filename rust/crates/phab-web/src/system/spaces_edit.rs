@@ -271,6 +271,7 @@ async fn apply<S: WebState>(
             &mut planned,
         )
         .await?;
+        let files = plan_files(&api, Some(object), description.as_deref(), &mut planned).await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
@@ -307,6 +308,12 @@ async fn apply<S: WebState>(
         if let Some(mentions) = &mentions {
             mentions.write_edges(&api, object, &mut transaction).await?;
         }
+        if let Some(files) = &files {
+            let attacher = viewer.user.phid.as_str();
+            files
+                .write(&mut transaction, database, (object, attacher), now)
+                .await?;
+        }
         publication
             .schedule(&mut transaction, database, now)
             .await?;
@@ -336,6 +343,29 @@ async fn plan_mentions(
         .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
     planned.push(edge);
     Ok(Some(mentions))
+}
+
+/// The files the description embeds (`newFileTransaction()`): their
+/// `core:file` transaction, after the mention edges, in `planned`. The
+/// description's remarkup change has no old value yet when the editor
+/// expands it: every file it embeds counts, unless the space (none when
+/// it is new) has it.
+async fn plan_files(
+    api: &phab_conduit::ApiRequest<'_>,
+    object: Option<&str>,
+    description: Option<&str>,
+    planned: &mut Vec<Planned>,
+) -> Result<Option<phab_conduit::files::FileEdit>, MethodError> {
+    let Some(description) = description else {
+        return Ok(None);
+    };
+    let change = phab_conduit::files::RemarkupChange {
+        old: None,
+        new: description,
+    };
+    let files = phab_conduit::files::plan(api, object, &[change], &[]).await?;
+    planned.extend(files.as_ref().map(|edit| edit.planned(SPACE)));
+    Ok(files)
 }
 
 /// The inverse edits of the mentions once the edit is committed, then the
@@ -476,20 +506,12 @@ async fn validation_errors<S: WebState>(
 }
 
 /// The description of a post Rust may save: given (a missing one is null,
-/// which PHP fails to save), with Unix newlines, and without the remarkup
-/// effects the editor gives any object (mention edges, attached files).
-/// Spaces have no subscribers, so mentioned users have no effect.
-fn posted_description<'a, S: WebState>(
-    state: &S,
-    request: &'a LoginRequest,
-) -> Result<&'a str, PageError> {
+/// which PHP fails to save) and with Unix newlines. The editor plans its
+/// mention edges and files; spaces have no subscribers, so mentioned users
+/// have no effect.
+fn posted_description(request: &LoginRequest) -> Result<&str, PageError> {
     match request.str("description") {
-        Some(text)
-            if !text.contains('\r')
-                && !phab_conduit::remarkup::attaches_files(state.config(), text) =>
-        {
-            Ok(text)
-        }
+        Some(text) if !text.contains('\r') => Ok(text),
         _ => Err(PageError::Fallback("description changes")),
     }
 }
@@ -724,7 +746,7 @@ pub(crate) async fn edit<S: WebState>(
         })
         .into_response());
     }
-    let description = posted_description(state, &request)?;
+    let description = posted_description(&request)?;
     // `getStr()`: a missing policy is null, which PHP fails to save.
     let (Some(view_policy), Some(edit_policy)) =
         (request.str("viewPolicy"), request.str("editPolicy"))
@@ -916,6 +938,7 @@ async fn insert<S: WebState>(
         let text = (!description.is_empty()).then_some(description);
         let mentions =
             plan_mentions(&api, (&phid, viewer.user.phid.as_str()), text, &mut planned).await?;
+        let files = plan_files(&api, None, text, &mut planned).await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
@@ -950,6 +973,12 @@ async fn insert<S: WebState>(
             .await?;
         if let Some(mentions) = &mentions {
             mentions.write_edges(&api, &phid, &mut transaction).await?;
+        }
+        if let Some(files) = &files {
+            let attacher = viewer.user.phid.as_str();
+            files
+                .write(&mut transaction, database, (&phid, attacher), now)
+                .await?;
         }
         publication
             .schedule(&mut transaction, database, now)
@@ -1047,7 +1076,7 @@ pub(crate) async fn create<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    let description = posted_description(state, &request)?;
+    let description = posted_description(&request)?;
     let name = request.str("name").unwrap_or_default();
     if name.contains('\r') {
         return Err(PageError::Fallback("names PHP refuses"));

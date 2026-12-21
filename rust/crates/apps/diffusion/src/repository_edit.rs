@@ -6,7 +6,7 @@
 //! repository (no mail, no feed, no Herald).
 //!
 //! Ported edit types: `name`, `callsign`, `shortName`, `description`
-//! (without mentions, references or files, which add transactions),
+//! (with the mention edges and file references it adds),
 //! `status`, `publish`, `encoding` (the encodings `mb_convert_encoding()`
 //! is known to accept), `defaultBranch`, `fetchRefs`, `permanentRefs` and
 //! `trackOnly` (rules without functions or regular expressions, which PHP
@@ -23,6 +23,7 @@
 use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_app_differential::repository;
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
+use phab_conduit::files::RemarkupChange;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
 use phab_db::editor::CONDUIT_SOURCE;
@@ -609,10 +610,7 @@ async fn plan(
             Change::Description(description) => {
                 // Repositories aren't subscribable: mentioned users have
                 // no effect. Referenced revisions and commits get mention
-                // edges (`RepositoryEdit::run()`); files would be attached.
-                if phab_conduit::remarkup::attaches_files(&request.context.config, &description) {
-                    return Err(unsupported("descriptions with files"));
-                }
+                // edges, embedded files are referenced (`RepositoryEdit::run()`).
                 let old = row.details.get("description").cloned();
                 edited
                     .details
@@ -785,6 +783,16 @@ impl RepositoryEdit {
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
         transactions.extend(mentions.as_ref().map(mention_transaction));
+        let changes: Vec<RemarkupChange<'_>> = texts
+            .iter()
+            .map(|new| RemarkupChange { old: None, new })
+            .collect();
+        let files = phab_conduit::files::plan(request, Some(&row.phid), &changes, &[]).await?;
+        transactions.extend(
+            files
+                .as_ref()
+                .map(|edit| edit.planned(PhidType::REPOSITORY)),
+        );
         if form {
             for planned in &mut transactions {
                 if planned.kind == "repo:description" {
@@ -827,6 +835,12 @@ impl RepositoryEdit {
         if let Some(mentions) = &mentions {
             mentions
                 .write_edges(request, &row.phid, &mut transaction)
+                .await?;
+        }
+        if let Some(files) = &files {
+            let attacher = publication.actor.as_str();
+            files
+                .write(&mut transaction, database, (&row.phid, attacher), now)
                 .await?;
         }
         transaction.commit().await?;

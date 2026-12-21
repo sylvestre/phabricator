@@ -614,9 +614,9 @@ async fn what_rust_does_not_write_goes_to_php() {
         (
             vec![(
                 "comment_metadata",
-                r#"{"attachedFilePHIDs":["PHID-FILE-1"]}"#,
+                r#"{"attachedFilePHIDs":[1]}"#,
             )],
-            "comments with attached files or unusual metadata",
+            "comments with unusual metadata",
         ),
     ] {
         let response = comment(&test_db, accept, &extra).await;

@@ -26,6 +26,7 @@
 //! translation (hashtags) or which PHP drops (empty names on edits).
 
 use phab_app_herald::engine::{self, HeraldError, Subject};
+use phab_conduit::files::RemarkupChange;
 use phab_conduit::remarkup::{MentionOrigin, ObjectMentions};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, hash, php, random};
@@ -137,12 +138,16 @@ pub enum Change {
     /// `core:join-policy`, which PHP doesn't validate.
     JoinPolicy(String),
     /// The description (`PhabricatorProjectDescriptionField`, a
-    /// `core:customfield` transaction), without files to attach.
+    /// `core:customfield` transaction).
     Description(String),
     /// The mention edges the description adds (a `core:edge` transaction
     /// of `PhabricatorObjectMentionsObjectEdgeType`), which the editor
     /// plans itself (`expandRemarkupBlockTransactions()`).
     Mentions(Vec<String>),
+    /// The files the description embeds (the implicit `core:file`
+    /// transaction), which the editor plans itself
+    /// (`newFileTransaction()`).
+    Files(phab_conduit::files::FileEdit),
 }
 
 impl Change {
@@ -755,6 +760,8 @@ fn plan_transaction(
         }
         // Its edges are written by the mentions' planner.
         Change::Mentions(phids) => ("core:edge", json!([]), json!(phids), None),
+        // Its attachments are written with the edges.
+        Change::Files(edit) => ("core:file", edit.old_value(), edit.new_value(), None),
     };
     let effect = match (&change, &edge) {
         (Change::Create, _) => true,
@@ -1060,20 +1067,16 @@ async fn load_description(
 /// The descriptions of the edit, whose remarkup changes are expanded
 /// before the transactions without effect are dropped. Projects aren't
 /// subscribable: mentioned users have no effect; referenced revisions and
-/// commits get mention edges ([`plan()`]); embedded files would be
-/// attached (`newFileTransaction()`), which PHP does.
-fn remarkup_texts(
-    config: &phab_core::config::Config,
-    changes: &[Change],
-) -> Result<Vec<String>, MethodError> {
+/// commits get mention edges, and embedded files are referenced
+/// (`newFileTransaction()`, [`plan()`]).
+fn remarkup_texts(changes: &[Change]) -> Result<Vec<String>, MethodError> {
     let mut texts = Vec::new();
     for change in changes {
         match change {
-            Change::Description(text) if phab_conduit::remarkup::attaches_files(config, text) => {
-                return Err(unsupported("descriptions with files"));
-            }
             Change::Description(text) => texts.push(text.clone()),
-            Change::Mentions(_) => return Err(unsupported("transactions not ported")),
+            Change::Mentions(_) | Change::Files(_) => {
+                return Err(unsupported("transactions not ported"));
+            }
             _ => {}
         }
     }
@@ -1095,7 +1098,7 @@ async fn plan(
         .map(|phid| phid.as_str().to_owned())
         .ok_or_else(|| unsupported("edits by the omnipotent user"))?;
     check_environment(request).await?;
-    let descriptions = remarkup_texts(&context.config, &changes)?;
+    let descriptions = remarkup_texts(&changes)?;
 
     // At most one transaction of each type: PHP merges or repeats them.
     // Colors and icons are repeated: each transaction's old value is the
@@ -1154,6 +1157,16 @@ async fn plan(
     if let Some(mentions) = &mentions {
         let change = Change::Mentions(mentions.phids());
         let (planned, _) = plan_transaction(change, &state, (&slugs, &lists), is_new);
+        transactions.push(planned);
+    }
+    // The description is a custom field, whose remarkup blocks have no old
+    // value: every file it embeds is referenced, unless the project has it.
+    let changes: Vec<RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| RemarkupChange { old: None, new })
+        .collect();
+    if let Some(edit) = phab_conduit::files::plan(request, object, &changes, &[]).await? {
+        let (planned, _) = plan_transaction(Change::Files(edit), &state, (&slugs, &lists), is_new);
         transactions.push(planned);
     }
 
@@ -1671,7 +1684,10 @@ async fn write_transactions(
         .iter()
         .any(|planned| matches!(planned.change, Change::Create));
     for planned in &plan.transactions {
-        let mut metadata = serde_json::Map::new();
+        let mut metadata = match &planned.change {
+            Change::Files(edit) => edit.metadata(),
+            _ => serde_json::Map::new(),
+        };
         if let Some((edge_type, _)) = planned.change.edge_types() {
             metadata.insert("edge:type".to_owned(), json!(edge_type));
         }
@@ -1772,6 +1788,12 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
 
     if let Some(mentions) = &plan.mentions {
         mentions.write_edges(request, project, connection).await?;
+    }
+    for planned in &plan.transactions {
+        if let Change::Files(edit) = &planned.change {
+            edit.write(connection, database, (project, &plan.actor), now)
+                .await?;
+        }
     }
 
     // applyFinalEffects().

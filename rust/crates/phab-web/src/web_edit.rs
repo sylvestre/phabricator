@@ -270,19 +270,25 @@ fn is_field_key(kind: &str) -> bool {
         || REVISION_ACTIONS.contains(&kind)
 }
 
-/// `comment_metadata`: the form's is `{}`, and lists the files dropped on
-/// the text area, which PHP attaches.
+/// `comment_metadata`: the form's is `{}`, or lists the files dropped on
+/// the text area (`attachedFilePHIDs`).
 fn parse_metadata(text: &str) -> Result<Value, &'static str> {
     match serde_json::from_str::<Value>(text) {
         // phutil_json_decode() of `{}` is an empty PHP array.
         Ok(Value::Object(map)) if map.is_empty() => Ok(json!([])),
         Ok(Value::Array(list)) if list.is_empty() => Ok(json!([])),
+        // The files dropped on the text area: the editor attaches those the
+        // texts reference (`newFileTransaction()`), and ignores the others.
         Ok(Value::Object(map))
-            if map.len() == 1 && map.get("attachedFilePHIDs") == Some(&json!([])) =>
+            if map.len() == 1
+                && map
+                    .get("attachedFilePHIDs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|phids| phids.iter().all(Value::is_string)) =>
         {
             Ok(Value::Object(map))
         }
-        _ => Err("comments with attached files or unusual metadata"),
+        _ => Err("comments with unusual metadata"),
     }
 }
 

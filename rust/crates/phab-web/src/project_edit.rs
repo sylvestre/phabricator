@@ -786,12 +786,16 @@ async fn changes<S: WebState>(
     // whose fields come after the policies'): its transaction is the last.
     let stored = storage::load_stored_description(database, &project.phid).await?;
     let description = match submitted.description {
+        // An unchanged description is dropped as without effect, after the
+        // editor expanded its remarkup: the files it embeds are referenced
+        // when the project doesn't have them (a custom field's blocks have
+        // no old value).
+        Some(text) if Some(&text) == stored.as_ref() => remarkup::attaches_files(state.config(), &text)
+            .then_some(Change::Description(text)),
         same if same == stored => None,
-        // Remarkup which embeds files has effects the editor doesn't port
-        // (mentions are the editor's), and an emptied description is null.
-        Some(text) if !text.contains('\r') && !remarkup::attaches_files(state.config(), &text) => {
-            Some(Change::Description(text))
-        }
+        // Mentions and files are the editor's; an emptied description is
+        // null.
+        Some(text) if !text.contains('\r') => Some(Change::Description(text)),
         _ => return Err(PageError::Fallback("description changes")),
     };
     // PHP doesn't validate icons and colors: any value the column holds
