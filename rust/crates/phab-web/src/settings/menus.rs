@@ -8,8 +8,10 @@
 //! main menu, byte for byte).
 //!
 //! Left to PHP (`421`): settings Rust's editor doesn't know (but keys no
-//! setting has, PHP's validation error) or values PHP refuses, requests without a valid CSRF token (PHP's write guard), the
-//! time zone dialog as a workflow (Ajax) and offsets which aren't numbers.
+//! setting has, PHP's validation error) or values PHP refuses, requests
+//! without a valid CSRF token (PHP's write guard), the time zone form as a
+//! workflow (its other dialogs are PHP's JSON) and offsets which aren't
+//! numbers.
 
 use std::sync::Arc;
 
@@ -241,10 +243,17 @@ pub(crate) async fn timezone<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
+    let is_workflow = request.exists("__ajax__") || request.exists("__wflow__");
+    if is_workflow && !crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("Ajax requests without a workflow"));
     }
     let client = parse_offset(&offset)?;
+    // The checks of a workflow's answer, before anything is written.
+    let mut resources = if is_workflow {
+        Some(crate::workflow::resources(state, &viewer, &request).await?)
+    } else {
+        None
+    };
     let now = state.now();
     let options = zone_options(client, now)?;
     let help = SETTINGS_HELP.to_owned();
@@ -252,20 +261,43 @@ pub(crate) async fn timezone<S: WebState>(
         .path_and_query()
         .map_or("/", |path| path.as_str())
         .to_owned();
-    let dialog = |title, paragraphs, form| {
-        Page(TimezoneDialog {
+    let mut dialog = |title: &'static str, paragraphs: Vec<String>, form: Option<TimezoneForm>| {
+        if let Some(resources) = resources.take() {
+            if form.is_some() {
+                return Err(PageError::Fallback("the time zone form in a workflow"));
+            }
+            // PHP's dialog (`newDialog()`), as JSON to the workflow.
+            let dialog = crate::phui::views::Dialog {
+                title: title.to_owned(),
+                submit_uri: Some(uri.path().to_owned()),
+                paragraphs: paragraphs.iter().map(|text| escape(text)).collect(),
+                cancel_uri: "/".to_owned(),
+                cancel_text: "Done".to_owned(),
+                ..crate::phui::views::Dialog::default()
+            };
+            return crate::workflow::dialog_in(state, &viewer, &request, resources, &dialog);
+        }
+        Ok(Page(TimezoneDialog {
             shell: Shell::for_user(state.config(), &viewer, title, &current),
             title,
             paragraphs,
             form,
             action: uri.path().to_owned(),
         })
-        .into_response()
+        .into_response())
     };
 
     let mut did_calibrate = false;
+    if is_workflow && crate::workflow::is_form_post(&request) {
+        crate::workflow::check_post(state, &viewer, &request, true).await?;
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+    }
     if request.is_post() && request.exists("__form__") {
-        web_edit::check_form_post(state, &viewer, &request)?;
+        if !is_workflow {
+            web_edit::check_form_post(state, &viewer, &request)?;
+        }
         let chosen = request.str("timezone").unwrap_or_default();
         if chosen == "ignore" {
             save(
@@ -274,7 +306,7 @@ pub(crate) async fn timezone<S: WebState>(
                 vec![(setting::TIMEZONE_IGNORE_OFFSET, json!(client))],
             )
             .await?;
-            return Ok(dialog(
+            return dialog(
                 "Conflict Ignored",
                 vec![
                     "The conflict between your browser and profile timezone settings will be \
@@ -283,7 +315,7 @@ pub(crate) async fn timezone<S: WebState>(
                     help,
                 ],
                 None,
-            ));
+            );
         }
         if options.iter().any(|(key, _)| key == chosen) {
             save(
@@ -303,7 +335,7 @@ pub(crate) async fn timezone<S: WebState>(
     let zone = hovercard::viewer_time_zone(state, &viewer).await?;
     let server = client_offset(&zone, now)?;
     if client == server || did_calibrate {
-        return Ok(dialog(
+        return dialog(
             "Timezone Calibrated",
             vec![
                 format!(
@@ -313,7 +345,7 @@ pub(crate) async fn timezone<S: WebState>(
                 help,
             ],
             None,
-        ));
+        );
     }
     let guess = request
         .str("guess")
@@ -321,7 +353,7 @@ pub(crate) async fn timezone<S: WebState>(
         .unwrap_or("ignore")
         .to_owned();
     let current_zone = zone.iana_name().unwrap_or("UTC").to_owned();
-    Ok(dialog(
+    dialog(
         "Adjust Timezone",
         vec![format!(
             "Your browser timezone ({}) differs from your profile timezone ({}). You can ignore \
@@ -339,7 +371,7 @@ pub(crate) async fn timezone<S: WebState>(
                 })
                 .collect(),
         }),
-    ))
+    )
 }
 
 /// `GET|POST /settings/issue/`: the account setup issues of the main menu.

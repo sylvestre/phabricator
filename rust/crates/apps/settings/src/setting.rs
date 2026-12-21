@@ -76,6 +76,8 @@ impl std::fmt::Debug for Setting {
 pub const TIMEZONE: &str = "timezone";
 /// `PhabricatorTimezoneIgnoreOffsetSetting::SETTINGKEY`.
 pub const TIMEZONE_IGNORE_OFFSET: &str = "time.offset.ignore";
+/// `PhabricatorPolicyFavoritesSetting::SETTINGKEY`.
+pub const POLICY_FAVORITES: &str = "policy.favorites";
 /// `PhabricatorTranslationSetting::SETTINGKEY`.
 pub const TRANSLATION: &str = "translation";
 /// `PhabricatorEditorSetting::SETTINGKEY`.
@@ -299,6 +301,15 @@ pub const SETTINGS: &[Setting] = &[
         instructions: None,
         kind: Kind::Internal,
         default: |_| Value::Null,
+    },
+    Setting {
+        key: POLICY_FAVORITES,
+        name: "Policy Favorites",
+        panel: None,
+        order: 1000,
+        instructions: None,
+        kind: Kind::Internal,
+        default: |_| json!([]),
     },
     Setting {
         key: TRANSLATION,
