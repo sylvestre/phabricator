@@ -6476,3 +6476,72 @@ Verification (fresh copy `fab71` of `/tmp/parity-dumps/cebu-20261216.sql`, `--sn
   an unknown type) and `/applications/`, Herald's details, `/people/`, `/people/manage/4/`: all
   `same` (alice: the refusals and 403s); Differential's details and `/diffusion/1/` stay PHP's as
   before. The modern style answers 200 with its forms.
+
+## 2026-12-21: reviews, AI change approvals and Herald rules (branch `wip/review-herald`)
+
+Scenarios left to PHP in the last full run (`/tmp/parity-run-tip11`) for reviews by people who
+don't review (5), AI change approvals PHP refuses (3), rule types not ported (4), the two
+Herald gaps of `herald-rules`, revisions which don't exist (2), revisions the viewer can't see
+(1), unusual revision IDs (1) and the no-effect dialogs of workflow requests (1), now Rust's:
+
+- **Reviews by someone who isn't a reviewer** (`apps/differential/src/edit.rs`,
+  `review_authority()`): accepting or requesting changes makes the actor a reviewer, as
+  `applyReviewerEffect()` does (`$map[$viewer->getPHID()] = $status` always): a new
+  `differential_reviewer` row, first among an accept's reviewers (the actor heads
+  `getActionOptions()`), after the others for a rejection. Resigning without a review needs
+  authority over one (PHP's refusal otherwise) and adds a resigned row. A non-reviewer is never
+  "fully" accepted or rejected (`isViewerReviewerStatusFully()`). The same editor serves the
+  comment form, its previews and `differential.revision.edit`. The stack scenario "accept and
+  reject" PHP was thought to refuse is saved by both (renamed).
+- **AI change approvals PHP refuses** (`edit/ai_change.rs`, `web_edit.rs`): the comment form's
+  unticked approval (`null`, `Wanted::Unticked`) and a stale diff get PHP's "Validation Errors"
+  dialog (as a page in the Phabricator style, as JSON to workflow requests), when the approval
+  is the post's only action; an approval the viewer can't take (already approved, a bot, a closed
+  revision) is dropped as PHP's form drops it (`isActionAvailable()`), so the comment alone is
+  saved.
+- **Herald** (`herald/create.rs`, `herald/rule_edit.rs`): posts to `/herald/create/` choosing a
+  global or personal rule redirect to the editor (PHP checks no CSRF token there); the object
+  form ("Choose Object") posted with an empty name or a name no object can have
+  (`names_no_object()`) shows PHP's form with its error ("Required", "Invalid"), other names stay
+  PHP's (object query, edit policy, the adapter's objects). Rules save the flag and unflag
+  actions, which PHP saves on any rule type (the Rust Herald engine doesn't apply them: edits
+  matching such rules stay PHP's, as before).
+- **Custom policies** (`policy_edit.rs`): the moon's rule ("rule types not ported") is saved; a
+  rule of another object type (the reviewers rule on a project) gets PHP's exception ("Invalid
+  rule class") in the Phabricator style.
+- **Refusals**: muting a revision which doesn't exist gets PHP's "400 Bad Request", one the
+  viewer can't see its policy exception page ("Restricted Differential Revision", the
+  Subscriptions crumb); a comment on a revision which doesn't exist gets PHP's 404 page (before
+  the CSRF check, as the edit engine loads the object first); the comment form's no-effect and
+  validation dialogs answer workflow requests as PHP's JSON; the diff page's "Attach To" post
+  casts revision IDs as PHP's `(int)` (`1x` is 1, `x1` is 0; fractions and exponents stay PHP's).
+
+Still PHP's in these corpora: a request and an approval of an AI change in one edit, comments
+with attached files, on drafts or with a configured form, "foist", the commandeer preview, the
+policy dialog's project selection, repository policies and rules without effect as a page,
+mutes of other objects and muting from workflows a revision the viewer can't see.
+
+New scenarios: `writes/reviewers` (3), `writes/accept-alice` (2), `web-writes/actions-alice`
+(2), `web-writes/herald-rules` (6), `web-writes/ai-change` (1), `web-writes/mute` (1),
+`web-writes/differential-diff-attach-alice` (1); the scenarios now Rust's renamed.
+
+Verification:
+
+- Before (fresh copy `fab70` of `/tmp/parity-dumps/cebu-20261216.sql` at `6094bd4376`, the 17
+  corpora touched): writes 90 / 2 / 0 (92 scenarios), web-writes 104 / 32 / 0 (136).
+- After (fresh copies `fab71` and `fab72` of the same dump, `ae6ac99772`; the final commit only
+  moves the policy rule checks into a function for clippy): the same 17 corpora writes 96 / 1 / 0
+  (97 scenarios), web-writes 130 / 15 / 0 (145); `web-writes/actions-alice` 21 / 0 → 23 / 0.
+- Full run (`parity-all.sh`, the two copies, 65 min): writes 1020 / 34 / 0 (1054 scenarios),
+  web-writes 1684 / 131 / 0 (1815), verdicts == scenarios; at `fabrique-20261220.4` it was
+  1014 / 35 / 0 (1049) and 1656 / 148 / 0 (1804).
+- page-compare `--style phabricator`, alice and admin (`fab70`): `/herald/new/`, the object form
+  of commit rules (with and without `objectName`), the rule type menu, the mute dialog of a
+  revision which doesn't exist (400) and of D4 for alice (the policy exception), `/differential/diff/8/`,
+  D1, D3, D5: all `same`; the mute dialog of visible revisions and the policy dialog stay PHP's,
+  as before.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-web`, `phab-app-differential`
+  and `phab-app-policy` with the test MySQL (13307): 901 passed, none failed (new: a review by
+  someone who isn't a reviewer, the mute 400, the moon's rule saved, Herald's creation posts,
+  revision IDs cast as PHP; the tests which expected the old fallbacks updated).
