@@ -4,9 +4,8 @@
 //! `overwrite` mode first deletes the branch's coverage.
 //!
 //! Ported: every parameter. Left to PHP: repositories the viewer can't see
-//! (`executeOne()` raises a policy exception), commits named with a
-//! repository's monogram, Subversion repositories, paths which are not in
-//! `repository_path` (PHP formats their missing IDs), an empty coverage
+//! (`executeOne()` raises a policy exception), commits named with the
+//! monogram `R0...`, Subversion repositories, an empty coverage
 //! map, branch names longer than their column, values of unusual types and
 //! shadow calls.
 
@@ -71,8 +70,31 @@ async fn commit_id(
         return Err(unsupported("commit names with newlines"));
     }
     let (scope, hash) = split_monogram(name);
-    if scope.is_some() {
-        return Err(unsupported("commits named with a repository's monogram"));
+    // A monogram names a repository (`withIdentifiers()`: an ID or a
+    // callsign); `withRepository()` keeps only the commits of this one,
+    // so another repository's monogram finds nothing.
+    if let Some(scope) = scope {
+        if scope.bytes().all(|byte| byte.is_ascii_digit()) {
+            if scope.starts_with('0') {
+                return Err(unsupported("commits named with a repository's monogram"));
+            }
+            if scope.parse::<i64>().ok() != Some(repository_id) {
+                return Ok(None);
+            }
+        } else {
+            let database = &request.context.database;
+            let sql = format!(
+                "SELECT callsign FROM {} WHERE id = ?",
+                database.table("repository", "repository")
+            );
+            let callsign: Option<String> = phab_db::sqlx::query_scalar(&sql)
+                .bind(repository_id)
+                .fetch_one(database.pool())
+                .await?;
+            if callsign.as_deref() != Some(scope) {
+                return Ok(None);
+            }
+        }
     }
     // Too short (or "0", which `nonempty()` drops): no identifier, so no
     // commit.
@@ -136,8 +158,8 @@ async fn branch_id(
     i64::try_from(result.last_insert_id()).map_err(MethodError::internal)
 }
 
-/// `DiffusionPathIDQuery::loadPathIDs()`: the ID of each path, which every
-/// path must have.
+/// `DiffusionPathIDQuery::loadPathIDs()`: the ID of each path, 0 for a
+/// path which has none.
 async fn path_ids(request: &ApiRequest<'_>, paths: &[&str]) -> Result<Vec<i64>, MethodError> {
     let normals: Vec<String> = paths.iter().map(|path| normalize_path(path)).collect();
     let mut hashes: Vec<String> = normals
@@ -160,12 +182,9 @@ async fn path_ids(request: &ApiRequest<'_>, paths: &[&str]) -> Result<Vec<i64>, 
         .collect::<Result<std::collections::HashMap<String, i64>, phab_db::DbError>>()?;
     normals
         .iter()
-        .map(|normal| {
-            found
-                .get(normal)
-                .copied()
-                .ok_or_else(|| unsupported("paths which are not in repository_path"))
-        })
+        // `idx()` gives null for a path without a row, which `%d` writes
+        // as 0.
+        .map(|normal| Ok(found.get(normal).copied().unwrap_or(0)))
         .collect()
 }
 
@@ -236,8 +255,9 @@ impl UpdateCoverage {
         let Some(repository) = visible.into_iter().next() else {
             return Err(unsupported("repositories the viewer can't see"));
         };
-        if repository.vcs != "git" {
-            return Err(unsupported("repositories other than Git"));
+        // Git and Mercurial commits are named alike (hashes).
+        if !matches!(repository.vcs.as_str(), "git" | "hg") {
+            return Err(unsupported("repositories other than Git or Mercurial"));
         }
         let name = string(request, "commit")?;
         let branch = string(request, "branch")?;

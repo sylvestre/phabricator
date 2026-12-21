@@ -612,12 +612,15 @@ async fn leaves_the_rest_to_php() {
             "project.edit",
             edit(json!(2), json!([{"type": "color", "value": "blue"}])),
         ),
-        // Unknown usernames, other objects.
+        // Unknown usernames in two lists, other objects.
         (
             "project.edit",
             edit(
                 json!(1),
-                json!([{"type": "members.add", "value": ["nobody"]}]),
+                json!([
+                    {"type": "members.add", "value": ["nobody"]},
+                    {"type": "members.remove", "value": ["nobody2"]},
+                ]),
             ),
         ),
         (
@@ -853,6 +856,17 @@ async fn writes_descriptions_and_members_by_username_like_php() {
          members.add, members.remove, members.set, view, edit, join, subtype."
     );
 
+    // A username no user has: the edge editor's exception, nothing written.
+    assert_eq!(
+        error_info(
+            &context,
+            "project.edit",
+            edit(json!([{"type": "members.add", "value": ["Alice", "nobodyhere", "zed"]}]))
+        )
+        .await,
+        "Edge transactions must have destination PHIDs as in edge lists (found key \
+         \"nobodyhere\" on transaction of type \"13\")."
+    );
     // Usernames, without case, are their users; a user PHID nobody has
     // is written as any other.
     answer(

@@ -2,9 +2,11 @@
 //! pull daemon to update repositories soon, with a `needs-update` status
 //! message (`writeStatusMessage()`) on each repository the viewer can see.
 //!
-//! Ported: every parameter (`urgency` does nothing). Left to PHP:
-//! identifiers which are not lists of strings, and calls which may not
-//! write (shadow mode, read-only installs).
+//! Ported: every parameter (`urgency` does nothing); a string or an
+//! integer instead of a list gets PHP's `TypeError`. Left to PHP:
+//! identifiers which are other values or lists of other values than
+//! strings, and calls which may not write (shadow mode, read-only
+//! installs).
 
 use phab_app_differential::repository;
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
@@ -27,6 +29,11 @@ fn identifiers(request: &ApiRequest<'_>) -> Result<Vec<String>, MethodError> {
     let items: Vec<&Value> = match value {
         Value::Array(items) => items.iter().collect(),
         Value::Object(items) => items.values().collect(),
+        // `withIdentifiers(array $identifiers)`'s `TypeError`, which
+        // `PhabricatorConduitRequestExceptionHandler` answers with the
+        // exception's class as its code.
+        Value::String(_) => return Err(type_error("string")),
+        Value::Number(number) if number.is_i64() => return Err(type_error("int")),
         _ => return Err(MethodError::Unsupported("identifiers which are not lists")),
     };
     items
@@ -38,6 +45,20 @@ fn identifiers(request: &ApiRequest<'_>) -> Result<Vec<String>, MethodError> {
             )),
         })
         .collect()
+}
+
+/// The `TypeError` of `withIdentifiers()` called with a `given` value.
+fn type_error(given: &str) -> MethodError {
+    MethodError::Conduit {
+        code: "TypeError".to_owned(),
+        info: Some(format!(
+            "PhabricatorRepositoryQuery::withIdentifiers(): Argument #1 ($identifiers) must be \
+             of type array, {given} given, called in {} on line 49",
+            phab_core::php::source_path(
+                "src/applications/diffusion/conduit/DiffusionLookSoonConduitAPIMethod.php"
+            )
+        )),
+    }
 }
 
 /// `diffusion.looksoon`.

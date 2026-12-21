@@ -283,7 +283,7 @@ async fn stores_file_contents_and_diffs() {
     )
     .await;
     assert!(matches!(response, Response::Fallback(_)), "{response:?}");
-    // Git failures are left to PHP.
+    // Git failures: PHP's `CommandException`.
     let response = call_method(
         &context,
         Mode::Serve,
@@ -291,7 +291,16 @@ async fn stores_file_contents_and_diffs() {
         json!({"repository": "GIT", "path": "missing", "commit": C2}),
     )
     .await;
-    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert_eq!(
+        response,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            format!(
+                "Command failed with error #128!\nCOMMAND\ngit cat-file blob -- {C2}:missing\n\n\
+                 STDOUT\n(empty)\n\nSTDERR\nfatal: path 'missing' does not exist in '{C2}'\n"
+            )
+        ))
+    );
 
     test_db.drop_databases().await;
 }

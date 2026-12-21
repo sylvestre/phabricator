@@ -65,7 +65,8 @@
   {"name": "Build Reviewers with an unknown type", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "name", "value": "Builders"}, {"type": "nope", "value": 1}]}},
   {"name": "add a username in capitals to Build Reviewers", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["Dave"]}]}},
   {"name": "add a username and a PHID to Build Reviewers", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["carol", "PHID-USER-5fhrwkaff4cbtd44svtw"]}]}},
-  {"name": "add an unknown username to Build Reviewers (left to PHP)", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["nobodyhere"]}]}},
+  {"name": "add an unknown username to Build Reviewers (PHP's edge exception)", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["nobodyhere"]}]}},
   {"name": "set the members of Build Reviewers by username", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.set", "value": ["bob", "dave"]}]}},
-  {"name": "create a described project with members by username", "method": "project.edit", "params": {"transactions": [{"type": "name", "value": "Parity Crew"}, {"type": "members.add", "value": ["bob"]}, {"type": "description", "value": "The crew."}]}}
+  {"name": "create a described project with members by username", "method": "project.edit", "params": {"transactions": [{"type": "name", "value": "Parity Crew"}, {"type": "members.add", "value": ["bob"]}, {"type": "description", "value": "The crew."}]}},
+  {"name": "add a user and an unknown username to Build Reviewers (PHP's edge exception)", "method": "project.edit", "params": {"objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek", "transactions": [{"type": "members.add", "value": ["alice", "nobodyhere"]}]}}
 ]

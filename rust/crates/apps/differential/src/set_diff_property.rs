@@ -108,7 +108,7 @@ fn floats_as_integers(value: Value) -> Value {
 
 /// `phutil_json_decode()` of the data: an array, or `ERR_INVALID_DATA`.
 /// Integral floats become the integers PHP writes them as; other floats
-/// stay, for the encoder to leave to PHP.
+/// stay, for the encoder to write or leave to PHP.
 fn decode(data: &str) -> Result<Value, MethodError> {
     match serde_json::from_str::<Value>(data) {
         Ok(value @ (Value::Array(_) | Value::Object(_))) if integral_floats(data) => {
@@ -286,7 +286,8 @@ mod tests {
     }
 
     /// What PHP 8.4 writes back (`serialize_precision` -1): integral floats
-    /// as integers; the others are left to PHP.
+    /// as integers, fractions in fixed notation; the others are left to
+    /// PHP.
     #[test]
     fn writes_integral_floats_as_php() {
         let encoded = |data: &str| diff_editor::encode(&decode(data).unwrap());
@@ -298,10 +299,14 @@ mod tests {
             encoded(r#"{"a": "1.5", "b\"1.5": 999999999999999.0}"#).unwrap(),
             r#"{"a":"1.5","b\"1.5":999999999999999}"#
         );
-        // PHP writes 1795176000.5, 1.0e+25, -0, 1.0e-5, 1000000000000000
-        // (exact, but not shown to be), 1.2345678901234567e+19 and 1000.
+        // Fractions between 1e-4 and 1e15 are printed alike.
+        assert_eq!(
+            encoded(r#"{"t": [1795176000.5, -0.25, 0.0001, 0.1, 999999999999999.9]}"#).unwrap(),
+            r#"{"t":[1795176000.5,-0.25,0.0001,0.1,999999999999999.9]}"#
+        );
+        // PHP writes 1.0e+25, -0, 1.0e-5, 1000000000000000 (exact, but not
+        // shown to be), 1.2345678901234567e+19 and 1000.
         for data in [
-            "[1795176000.5]",
             "[1e25]",
             "[-0.0]",
             "[0.00001]",

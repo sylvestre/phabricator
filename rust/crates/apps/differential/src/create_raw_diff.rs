@@ -21,6 +21,16 @@ use crate::diff_editor::{self, DiffFields, PlannedDiff};
 const RAW_LIMIT: usize = 10_000;
 
 /// A generic PHP exception, which Conduit reports as `ERR-CONDUIT-CORE`.
+/// Whether `message` is one of the plain `Exception`s this method raises
+/// (an empty diff, an unknown repository, a diff the parser refuses, a
+/// diff too large), which callers other than Conduit don't catch.
+pub fn is_plain_exception(message: &str) -> bool {
+    message == "Can't parse an empty diff!"
+        || message.starts_with("No such repository \"")
+        || message.starts_with("Diff Parse Exception: ")
+        || message.starts_with("The raw diff you have submitted is too large")
+}
+
 fn exception(message: String) -> MethodError {
     MethodError::Conduit {
         code: "ERR-CONDUIT-CORE".to_owned(),
@@ -62,6 +72,7 @@ impl CreateRawDiff {
                 return Err(exception("Can't parse an empty diff!".to_owned()));
             }
             Err(ParseError::Unsupported(what)) => return Err(MethodError::Unsupported(what)),
+            Err(ParseError::Failed(message)) => return Err(exception(message)),
         };
         let (changesets, line_count) = diff_editor::build_changesets(request, &changes).await?;
         let size: usize = changesets

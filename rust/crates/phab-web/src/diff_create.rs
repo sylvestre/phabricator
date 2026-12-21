@@ -547,7 +547,26 @@ async fn create_diff<S: WebState>(
         Err(error) if create_raw_diff::is_excluded_policy(&error) => {
             return Ok(Err(crate::web_edit::excluded_policy_message("view")));
         }
-        // PHP shows its exception, or the form with its validation errors.
+        // The plain exceptions of `differential.createrawdiff` and the diff
+        // parser, which the controller doesn't catch: PHP's page of an
+        // unhandled exception.
+        Err(MethodError::Conduit {
+            info: Some(message),
+            ..
+        }) if create_raw_diff::is_plain_exception(&message) => {
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Exception",
+                    message,
+                    controller: crate::error_pages::Controller::new(
+                        &crate::phui::page::DIFFERENTIAL_DIALOG,
+                        "/differential/",
+                    ),
+                    node_ids: 0,
+                },
+            )));
+        }
+        // PHP shows the form with its other validation errors.
         Err(MethodError::Conduit { .. }) => return Err(PageError::Fallback("diffs PHP refuses")),
         Err(MethodError::Internal(error)) => {
             return Err(internal(std::io::Error::other(error)));

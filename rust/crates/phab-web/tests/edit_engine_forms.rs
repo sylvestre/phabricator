@@ -445,7 +445,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
     let projects = "/transactions/editengine/projects.project/subtype/default/";
     assert_eq!(
         fallback_reason(&post(&test_db, BOB, projects, &[("subtype", "bug")]).await),
-        "subtypes which aren't valid"
+        "PHP's unhandled exceptions"
     );
     assert_eq!(
         location(&post(&test_db, BOB, projects, &[("subtype", "default")]).await),

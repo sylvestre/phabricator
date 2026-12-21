@@ -91,12 +91,19 @@ pub(crate) fn text_value(value: Option<&Value>) -> Result<Option<String>, Method
     }
 }
 
-/// A value as Lisk's `phutil_json_encode()` stores it. Floats are left to
-/// PHP, which prints them its own way.
+/// A value as Lisk's `phutil_json_encode()` stores it. Floats PHP prints
+/// its own way are left to PHP: those with a fraction between `1e-4` and
+/// `1e15` are printed alike (the shortest digits which read back the
+/// same, `serialize_precision = -1`, in fixed notation), the others not
+/// (PHP's `1.0e+15`, `10.0`). serde reads floats as PHP does (the
+/// workspace's `float_roundtrip`: its default parser may read
+/// `999999999999999.9` as `1e15`).
 pub(crate) fn encode(value: &Value) -> Result<String, MethodError> {
     fn has_float(value: &Value) -> bool {
         match value {
-            Value::Number(number) => !number.is_i64() && !number.is_u64(),
+            Value::Number(number) if !number.is_i64() && !number.is_u64() => {
+                !number.as_f64().is_some_and(prints_alike)
+            }
             Value::Array(items) => items.iter().any(has_float),
             Value::Object(entries) => entries.values().any(has_float),
             _ => false,
@@ -114,6 +121,11 @@ pub(crate) fn encode(value: &Value) -> Result<String, MethodError> {
         return Err(MethodError::Unsupported("values with floats"));
     }
     Ok(php::json_encode(&php::round_trip(value)))
+}
+
+/// Whether PHP's `json_encode()` prints `float` as serde does.
+fn prints_alike(float: f64) -> bool {
+    float.is_finite() && float.fract() != 0.0 && (1e-4..1e15).contains(&float.abs())
 }
 
 fn encode_metadata(metadata: Option<&Map<String, Value>>) -> Result<String, MethodError> {

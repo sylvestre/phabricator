@@ -552,6 +552,15 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Champs cachés des refus** : les politiques affichées sont reportées en champs cachés sur le formulaire refusé ; elles sont revalidées au post suivant comme toute valeur postée.
 - **Requêtes de workflow** (Ajax, `__wflow__`) : elles restent au JSON de PHP.
 
+**Ajouts du 21 décembre, Conduit et Diffusion** (branche `wip/conduit-diffusion` ; `rust/crates/apps/{differential/src/{create_diff,create_raw_diff,diff_editor}.rs,diffusion/src/{uri_edit,update_coverage,file_future,look_soon,repository_edit}.rs,harbormaster/src/plan_edit.rs,project/src/edit.rs,dashboard/src/edit.rs}`, `rust/crates/phab-diff/src/arcanist.rs`, `rust/crates/phab-web/src/{diff_create.rs,dashboards/{edit,adjust}.rs,edit_engines/forms.rs,harbormaster/forms.rs,diffusion/repository_form.rs}`) :
+
+- **Dépôt deviné d'un diff** (`differential.creatediff` sans `repositoryPHID`) : comme PHP, l'UUID puis le commit de la révision de base ne sont cherchés que dans les dépôts que l'appelant voit (politique de vue), et seulement s'il y en a exactement un ; un dépôt invisible ne se distingue pas d'un dépôt absent (le diff n'a pas de dépôt). La révision de base est liée en paramètre (`LIKE ?`, longueur 40), jamais interpolée.
+- **Création d'URI de dépôt par Conduit** : mêmes contrôles qu'en édition (dépôt visible et modifiable par l'acteur, Git, hors grappe, URI que `PhutilURI` lit comme Rust) ; le dépôt doit être la première transaction, sinon PHP. Une URI vide en édition Conduit est enregistrée comme PHP le fait (Conduit ne la valide pas) ; le formulaire web la refuse toujours (PHP).
+- **Erreurs de Git dans les réponses** (`diffusion.filecontentquery`) : comme le `CommandException` de PHP, la commande et la sortie d'erreur de Git sont renvoyées à l'appelant, qui voit déjà le dépôt ; seulement pour des arguments sans caractère spécial (chemin et commit ASCII simples) et une sortie d'erreur courte sans `://` (PHP censure les identifiants des URI, Rust laisse ces cas à PHP).
+- **Pages d'exception non gérée de PHP** (installation d'un panneau de requête, création de diff, sous-type d'un formulaire, comportement d'un plan) : dessinées après le contrôle CSRF, avant toute écriture ; les messages ne citent que ce que le lecteur a posté (nom du moteur, sous-type, option) ou le chemin du fichier PHP dans l'image, comme PHP hors mode développeur. Un tableau de bord invisible donne le même `TypeError` qu'un tableau de bord inexistant.
+- **Expressions régulières des règles de références** : compilées par `preg::compile_php` (PCRE2, comme PHP) seulement pour vérifier qu'elles compilent ; elles ne sont pas exécutées par Rust. Une expression que PHP refuserait avec un avertissement va à PHP.
+- **Nombres flottants** : serde lit désormais les flottants exactement (`float_roundtrip`, pour tout l'espace de travail), comme PHP ; seuls ceux que PHP imprime de la même façon sont écrits.
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.

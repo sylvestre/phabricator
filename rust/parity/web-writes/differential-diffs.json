@@ -487,5 +487,6 @@
    "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,2 +1,2 @@\n # Parity\n-old line\n+new line\n",
    "viewPolicy": "no-one"
   }
- }
+ },
+  {"name": "web: create a diff whose hunk is short (PHP's parse exception)", "path": "/differential/diff/create/", "fields": {"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n", "viewPolicy": "users"}}
 ]

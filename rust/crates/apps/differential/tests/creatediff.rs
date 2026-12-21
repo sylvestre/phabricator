@@ -401,15 +401,100 @@ async fn creates_diffs_like_php() {
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["repositoryPHID"] = json!("PHID-REPO-secret");
     fallback(&context, "differential.creatediff", params).await;
+    // Mercurial diffs are saved as Git diffs are, with their system.
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["sourceControlSystem"] = json!("hg");
-    fallback(&context, "differential.creatediff", params).await;
+    let response = call(&context, "differential.creatediff", params).await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    // Without a repository, PHP looks for the base revision's commit: none
+    // here, so the diff has no repository.
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["repositoryPHID"] = json!(null);
-    fallback(&context, "differential.creatediff", params).await;
+    let response = call(&context, "differential.creatediff", params).await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', IFNULL(repositoryPHID, '-'), IFNULL(repositoryUUID, '-')) \
+               AS line FROM `{ns}_differential`.differential_diff ORDER BY id DESC LIMIT 1"
+        )
+        .await,
+        ["- -"]
+    );
+    // The base revision's commit, in one repository the viewer sees: its
+    // PHID and UUID; in a repository bob can't see, nothing.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-1', 'abcdef0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'S1', 1035, NULL), \
+             (2, 2, 'PHID-CMIT-2', 'fedcba0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'S2', 1035, NULL)",
+        )
+        .await;
+    for (base, expected) in [
+        ("abcdef0", "PHID-REPO-open uuid-open"),
+        (
+            "abcdef0123456789abcdef0123456789abcdef01",
+            "PHID-REPO-open uuid-open",
+        ),
+        ("fedcba0123456789abcdef0123456789abcdef01", "- -"),
+        ("abcdef", "- -"),
+    ] {
+        let mut params = create_params(&json!([change("x", "+x\n")]));
+        params["repositoryPHID"] = json!(null);
+        params["sourceControlBaseRevision"] = json!(base);
+        let response = call(&context, "differential.creatediff", params).await;
+        assert!(
+            matches!(
+                response,
+                Response::Envelope(Envelope {
+                    error_code: None,
+                    ..
+                })
+            ),
+            "{base}: {response:?}"
+        );
+        assert_eq!(
+            lines(
+                &test_db,
+                "SELECT CONCAT_WS(' ', IFNULL(repositoryPHID, '-'), IFNULL(repositoryUUID, '-')) \
+                   AS line FROM `{ns}_differential`.differential_diff ORDER BY id DESC LIMIT 1"
+            )
+            .await,
+            [expected],
+            "{base}"
+        );
+    }
+    // A change missing keys: PHP's warning, the first key it reads.
     let mut params = create_params(&json!([{"hunks": []}]));
     params["sourcePath"] = json!("/");
-    fallback(&context, "differential.creatediff", params).await;
+    assert_eq!(
+        error(&context, "differential.creatediff", params).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Undefined array key \"metadata\"".to_owned()
+        )
+    );
     test_db
         .execute(
             "INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
@@ -426,9 +511,9 @@ async fn creates_diffs_like_php() {
     );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
-        5
+        11
     );
-    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 2);
+    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 8);
 }
 
 /// Mozilla's `properties` (Bug 2074873): saved with the diff, as given
@@ -476,7 +561,7 @@ async fn creates_diffs_with_properties() {
     );
     // Floats, which PHP prints its own way, and names the unique key
     // compares as the same, are left to PHP.
-    for properties in [json!({"f": 1.5}), json!({"a": 1, "a ": 2})] {
+    for properties in [json!({"f": 1e25}), json!({"a": 1, "a ": 2})] {
         let mut params = create_params(&json!([change("x", "+x\n")]));
         params["properties"] = properties;
         fallback(&context, "differential.creatediff", params).await;
@@ -629,12 +714,27 @@ async fn creates_raw_diffs_like_php() {
          longer be able to view the object."
     );
     for params in [
-        json!({"diff": "Index: x\n===\n"}),
+        json!({"diff": "Modified: x\n===\n"}),
         json!({"diff": diff, "viewPolicy": "PHID-PLCY-abcdefghijklmnopqrst"}),
-        json!({"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"}),
     ] {
         fallback(&context, "differential.createrawdiff", params).await;
     }
+    // The parser's exception quotes the lines around the one it stopped at.
+    assert_eq!(
+        error(
+            &context,
+            "differential.createrawdiff",
+            json!({"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"})
+        )
+        .await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Diff Parse Exception: Found the wrong number of hunk lines.\n\n              1   \
+             diff --git a/x b/x\n              2   --- a/x\n              3   +++ b/x\n              \
+             4   @@ -1 +1 @@\n              5   -a\n"
+                .to_owned()
+        )
+    );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
         4
@@ -737,7 +837,8 @@ async fn sets_diff_properties_like_php() {
          \"Bug 1002 - x\\n\\nhttp:\\/\\/phabricator.test\\/D55\",\"parents\":[\"7b22790\"]}} \
          1700000000 1700000000"
     );
-    fallback(
+    // A fraction, which PHP prints as serde does.
+    answer(
         &context,
         "differential.setdiffproperty",
         set(
@@ -745,6 +846,17 @@ async fn sets_diff_properties_like_php() {
             "local:commits",
             r#"{"6b80": {"time": 1795176000.5}}"#,
         ),
+    )
+    .await;
+    assert_eq!(
+        properties().await[1],
+        "100 local:commits {\"6b80\":{\"time\":1795176000.5}} 1700000000 1700000000"
+    );
+    // An exponent, which PHP prints its own way.
+    fallback(
+        &context,
+        "differential.setdiffproperty",
+        set(json!(100), "local:commits", r#"{"6b80": {"time": 1e25}}"#),
     )
     .await;
 

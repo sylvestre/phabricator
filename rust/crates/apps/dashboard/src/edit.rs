@@ -1354,10 +1354,10 @@ const SEARCH_ENGINES: [&str; 51] = [
 /// # Errors
 ///
 /// [`MethodError::Unsupported`], before anything is written, for what is
-/// left to PHP: unknown search engines, an empty query (a transaction
-/// without effect, which PHP's editor refuses), dashboards the actor
-/// can't see or edit, and what [`apply()`] leaves to PHP; PHP's
-/// validation errors.
+/// left to PHP: dashboards the actor can't see or edit, and what
+/// [`apply()`] leaves to PHP; PHP's validation errors (an unknown search
+/// engine, a name too long), then the no-effect error of an empty query
+/// (`Transactions have no effect:`).
 pub async fn install_query_panel(
     request: &ApiRequest<'_>,
     (engine, query, name): (&str, &str, &str),
@@ -1366,15 +1366,24 @@ pub async fn install_query_panel(
 ) -> Result<i64, MethodError> {
     edit::require_writes(request)?;
     let actor = edit::actor(request)?;
+    // `validateTransactions()`: the name's errors come before the
+    // engine's; then `filterTransactions()`, which refuses an empty query.
+    let mut errors = name_errors(&PANELS, name);
     if !SEARCH_ENGINES.contains(&engine) {
-        return Err(unsupported("unknown search engines"));
+        errors.push(format!(
+            "Application search engine class \"{engine}\" is unknown. Query panels must use \
+             a known search engine class."
+        ));
     }
-    if query.is_empty() {
-        return Err(unsupported("query panels without a query"));
-    }
-    let errors = name_errors(&PANELS, name);
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
+    }
+    if query.is_empty() {
+        return Err(phab_conduit::pager::core_error(
+            "Transactions have no effect:\n  - Transaction (of type \"search.query\") has no \
+             effect."
+                .to_owned(),
+        ));
     }
     let target = Identifier::Phid(dashboard.as_str().to_owned());
     check_panels(request, target.clone(), &panels("PHID-DSHP-new")).await?;

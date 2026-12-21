@@ -371,22 +371,75 @@ async fn creates_plans_and_empties_names() {
         ]
     );
 
-    // Left to PHP: new plans without a name, with an empty one, or with
-    // other transactions.
+    // New plans without a name, or with an empty one: the required error,
+    // nothing written.
     for params in [
         json!({"transactions": []}),
         json!({"transactions": [{"type": "name", "value": ""}]}),
-        json!({"transactions": [
-            {"type": "name", "value": "X"},
-            {"type": "behavior.restartable", "value": "never"},
-        ]}),
     ] {
         let response = call_as(&context, ADMIN_TOKEN, params.clone()).await;
-        assert!(
-            matches!(response, Response::Fallback(_)),
-            "{params}: {response:?}"
+        let Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) = response
+        else {
+            panic!("{params}: expected an error, got {response:?}");
+        };
+        assert_eq!(code, "ERR-CONDUIT-CORE");
+        assert_eq!(
+            info,
+            "Validation errors:\n  - You must choose a name for your build plan."
         );
     }
+    // A new plan with a behavior: its transaction after the name's, the
+    // behavior in the properties.
+    let response = call_as(
+        &context,
+        ADMIN_TOKEN,
+        json!({"transactions": [
+            {"type": "name", "value": "Behaved"},
+            {"type": "behavior.restartable", "value": "never"},
+        ]}),
+    )
+    .await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, name, properties) AS value \
+             FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 5"
+        )
+        .await,
+        [r#"5 Behaved {"behavior.restartable":"never"}"#]
+    );
+    let all = rows(&test_db, transactions).await;
+    assert!(
+        all.last().is_some_and(|row| row.contains(
+            r#"behavior "always" "never" {"behavior-key":"restartable","core.create":true"#
+        )),
+        "{all:?}"
+    );
+    // Behaviors before the name are left to PHP.
+    let response = call_as(
+        &context,
+        ADMIN_TOKEN,
+        json!({"transactions": [
+            {"type": "behavior.restartable", "value": "never"},
+            {"type": "name", "value": "X"},
+        ]}),
+    )
+    .await;
+    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
 
     test_db.drop_databases().await;
 }

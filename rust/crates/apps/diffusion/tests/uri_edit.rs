@@ -438,7 +438,6 @@ async fn edits_uris() {
     // Left to PHP: what is not ported.
     for params in [
         edit(json!(6), json!([{"type": "io", "value": "mirror"}])),
-        edit(json!(1), json!([{"type": "uri", "value": ""}])),
         edit(
             json!(1),
             json!([{"type": "uri", "value": "https://host/x?y"}]),
@@ -447,10 +446,6 @@ async fn edits_uris() {
             json!(1),
             json!([{"type": "io", "value": "x"}, {"type": "display", "value": "y"}]),
         ),
-        json!({"transactions": [
-            {"type": "repository", "value": "PHID-REPO-one"},
-            {"type": "uri", "value": "https://example.com/new"},
-        ]}),
     ] {
         let response = call(&context, params.clone()).await;
         assert!(
@@ -458,6 +453,36 @@ async fn edits_uris() {
             "{params}: {response:?}"
         );
     }
+
+    // An empty URI, which Conduit doesn't check, and a new URI.
+    for params in [
+        edit(json!(1), json!([{"type": "uri", "value": ""}])),
+        json!({"transactions": [
+            {"type": "repository", "value": "PHID-REPO-one"},
+            {"type": "uri", "value": "https://example.com/new"},
+        ]}),
+    ] {
+        let response = call(&context, params.clone()).await;
+        assert!(
+            matches!(
+                response,
+                Response::Envelope(Envelope {
+                    error_code: None,
+                    ..
+                })
+            ),
+            "{params}: {response:?}"
+        );
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT('[', uri, ']') AS value FROM `{ns}_repository`.repository_uri \
+             WHERE id = 1 OR uri = 'https://example.com/new' ORDER BY id"
+        )
+        .await,
+        ["[]", "[https://example.com/new]"]
+    );
 
     test_db.drop_databases().await;
 }

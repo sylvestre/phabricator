@@ -395,7 +395,20 @@ async fn edit_plan<S: WebState>(
     let request = web_edit::request(state, &context, viewer, serde_json::Map::new());
     harbormaster::edit_plan(&request, id, change)
         .await
-        .map_err(method_error)
+        .map_err(|error| match error {
+            // The behavior dialog's validation exception, which PHP doesn't
+            // catch.
+            phab_conduit::MethodError::Conduit {
+                info: Some(message),
+                ..
+            } => PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+                class: "PhabricatorApplicationTransactionValidationException",
+                message,
+                controller: super::plan::plan_controller(),
+                node_ids: 0,
+            })),
+            error => method_error(error),
+        })
 }
 
 /// `GET|POST /harbormaster/plan/disable/{id}/`.

@@ -25,5 +25,9 @@
   {"name": "edit an unknown URI by PHID", "method": "diffusion.uri.edit", "params": {"objectIdentifier": "PHID-RURI-doesnotexist", "transactions": [{"type": "display", "value": "never"}]}},
   {"name": "edit an unknown URI by string ID", "method": "diffusion.uri.edit", "params": {"objectIdentifier": "99999", "transactions": [{"type": "display", "value": "never"}]}},
   {"name": "remove a URI's credential, an edit type PHP no longer has (Passphrase went)", "method": "diffusion.uri.edit", "params": {"objectIdentifier": 101, "transactions": [{"type": "credential", "value": null}]}},
-  {"name": "create a URI", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "repository", "value": "PHID-REPO-paritygit000000"}, {"type": "uri", "value": "https://example.com/parity.git"}, {"type": "io", "value": "mirror"}]}}
+  {"name": "create a URI", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "repository", "value": "PHID-REPO-paritygit000000"}, {"type": "uri", "value": "https://example.com/parity.git"}, {"type": "io", "value": "mirror"}]}},
+  {"name": "coverage of a commit by the monogram of another repository", "method": "diffusion.updatecoverage", "params": {"repositoryPHID": "PHID-REPO-paritygit000000", "branch": "master", "commit": "R99:a0b1c2d", "coverage": {"README": "C"}}},
+  {"name": "coverage of a commit by an unknown callsign", "method": "diffusion.updatecoverage", "params": {"repositoryPHID": "PHID-REPO-paritygit000000", "branch": "master", "commit": "rPARITY:a0b1c2d", "coverage": {"README": "C"}}},
+  {"name": "create a URI without a repository", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "uri", "value": "https://example.com/norepo"}]}},
+  {"name": "create a URI with its I/O and display", "method": "diffusion.uri.edit", "params": {"transactions": [{"type": "repository", "value": "PHID-REPO-paritygit000000"}, {"type": "uri", "value": "https://example.com/observed"}, {"type": "io", "value": "observe"}, {"type": "display", "value": "never"}]}}
 ]

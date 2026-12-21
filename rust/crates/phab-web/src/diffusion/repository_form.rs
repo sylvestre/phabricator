@@ -54,7 +54,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
-use phab_app_diffusion::repository_edit::FieldError;
+use phab_app_diffusion::repository_edit::{self, FieldError};
 use phab_conduit::MethodError;
 use phab_db::edges;
 use phab_db::editor::WEB_SOURCE;
@@ -695,22 +695,8 @@ fn page_errors(
                     "repo:track-only"
                 };
                 for rule in rules {
-                    if rule.starts_with("regexp(") {
-                        return Err(PageError::Fallback("ref rules with regular expressions"));
-                    }
-                    // `/^([^(]+)\(.*\)\z/`.
-                    let function = rule
-                        .split_once('(')
-                        .filter(|(name, rest)| !name.is_empty() && rest.ends_with(')'))
-                        .map(|(name, _)| name);
-                    if let Some(function) = function {
-                        errors.push(invalid(
-                            kind,
-                            format!(
-                                "Matching function \"{function}(...)\" is not recognized. Valid \
-                                 functions are: regexp(...)."
-                            ),
-                        ));
+                    if let Some(message) = function_error(rule)? {
+                        errors.push(invalid(kind, message));
                     }
                 }
             }
@@ -718,6 +704,31 @@ fn page_errors(
         }
     }
     Ok(errors)
+}
+
+/// The error of a permanent or track-only ref rule which is a function
+/// PHP doesn't know (`/^([^(]+)\(.*\)\z/`). Regular expressions PHP
+/// compiles are valid; the others (PHP's warnings) are left to PHP.
+fn function_error(rule: &str) -> Result<Option<String>, PageError> {
+    if let Some(regexp) = repository_edit::rule_regexp(rule) {
+        if repository_edit::php_regexp_compiles(regexp) != Some(true) {
+            return Err(PageError::Fallback("ref rules with regular expressions"));
+        }
+        return Ok(None);
+    }
+    if rule.starts_with("regexp(") {
+        return Err(PageError::Fallback("ref rules with regular expressions"));
+    }
+    let function = rule
+        .split_once('(')
+        .filter(|(name, rest)| !name.is_empty() && rest.ends_with(')'))
+        .map(|(name, _)| name);
+    Ok(function.map(|function| {
+        format!(
+            "Matching function \"{function}(...)\" is not recognized. Valid functions are: \
+             regexp(...)."
+        )
+    }))
 }
 
 /// `getStrList()`: the text split on `[\s,]+`, without empty parts.

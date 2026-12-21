@@ -6692,3 +6692,140 @@ Verification:
 - The shared tmpfs test MySQL (`phab-rust-test-mysql-tmp`, 13307) crashed during this branch's
   test run (InnoDB abort after "table is full"). The tests ran on a separate tmpfs server
   started for this branch on 13318 instead.
+
+## 2026-12-21: Conduit, Diffusion and dashboard tail (branch `wip/conduit-diffusion`)
+
+Scenarios that the 2026-12-20 runs (`/tmp/parity-run-tip12`) left to PHP in the Conduit writes
+(`conduit2`, `diffusion`, `creatediff`, `mozphab`, `projects`) and in twelve web-writes corpora
+(Diffusion, diffs, dashboards, Harbormaster, edit engine forms). PHP was asked first
+(`--sides php,php --show`, on a copy) so that Rust answers exactly what PHP answers, errors
+included.
+
+Now Rust's (Conduit):
+
+- `differential.creatediff`:
+  - Mercurial and Subversion diffs (stored like Git's, with their system).
+  - Without `repositoryPHID`, the repository PHP finds: the newest visible repository of the
+    UUID, else the one visible repository holding the commit of a full or 7+ character base
+    revision (`LIKE`, 40 characters), else none. Base revisions starting with `r` or holding
+    a newline go to PHP.
+  - PHP's warning for a change or hunk missing a key (`Undefined array key "metadata"`), in
+    PHP's read order.
+  - Fractional floats in properties, which PHP prints like serde (between 1e-4 and 1e15).
+    serde now reads floats exactly (workspace feature `float_roundtrip`). Its default parser
+    read `999999999999999.9` as `1e15`.
+- `differential.createrawdiff`:
+  - Subversion diffs (`Index:` headers, `(revision N)` targets).
+  - The parser's `Diff Parse Exception` (hunks with the wrong number of lines, a Subversion
+    diff without its divider), with the numbered lines around, as `didFailParse()`.
+- `differential.setdiffproperty`: fractional floats, as above.
+- `diffusion.filecontentquery`: PHP's `CommandException` message for a Git command that
+  fails, when PHP doesn't quote its arguments and the short standard error has no URI.
+- `diffusion.looksoon`: PHP's `TypeError` for a string or integer `repositories`.
+- `diffusion.updatecoverage`:
+  - Mercurial repositories.
+  - Commits named with the repository's monogram (another repository's is "No commit
+    exists").
+  - Unknown paths (path ID 0).
+- `diffusion.uri.edit`:
+  - Creations (`repository` first, `uri` second, then the others; `core.create`; final
+    effects).
+  - Empty URIs, which Conduit doesn't check.
+- `harbormaster.buildplan.edit`:
+  - New plans without a name (PHP's validation error).
+  - New plans with behaviors after the name (properties and `behavior` transactions).
+  - A null option on a set behavior (PHP's validation error).
+- `project.edit`: an unknown username in one member list gets PHP's edge exception.
+- `diffusion.repository.edit` (and the branches and staging pages): `regexp(...)` ref rules
+  PHP compiles, integer rules, and SSH staging URIs.
+
+Now Rust's (web, Phabricator style):
+
+- PHP's unhandled exception pages (drawn after the CSRF check, nothing written):
+  - Query panel installs: a dashboard that doesn't exist (`TypeError`), an unknown engine or
+    a long name (validation, the name's error first), an empty query (no effect).
+  - Diff creation: an empty diff, an unknown repository, diffs the parser refuses.
+  - Edit engine subtypes: invalid subtypes.
+  - Build plan behaviors: refused options, the empty option.
+- The dashboard add dialog posted without a panel: the dialog again, with PHP's error.
+
+Still with PHP, and why:
+
+- Files in texts (`describe R2/Build Reviewers with a file`, the moz-phab summary that embeds
+  a file, the text panel that embeds a file): the other agent's `wip/file-attach`.
+- moz-phab's revision on top of D9102 that depends on D2: parent and child edges with their
+  inverse transactions.
+- Dashboards: a hashtag tag (PHP's PHID resolver), a portal tagged with a user, a column the
+  dashboard doesn't have, project policies, query panel limits PHP reads as floats, form posts
+  without every field, Quicksand.
+- Diffs: non-UTF-8 uploads, a revision created from a diff.
+- Diffusion: Mercurial repositories in the web pages (activate, new URIs), two validation
+  errors at once, URIs that `PhutilURI` may read differently, repository pictures (image
+  transforms, posts without a choice or `__form__`).
+- Edit engine forms: the defaults of a revision form (engine fields), preambles that may
+  reference objects, locks with the keys 1 and 0.
+- Harbormaster: running a plan manually.
+- Edit engine subtypes: the exception pages are Rust's, but the chrome of the corpus's
+  quick-create form goes to PHP (see below).
+
+Parity (fresh copy `fab70` from `/tmp/parity-dumps/cebu-20261216.sql`, built from this
+branch, the 17 corpora above), same / left to PHP / DIFFERENT:
+
+| Corpus | Before | After |
+|---|---|---|
+| `writes/conduit2` | 70 / 6 / 0 | 80 / 1 / 0 |
+| `writes/creatediff` | 39 / 5 / 0 | 53 / 0 / 0 |
+| `writes/diffusion` | 22 / 5 / 0 | 30 / 1 / 0 |
+| `writes/mozphab` | 23 / 3 / 0 | 24 / 2 / 0 |
+| `writes/projects` | 67 / 2 / 0 | 69 / 1 / 0 |
+| `web-writes/dashboard-create` | 29 / 4 / 0 | 29 / 4 / 0 |
+| `web-writes/dashboard-panel-install` | 14 / 4 / 0 | 21 / 0 / 0 |
+| `web-writes/dashboard-query-panels` | 22 / 3 / 0 | 22 / 3 / 0 |
+| `web-writes/dashboard-workflows` | 43 / 2 / 0 | 44 / 1 / 0 |
+| `web-writes/dashboards` | 17 / 2 / 0 | 17 / 2 / 0 |
+| `web-writes/differential-diffs` | 27 / 4 / 0 | 30 / 2 / 0 |
+| `web-writes/diffusion-admin` | 29 / 4 / 0 | 29 / 4 / 0 |
+| `web-writes/diffusion-picture` | 5 / 3 / 0 | 5 / 3 / 0 |
+| `web-writes/diffusion-repository-form-pages` | 38 / 3 / 0 | 41 / 0 / 0 |
+| `web-writes/editengine-forms` | 36 / 3 / 0 | 36 / 3 / 0 |
+| `web-writes/editengine-subtype` | 7 / 2 / 0 | 7 / 3 / 0 |
+| `web-writes/harbormaster-forms` | 19 / 3 / 0 | 22 / 1 / 0 |
+| writes, total | 221 / 21 / 0 (242) | 256 / 5 / 0 (261) |
+| web-writes, total | 286 / 37 / 0 (323) | 303 / 26 / 0 (329) |
+
+Verdicts == scenarios in both runs. The subtype pages are drawn by Rust but fall back in the
+page chrome: the corpus's form 901 is a configured quick-create form, which the chrome leaves
+to PHP. So `editengine-subtype` stays with PHP for its 3 invalid subtypes, the added one
+included.
+
+Added scenarios (25):
+
+- Writes (19):
+  - A missing file path in a directory.
+  - Build plans with two behaviors, an invalid option and a null option, and a null behavior
+    on a set plan.
+  - A user and an unknown username in one list.
+  - Raw diffs: too long, a short second file, three Subversion diffs (two files, no divider,
+    a short hunk).
+  - Diffs with repository lookups: a short revision, a revision in no repository, Mercurial.
+  - A malformed hunk.
+  - Coverage by another repository's monogram and by an unknown callsign.
+  - URI creations without a repository, and with I/O and display.
+- Web writes (6):
+  - Query panel installs: an unknown engine with a long name, no name with a missing
+    dashboard, an unknown engine without a query.
+  - The subtype `Default`.
+  - An empty behavior option.
+  - A diff with a short hunk.
+
+Verification:
+
+- page-compare `--style phabricator` (fresh `fab71`), admin and alice: `/diffusion/edit/2/`
+  and its branches and staging pages, `/dashboard/panel/install/PhabricatorProjectSearchEngine/all/`,
+  `/transactions/editengine/projects.project/subtype/default/`, `/differential/diff/create/`,
+  the dashboard add dialog: all `same` or PHP's (no DIFFERENT).
+- Tests with MySQL (own tmpfs server on 13318) of `phab-diff`, `phab-core`,
+  `phab-app-differential`, `phab-app-diffusion`, `phab-app-project`, `phab-app-harbormaster`,
+  `phab-app-dashboard` and `phab-web`: 1293 passed, 0 failed.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures).

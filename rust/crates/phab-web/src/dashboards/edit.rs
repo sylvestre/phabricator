@@ -1508,9 +1508,10 @@ pub(crate) async fn panel_create<S: WebState>(
 /// "Add Panel to Dashboard" dialog creates a query panel of the search
 /// engine (`engine`, else the URI's) and query (`query`, else the URI's)
 /// and adds it to the first column of the dashboard posted
-/// (`head(dashboardPHIDs)`). The dialog itself (its tokenizer), its
-/// errors (no name, no dashboard, one the viewer can't see or edit),
-/// unknown engines and empty queries go to PHP.
+/// (`head(dashboardPHIDs)`). PHP's unhandled exceptions are drawn as PHP
+/// draws them: a dashboard which doesn't exist (a `TypeError`), the
+/// validation errors of an unknown engine or a long name, and an empty
+/// query (no effect).
 async fn panel_install<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1561,8 +1562,8 @@ async fn panel_install<S: WebState>(
             let found =
                 storage::load_dashboards(state.database(), std::slice::from_ref(&phid)).await?;
             match visible(state, viewer, found).await? {
-                // PHP's unhandled exception (a policy check of nothing).
-                None => return Err(PageError::Fallback("dashboards which don't exist")),
+                // PHP's unhandled exception: a policy check of nothing.
+                None => return Err(missing_dashboard()),
                 Some((_, false)) => errors
                     .push("You must select a dashboard you have permission to edit.".to_owned()),
                 Some((dashboard, true)) => editable = Some((phid, dashboard)),
@@ -1612,8 +1613,59 @@ async fn panel_install<S: WebState>(
         WEB_SOURCE,
     )
     .await
-    .map_err(method_error)?;
+    .map_err(install_error)?;
     dialogs::redirect(state, viewer, request, &dashboard.uri()).await
+}
+
+/// The `TypeError` of `PhabricatorDashboardQueryPanelInstallController`
+/// for a dashboard it didn't load: a policy check of nothing.
+fn missing_dashboard() -> PageError {
+    unhandled(
+        "TypeError",
+        format!(
+            "PhabricatorPolicyFilter::hasCapability(): Argument #2 ($object) must be of type \
+             PhabricatorPolicyInterface, null given, called in {} on line 70",
+            phab_core::php::source_path(
+                "src/applications/dashboard/controller/\
+                 PhabricatorDashboardQueryPanelInstallController.php"
+            )
+        ),
+    )
+}
+
+/// The errors of the panel editor, which the install controller doesn't
+/// catch: PHP's unhandled exception.
+fn install_error(error: MethodError) -> PageError {
+    match error {
+        MethodError::Conduit {
+            info: Some(message),
+            ..
+        } if message.starts_with("Validation errors:\n") => unhandled(
+            "PhabricatorApplicationTransactionValidationException",
+            message,
+        ),
+        MethodError::Conduit {
+            info: Some(message),
+            ..
+        } if message.starts_with("Transactions have no effect:\n") => unhandled(
+            "PhabricatorApplicationTransactionNoEffectException",
+            message,
+        ),
+        error => method_error(error),
+    }
+}
+
+/// PHP's page of an exception a dashboard controller doesn't catch.
+fn unhandled(class: &'static str, message: String) -> PageError {
+    PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+        class,
+        message,
+        controller: crate::error_pages::Controller::new(
+            &super::phabricator::DASHBOARDS_DIALOG,
+            "/dashboard/",
+        ),
+        node_ids: 0,
+    }))
 }
 
 /// `/dashboard/panel/install/{engineKey}/`.
