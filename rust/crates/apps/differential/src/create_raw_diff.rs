@@ -41,80 +41,115 @@ fn exception(message: String) -> MethodError {
 /// `differential.createrawdiff`.
 pub struct CreateRawDiff;
 
+/// The method with the bytes of a diff which isn't UTF-8 (the web form's
+/// upload, which PHP parses and stores as bytes), its other parameters
+/// in `request`. The bytes are read as ISO-8859-1, parsed, then stored
+/// and hashed as the bytes; paths which aren't ASCII are left to PHP.
+pub async fn create_from_bytes(request: &ApiRequest<'_>, raw: &[u8]) -> Result<Value, MethodError> {
+    let text = phab_diff::build::latin1_text(raw);
+    create(request, &text, true).await
+}
+
 impl CreateRawDiff {
     async fn run(request: &ApiRequest<'_>) -> Result<Value, MethodError> {
-        let actor = diff_editor::actor_phid(request)?;
         let Some(Value::String(raw_diff)) = request.value("diff") else {
+            diff_editor::actor_phid(request)?;
             return Err(MethodError::Unsupported("raw diffs which are not strings"));
         };
-        let repository_phid = match request.value("repositoryPHID") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(phid)) => Some(phid.clone()),
-            Some(_) => {
-                return Err(MethodError::Unsupported(
-                    "repository PHIDs which are not strings",
-                ));
-            }
-        };
-        if let Some(phid) = repository_phid
-            .as_deref()
-            .filter(|phid| php::is_truthy_str(phid))
-            && diff_editor::repository(request, phid).await?.is_none()
-        {
-            return Err(exception(format!("No such repository \"{phid}\"!")));
-        }
-        if repository_phid.as_ref().is_some_and(|phid| phid.len() > 64) {
-            return Err(MethodError::Unsupported("values longer than their column"));
-        }
-        let changes = match arcanist::parse_diff(raw_diff) {
-            Ok(changes) => changes,
-            Err(ParseError::Empty) => {
-                return Err(exception("Can't parse an empty diff!".to_owned()));
-            }
-            Err(ParseError::Unsupported(what)) => return Err(MethodError::Unsupported(what)),
-            Err(ParseError::Failed(message)) => return Err(exception(message)),
-        };
-        let (changesets, line_count) = diff_editor::build_changesets(request, &changes).await?;
-        let size: usize = changesets
-            .iter()
-            .map(|changeset| 1 + changeset.hunks.len())
-            .sum();
-        if size > RAW_LIMIT {
-            return Err(exception(
-                "The raw diff you have submitted is too large to parse (it affects more than \
-                 10,000 paths and hunks)."
-                    .to_owned(),
+        create(request, raw_diff, false).await
+    }
+}
+
+/// The diff of `raw_diff`, whose characters stand for bytes when `bytes`
+/// ([`create_from_bytes()`]).
+async fn create(
+    request: &ApiRequest<'_>,
+    raw_diff: &str,
+    bytes: bool,
+) -> Result<Value, MethodError> {
+    let actor = diff_editor::actor_phid(request)?;
+    let repository_phid = match request.value("repositoryPHID") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(phid)) => Some(phid.clone()),
+        Some(_) => {
+            return Err(MethodError::Unsupported(
+                "repository PHIDs which are not strings",
             ));
         }
-        // Herald's rules are left to PHP whatever the policy says.
-        diff_editor::check_herald(request).await?;
-        let view_policy = match view_policy(request.value("viewPolicy"), &request.viewer) {
-            Err(MethodError::Unsupported(CUSTOM)) => {
-                Some(custom_view_policy(request, request.value("viewPolicy")).await?)
-            }
-            other => other?,
-        };
-        let planned = PlannedDiff {
-            changesets,
-            line_count,
-            fields: DiffFields {
-                creation_method: Some("web".to_owned()),
-                author_phid: actor,
-                repository_phid,
-                lint_status: diff_editor::STATUS_SKIP,
-                unit_status: diff_editor::STATUS_SKIP,
-                ..DiffFields::default()
-            },
-            view_policy,
-            properties: Vec::new(),
-        };
-        let (id, phid) = diff_editor::save(request, &planned).await?;
-        let uri = format!(
-            "{}/differential/diff/{id}/",
-            production_uri(request)?.trim_end_matches('/')
-        );
-        Ok(json!({"id": id, "phid": phid, "uri": uri}))
+    };
+    if let Some(phid) = repository_phid
+        .as_deref()
+        .filter(|phid| php::is_truthy_str(phid))
+        && diff_editor::repository(request, phid).await?.is_none()
+    {
+        return Err(exception(format!("No such repository \"{phid}\"!")));
     }
+    if repository_phid.as_ref().is_some_and(|phid| phid.len() > 64) {
+        return Err(MethodError::Unsupported("values longer than their column"));
+    }
+    let changes = match arcanist::parse_diff(raw_diff) {
+        Ok(changes) => changes,
+        Err(ParseError::Empty) => {
+            return Err(exception("Can't parse an empty diff!".to_owned()));
+        }
+        Err(ParseError::Unsupported(what)) => return Err(MethodError::Unsupported(what)),
+        Err(ParseError::Failed(message)) => return Err(exception(message)),
+    };
+    let (mut changesets, line_count) =
+        diff_editor::build_changesets(request, &changes).await?;
+    if bytes {
+        let ascii = |path: &str| path.is_ascii();
+        if !changesets.iter().all(|changeset| {
+            ascii(&changeset.filename)
+                && changeset.old_file.as_deref().is_none_or(ascii)
+                && changeset.away_paths.to_string().is_ascii()
+        }) {
+            return Err(MethodError::Unsupported(
+                "diffs which aren't UTF-8 with paths beyond ASCII",
+            ));
+        }
+        phab_diff::build::rehash_latin1(&mut changesets);
+    }
+    let size: usize = changesets
+        .iter()
+        .map(|changeset| 1 + changeset.hunks.len())
+        .sum();
+    if size > RAW_LIMIT {
+        return Err(exception(
+            "The raw diff you have submitted is too large to parse (it affects more than \
+             10,000 paths and hunks)."
+                .to_owned(),
+        ));
+    }
+    // Herald's rules are left to PHP whatever the policy says.
+    diff_editor::check_herald(request).await?;
+    let view_policy = match view_policy(request.value("viewPolicy"), &request.viewer) {
+        Err(MethodError::Unsupported(CUSTOM)) => {
+            Some(custom_view_policy(request, request.value("viewPolicy")).await?)
+        }
+        other => other?,
+    };
+    let planned = PlannedDiff {
+        changesets,
+        line_count,
+        fields: DiffFields {
+            creation_method: Some("web".to_owned()),
+            author_phid: actor,
+            repository_phid,
+            lint_status: diff_editor::STATUS_SKIP,
+            unit_status: diff_editor::STATUS_SKIP,
+            ..DiffFields::default()
+        },
+        view_policy,
+        properties: Vec::new(),
+        bytes,
+    };
+    let (id, phid) = diff_editor::save(request, &planned).await?;
+    let uri = format!(
+        "{}/differential/diff/{id}/",
+        production_uri(request)?.trim_end_matches('/')
+    );
+    Ok(json!({"id": id, "phid": phid, "uri": uri}))
 }
 
 /// Why [`view_policy()`] leaves a custom policy to [`custom_view_policy()`].

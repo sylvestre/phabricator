@@ -446,6 +446,30 @@ pub(crate) async fn apply<S: WebState>(
         .map_err(editor_error)
 }
 
+/// A new revision made by the Rust editor with `transactions` (no
+/// `objectIdentifier`): its ID.
+pub(crate) async fn create<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    transactions: Vec<Value>,
+    source: Source,
+) -> Result<i64, PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = context(state);
+    let mut params = Map::new();
+    params.insert("transactions".to_owned(), Value::Array(transactions));
+    let request = request(state, &context, viewer, params);
+    let files: edit::FileFinder = phab_app_files::search::embedded_files;
+    let result = edit::apply(&request, Some(files), source)
+        .await
+        .map_err(editor_error)?;
+    result["object"]["id"]
+        .as_i64()
+        .ok_or_else(|| PageError::Internal(Box::new(std::io::Error::other("a revision without ID"))))
+}
+
 /// The audit editor's edit of the related revisions of `commit` (the
 /// relationship dialog of a commit): `added` and `removed`.
 pub(crate) async fn apply_commit_revisions<S: WebState>(

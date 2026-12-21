@@ -461,6 +461,7 @@ impl CreateDiff {
             fields,
             view_policy: None,
             properties,
+            bytes: false,
         };
         let (id, phid) = diff_editor::save(request, &planned).await?;
         let uri = request

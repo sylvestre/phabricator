@@ -578,6 +578,37 @@ async fn create_diff<S: WebState>(
         .ok_or_else(|| internal(std::io::Error::other("a diff without an ID")))
 }
 
+/// [`create_diff()`] of an upload which isn't UTF-8, parsed and stored as
+/// bytes ([`create_raw_diff::create_from_bytes()`]). Errors are PHP's.
+async fn create_diff_from_bytes<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (bytes, form): (&[u8], &Form),
+) -> Result<Result<i64, String>, PageError> {
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let context = web_edit::context(state);
+    let mut params = Map::new();
+    params.insert("repositoryPHID".to_owned(), json!(form.repository_phid));
+    params.insert("viewPolicy".to_owned(), json!(form.view_policy));
+    let request = web_edit::request(state, &context, viewer, params);
+    let result = match create_raw_diff::create_from_bytes(&request, bytes).await {
+        Ok(result) => result,
+        Err(MethodError::Unsupported(reason)) => return Err(PageError::Fallback(reason)),
+        Err(MethodError::Internal(error)) => {
+            return Err(internal(std::io::Error::other(error)));
+        }
+        Err(MethodError::Conduit { .. }) => {
+            return Ok(Err("diffs PHP refuses".to_owned()));
+        }
+    };
+    result["id"]
+        .as_i64()
+        .map(Ok)
+        .ok_or_else(|| internal(std::io::Error::other("a diff without an ID")))
+}
+
 /// PHP's `upload_max_filesize` in its image: larger uploads fail.
 const UPLOAD_MAX_FILESIZE: usize = 2 * 1024 * 1024;
 
@@ -677,11 +708,18 @@ async fn respond<S: WebState>(
     if let Some(phid) = first_token(&request, REPOSITORY_KEY)? {
         form.repository_phid = Some(phid);
     }
+    // An upload which isn't UTF-8: PHP parses and stores its bytes.
+    let mut bytes = None;
     form.diff = match upload {
-        Some(data) => Some(
-            String::from_utf8(data)
-                .map_err(|_| PageError::Fallback("uploaded diffs which aren't UTF-8"))?,
-        ),
+        Some(data) => match String::from_utf8(data) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                let data = error.into_bytes();
+                let text = phab_diff::build::latin1_text(&data);
+                bytes = Some(data);
+                Some(text)
+            }
+        },
         None => text(&request, "diff"),
     };
     form.view_policy = text(&request, "viewPolicy");
@@ -741,6 +779,21 @@ async fn respond<S: WebState>(
         )
         .await?;
         return Ok(Page(page).into_response());
+    }
+    if let Some(bytes) = bytes {
+        if !typed.is_empty() {
+            return Err(PageError::Fallback("uploaded diffs which aren't UTF-8"));
+        }
+        // Only the diff PHP saves: its forms again would show the bytes.
+        let id = match create_diff_from_bytes(state, viewer, (&bytes, &form)).await? {
+            Ok(id) => id,
+            Err(_) => return Err(PageError::Fallback("uploaded diffs which aren't UTF-8")),
+        };
+        let path = match revision {
+            Some(revision) => format!("/differential/diff/{id}/?revisionID={}", revision.id),
+            None => format!("/differential/diff/{id}/"),
+        };
+        return Ok(request.redirect(state.config(), &path));
     }
     let id = match create_diff(state, viewer, (&diff, &form)).await? {
         Ok(id) => id,

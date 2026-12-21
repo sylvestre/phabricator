@@ -233,6 +233,33 @@ pub fn rebuild<S: std::hash::BuildHasher>(
     detect_copied_code(changesets, &kept)
 }
 
+/// The bytes a text decoded as ISO-8859-1 ([`latin1_text()`]) stands
+/// for: each character's code point, which is below 256.
+pub fn latin1_bytes(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|character| u8::try_from(u32::from(character)).unwrap_or(b'?'))
+        .collect()
+}
+
+/// `bytes` as a text whose characters are the bytes (ISO-8859-1), which
+/// the parsers read as PHP reads bytes: the diff syntax is ASCII.
+pub fn latin1_text(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
+/// `hash.effect` of changesets built from a diff of bytes read as
+/// ISO-8859-1 ([`latin1_text()`]): the digest of their new file's bytes,
+/// as PHP computes it on the bytes. [`rebuild()`] hashed the text.
+pub fn rehash_latin1(changesets: &mut [NewChangeset]) {
+    for changeset in changesets {
+        if changeset.hunks.is_empty() {
+            continue;
+        }
+        let hash = phab_core::hash::digest_for_index(&latin1_bytes(&changeset.make_new_file()));
+        changeset.set_metadata("hash.effect", Value::String(hash));
+    }
+}
+
 /// A line of `getStructuredOldFile()` or `getStructuredNewFile()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StructuredLine {

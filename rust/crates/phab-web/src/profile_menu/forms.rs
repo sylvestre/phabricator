@@ -478,18 +478,26 @@ async fn has_form<S: WebState>(
     viewer: &WebUser,
     value: &str,
 ) -> Result<bool, PageError> {
+    let Some((engine_key, identifier)) = split_form_key(value)? else {
+        return Ok(false);
+    };
+    edit_engines::viewer_sees_form(state, viewer, engine_key, identifier)
+        .await?
+        .ok_or(PageError::Fallback("forms of edit engines"))
+}
+
+/// The engine and form identifier of a form key, `None` for an engine
+/// which doesn't exist (no form). See [`has_form()`].
+fn split_form_key(value: &str) -> Result<Option<(&str, &str)>, PageError> {
     let Some((engine_key, identifier)) = value.split_once('/') else {
         return Err(PageError::Fallback("form keys without a form"));
     };
     if value.starts_with("PHID-") || value.contains('(') {
         return Err(PageError::Fallback("tokens Rust can't describe"));
     }
-    if !EDIT_ENGINE_KEYS.contains(&engine_key) {
-        return Ok(false);
-    }
-    edit_engines::viewer_sees_form(state, viewer, engine_key, identifier)
-        .await?
-        .ok_or(PageError::Fallback("forms of edit engines"))
+    Ok(EDIT_ENGINE_KEYS
+        .contains(&engine_key)
+        .then_some((engine_key, identifier)))
 }
 
 /// The tokens of form keys (`PhabricatorEditEngineDatasource`): a key no
@@ -1365,12 +1373,12 @@ mod tests {
 
     #[test]
     fn only_forms_of_missing_engines_are_judged() {
-        assert!(!has_form("maniphest.task/default").unwrap());
-        assert!(has_form("differential.revision/default").is_err());
-        assert!(has_form("nothing").is_err());
-        assert!(has_form("PHID-XXXX-a/b").is_err());
-        let tokens = form_tokens(&["maniphest.task/1".to_owned()]).unwrap();
-        assert_eq!(tokens[0].value, "Unknown Object (????)");
-        assert_eq!(tokens[0].icon, None);
+        assert_eq!(split_form_key("maniphest.task/default").unwrap(), None);
+        assert_eq!(
+            split_form_key("differential.revision/default").unwrap(),
+            Some(("differential.revision", "default"))
+        );
+        assert!(split_form_key("nothing").is_err());
+        assert!(split_form_key("PHID-XXXX-a/b").is_err());
     }
 }

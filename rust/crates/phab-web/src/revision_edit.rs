@@ -47,9 +47,15 @@
 //! but subscribes the actor, as a comment does.
 //! Left to PHP there too: diffs already attached (PHP's dialog), posts
 //! without `update[]` (PHP shows the form again) or with another diff,
-//! comments of whitespace (which the editor leaves to PHP), and new revisions
-//! (`/differential/revision/attach/<diffID>/to/`), whose policies PHP's
-//! form sets, which the Rust editor doesn't on creation.
+//! comments of whitespace (which the editor leaves to PHP).
+//!
+//! New revisions from a diff (`/differential/revision/attach/<diffID>/to/`,
+//! [`attach_new()`]) are posted with the default create form: the diff,
+//! the title and texts, both policies (the form's hidden or locked policy
+//! fields keep the new revision's, `core.default`) and the custom fields.
+//! Left to PHP there: the form itself, create forms with defaults, a field
+//! order or other locks, posts with reviewers, tags, subscribers, a
+//! repository or an author, and PHP's validation errors.
 
 use std::sync::Arc;
 
@@ -1143,19 +1149,9 @@ pub(crate) async fn attach_form<S: WebState>(
     }
     let update = match attachable_diff(state, &viewer, &diff_id).await? {
         Ok(update) => update,
-        // PHP's dialog, whatever the method: nothing is written.
-        Err(revision_id) if style == Style::Phabricator => {
-            let dialog = crate::phui::views::Dialog {
-                title: "Diff Already Attached".to_owned(),
-                submit_uri: Some(uri.path().to_owned()),
-                paragraphs: vec!["This diff is already attached to a revision.".to_owned()],
-                cancel_uri: format!("/D{revision_id}"),
-                cancel_text: "Continue".to_owned(),
-                ..crate::phui::views::Dialog::default()
-            };
-            return crate::revision_edit_page::dialog_page(state, &viewer, &headers, &dialog).await;
+        Err(revision_id) => {
+            return already_attached(state, &viewer, (&uri, style, &headers), revision_id).await;
         }
-        Err(_) => return Err(PageError::Fallback("diffs already attached")),
     };
     // `(?P<id>[0-9]\d*)`; anything else is an edit action of a new
     // revision.
@@ -1176,9 +1172,203 @@ pub(crate) async fn attach_form<S: WebState>(
     Box::pin(respond(state, &viewer, (revision, Some(update)), request)).await
 }
 
+/// PHP's "Diff Already Attached" dialog, whatever the method: nothing is
+/// written. The modern style leaves it to PHP.
+async fn already_attached<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (uri, style, headers): (&Uri, Style, &HeaderMap),
+    revision_id: i64,
+) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        return Err(PageError::Fallback("diffs already attached"));
+    }
+    let dialog = crate::phui::views::Dialog {
+        title: "Diff Already Attached".to_owned(),
+        submit_uri: Some(uri.path().to_owned()),
+        paragraphs: vec!["This diff is already attached to a revision.".to_owned()],
+        cancel_uri: format!("/D{revision_id}"),
+        cancel_text: "Continue".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    crate::revision_edit_page::dialog_page(state, viewer, headers, &dialog).await
+}
+
+/// How the default create form of revisions reads the policies: `true`
+/// for a policy field it hides or locks (`shouldReadValueFromSubmit()`),
+/// which keeps the new revision's policy, in the view then edit order.
+/// Forms with defaults, a field order or other locks go to PHP.
+async fn create_form_policies<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<[bool; 2], PageError> {
+    let form = crate::edit_engines::default_create_form(state, viewer, ENGINE_KEY)
+        .await?
+        .ok_or(PageError::Fallback("installs without a revision create form"))?;
+    let mut fixed = [false; 2];
+    let Value::Object(properties) = &form.properties else {
+        // `[]`: a form without properties.
+        return Ok(fixed);
+    };
+    for (key, value) in properties {
+        match (key.as_str(), value) {
+            ("preamble", _) => {}
+            ("locks", Value::Object(locks)) => {
+                for (field, lock) in locks {
+                    let slot = match field.as_str() {
+                        "policy.view" => Some(0),
+                        "policy.edit" => Some(1),
+                        _ => None,
+                    };
+                    match (slot, lock.as_str()) {
+                        (_, Some("visible")) => {}
+                        (Some(slot), Some("hidden" | "locked")) => fixed[slot] = true,
+                        _ => return Err(PageError::Fallback("create forms with locked fields")),
+                    }
+                }
+            }
+            ("locks" | "defaults" | "order", Value::Array(list)) if list.is_empty() => {}
+            _ => return Err(PageError::Fallback("configured revision create forms")),
+        }
+    }
+    Ok(fixed)
+}
+
+/// The editor's transactions of a new revision from the diff of
+/// `update`, posted with the default create form, in PHP's field order:
+/// the diff, the texts, the policies, then the custom fields. Values PHP
+/// refuses or which change what the form doesn't send here (reviewers,
+/// tags, subscribers, a repository, an author) go to PHP.
+fn creation_transactions(
+    config: &Config,
+    request: &LoginRequest,
+    (update, fixed): (&Update, [bool; 2]),
+) -> Result<Vec<Value>, PageError> {
+    let fallback = PageError::Fallback;
+    // The diff's invisible field: the route's diff, or PHP's errors.
+    if list(request, "update") != [update.diff_phid.clone()] {
+        return Err(fallback("new revisions with another diff"));
+    }
+    let (Some(title), Some(summary), Some(test_plan)) = (
+        text(request, "title"),
+        text(request, "summary"),
+        text(request, "testPlan"),
+    ) else {
+        return Err(fallback("form posts without every field"));
+    };
+    if !is_empty_metadata(request.str("summary_metadata"))
+        || !is_empty_metadata(request.str("testPlan_metadata"))
+    {
+        return Err(fallback("texts with attached files"));
+    }
+    if LISTS
+        .iter()
+        .map(|(key, ..)| *key)
+        .chain(["repositoryPHID", "author"])
+        .any(|key| !list(request, key).is_empty())
+    {
+        return Err(fallback("new revisions with lists"));
+    }
+    // PHP's errors on the form.
+    if title.is_empty() {
+        return Err(fallback("new revisions without a title"));
+    }
+    let required = config
+        .value("differential.require-test-plan-field")
+        .is_none_or(php::is_truthy);
+    if required && test_plan.is_empty() {
+        return Err(fallback("empty test plans"));
+    }
+    for (name, text) in [("Summary", &summary), ("Test Plan", &test_plan)] {
+        let error = edit::commit_message_fields_error(config, name, text)
+            .map_err(|_| fallback("texts with carriage returns"))?;
+        if error.is_some() {
+            return Err(fallback("texts which read as commit message fields"));
+        }
+    }
+    let default = edit::default_policy(config);
+    let mut transactions = vec![
+        json!({"type": "update", "value": update.diff_phid}),
+        json!({"type": "title", "value": title}),
+    ];
+    // Empty texts have no effect on a new revision.
+    if !summary.is_empty() {
+        transactions.push(json!({"type": "summary", "value": summary}));
+    }
+    if !test_plan.is_empty() {
+        transactions.push(json!({"type": "testPlan", "value": test_plan}));
+    }
+    for ((kind, key), fixed) in [("view", "policy.view"), ("edit", "policy.edit")]
+        .into_iter()
+        .zip(fixed)
+    {
+        let value = if fixed {
+            default.clone()
+        } else {
+            request
+                .str(key)
+                .ok_or(fallback("form posts without every field"))?
+                .to_owned()
+        };
+        transactions.push(json!({"type": kind, "value": value}));
+    }
+    let bug_id = format_bug_id(request.str(BUG_ID).unwrap_or_default());
+    for key in custom_field_order(config).map_err(fallback)? {
+        transactions.push(if key == BUG_ID {
+            json!({"type": "bugzilla.bug-id", "value": bug_id})
+        } else {
+            json!({"type": "uplift.request", "value": "[]"})
+        });
+    }
+    Ok(transactions)
+}
+
+/// `POST /differential/revision/attach/{diffID}/to/`: a new revision
+/// from the diff, posted with the default create form
+/// (`DifferentialRevisionEditController` giving the engine the diff),
+/// written by the Rust editor with the edit form's content source. The
+/// form itself (`GET`) is PHP's.
+#[expect(clippy::too_many_arguments, reason = "the request's extractors")]
+pub(crate) async fn attach_new<S: WebState>(
+    State(state): State<Arc<S>>,
+    viewer: WebUser,
+    Path(diff_id): Path<String>,
+    method: Method,
+    uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("edit forms with parameters"));
+    }
+    let update = match attachable_diff(state, &viewer, &diff_id).await? {
+        Ok(update) => update,
+        Err(revision_id) => {
+            return already_attached(state, &viewer, (&uri, style, &headers), revision_id).await;
+        }
+    };
+    if method != Method::POST {
+        return Err(PageError::Fallback("the form of new revisions"));
+    }
+    let request = LoginRequest::new(method, uri, headers, &body);
+    web_edit::check_form_post(state, &viewer, &request)?;
+    if !request.bool("editEngine") {
+        // PHP shows the form again.
+        return Err(PageError::Fallback("posts which aren't edit form posts"));
+    }
+    let fixed = create_form_policies(state, &viewer).await?;
+    let transactions = creation_transactions(state.config(), &request, (&update, fixed))?;
+    let id = web_edit::create(state, &viewer, transactions, Source::EditForm).await?;
+    // `newEditResponse()`.
+    let mut request = request;
+    request.set_submit_cookie(state.config(), ENGINE_KEY, state.now());
+    Ok(request.redirect(state.config(), &format!("/D{id}")))
+}
+
 /// PHP's routes of the edit form.
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
-    let new_revision = || async { crate::fallback_response("new revisions from a diff") };
     let edit_action = || async { crate::fallback_response("edit actions of revision forms") };
     Router::new()
         .route(
@@ -1191,7 +1381,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/differential/revision/attach/{diff}/to/",
-            routing::any(new_revision),
+            routing::any(attach_new::<S>),
         )
         .route(
             "/differential/revision/attach/{diff}/to/{id}/",

@@ -475,6 +475,29 @@ pub(crate) async fn viewer_sees_form<S: WebState>(
     })))
 }
 
+/// `loadDefaultCreateConfiguration()` of the engine `engine_key`: the
+/// first enabled default create form by `getCreateSortKey()`, among those
+/// the viewer sees (`None` when none is). Engines which aren't
+/// configurable here go to PHP.
+pub(crate) async fn default_create_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine_key: &str,
+) -> Result<Option<Form>, PageError> {
+    let engine = ENGINES
+        .iter()
+        .find(|engine| engine.key == engine_key)
+        .ok_or(PageError::Fallback("forms of edit engines"))?;
+    let can_edit = forms::can_edit(state, viewer, engine).await?;
+    let forms = load_forms(state, viewer, engine, can_edit).await?;
+    // `msort()` keeps the query's order between equal keys: `min_by_key()`
+    // gives the first.
+    Ok(forms
+        .into_iter()
+        .filter(|form| form.is_default && !form.is_disabled)
+        .min_by_key(|form| form.sort_key(form.create_order)))
+}
+
 /// The builtin queries of the forms of an engine.
 const FORM_QUERIES: [(&str, &str); 3] = [
     ("all", "All Forms"),

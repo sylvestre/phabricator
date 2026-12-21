@@ -819,6 +819,7 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
                 | Action::Reviewers
                 | Action::Subscribers
                 | Action::Projects
+                | Action::Policy(_)
                 | Action::Custom(_)
         )
     };
@@ -1043,18 +1044,23 @@ fn is_creation(request: &ApiRequest<'_>) -> Result<bool, MethodError> {
     }
 }
 
-/// `initializeNewRevision()`: a draft of the actor, which doesn't
-/// broadcast, with the application's default view policy for both
-/// policies. Its ID is known once saved.
-fn new_revision(request: &ApiRequest<'_>, actor: &str) -> (Revision, Facts) {
-    let policies = phab_policy::ApplicationPolicies::from_config(&request.context.config);
-    let policy = policies
+/// The policy `initializeNewRevision()` gives new revisions, both their
+/// view and their edit policy: Differential's default view policy.
+pub fn default_policy(config: &phab_core::Config) -> String {
+    phab_policy::ApplicationPolicies::from_config(config)
         .custom_policy(
             phab_policy::application::DIFFERENTIAL,
             phab_policy::Capability("differential.default.view"),
             phab_policy::POLICY_USER,
         )
-        .to_owned();
+        .to_owned()
+}
+
+/// `initializeNewRevision()`: a draft of the actor, which doesn't
+/// broadcast, with the application's default view policy for both
+/// policies. Its ID is known once saved.
+fn new_revision(request: &ApiRequest<'_>, actor: &str) -> (Revision, Facts) {
+    let policy = default_policy(&request.context.config);
     let revision = Revision {
         id: 0,
         phid: Phid::generate(PhidType::REVISION, None),
@@ -4044,7 +4050,7 @@ async fn plan_custom_fields(
 ) -> Result<Vec<custom_fields::Planned>, MethodError> {
     let mut planned = Vec::new();
     for field in &wanted.custom_fields {
-        match custom_fields::plan(request, revision, field, actor).await? {
+        match custom_fields::plan(request, revision, field, (actor, wanted.from_web)).await? {
             Some(edit) => planned.push(edit),
             None if !wanted.continues => return Err(MethodError::Unsupported(NO_EFFECT)),
             None => {}
