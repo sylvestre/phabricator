@@ -88,6 +88,7 @@ pub(super) fn datasource(kind: Kind) -> Option<(&'static str, &'static str)> {
             "PhabricatorApplicationDatasource",
             "Type an application name...",
         )),
+        Kind::Form => Some(("PhabricatorEditEngineDatasource", "Type a form name...")),
         Kind::Text | Kind::Icon | Kind::Select => None,
     }
 }
@@ -144,7 +145,7 @@ fn controls(shown: &Shown<'_>, buttons: Option<(&str, &str)>) -> Vec<Control> {
                     .map(|(key, label)| ((*key).to_owned(), (*label).to_owned()))
                     .collect(),
             },
-            Kind::Dashboard | Kind::Project | Kind::Application => {
+            Kind::Dashboard | Kind::Project | Kind::Application | Kind::Form => {
                 let (Some((datasource, placeholder)), Some(Some(tokenizer))) =
                     (datasource(field.kind), shown.tokenizers.get(index))
                 else {

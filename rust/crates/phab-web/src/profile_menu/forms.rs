@@ -16,8 +16,12 @@
 //! configure page's "Add New Menu Item..." actions make) are answered
 //! with PHP's JSON ([`workflow`]); the dialog itself is PHP's.
 //!
-//! Left to PHP (`421`, before writing): other item types (forms, user
-//! profile items), the form's dialog, Quicksand
+//! Form items (`editengine`) show their form, and PHP's errors for a form
+//! left empty or whose engine this install lacks ("Unknown Object (????)"
+//! tokens); the forms of real engines are PHP's.
+//!
+//! Left to PHP (`421`, before writing): other item types (user profile
+//! items), form items naming forms of real engines, the form's dialog, Quicksand
 //! requests, posts
 //! without a valid CSRF token or which aren't edit form posts, forms with
 //! parameters, read-only installs, installs with configured menu item
@@ -84,6 +88,10 @@ pub(super) enum Kind {
     Dashboard,
     Project,
     Application,
+    /// `PhabricatorDatasourceEditField` of forms
+    /// (`PhabricatorEditEngineDatasource`): a list of full form keys
+    /// (`<engine>/<form>`), of which the first is the value.
+    Form,
     /// `PhabricatorSelectEditField` without a value (the motivator's
     /// source): a string, whose default is null.
     Select,
@@ -157,6 +165,10 @@ fn fields_of(menu_item_key: &str) -> Option<Vec<Field>> {
         ],
         "application" => vec![
             required("application", "Application", Kind::Application),
+            field("name", "Name", Kind::Text),
+        ],
+        "editengine" => vec![
+            required("formKey", "Form", Kind::Form),
             field("name", "Name", Kind::Text),
         ],
         "home.dashboard" => vec![name("Home")],
@@ -266,7 +278,7 @@ fn posted(request: &LoginRequest, field: &Field) -> Value {
         Kind::Text | Kind::Icon | Kind::Select => request
             .str(field.key)
             .map_or(Value::Null, |value| Value::String(value.to_owned())),
-        Kind::Dashboard | Kind::Project | Kind::Application => {
+        Kind::Dashboard | Kind::Project | Kind::Application | Kind::Form => {
             // `getValueForTransaction()` takes the first.
             posted_list(request, field.key)
                 .into_iter()
@@ -323,6 +335,7 @@ async fn field_tokens<S: WebState>(
         Kind::Dashboard => "PHID-DSHB-",
         Kind::Project => "PHID-PROJ-",
         Kind::Application => "PHID-APPS-",
+        Kind::Form => return form_tokens(values),
         Kind::Text | Kind::Icon | Kind::Select => return Ok(Vec::new()),
     };
     if values
@@ -404,7 +417,87 @@ async fn field_tokens<S: WebState>(
                 tokens.push(object_token(value, application.name.clone(), icon, "blue"));
             }
         }
-        Kind::Text | Kind::Icon | Kind::Select => {}
+        Kind::Form | Kind::Text | Kind::Icon | Kind::Select => {}
+    }
+    Ok(tokens)
+}
+
+/// The engine keys of every `PhabricatorEditEngine` (`ENGINECONST`), in
+/// this install's code (`getAllEditEngines()`), configurable or not.
+const EDIT_ENGINE_KEYS: [&str; 34] = [
+    "almanac.binding",
+    "almanac.binding.property",
+    "almanac.device",
+    "almanac.device.property",
+    "almanac.interface",
+    "almanac.namespace",
+    "almanac.network",
+    "almanac.service",
+    "almanac.service.property",
+    "application.application",
+    "auth.factor.provider",
+    "auth.message",
+    "calendar.event",
+    "calendar.export",
+    "calendar.import",
+    "dashboard",
+    "dashboard.panel",
+    "differential.revision",
+    "diffusion.commit",
+    "diffusion.repository",
+    "diffusion.uri",
+    "files.file",
+    "harbormaster.build",
+    "harbormaster.buildable",
+    "harbormaster.buildplan",
+    "harbormaster.buildstep",
+    "herald.webhook",
+    "people.user",
+    "portal",
+    "projects.project",
+    "repository.identity",
+    "search.profilemenu",
+    "settings.settings",
+    "transactions.editengine.config",
+];
+
+/// Whether the full form key `value` names a form the viewer sees
+/// (`PhabricatorEditEngineConfigurationQuery` with the key's engine and
+/// identifier). Only keys of engines this install doesn't have are judged
+/// (none of their forms exist, so the query finds nothing); the forms of
+/// real engines (builtin, stored, of applications the viewer may not
+/// see) are PHP's. A key without `/` is PHP's warning
+/// (`splitFullKey()`'s missing form key), and PHIDs and functions render
+/// as other tokens.
+fn has_form(value: &str) -> Result<bool, PageError> {
+    let Some((engine_key, _)) = value.split_once('/') else {
+        return Err(PageError::Fallback("form keys without a form"));
+    };
+    if value.starts_with("PHID-") || value.contains('(') {
+        return Err(PageError::Fallback("tokens Rust can't describe"));
+    }
+    if EDIT_ENGINE_KEYS.contains(&engine_key) {
+        return Err(PageError::Fallback("forms of edit engines"));
+    }
+    Ok(false)
+}
+
+/// The tokens of form keys (`PhabricatorEditEngineDatasource`): a key no
+/// form has is rendered from its handle, "Unknown Object (????)" without
+/// an icon (`renderTokens()`, once `renderSpecialTokens()` found no form).
+fn form_tokens(values: &[String]) -> Result<Vec<Token>, PageError> {
+    let mut tokens = Vec::new();
+    for value in values {
+        if has_form(value)? {
+            return Err(PageError::Fallback("tokens of forms"));
+        }
+        tokens.push(Token {
+            key: value.clone(),
+            value: "Unknown Object (????)".to_owned(),
+            icon: None,
+            color: Some("blue".to_owned()),
+            kind: "object",
+        });
     }
     Ok(tokens)
 }
@@ -492,6 +585,7 @@ async fn can_see<S: WebState>(
                 .copied()
                 .unwrap_or(false)
         }
+        Kind::Form => has_form(phid)?,
         Kind::Text | Kind::Icon | Kind::Select => true,
     })
 }
@@ -523,6 +617,7 @@ async fn validate<S: WebState>(
                 (menu::DASHBOARD, "dashboardPHID") => "You must choose a dashboard.",
                 ("project", "project") => "You must choose a project.",
                 ("application", "application") => "You must choose an application.",
+                ("editengine", "formKey") => "You must choose a form.",
                 _ => return Err(refused),
             };
             errors.push((field.key, "Required", message.to_owned()));
@@ -530,6 +625,11 @@ async fn validate<S: WebState>(
         let Value::String(text) = new else {
             continue;
         };
+        // Form items are only judged when no form has their key: the
+        // forms of real engines, even unchanged, are PHP's to save.
+        if field.kind == Kind::Form && !text.is_empty() {
+            has_form(text)?;
+        }
         if !php::is_truthy_str(text) || new == current {
             continue;
         }
@@ -546,12 +646,14 @@ async fn validate<S: WebState>(
             }
             continue;
         }
-        if let kind @ (Kind::Dashboard | Kind::Project | Kind::Application) = field.kind
+        if let kind @ (Kind::Dashboard | Kind::Project | Kind::Application | Kind::Form) =
+            field.kind
             && !can_see(state, viewer, kind, text).await?
         {
             let (type_name, noun) = match kind {
                 Kind::Dashboard => ("Dashboard", "dashboard"),
                 Kind::Project => ("Project", "project"),
+                Kind::Form => ("Form", "form"),
                 _ => ("Application", "application"),
             };
             errors.push((
@@ -662,6 +764,7 @@ fn modern_form<S: WebState>(
                 Kind::Dashboard => Some("The dashboard's PHID (PHID-DSHB-...)."),
                 Kind::Project => Some("The project's PHID (PHID-PROJ-...)."),
                 Kind::Application => Some("The application's PHID (PHID-APPS-...)."),
+                Kind::Form => Some("The form's key (<engine>/<form>)."),
                 Kind::Text | Kind::Icon | Kind::Select => None,
             },
         })
@@ -905,8 +1008,13 @@ async fn new_item<S: WebState>(
     };
     // `getAllMenuItems()` and `canAddToObject()`.
     match menu_item_key {
-        menu::LINK | menu::DIVIDER | menu::LABEL | menu::DASHBOARD | "project" | "application" => {}
-        "editengine" => return Err(PageError::Fallback("menu item types not ported")),
+        menu::LINK
+        | menu::DIVIDER
+        | menu::LABEL
+        | menu::DASHBOARD
+        | "project"
+        | "application"
+        | "editengine" => {}
         "motivator" if matches!(engine.owner, Owner::Home) => {}
         _ => return Err(not_found_loading_navigation(state, &engine).await),
     }
@@ -1237,7 +1345,18 @@ mod tests {
         assert_eq!(keys(menu::LINK), ["name", "uri", "tooltip", "icon"]);
         assert_eq!(keys(menu::DASHBOARD), ["dashboardPHID", "name"]);
         assert_eq!(keys(menu::DIVIDER), [] as [&str; 0]);
-        assert!(fields_of("editengine").is_none());
+        assert_eq!(keys("editengine"), ["formKey", "name"]);
         assert_eq!(keys("motivator"), ["source"]);
+    }
+
+    #[test]
+    fn only_forms_of_missing_engines_are_judged() {
+        assert!(!has_form("maniphest.task/default").unwrap());
+        assert!(has_form("differential.revision/default").is_err());
+        assert!(has_form("nothing").is_err());
+        assert!(has_form("PHID-XXXX-a/b").is_err());
+        let tokens = form_tokens(&["maniphest.task/1".to_owned()]).unwrap();
+        assert_eq!(tokens[0].value, "Unknown Object (????)");
+        assert_eq!(tokens[0].icon, None);
     }
 }
