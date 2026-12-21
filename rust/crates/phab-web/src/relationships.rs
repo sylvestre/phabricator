@@ -178,7 +178,10 @@ fn relationship(key: &str, subject: PhidType) -> Result<Relationship, PageError>
 enum Subject {
     Revision(Box<Revision>),
     /// A commit, with its handle's URI.
-    Commit { phid: Phid, uri: String },
+    Commit {
+        phid: Phid,
+        uri: String,
+    },
 }
 
 impl Subject {
@@ -215,10 +218,7 @@ async fn commit_rejection<S: WebState>(state: &S) -> PageError {
 }
 
 /// Which of the commits `phids` exist.
-async fn existing_commits<S: WebState>(
-    state: &S,
-    phids: &[Phid],
-) -> Result<Vec<Phid>, PageError> {
+async fn existing_commits<S: WebState>(state: &S, phids: &[Phid]) -> Result<Vec<Phid>, PageError> {
     if phids.is_empty() {
         return Ok(Vec::new());
     }
@@ -1401,9 +1401,18 @@ mod tests {
     #[test]
     fn relationships_are_those_of_revisions_and_commits() {
         let revision = PhidType::REVISION;
-        assert_eq!(relationship("revision.has-parent", revision).unwrap(), PARENTS);
-        assert_eq!(relationship("revision.has-child", revision).unwrap(), CHILDREN);
-        assert_eq!(relationship("revision.has-commit", revision).unwrap(), COMMITS);
+        assert_eq!(
+            relationship("revision.has-parent", revision).unwrap(),
+            PARENTS
+        );
+        assert_eq!(
+            relationship("revision.has-child", revision).unwrap(),
+            CHILDREN
+        );
+        assert_eq!(
+            relationship("revision.has-commit", revision).unwrap(),
+            COMMITS
+        );
         assert_eq!(
             relationship("commit.has-revision", PhidType::COMMIT).unwrap(),
             COMMIT_REVISIONS

@@ -523,7 +523,10 @@ pub async fn attached_uris(
         .fetch_optional(database.pool())
         .await?
         .ok_or(unsupported("unknown repositories"))?;
-    if !matches!(rows::text(&row, "versionControlSystem")?.as_str(), "git" | "hg") {
+    if !matches!(
+        rows::text(&row, "versionControlSystem")?.as_str(),
+        "git" | "hg"
+    ) {
         return Err(unsupported("URIs of Subversion repositories"));
     }
     let uris = repository_uris(database, phid).await?;

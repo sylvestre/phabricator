@@ -3352,14 +3352,13 @@ async fn plan_links(
         }
         None => None,
     };
-    let dependency = match &wanted.stack {
-        Some((edges::REVISION_DEPENDS_ON_REVISION, _)) => None,
-        _ => {
-            let children = stack
-                .as_ref()
-                .filter(|link| link.edge_type != edges::REVISION_HAS_COMMIT);
-            dependencies::plan(request, revision, named, children).await?
-        }
+    let dependency = if let Some((edges::REVISION_DEPENDS_ON_REVISION, _)) = &wanted.stack {
+        None
+    } else {
+        let children = stack
+            .as_ref()
+            .filter(|link| link.edge_type != edges::REVISION_HAS_COMMIT);
+        dependencies::plan(request, revision, named, children).await?
     };
     let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);

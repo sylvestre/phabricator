@@ -26,8 +26,8 @@
 //! dialog posts where PHP asks for one), workflow requests, invalid CSRF
 //! tokens, what the editors leave to PHP (behavior options PHP refuses,
 //! which end in PHP's unhandled exception page), and runs Rust doesn't
-//! start like PHP: other kinds of names (`B<id>`, users, ...), ambiguous
-//! commit names, revisions without an active diff or that the viewer
+//! start like PHP: other kinds of names (`B<id>`, users, ...), commits not
+//! found (hidden, unknown) or ambiguous, revisions without an active diff or that the viewer
 //! can't see, and plans with steps other than the HTTP request, wait,
 //! `arc unit` and `arc lint` ones (whose classes the worker reads; others
 //! may act when the build starts).
@@ -1415,33 +1415,29 @@ pub(crate) async fn plan_run<S: WebState>(
             .unwrap_or_default()
             .clone_into(&mut value);
         if phab_core::php::is_truthy_str(&value) {
-            match named_buildable(state, &viewer, &value).await? {
-                Some((buildable, container)) => {
-                    check_writes(state)?;
-                    if !phab_app_harbormaster::manual::steps_are_inert(state.database(), &plan.phid)
-                        .await?
-                    {
-                        return Err(PageError::Fallback("steps which act when a build starts"));
-                    }
-                    let actor = viewer.user.phid.as_str();
-                    let id = phab_app_harbormaster::manual::run(
-                        state.database(),
-                        (actor, &plan.phid),
-                        (&buildable, &container),
-                        state.now(),
-                    )
-                    .await?;
-                    let done = format!("/B{id}");
-                    if crate::workflow::is_workflow(&form) {
-                        return crate::workflow::redirect(state, &viewer, &form, Some(&done)).await;
-                    }
-                    return Ok(form.redirect(state.config(), &done));
+            if let Some((buildable, container)) = named_buildable(state, &viewer, &value).await? {
+                check_writes(state)?;
+                if !phab_app_harbormaster::manual::steps_are_inert(state.database(), &plan.phid)
+                    .await?
+                {
+                    return Err(PageError::Fallback("steps which act when a build starts"));
                 }
-                None => {
-                    error = Some("Enter the name of a revision or commit.");
-                    label = "Invalid";
+                let actor = viewer.user.phid.as_str();
+                let id = phab_app_harbormaster::manual::run(
+                    state.database(),
+                    (actor, &plan.phid),
+                    (&buildable, &container),
+                    state.now(),
+                )
+                .await?;
+                let done = format!("/B{id}");
+                if crate::workflow::is_workflow(&form) {
+                    return crate::workflow::redirect(state, &viewer, &form, Some(&done)).await;
                 }
+                return Ok(form.redirect(state.config(), &done));
             }
+            error = Some("Enter the name of a revision or commit.");
+            label = "Invalid";
         } else {
             error = Some("You must choose a revision or commit to build.");
         }
@@ -1472,8 +1468,7 @@ pub(crate) async fn plan_run<S: WebState>(
 /// `D123` (any case), as `DifferentialRevisionPHIDType` names revisions.
 fn revision_name(name: &str) -> Option<i64> {
     let digits = name.strip_prefix(['D', 'd'])?;
-    if digits.starts_with('0') || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())
-    {
+    if digits.starts_with('0') || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok()

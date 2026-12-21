@@ -7042,3 +7042,61 @@ Verification:
   warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential` and
   `phab-web` with a tmpfs MySQL: 899 passed, 0 failed (updated: longer cycles and hidden parents
   are Rust's, the stack tab's restricted row, parents with dependencies).
+
+## 2026-12-21: commit relationships, Mercurial pages, pictures and plan runs (branch `wip/commits-hg`)
+
+Things left to PHP by the earlier branches, ported where Rust matches PHP row for row:
+
+- **Commit relationships** (`/search/rel/revision.has-commit/<D>/` and
+  `/search/rel/commit.has-revision/<commit>/`, edges 31 and 32): the dialog's form post. From a
+  revision, through the Rust revision editor (`edit/stack.rs` plans edge 31 without cycles, the
+  commits loaded with the actor as viewer); from a commit, through
+  `phab_app_differential::edit::commit_revisions::apply()`, the audit editor's edge transaction
+  with the inverse edge transactions of the revisions (sub-editors without Herald, the parent's
+  saved Herald header, the commit's publish task first, then the revisions'). Git and Mercurial
+  commits. PHP's "Invalid Relationship" dialogs, in the order PHP checks them (an object which
+  doesn't exist, the object itself, an object of the wrong type: a revision as a commit, a commit
+  as a parent), and PHP's policy exception for a hidden commit or revision in the post (one; a
+  hidden commit's page explains the unknown policy `""` and "Commits inherit the policies of the
+  repository they belong to."); a commit page which doesn't exist is a 404.
+  Still PHP's: the dialogs' GETs and non-form posts for commit relationships (the commit side's
+  dialog isn't drawn by Rust), users and other PHID types in the list, several hidden objects.
+- **Mercurial repositories in the management and edit pages**: the Diffusion context of the
+  `manage` and `uri`/`edit` actions loads Mercurial repositories without running commands
+  (`Context::load_without_commands()`, `DiffusionRequest::from_query_without_commands()`); the
+  panels drop "Limits" and "Staging Area" (Git only, 404 as in PHP) and "Fetch Refs" for
+  Mercurial. The URI editor (`uri_edit.rs`) takes Mercurial repositories (Subversion stays PHP's):
+  creation, edits and disabling, with the URI index normalized as
+  `ArcanistRepositoryURINormalizer` does for `TYPE_MERCURIAL` (`remote_uri::normalized_hg()`: the
+  path, or the whole text of a URI without protocol, `.git` kept). Activation, publishing and
+  updates of rVCT go through the editors already ported. Still PHP's: the Basics and main manage
+  panels when the working copy reports a raw error (as for Git), History with transactions, the
+  modern-style dialogs' GETs, `uri/view` with a Mercurial URI's timeline.
+- **Running Harbormaster plans manually** (`/harbormaster/plan/run/<id>/`): a post naming a
+  revision (`D<id>`, case-insensitive, its active diff) or a commit (`rXYZ<hash>`,
+  `R<id>:<hash>`, one visible match) creates the manual buildable (`isManualBuildable`,
+  `preparing`), its `build` message, the build (`pending`, generation 0, the actor as initiator)
+  and the build worker's task (priority 2000, `{"buildID": …}`), and redirects to `/B<id>`
+  (`phab_app_harbormaster::manual`); a name PHP doesn't find shows the dialog again with
+  "Invalid". Still PHP's: other names (`B1`, `@alice`), commits not found (hidden, unknown) or ambiguous, hidden revisions or
+  revisions without an active diff, plans with steps other than HTTP requests, waits, `arc unit`
+  and `arc lint`.
+- **Repository pictures**: a post choosing a file which doesn't exist ends in PHP's unhandled
+  exception page (`Call to a member function isTransformableImage() on null`), drawn by Rust.
+  Still PHP's: the form and posts without a choice, where PHP's `loadBuiltin()` writes the
+  builtin files with random keys (PHP against PHP differs: no parity possible), uploads and
+  thumbnails.
+
+Measured but left to PHP: uploads of diffs which aren't UTF-8 (PHP stores the hunks with the
+encoding `detectEncodingForStorage()` finds, through byte strings the Rust parser and
+`differential.createrawdiff` don't carry), new revisions from a diff
+(`/differential/revision/attach/<diff>/to/`: the form's policies on creation, which the Rust
+editor doesn't set), new URIs without a repository first (`writes/diffusion`).
+
+New scenarios: `web-writes/relationships-commits-alice.json` (21), `web-writes/diffusion-hg.json`
+(31: rVCT's activation, publishing, updates, URIs created, moved, disabled, the panels and
+dialogs), `web-writes/harbormaster-forms.json` (+10 runs: revisions, commits, names PHP refuses,
+names left to PHP); renamed: the D1 run and the nonexistent picture file (now Rust's), and
+`relationships.json`'s nonexistent commit. `diffusion-admin.json` (another branch's corpus) has
+two scenarios whose names still say "left to PHP" and which Rust now answers the same: the
+Mercurial rVCT's activation and the creation of one of its URIs.

@@ -31,6 +31,43 @@ use crate::search::Constraints;
 /// `PhabricatorWebContentSource`, serialized.
 const WEB_SOURCE: &str = super::WEB_SOURCE;
 
+/// The edges added and removed (`getEdgeTransactionNewValue()`: the old
+/// edges less the removed ones, then the added ones) and the revisions the
+/// actor sees among them, which get the inverse edits.
+async fn plan(
+    request: &ApiRequest<'_>,
+    source: &Phid,
+    old: &[String],
+    (added, removed): (&[String], &[String]),
+) -> Result<(Vec<String>, Vec<String>, Vec<Target>), MethodError> {
+    let mut new: Vec<String> = old
+        .iter()
+        .filter(|phid| !removed.contains(phid))
+        .cloned()
+        .collect();
+    for phid in added {
+        if !new.contains(phid) {
+            new.push(phid.clone());
+        }
+    }
+    let really_added: Vec<String> = new.iter().filter(|p| !old.contains(p)).cloned().collect();
+    let really_removed: Vec<String> = old.iter().filter(|p| !new.contains(p)).cloned().collect();
+    let mut targets: Vec<Target> = Vec::new();
+    if !really_added.is_empty() || !really_removed.is_empty() {
+        let mut phids = really_added.clone();
+        phids.extend(really_removed.iter().cloned());
+        let constraints = Constraints {
+            phids: Some(phids),
+            ..Constraints::default()
+        };
+        for target in super::visible_revisions(request, source, constraints).await? {
+            let is_added = really_added.iter().any(|phid| phid == target.phid.as_str());
+            targets.push(super::plan_target(request, target, is_added).await?);
+        }
+    }
+    Ok((really_added, really_removed, targets))
+}
+
 /// Applies the edit of the commit `commit` (which the actor sees and may
 /// edit, as the dialog checked) adding the revisions `added` (in the
 /// order of the dialog) and removing `removed`, each once.
@@ -58,34 +95,9 @@ pub async fn apply(
     };
     let source = Phid::new(commit);
     let old = super::destinations(database, &source, edge_type).await?;
-    // `getEdgeTransactionNewValue()`: the old edges less the removed ones,
-    // then the added ones.
-    let mut new: Vec<String> = old
-        .iter()
-        .filter(|phid| !removed.contains(phid))
-        .cloned()
-        .collect();
-    for phid in added {
-        if !new.contains(phid) {
-            new.push(phid.clone());
-        }
-    }
-    let really_added: Vec<String> = new.iter().filter(|p| !old.contains(p)).cloned().collect();
-    let really_removed: Vec<String> = old.iter().filter(|p| !new.contains(p)).cloned().collect();
+    let (really_added, really_removed, targets) =
+        plan(request, &source, &old, (added, removed)).await?;
     let has_effect = !really_added.is_empty() || !really_removed.is_empty();
-    let mut targets: Vec<Target> = Vec::new();
-    if has_effect {
-        let mut phids = really_added.clone();
-        phids.extend(really_removed.iter().cloned());
-        let constraints = Constraints {
-            phids: Some(phids),
-            ..Constraints::default()
-        };
-        for target in super::visible_revisions(request, &source, constraints).await? {
-            let is_added = really_added.iter().any(|phid| phid == target.phid.as_str());
-            targets.push(super::plan_target(request, target, is_added).await?);
-        }
-    }
     let group_id = random::random_characters(32);
     let transaction_phid = has_effect
         .then(|| Phid::generate(PhidType::TRANSACTION, Some(PhidType::COMMIT)).into_string());
@@ -132,20 +144,51 @@ pub async fn apply(
             super::insert_edge(database, connection, edge, seq, request.now).await?;
         }
     }
-    // didCommitTransactions(): the inverse edits.
+    write_inverse(request, connection, (commit, &actor, &group_id), &targets).await?;
+    let publish = |data, object_phid| worker::Task {
+        class: "PhabricatorApplicationTransactionPublishWorker",
+        data,
+        priority: worker::PRIORITY_ALERTS,
+        object_phid: Some(object_phid),
+    };
+    worker::schedule_task(
+        connection,
+        database,
+        publish(&commit_task, commit),
+        request.now,
+    )
+    .await?;
+    for (target, data) in targets.iter().zip(&target_tasks) {
+        let task = publish(data, target.phid());
+        worker::schedule_task(connection, database, task, request.now).await?;
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// `didCommitTransactions()`: the inverse edits of the revisions, in the
+/// commit edit's group.
+async fn write_inverse(
+    request: &ApiRequest<'_>,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    (commit, actor, group_id): (&str, &str, &str),
+    targets: &[Target],
+) -> Result<(), MethodError> {
+    let database = &request.context.database;
+    let edge_type = edges::COMMIT_HAS_REVISION;
     let inverse = php::json_encode(&json!({
         "edge:type": super::inverse_edge_type(edge_type)?,
         "core.groupID": group_id,
     }));
     let source_list = php::json_encode(&json!([commit]));
-    for target in &targets {
+    for target in targets {
         let (old, new) = if target.added {
             ("[]", &*source_list)
         } else {
             (&*source_list, "[]")
         };
         let row = (target.inverse_phid.as_str(), old, new, &*inverse);
-        insert_transaction(request, (target.phid(), &actor), row, connection).await?;
+        insert_transaction(request, (target.phid(), actor), row, connection).await?;
         if let Linked::Revision { revision, .. } = &target.object {
             phab_db::sqlx::query(&format!(
                 "UPDATE {} SET dateModified = ? WHERE id = ?",
@@ -157,18 +200,6 @@ pub async fn apply(
             .await?;
         }
     }
-    let publish = |data, object_phid| worker::Task {
-        class: "PhabricatorApplicationTransactionPublishWorker",
-        data,
-        priority: worker::PRIORITY_ALERTS,
-        object_phid: Some(object_phid),
-    };
-    worker::schedule_task(connection, database, publish(&commit_task, commit), request.now).await?;
-    for (target, data) in targets.iter().zip(&target_tasks) {
-        let task = publish(data, target.phid());
-        worker::schedule_task(connection, database, task, request.now).await?;
-    }
-    transaction.commit().await?;
     Ok(())
 }
 
