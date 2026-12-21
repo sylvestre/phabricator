@@ -1153,6 +1153,20 @@ pub(crate) async fn phabricator<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key.is_none() && search_page::has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows
+        // it; what Rust leaves to PHP is checked before writing.
+        ENGINE.check_saved(state, viewer, None).await?;
+        search_page::request_cursor(path, query)?;
+        if ENGINE.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let saved = save_from_get(state, viewer, query).await?;
+        return render_saved(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    if let Some(saved) = key.filter(|key| ENGINE.builtin(Some(key)).is_none()) {
+        return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
@@ -1163,6 +1177,35 @@ pub(crate) async fn phabricator<S: WebState>(
         "audited" => (ListQuery::Audited(me), PAGE_SIZE),
         _ => (ListQuery::All, PAGE_SIZE),
     };
+    render_commits(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (&list_query, size, key == "active"),
+        (key, title, controls(viewer, key)),
+        search_page::Saved::default(),
+    )
+    .await
+}
+
+/// The page of a query's commits (`list_query`, `size` a page, in the
+/// groups of the required action bucket when `bucketed`), paged from
+/// `cursor` (`base` is the URI the pager's links alter), with the form's
+/// `controls`; `saved` says what differs on a saved query's page.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `renderResultList()`, in PHP's order"
+)]
+async fn render_commits<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, base, cursor): (&str, &str, Option<search_page::PageCursor>),
+    (list_query, size, bucketed): (&ListQuery, usize, bool),
+    (key, title, controls): (&'static str, &'static str, Vec<Control>),
+    mut saved: search_page::Saved,
+) -> Result<Response, PageError> {
     let scope = Scope::new(state, viewer);
     let errors = search_page::invalid_cursor(
         state,
@@ -1174,7 +1217,7 @@ pub(crate) async fn phabricator<S: WebState>(
     let sliced = if errors.is_empty() {
         commit_search::list_paged(
             &scope.request(),
-            &list_query,
+            list_query,
             &search_page::PageCursor::paging(cursor, size),
         )
         .await
@@ -1186,10 +1229,13 @@ pub(crate) async fn phabricator<S: WebState>(
             previous: None,
         }
     };
-    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |commit| commit.id);
+    let pager = search_page::Pager::from_paged(base, cursor, &sliced, |commit| commit.id);
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
     // A bucketed query pages before bucketing (the bucket's page size):
     // with paging controls, PHP warns that the buckets overflow.
-    let overflowing = key == "active" && pager.is_some();
+    let overflowing = bucketed && pager.is_some();
     let listed = sliced.items;
     let context = Context::load(state, viewer, &listed).await?;
     let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
@@ -1203,7 +1249,7 @@ pub(crate) async fn phabricator<S: WebState>(
         resources.require("diffusion-css");
     }
     let mut lists = Vec::new();
-    if key == "active" {
+    if bucketed {
         for (name, no_data, indexes) in bucket_groups(&listed, &context.audits, &viewer.user.phid) {
             let commits: Vec<&ListedCommit> = indexes.iter().map(|&index| &listed[index]).collect();
             lists.push(ObjectList {
@@ -1224,7 +1270,7 @@ pub(crate) async fn phabricator<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: controls(viewer, key),
+        controls,
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,
@@ -1247,9 +1293,314 @@ pub(crate) async fn phabricator<S: WebState>(
             html
         }),
     };
-    search_page::render_errors(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
+    saved.query_errors = errors;
+    search_page::render_saved(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, saved,
     )
+}
+
+/// The keys and aliases of the fields which read lists with
+/// `getListFromRequest()`.
+const REQUEST_LISTS: &[&str] = &[
+    "responsiblePHIDs",
+    "responsible",
+    "responsibles",
+    "responsiblePHID",
+    "authorPHIDs",
+    "author",
+    "authors",
+    "authorPHID",
+    "auditorPHIDs",
+    "auditor",
+    "auditors",
+    "auditorPHID",
+    "statuses",
+    "status",
+    "repositoryPHIDs",
+    "repository",
+    "repositories",
+    "repositoryPHID",
+    "subscriberPHIDs",
+    "subscriber",
+    "subscribers",
+    "projectPHIDs",
+    "project",
+    "projects",
+    "tag",
+    "tags",
+];
+
+/// `GET /diffusion/commit/` with parameters: PHP builds the query from
+/// them (`buildSavedQueryFromRequest()`, every field of the engine, in its
+/// order), saves it and shows its results. Saves the query Rust runs like
+/// PHP and returns its key; responsible users, ancestors, identifiers,
+/// fulltext queries, IDs, PHIDs, subscribers, tags, buckets, tokens other
+/// than PHIDs and `viewer()` and the relevance order are PHP's, before
+/// anything is written.
+async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+) -> Result<String, PageError> {
+    let request = crate::search_form::RequestQuery::parse_with_lists(query, REQUEST_LISTS)?;
+    if !request
+        .list_of(&["projectPHIDs", "project", "projects", "tag", "tags"])
+        .is_empty()
+    {
+        // Slugs which `PhabricatorProjectSearchField` resolves.
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    let list = |values: Vec<String>| {
+        serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect())
+    };
+    // `getCanonicalValue()`: the legacy numbers of the statuses.
+    let statuses = request
+        .list_of(&["statuses", "status"])
+        .into_iter()
+        .map(|status| {
+            match status.as_str() {
+                "0" => "none",
+                "1" => "needs-audit",
+                "2" => "concern-raised",
+                "3" => "partially-audited",
+                "4" => "audited",
+                "5" => "needs-verification",
+                _ => return status,
+            }
+            .to_owned()
+        })
+        .collect();
+    let mut parameters = serde_json::Map::new();
+    let mut put = |key: &str, value: serde_json::Value| {
+        parameters.insert(key.to_owned(), value);
+    };
+    put(
+        "responsiblePHIDs",
+        list(request.list_of(&[
+            "responsiblePHIDs",
+            "responsible",
+            "responsibles",
+            "responsiblePHID",
+        ])),
+    );
+    put(
+        "authorPHIDs",
+        request
+            .users(
+                state,
+                &["authorPHIDs", "author", "authors", "authorPHID"],
+                false,
+            )
+            .await?,
+    );
+    put(
+        "auditorPHIDs",
+        list(request.list_of(&["auditorPHIDs", "auditor", "auditors", "auditorPHID"])),
+    );
+    put("statuses", list(statuses));
+    put(
+        "repositoryPHIDs",
+        list(request.list_of(&[
+            "repositoryPHIDs",
+            "repository",
+            "repositories",
+            "repositoryPHID",
+        ])),
+    );
+    put("unreachable", request.three_state(&["unreachable"]));
+    put("permanent", request.three_state(&["permanent"]));
+    put("ancestorsOf", request.list(&["ancestorsOf"]));
+    put("identifiers", request.list(&["identifiers"]));
+    put(
+        "query",
+        request.text(&["query"], serde_json::Value::String(String::new())),
+    );
+    put("ids", request.list(&["ids"]));
+    put("phids", request.list(&["phids"]));
+    put(
+        "subscriberPHIDs",
+        request
+            .users(
+                state,
+                &["subscriberPHIDs", "subscriber", "subscribers"],
+                true,
+            )
+            .await?,
+    );
+    put("projectPHIDs", serde_json::Value::Array(Vec::new()));
+    put("order", request.text(&["order"], serde_json::Value::Null));
+    put("bucket", request.text(&["bucket"], serde_json::Value::Null));
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    saved_filters(&saved, viewer)?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE.class,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
+/// The query of a saved query Rust runs, as `buildQueryFromParameters()`
+/// reads it; what it doesn't run is PHP's.
+fn saved_filters(
+    saved: &crate::search_form::SavedQuery,
+    viewer: &WebUser,
+) -> Result<commit_search::SavedFilters, PageError> {
+    let lists_empty = [
+        "responsiblePHIDs",
+        "ancestorsOf",
+        "identifiers",
+        "ids",
+        "phids",
+        "subscriberPHIDs",
+        "projectPHIDs",
+    ];
+    let mut known = vec![
+        "authorPHIDs",
+        "auditorPHIDs",
+        "statuses",
+        "repositoryPHIDs",
+        "unreachable",
+        "permanent",
+        "query",
+        "order",
+        "bucket",
+        "limit",
+    ];
+    known.extend(lists_empty);
+    saved.only(&known)?;
+    for key in lists_empty {
+        if !saved.list(key)?.is_empty() {
+            return Err(PageError::Fallback("saved query parameters not ported"));
+        }
+    }
+    if !saved.text("query")?.is_empty() || !saved.text("bucket")?.is_empty() {
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    if saved.page_size() != PAGE_SIZE {
+        return Err(PageError::Fallback("saved queries with a limit"));
+    }
+    let users = |key: &str| -> Result<Vec<String>, PageError> {
+        saved
+            .list(key)?
+            .into_iter()
+            .map(|token| {
+                if token == "viewer()" {
+                    Ok(viewer.user.phid.as_str().to_owned())
+                } else if Phid::new(token.as_str()).phid_type() == phab_core::PhidType::USER {
+                    Ok(token)
+                } else {
+                    Err(PageError::Fallback("search tokens Rust doesn't evaluate"))
+                }
+            })
+            .collect()
+    };
+    let statuses = saved.list("statuses")?;
+    if statuses
+        .iter()
+        .any(|status| !AUDIT_STATUSES.iter().any(|(known, _, _)| known == status))
+    {
+        return Err(PageError::Fallback("unusual saved query parameters"));
+    }
+    let repositories = saved.list("repositoryPHIDs")?;
+    if repositories
+        .iter()
+        .any(|token| Phid::new(token.as_str()).phid_type() != phab_core::PhidType::REPOSITORY)
+    {
+        return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+    }
+    let order = match saved.order()?.as_deref() {
+        None | Some("") => "newest".to_owned(),
+        Some(order @ ("newest" | "oldest" | "importnew" | "importold")) => order.to_owned(),
+        Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+    };
+    Ok(commit_search::SavedFilters {
+        authors: users("authorPHIDs")?,
+        auditors: users("auditorPHIDs")?,
+        statuses,
+        repositories,
+        unreachable: saved.three_state("unreachable")?,
+        permanent: saved.three_state("permanent")?,
+        order,
+    })
+}
+
+/// `/diffusion/commit/query/<key>/` of a query somebody saved without
+/// naming it, which PHP shows as an "Advanced Search" with its form open,
+/// or the default page of a query built from the request
+/// (`from_request`), whose parameters stay in the pager's links.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (cursor, base) = if from_request {
+        search_page::request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
+    ENGINE.check_saved(state, viewer, Some(key)).await?;
+    if ENGINE.has_pinned_queries(state, viewer).await? {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let filters = saved_filters(&saved, viewer)?;
+    let mut controls = controls(viewer, "");
+    for control in &mut controls {
+        match control {
+            Control::Text { name, value, .. } => *value = Some(saved.text(name)?),
+            Control::Tokenizer { name, tokens, .. } => {
+                *tokens =
+                    crate::search_form::user_tokens(state, viewer, &saved.list(name)?).await?;
+            }
+            Control::Checkboxes { boxes, .. } => {
+                let checked = saved.list("statuses")?;
+                for (value, _, on) in boxes.iter_mut() {
+                    *on = checked.contains(value);
+                }
+            }
+            Control::Select { name, value, .. } => {
+                *value = match name.as_str() {
+                    "order" => saved.order()?,
+                    "bucket" => None,
+                    other => Some(match saved.three_state(other)? {
+                        None => String::new(),
+                        Some(true) => "true".to_owned(),
+                        Some(false) => "false".to_owned(),
+                    }),
+                };
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = controls.last_mut() {
+        *last = crate::search_form::save_query_button(key);
+    }
+    render_commits(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (&ListQuery::Saved(filters), PAGE_SIZE, false),
+        ("advanced", "Advanced Search", controls),
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            from_request,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
