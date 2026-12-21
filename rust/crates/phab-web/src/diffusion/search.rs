@@ -4,8 +4,8 @@
 //! ([`super::list::panel_items`]).
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and the
-//! list's items leave it: any query string, more than a page of
-//! repositories and configured repository forms. With Spaces, the form
+//! list's items leave it: any query string but the pager's cursor (read over the whole
+//! list) and configured repository forms. With Spaces, the form
 //! has their field and the list leaves out the repositories of archived
 //! spaces. Viewers who can create
 //! repositories get the builtin form's crumb.
@@ -155,7 +155,9 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     if crate::favorites::has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured repository forms"));
     }
@@ -171,18 +173,21 @@ pub(crate) async fn render<S: WebState>(
     .await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let (items, has_more) = super::list::panel_items(
+    let (items, ids) = super::list::panel_items(
         state,
         viewer,
         &mut resources,
         &frame.chrome,
-        PAGE_SIZE,
+        (PAGE_SIZE, cursor),
         key == "all",
     )
     .await?;
-    if has_more {
-        return Err(PageError::Fallback("more than a page of repositories"));
-    }
+    let pager = search_page::Pager::from_cursor(
+        &base,
+        cursor,
+        ids.next.map(|id| id.to_string()),
+        ids.previous.map(|id| id.to_string()),
+    );
     let query = search_page::Query {
         key,
         title,
@@ -192,7 +197,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

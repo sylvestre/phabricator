@@ -817,6 +817,29 @@ COMMON_PAGES = [
     "/p/alice/?x=1", "/project/view/1/?x=1", "/H3?x=1", "/F1?x=1",
     "/diffusion/2/browse/master/?x=1", "/diffusion/2/history/master/?offset=1",
     "/diffusion/2/history/master/?offset=100",
+    # `wip/common-fallbacks`: the cursor pages of the other lists, both
+    # ways, with cursors which name objects of the dump.
+    "/herald/query/all/?before=20", "/herald/query/active/?after=20",
+    "/herald/transcript/query/all/?before=100",
+    "/project/query/all/?before=20", "/project/query/active/?after=8",
+    "/notification/?after=7710881926747863418",
+    "/notification/query/all/?before=7707755249476607387",
+    "/notification/query/unread/?after=7710881968825828876",
+    "/diffusion/commit/query/all/?before=3", "/diffusion/commit/query/authored/?after=3",
+    "/diffusion/query/all/?before=2",
+    "/harbormaster/query/all/?after=2", "/harbormaster/query/all/?before=1",
+    "/harbormaster/build/?after=2", "/harbormaster/build/query/all/?before=1",
+    "/feed/?before=7714659652825233002", "/feed/query/all/?after=7714659652825233002",
+    # Parameters a named query's page ignores (kept in the pager's links),
+    # the default query built from parameters (PHP saves it: Rust saves the
+    # same row), the revision page's `__ajax__` and `large`, and object
+    # pages with parameters their controller doesn't read.
+    "/differential/query/all/?order=updated&after=9131", "/herald/query/all/?x=1&after=20",
+    "/people/query/all/?utm_source=mail",
+    "/differential/?authors=bob&order=oldest",
+    "/differential/?authors%5B%5D=alice&statuses=needs-review,accepted",
+    "/differential/?responsibles=viewer()&order=updated",
+    "/D1?large=true&id=1", "/project/profile/1/?x=1",
 ]
 
 # The pages to check per viewer, with `--viewer-pages`: the imported

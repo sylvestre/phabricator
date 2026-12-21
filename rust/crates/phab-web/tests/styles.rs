@@ -1606,7 +1606,7 @@ async fn user_profiles_render_in_both_styles() {
     // What the page can't draw like PHP goes to PHP.
     let response = get(&test_db, "/p/nobody/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a user who doesn't exist");
-    let response = get(&test_db, "/p/alice/?x=1", Some(ALICE)).await;
+    let response = get(&test_db, "/p/alice/?__x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
     test_db.drop_databases().await;
 }
@@ -1840,7 +1840,7 @@ async fn the_revision_page_renders_in_both_styles() {
     .await;
     for (query, reason) in [
         ("/D2?id=019", "a query string"),
-        ("/D2?id=19&large=true", "a query string"),
+        ("/D2?id=19&large=a&large=b", "a query string"),
         ("/D2?vs=19&vs=19", "a query string"),
     ] {
         let response = get(&test_db, query, Some(ALICE)).await;
@@ -3445,7 +3445,7 @@ async fn herald_rules_render_in_both_styles() {
         ("/H3", "a Herald rule transaction not ported"),
         ("/H4", "an object Herald rule"),
         ("/H5", "flagged objects"),
-        ("/H1?x=1", "query parameters"),
+        ("/H1?__x=1", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -4078,7 +4078,7 @@ async fn repository_history_renders_in_both_styles() {
     for (path, reason) in [
         (
             "/diffusion/1/history/master/?offset=100",
-            "query parameters",
+            "a history without commits",
         ),
         (
             "/diffusion/1/history/master/;v1",
@@ -4505,7 +4505,7 @@ async fn file_pages_render_in_both_styles() {
     // Text shown first by the PDF engine (a viewable MIME type).
     for (path, reason) in [
         ("/F4", "a document engine Rust doesn't run"),
-        ("/F2?x=1", "query parameters"),
+        ("/F2?__x=1", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -5720,6 +5720,10 @@ async fn changesets_alone_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lists, then their pages and fallbacks"
+)]
 async fn herald_transcript_lists_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -5784,8 +5788,15 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    let response = get(&test_db, "/herald/transcript/?before=2", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a search query");
+    // `?before=` pages back to the newer transcripts; other parameters
+    // save a query.
+    for (path, ok) in [
+        ("/herald/transcript/?before=2", true),
+        ("/herald/transcript/?order=x", false),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status() == StatusCode::OK, ok, "{path}");
+    }
 
     // Transcripts whose details were garbage collected, in every view.
     for path in ["/herald/transcript/1/", "/herald/transcript/1/xactions/"] {
@@ -6954,7 +6965,7 @@ async fn harbormaster_lists_render_in_the_phabricator_style() {
     )
     .await;
     for path in [
-        "/harbormaster/?after=1",
+        "/harbormaster/?after=1&x=2",
         "/harbormaster/query/advanced/",
         "/harbormaster/build/query/failed/",
     ] {

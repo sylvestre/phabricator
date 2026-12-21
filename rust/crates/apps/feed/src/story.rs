@@ -221,6 +221,10 @@ pub struct NotificationPage<'a> {
     pub after: Option<u64>,
     /// The order of the rows and of `after`.
     pub order: Order,
+    /// Only rows newer than this chronological key (a `before` cursor:
+    /// `loadPage()` orders by `chronologicalKey DESC` whichever way the
+    /// pager goes, so these are the newest such rows).
+    pub newer_than: Option<u64>,
     /// How many rows to load.
     pub limit: usize,
 }
@@ -242,6 +246,9 @@ pub async fn load_notification_page(
     if page.after.is_some() {
         conditions.push(comparison);
     }
+    if page.newer_than.is_some() {
+        conditions.push("notification.chronologicalKey > ?");
+    }
     let sql = format!(
         "SELECT story.id, story.phid, story.chronologicalKey, story.storyType, \
          story.storyData, story.authorPHID, story.dateCreated, notification.hasViewed \
@@ -254,7 +261,7 @@ pub async fn load_notification_page(
         page.limit,
     );
     let query = phab_db::sqlx::query(&sql).bind(page.user.as_str());
-    let rows = phab_db::bind_all(query, page.after)
+    let rows = phab_db::bind_all(query, page.after.into_iter().chain(page.newer_than))
         .fetch_all(database.pool())
         .await?;
     rows.iter()

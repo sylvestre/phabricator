@@ -78,6 +78,42 @@ where
     Ok((shown, next))
 }
 
+/// The page of a list the pager's `cursor` names (`?after=`, `?before=`,
+/// the first page for `None`): every row the viewer sees, newest first,
+/// paged by [`crate::search_page::page_list()`]. Lists of more than ten
+/// pages of rows are left to PHP (whose query may overheat).
+pub(super) async fn visible_paged<S, T, F, L>(
+    state: &S,
+    viewer: &Viewer,
+    (cursor, id): (Option<crate::search_page::PageCursor>, fn(&T) -> i64),
+    load: L,
+) -> Result<phab_conduit::pager::Paged<T>, PageError>
+where
+    S: WebState,
+    T: Policied + Clone,
+    F: Future<Output = Result<Vec<T>, phab_db::DbError>>,
+    L: Fn(Option<i64>, usize) -> F,
+{
+    if cursor.is_none() {
+        // The first page: as many rows as it needs.
+        let (shown, next) = visible_page(state, viewer, (None, id), &load).await?;
+        let next = next.and_then(|next| shown.iter().find(|row| id(row) == next).cloned());
+        return Ok(phab_conduit::pager::Paged {
+            items: shown,
+            next,
+            previous: None,
+        });
+    }
+    let rows = load(None, PAGE_SIZE * 10 + 1).await?;
+    if rows.len() > PAGE_SIZE * 10 {
+        return Err(PageError::Fallback("lists of more than ten pages"));
+    }
+    let visible = storage::visible(state.database(), state.config(), viewer, rows, state.now())
+        .await
+        .map_err(internal)?;
+    crate::search_page::page_list(&visible, id, cursor, PAGE_SIZE)
+}
+
 /// A dashboard or panel of a list.
 pub(crate) struct ListItem {
     monogram: Option<String>,

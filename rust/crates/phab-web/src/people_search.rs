@@ -424,11 +424,11 @@ pub(crate) async fn render<S: WebState>(
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = engine.check(state, viewer, key, None).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let (items, result) = items_paged(state, viewer, &frame.chrome, key, cursor).await?;
-    let pager = search_page::Pager::from_conduit(path, cursor, &result);
+    let pager = search_page::Pager::from_conduit(&base, cursor, &result);
 
     let resources = Resources::new(0);
     let query = search_page::Query {

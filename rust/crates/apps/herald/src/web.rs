@@ -284,6 +284,27 @@ pub async fn transcripts(
         .collect()
 }
 
+/// Up to `limit` transcripts with IDs above `after`, oldest first (a
+/// pager's `before` cursor).
+pub async fn transcripts_above(
+    database: &Database,
+    after: i64,
+    limit: usize,
+) -> Result<Vec<TranscriptRow>, DbError> {
+    let sql = format!(
+        "SELECT id, phid, objectPHID, time, duration, dryRun, host FROM {} WHERE id > ? \
+         ORDER BY id ASC LIMIT {limit}",
+        database.table("herald", "herald_transcript"),
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(after)
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(TranscriptRow::from_row)
+        .collect()
+}
+
 /// A `herald_webhook` row (`HeraldWebhook`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookRow {

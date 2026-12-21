@@ -7,9 +7,9 @@
 //! the builder's view of it, in the application's page.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] and
-//! [`crate::feed_builder`] leave it: any query string but the `after=` of
-//! the pager's next pages (`before=` pages backwards), and any query
-//! string of a story (`?text=1` answers it as text).
+//! [`crate::feed_builder`] leave it: any query string but the pager's
+//! cursor (`after=`, `before=`), and any query string of a story
+//! (`?text=1` answers it as text).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -100,17 +100,14 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    // `?after=<key>`: the pager's next pages.
-    let after = query
-        .and_then(|query| query.strip_prefix("after="))
-        .and_then(|key| {
-            key.parse::<u64>()
-                .ok()
-                .filter(|_| key.bytes().all(|byte| byte.is_ascii_digit()))
-        })
-        .filter(|key| *key > 0);
-    let query = if after.is_some() { None } else { query };
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=<key>` and `?before=<key>`: the pager's pages.
+    let (cursor, base) = search_page::PageCursor::parse_key_on(path, key, query)?;
+    let (after, before) = match cursor {
+        Some(search_page::PageCursor::After(key)) => (Some(key), None),
+        Some(search_page::PageCursor::Before(key)) => (None, Some(key)),
+        None => (None, None),
+    };
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     // `buildQueryFromParameters()`: the viewer's projects, or every
     // story when there are none.
     let references = match key {
@@ -124,6 +121,7 @@ pub(crate) async fn render<S: WebState>(
             keys: None,
             references: (!references.is_empty()).then_some(references.as_slice()),
             after,
+            before,
             limit: PAGE_SIZE,
             pager: true,
         },
@@ -137,19 +135,15 @@ pub(crate) async fn render<S: WebState>(
     let feed_box = feed.build_view(&mut resources, &frame.chrome, "No Stories.")?;
     let list = div("phabricator-feed-frame", &feed_box.render(&mut resources));
     // `AphrontCursorPagerView`: back to the first page and to the
-    // previous one from a next page, and on to the next one.
+    // previous one from a cursor's page, and on to the next one.
     let keys = feed.keys();
-    let pager = search_page::Pager {
-        first: after.map(|_| path.to_owned()),
-        prev: after
-            .and(keys)
-            .map(|(first, _)| format!("{path}?before={first}")),
-        next: keys
-            .filter(|_| feed.has_more)
-            .map(|(_, last)| format!("{path}?after={last}")),
-    };
-    let pager =
-        (pager.first.is_some() || pager.prev.is_some() || pager.next.is_some()).then_some(pager);
+    let next = keys
+        .filter(|_| feed.has_more || before.is_some())
+        .map(|(_, last)| last.to_string());
+    let previous = keys
+        .filter(|_| after.is_some() || (before.is_some() && feed.has_more))
+        .map(|(first, _)| first.to_string());
+    let pager = search_page::Pager::from_cursor(&base, cursor, next, previous);
     let query = search_page::Query {
         result_actions: Vec::new(),
         key,
@@ -193,6 +187,7 @@ pub(crate) async fn story<S: WebState>(
             keys: Some(&[key]),
             references: None,
             after: None,
+            before: None,
             limit: 1,
             pager: false,
         },

@@ -356,7 +356,86 @@ impl PageCursor {
     /// The cursor of a query string holding only one, as digits PHP's
     /// query casts back to the same ID. Other parameters (PHP builds and
     /// saves a query from them), both cursors and `0` are PHP's.
+    #[cfg(test)]
     pub(crate) fn parse(query: Option<&str>) -> Result<Option<Self>, PageError> {
+        Self::parse_digits(query, 18)
+    }
+
+    /// [`Self::parse()`] on the page of the query `key` (`path`), and the
+    /// URI the pager's links alter (`AphrontCursorPagerView`'s request
+    /// URI without `after` and `before`). The page of a named query
+    /// ignores other parameters (only the default page builds and saves a
+    /// query from them): plain ones are kept in the links, those which
+    /// change the page (`nux`, `overheated`, `AphrontRequest`'s own) are
+    /// PHP's.
+    pub(crate) fn parse_on(
+        path: &str,
+        key: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<(Option<Self>, String), PageError> {
+        Self::parse_on_digits(path, key, query, 18)
+    }
+
+    /// [`Self::parse_on()`] of a query whose cursors are chronological
+    /// keys (`%s`, not cast: up to 20 digits, as an unsigned 64-bit key).
+    pub(crate) fn parse_key_on(
+        path: &str,
+        key: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<(Option<Self>, String), PageError> {
+        Self::parse_on_digits(path, key, query, 20)
+    }
+
+    fn parse_on_digits(
+        path: &str,
+        key: Option<&str>,
+        query: Option<&str>,
+        digits: usize,
+    ) -> Result<(Option<Self>, String), PageError> {
+        if key.is_none() {
+            return Ok((Self::parse_digits(query, digits)?, path.to_owned()));
+        }
+        if let Some(reason) = page::unsupported_request(query) {
+            return Err(PageError::Fallback(reason));
+        }
+        let plain = |text: &str| {
+            text.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        };
+        let mut cursors = Vec::new();
+        let mut others = Vec::new();
+        for pair in query
+            .unwrap_or_default()
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+        {
+            // `PhutilURI` writes a parameter without `=` back with one.
+            let Some((name, value)) = pair.split_once('=') else {
+                return Err(PageError::Fallback("a search query"));
+            };
+            if matches!(name, "after" | "before") {
+                cursors.push(pair);
+            } else if name.is_empty()
+                || name.starts_with("__")
+                || matches!(name, "nux" | "overheated")
+                || !plain(name)
+                || !plain(value)
+            {
+                return Err(PageError::Fallback("a search query"));
+            } else {
+                others.push(pair);
+            }
+        }
+        let cursor = Self::parse_digits(Some(&cursors.join("&")), digits)?;
+        let base = if others.is_empty() {
+            path.to_owned()
+        } else {
+            format!("{path}?{}", others.join("&"))
+        };
+        Ok((cursor, base))
+    }
+
+    fn parse_digits(query: Option<&str>, digits: usize) -> Result<Option<Self>, PageError> {
         if let Some(reason) = page::unsupported_request(query) {
             return Err(PageError::Fallback(reason));
         }
@@ -371,9 +450,12 @@ impl PageCursor {
                 Err(PageError::Fallback("a search query"))
             };
         };
+        if !matches!(key.as_str(), "after" | "before") {
+            return Err(PageError::Fallback("a search query"));
+        }
         if value.is_empty()
             || value.starts_with('0')
-            || value.len() > 18
+            || value.len() > digits
             || !value.bytes().all(|byte| byte.is_ascii_digit())
         {
             return Err(PageError::Fallback("an unusual cursor"));
@@ -467,13 +549,72 @@ impl Pager {
             Some(PageCursor::Before(_)) => previous.is_some(),
             None => false,
         };
+        // `alter()`: the cursor follows the request's other parameters.
+        let separator = if path.contains('?') { '&' } else { '?' };
         let pager = Self {
             first: first.then(|| path.to_owned()),
-            prev: previous.map(|id| format!("{path}?before={id}")),
-            next: next.map(|id| format!("{path}?after={id}")),
+            prev: previous.map(|id| format!("{path}{separator}before={id}")),
+            next: next.map(|id| format!("{path}{separator}after={id}")),
         };
         (pager.first.is_some() || pager.prev.is_some() || pager.next.is_some()).then_some(pager)
     }
+
+    /// [`Self::from_cursor()`] with the page a query sliced, whose items
+    /// have IDs.
+    pub(crate) fn from_paged<T>(
+        path: &str,
+        cursor: Option<PageCursor>,
+        page: &phab_conduit::pager::Paged<T>,
+        id: impl Fn(&T) -> i64,
+    ) -> Option<Self> {
+        Self::from_cursor(
+            path,
+            cursor,
+            page.next.as_ref().map(|item| id(item).to_string()),
+            page.previous.as_ref().map(|item| id(item).to_string()),
+        )
+    }
+}
+
+impl PageCursor {
+    /// The ID the cursor names.
+    pub(crate) fn id(self) -> u64 {
+        match self {
+            Self::After(id) | Self::Before(id) => id,
+        }
+    }
+}
+
+/// `executeWithCursorPager()` over the whole result list of a query
+/// (`rows`, in the query's order, which pages by the cursor object's
+/// paging values: the rows after or before it in that order), `size` at a
+/// time, cut as `AphrontCursorPagerView` cuts it. PHP takes any object
+/// its query loads by ID as a cursor; one which isn't in the list is left
+/// to PHP.
+pub(crate) fn page_list<T: Clone>(
+    rows: &[T],
+    id: impl Fn(&T) -> i64,
+    cursor: Option<PageCursor>,
+    size: usize,
+) -> Result<phab_conduit::pager::Paged<T>, PageError> {
+    let position = |cursor: PageCursor| {
+        let wanted = i64::try_from(cursor.id()).ok();
+        rows.iter()
+            .position(|row| Some(id(row)) == wanted)
+            .ok_or(PageError::Fallback("a cursor outside the list"))
+    };
+    let found: Vec<T> = match cursor {
+        None => rows.iter().take(size + 1).cloned().collect(),
+        Some(after @ PageCursor::After(_)) => {
+            let at = position(after)?;
+            rows.iter().skip(at + 1).take(size + 1).cloned().collect()
+        }
+        Some(before @ PageCursor::Before(_)) => {
+            let at = position(before)?;
+            rows[at.saturating_sub(size + 1)..at].to_vec()
+        }
+    };
+    Ok(PageCursor::paging(cursor, size).pager().slice(found))
 }
 
 /// `loadEnabledNamedQueries()` of the engine `class`, whose builtin
@@ -611,6 +752,10 @@ pub(crate) struct Saved {
     /// `PHUIPagerView`'s links, when it shows: label, URI and whether it
     /// is the current page.
     pub(crate) offset_pager: Option<Vec<(String, String, bool)>>,
+    /// The default page's query, which PHP built from the request's
+    /// parameters and saved: "Edit Query" links to the advanced page
+    /// without a key (the controller has none).
+    pub(crate) from_request: bool,
     /// `query/advanced/`: the form alone (`setForm()`), without results,
     /// "Use Results" or anchor (PHP runs no query), "Advanced Search"
     /// selected.
@@ -738,8 +883,9 @@ pub(crate) fn render_saved<S: WebState>(
                 show: "Edit Query".to_owned(),
                 hide: "Hide Query".to_owned(),
                 href: format!(
-                    "{}query/advanced/?query={query_key}",
-                    engine.application_uri
+                    "{}query/advanced/?query={}",
+                    engine.application_uri,
+                    if saved.from_request { "" } else { &query_key }
                 ),
                 open: saved.key.is_some(),
             },
@@ -1128,6 +1274,49 @@ mod tests {
             pager.next.as_deref(),
             Some("/differential/query/all/?after=10")
         );
+    }
+
+    #[test]
+    fn named_queries_ignore_plain_parameters() {
+        let path = "/differential/query/all/";
+        let (cursor, base) =
+            PageCursor::parse_on(path, Some("all"), Some("order=updated&after=5")).unwrap();
+        assert_eq!(cursor, Some(PageCursor::After(5)));
+        assert_eq!(base, "/differential/query/all/?order=updated");
+        let pager = Pager::from_cursor(&base, cursor, Some("4".to_owned()), None).unwrap();
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/differential/query/all/?order=updated&after=4")
+        );
+        assert_eq!(pager.first.as_deref(), Some(base.as_str()));
+        // The default page saves a query from them.
+        assert!(PageCursor::parse_on("/differential/", None, Some("order=updated")).is_err());
+        for query in ["nux=1", "__ajax__=1", "a%20b=1", "after=1&before=2", "x=<"] {
+            assert!(
+                PageCursor::parse_on(path, Some("all"), Some(query)).is_err(),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn lists_page_around_their_cursor() {
+        let rows: Vec<i64> = (1..=7).rev().collect();
+        let ids =
+            |page: &phab_conduit::pager::Paged<i64>| (page.items.clone(), page.next, page.previous);
+        // The first page, then after 5, then before 3.
+        let page = page_list(&rows, |id| *id, None, 3).unwrap();
+        assert_eq!(ids(&page), (vec![7, 6, 5], Some(5), None));
+        let page = page_list(&rows, |id| *id, Some(PageCursor::After(5)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![4, 3, 2], Some(2), Some(4)));
+        let page = page_list(&rows, |id| *id, Some(PageCursor::After(2)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![1], None, Some(1)));
+        let page = page_list(&rows, |id| *id, Some(PageCursor::Before(2)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![5, 4, 3], Some(3), Some(5)));
+        let page = page_list(&rows, |id| *id, Some(PageCursor::Before(5)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![7, 6], Some(6), None));
+        // A cursor outside the list.
+        assert!(page_list(&rows, |id| *id, Some(PageCursor::After(9)), 3).is_err());
     }
 
     fn named(

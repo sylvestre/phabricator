@@ -1020,7 +1020,7 @@ fn offset(query: Option<&str>) -> Result<usize, PageError> {
 
 /// `PHUIPagerView::render()`'s links: label, URI and whether it is the
 /// current page.
-fn pager_links(
+pub(crate) fn pager_links(
     path: &str,
     offset: usize,
     page_size: usize,

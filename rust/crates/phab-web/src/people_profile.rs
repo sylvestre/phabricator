@@ -403,12 +403,8 @@ pub(crate) async fn render<S: WebState>(
     username: &str,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    if let Some(reason) = page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("a query string"));
-    }
+    // The controller reads no parameter.
+    page::ignored_parameters(query, "a query string")?;
     viewer.require_application(state, PEOPLE.class).await?;
     let database = state.database();
     let config = state.config();
@@ -508,6 +504,7 @@ pub(crate) async fn render<S: WebState>(
             keys: None,
             references: Some(std::slice::from_ref(&user.phid)),
             after: None,
+            before: None,
             limit: ACTIVITY_LIMIT,
             pager: false,
         },

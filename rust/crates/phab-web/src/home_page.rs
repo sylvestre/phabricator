@@ -151,6 +151,7 @@ pub(crate) async fn render<S: WebState>(
             keys: None,
             references: None,
             after: None,
+            before: None,
             limit: FEED_LIMIT,
             pager: true,
         },
@@ -171,7 +172,7 @@ pub(crate) async fn render<S: WebState>(
                 viewer,
                 &mut resources,
                 &chrome,
-                REPOSITORY_LIMIT,
+                (REPOSITORY_LIMIT, None),
                 false,
             )
             .await?,
@@ -189,7 +190,7 @@ pub(crate) async fn render<S: WebState>(
             object_list: None,
         }
     });
-    let repository_panel = repositories.map(|(items, has_more)| Panel {
+    let repository_panel = repositories.map(|(items, ids)| Panel {
         name: "Active Repositories",
         href: "/diffusion/query/active/",
         id: resources.unique_id(),
@@ -197,7 +198,7 @@ pub(crate) async fn render<S: WebState>(
         object_list: Some(ObjectList {
             items,
             no_data: Some("No repositories found for this query.".to_owned()),
-            tail: if has_more {
+            tail: if ids.next.is_some() {
                 vec![(
                     "View All Results".to_owned(),
                     "/diffusion/query/active/".to_owned(),
