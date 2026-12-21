@@ -878,7 +878,11 @@ struct Modern<'a, S> {
 }
 
 impl<S: WebState> Modern<'_, S> {
-    fn render(&self, current: Vec<String>, refused: Option<Refused>) -> Result<Response, PageError> {
+    fn render(
+        &self,
+        current: Vec<String>,
+        refused: Option<Refused>,
+    ) -> Result<Response, PageError> {
         let repository = self.repository;
         let title = format!("Edit Repository: {}", repository.name);
         if self.page != FormPage::Basics {
@@ -887,12 +891,17 @@ impl<S: WebState> Modern<'_, S> {
                 _ => (None, Vec::new()),
             };
             let fields = modern_page_fields(repository, self.page, (values.as_deref(), &errors))?;
-            let mut dialog =
-                ModernDialog::new(self.state, self.viewer, self.uri, title, self.panel.to_owned())
-                    .action(self.uri.path())
-                    .errors(errors.into_iter().map(|error| error.message).collect())
-                    .hidden(vec![("editEngine".to_owned(), "true".to_owned())])
-                    .submit("Save Changes");
+            let mut dialog = ModernDialog::new(
+                self.state,
+                self.viewer,
+                self.uri,
+                title,
+                self.panel.to_owned(),
+            )
+            .action(self.uri.path())
+            .errors(errors.into_iter().map(|error| error.message).collect())
+            .hidden(vec![("editEngine".to_owned(), "true".to_owned())])
+            .submit("Save Changes");
             for field in fields {
                 dialog = dialog.field(field);
             }
@@ -983,11 +992,18 @@ fn modern_page_fields(
             fields.push(text("Clone/Fetch Timeout", "copyTimeLimit", key)?);
         }
         FormPage::Encoding => {
-            fields.push(text("Text Encoding", "encoding", ("encoding", "repo:encoding"))?);
+            fields.push(text(
+                "Text Encoding",
+                "encoding",
+                ("encoding", "repo:encoding"),
+            )?);
         }
         FormPage::Staging => {
             let key = ("staging-uri", "repo:staging-uri");
-            fields.push(text("Staging Area URI", "stagingAreaURI", key)?.with_hint(STAGING_INSTRUCTIONS_TEXT));
+            fields.push(
+                text("Staging Area URI", "stagingAreaURI", key)?
+                    .with_hint(STAGING_INSTRUCTIONS_TEXT),
+            );
         }
         FormPage::Branches => {
             let key = ("default-branch", "repo:default-branch");

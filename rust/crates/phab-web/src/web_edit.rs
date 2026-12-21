@@ -1718,10 +1718,19 @@ pub(crate) async fn subscription<S: WebState>(
             let dialog = crate::subscriptions::error_dialog(message, format!("/D{}", revision.id));
             return crate::workflow::dialog(state.as_ref(), &viewer, &request, &dialog).await;
         }
-        // `buildErrorResponse()`'s dialog; the modern style has no such
-        // page.
+        // `buildErrorResponse()`'s dialog; in the modern style, the same
+        // text in a modern dialog. Nothing is written.
         if crate::style::Style::from_headers(&page_headers) != crate::style::Style::Phabricator {
-            return Err(PageError::Fallback("automatic subscriptions"));
+            let (title, text) = message;
+            let dialog = crate::modern_dialog::ModernDialog::new(
+                state.as_ref(),
+                &viewer,
+                &request.uri,
+                title.to_owned(),
+                format!("/D{}", revision.id),
+            )
+            .paragraph(text);
+            return Ok(crate::style::unwritten(dialog.response()));
         }
         return crate::subscriptions::error_dialog_page(
             state.as_ref(),

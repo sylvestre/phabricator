@@ -322,6 +322,45 @@ const UPLOAD_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) struct UploadPage {
     shell: Shell,
     policies: Vec<PolicyField>,
+    /// The posted name, PHP's error and the file field's short message
+    /// after a post without a file.
+    name: String,
+    errors: Vec<String>,
+    file_error: Option<&'static str>,
+}
+
+/// The upload form in the modern style; with `posted`, after a post
+/// without a file: the posted name and view policy, and PHP's error.
+async fn upload_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    posted: Option<(Option<String>, String)>,
+) -> Result<Response, PageError> {
+    let (name, view_policy, errors, file_error) = match posted {
+        Some((name, view_policy)) => (
+            name.unwrap_or_default(),
+            view_policy,
+            vec!["You must select a file to upload.".to_owned()],
+            Some("Required"),
+        ),
+        None => (
+            String::new(),
+            storage::default_view_policy(state.config()),
+            Vec::new(),
+            None,
+        ),
+    };
+    let values = vec![("viewPolicy", "Visible To", view_policy)];
+    let current = uri.path_and_query().map_or("/", |path| path.as_str());
+    Ok(Page(UploadPage {
+        shell: Shell::for_user(state.config(), viewer, "Upload File", current),
+        policies: project_edit::policy_controls(state, viewer, None, values).await?,
+        name,
+        errors,
+        file_error,
+    })
+    .into_response())
 }
 
 /// `"Required"`, as `AphrontFormControl` shows an error of `true`.
@@ -507,17 +546,7 @@ pub(crate) async fn upload<S: WebState>(
         return upload_phabricator(state, &viewer, &headers, None).await;
     }
     if method != Method::POST {
-        let values = vec![(
-            "viewPolicy",
-            "Visible To",
-            storage::default_view_policy(state.config()),
-        )];
-        let current = uri.path_and_query().map_or("/", |path| path.as_str());
-        return Ok(Page(UploadPage {
-            shell: Shell::for_user(state.config(), &viewer, "Upload File", current),
-            policies: project_edit::policy_controls(state, &viewer, None, values).await?,
-        })
-        .into_response());
+        return upload_modern(state, &viewer, &uri, None).await;
     }
     let form = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -550,10 +579,14 @@ pub(crate) async fn upload<S: WebState>(
         let view_policy = form
             .str("viewPolicy")
             .ok_or(PageError::Fallback("an upload without a file"))?;
-        if Style::from_headers(&headers) != Style::Phabricator || uri.query().is_some() {
+        let posted = (form.str("name").map(str::to_owned), view_policy.to_owned());
+        if Style::from_headers(&headers) != Style::Phabricator {
+            let response = upload_modern(state, &viewer, &uri, Some(posted)).await?;
+            return Ok(crate::style::unwritten(response));
+        }
+        if uri.query().is_some() {
             return Err(PageError::Fallback("an upload without a file"));
         }
-        let posted = (form.str("name").map(str::to_owned), view_policy.to_owned());
         let response = upload_phabricator(state, &viewer, &headers, Some(posted)).await?;
         return Ok(crate::style::unwritten(response));
     };

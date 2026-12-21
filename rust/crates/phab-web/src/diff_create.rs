@@ -732,7 +732,18 @@ async fn respond<S: WebState>(
                 phabricator_page(state, viewer, headers, (revision, Some(submitted))).await?;
             return Ok(crate::style::unwritten(page));
         }
-        Err(_) => return Err(PageError::Fallback("diffs PHP refuses")),
+        // The same error on the modern form, nothing written.
+        Err(error) => {
+            let page = page(
+                state,
+                viewer,
+                (revision, &uri),
+                form,
+                (false, Some(error), String::new()),
+            )
+            .await?;
+            return Ok(crate::style::unwritten(Page(page).into_response()));
+        }
     };
     let path = match revision {
         Some(revision) => format!("/differential/diff/{id}/?revisionID={}", revision.id),

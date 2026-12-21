@@ -6,7 +6,8 @@
 //! Their form posts answer the choice as `AphrontAjaxResponse` JSON, which
 //! Rust sends byte for byte. The dialogs of the highlighting and of the
 //! document engine (any other request) are rendered in PHP's markup, as
-//! JSON to `JX.Workflow` and as pages in the Phabricator style. The
+//! JSON to `JX.Workflow` and as pages in the Phabricator style, and as
+//! modern dialogs in the modern style. The
 //! encoding's dialog lists `mb_list_encodings()`, which depends on PHP's
 //! build, and goes to PHP, as do posts with an invalid CSRF token (PHP's
 //! error page), values PHP's `getStr()` would rewrite (arrays, carriage
@@ -167,13 +168,37 @@ async fn chooser_dialog<S: WebState>(
     uri: &Uri,
 ) -> Result<Response, PageError> {
     let is_workflow = workflow::is_workflow(request);
-    if !is_workflow {
-        if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("the chooser dialog"));
-        }
-        if let Some(reason) = page::unsupported_request(uri.query()) {
-            return Err(PageError::Fallback(reason));
-        }
+    if !is_workflow && Style::from_headers(request.headers()) != Style::Phabricator {
+        // The same chooser in a modern dialog, posting the same form.
+        let chooser = chooser(state, key, request)?;
+        let mut options = vec![(String::new(), "(Use Default)".to_owned())];
+        options.extend(
+            chooser
+                .options
+                .iter()
+                .map(|(key, label)| ((*key).to_owned(), (*label).to_owned())),
+        );
+        let value = request.str(key).unwrap_or_default().to_owned();
+        let dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            uri,
+            chooser.title.to_owned(),
+            "/".to_owned(),
+        )
+        .action(uri.path())
+        .paragraph(chooser.instructions)
+        .field(crate::modern_dialog::DialogField::select(
+            chooser.label,
+            key,
+            value,
+            options,
+        ))
+        .submit(chooser.submit);
+        return Ok(dialog.response());
+    }
+    if !is_workflow && let Some(reason) = page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
     }
     let chooser = chooser(state, key, request)?;
     let mut resources = if is_workflow {

@@ -49,14 +49,8 @@ impl Controller {
     }
 }
 
-/// Whether the request is answered with PHP's markup: a workflow
-/// request, or a viewer in the Phabricator style.
-pub(super) fn is_php_markup(request: &LoginRequest) -> bool {
-    workflow::is_workflow(request) || Style::from_headers(request.headers()) == Style::Phabricator
-}
-
-/// Answers with `dialog` in PHP's markup ([`is_php_markup()`]), or with
-/// `modern` in the modern style.
+/// Answers with `dialog` in PHP's markup (a workflow request, or a viewer
+/// in the Phabricator style), or with `modern` in the modern style.
 pub(super) async fn answer<S: WebState>(
     state: &S,
     viewer: &WebUser,

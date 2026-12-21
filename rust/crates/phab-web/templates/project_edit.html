@@ -3,6 +3,7 @@
 <header class="settings-header">
   <h1>{{ project_name }}</h1>
 </header>
+{%- include "form_errors.html" %}
 <form class="settings-form" method="post" action="/project/edit/{{ id }}/">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">

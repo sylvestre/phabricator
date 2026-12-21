@@ -20,6 +20,11 @@
     <p class="notice" role="status">Changes saved.</p>
     {%- endif %}
     <h2>{{ form.title }}</h2>
+    {%- if let Some(refusal) = form.refusal %}
+    <ul class="errors" role="alert">
+      <li>{{ refusal }}</li>
+    </ul>
+    {%- endif %}
     {%- if let Some(editor) = form.editor %}{% if let Some(warning) = editor.warning %}
     <p class="notice" role="alert">{{ warning }}</p>
     {%- endif %}{% endif %}
@@ -32,7 +37,7 @@
         {%- if let Some(instructions) = field.instructions %}
         <div class="remarkup settings-instructions">{{ instructions|safe }}</div>
         {%- endif %}
-        <label for="setting-{{ field.key }}">{{ field.label }}</label>
+        <label for="setting-{{ field.key }}">{{ field.label }}{% if form.refusal.is_some() %} <span class="error">Invalid</span>{% endif %}</label>
         {%- if let Some(groups) = field.select %}
         <select id="setting-{{ field.key }}" name="{{ field.key }}">
           {%- for group in groups %}

@@ -119,11 +119,16 @@ async fn command_dialog<S: WebState>(
     let builds = [build];
     let states = super::build_states(state, &scope, &builds, &plans).await?;
     if let Some((title, body)) = states[0].refusal(command)? {
-        // PHP explains why in a dialog, which the modern style doesn't
-        // draw.
-        if !dialogs::is_php_markup(&form) {
-            return Err(PageError::Fallback("commands the build can't take"));
-        }
+        // PHP explains why in a dialog; the modern style draws the same
+        // text in a modern dialog. Nothing is written.
+        let modern = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            &form.uri,
+            title.to_owned(),
+            done.clone(),
+        )
+        .paragraph(body);
         let dialog = Dialog {
             children: Some(dialogs::text_child(body)),
             ..dialogs::new_dialog(&form, title, done)
@@ -133,7 +138,7 @@ async fn command_dialog<S: WebState>(
             viewer,
             &form,
             (dialogs::Controller::Harbormaster, &dialog),
-            unreachable_modern,
+            || crate::style::unwritten(modern.response()),
         )
         .await;
     }
@@ -178,11 +183,6 @@ async fn command_dialog<S: WebState>(
         },
     )
     .await
-}
-
-/// The modern answer of a dialog only PHP's markup reaches.
-fn unreachable_modern() -> Response {
-    crate::error::fallback_response("a dialog without its modern page")
 }
 
 /// `/harbormaster/build/{first}/{second}/`: a build's run

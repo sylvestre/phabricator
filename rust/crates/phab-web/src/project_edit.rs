@@ -133,6 +133,8 @@ pub(crate) struct EditPage {
     colors: Vec<Choice>,
     slugs: String,
     policies: Vec<PolicyField>,
+    /// PHP's validation errors of a refused post.
+    errors: Vec<String>,
 }
 
 pub(crate) fn method_error(error: MethodError) -> PageError {
@@ -914,6 +916,7 @@ async fn edit_form<S: WebState>(
         colors,
         slugs: slugs.join(", "),
         policies: policy_fields(state, viewer, project).await?,
+        errors: Vec::new(),
     })
 }
 
@@ -976,7 +979,7 @@ pub(crate) async fn edit<S: WebState>(
                     | Change::JoinPolicy(_)
             )
         });
-        if style != Style::Phabricator || !policies_only {
+        if !policies_only {
             return Err(PageError::Fallback("policies which exclude the viewer"));
         }
         if in_hierarchy {
@@ -1013,6 +1016,20 @@ pub(crate) async fn edit<S: WebState>(
             .filter(|(_, excludes)| *excludes)
             .map(|(capability, _)| web_edit::excluded_policy_message(capability))
             .collect();
+        if style != Style::Phabricator {
+            // The modern form with the posted name and policies.
+            let mut shown_project = project.clone();
+            let [view, edit, join] = shown;
+            shown_project.view_policy = view;
+            shown_project.edit_policy = edit;
+            shown_project.join_policy = join;
+            let mut page = edit_form(state, &viewer, &shown_project, &uri).await?;
+            if let Some(name) = name {
+                page.name = name;
+            }
+            page.errors = errors;
+            return Ok(crate::style::unwritten(Page(page).into_response()));
+        }
         let refused = project_edit_page::Refused::Policies {
             name,
             shown,
@@ -1037,7 +1054,13 @@ pub(crate) async fn edit<S: WebState>(
             Some(_) if in_hierarchy => {
                 Err(PageError::Fallback("edit forms of subprojects and parents"))
             }
-            Some(messages) if renames_only && style == Style::Phabricator => {
+            Some(messages) if renames_only && style != Style::Phabricator => {
+                let mut page = edit_form(state, &viewer, &project, &uri).await?;
+                page.name = posted_name;
+                page.errors = messages;
+                Ok(crate::style::unwritten(Page(page).into_response()))
+            }
+            Some(messages) if renames_only => {
                 let refused = Some(project_edit_page::Refused::Name {
                     name: posted_name,
                     errors: messages,
