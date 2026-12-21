@@ -274,7 +274,7 @@ pub(crate) async fn sections<S: WebState>(
 /// `GET /`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Query(params): Query<Params>,
@@ -284,6 +284,7 @@ pub(crate) async fn show<S: WebState>(
     if style == Style::Phabricator {
         return crate::home_page::render(state, &viewer, &headers, uri.path(), uri.query()).await;
     }
+    viewer.require_logged_in()?;
     viewer.require_application(state, application::HOME).await?;
     // Other parameters than the bucket change nothing: PHP's home page
     // reads none.

@@ -458,7 +458,7 @@ async fn render<S: WebState>(
 /// `GET /feed/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -475,6 +475,7 @@ pub(crate) async fn show<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::FEED)
         .await?;
@@ -494,7 +495,7 @@ pub(crate) async fn show<S: WebState>(
 /// `GET /feed/query/{key}/`: the builtin queries. Saved queries go to PHP.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -512,6 +513,7 @@ pub(crate) async fn query<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::FEED)
         .await?;
@@ -562,6 +564,7 @@ pub(crate) async fn detail<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::FEED)
         .await?;

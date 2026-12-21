@@ -846,13 +846,22 @@ fn subscription(
 /// commits (`rXYZabc`, `R12:abc`) share the route.
 pub(crate) async fn by_monogram<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(monogram): Path<String>,
     uri: Uri,
     headers: HeaderMap,
     query: RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees the revisions Rust draws for them in the
+    // Phabricator style ([`show()`]); the other objects of the monogram
+    // route are PHP's for them.
+    let is_revision = monogram
+        .strip_prefix('D')
+        .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
+    if !is_revision {
+        viewer.require_logged_in()?;
+    }
     if crate::diffusion::parse_commit_monogram(&monogram).is_some() {
         return crate::diffusion::commit(
             State(state),
@@ -1135,6 +1144,12 @@ pub(crate) async fn show<S: WebState>(
             "/differential/",
         )
     };
+    // A logged-out visitor: the revision page in the Phabricator style,
+    // without the changes since their last action (they have none) or
+    // the raw diff.
+    if viewer.is_anonymous() && (style != Style::Phabricator || filter_new) {
+        return Err(PageError::Fallback("logged out"));
+    }
     viewer
         .require_application_or_reject(&*state, application::DIFFERENTIAL, controller)
         .await?;
@@ -1186,6 +1201,7 @@ pub(crate) async fn show<S: WebState>(
         notice = Some(NEW_CHANGES_SHOWN);
     }
     if params.download {
+        viewer.require_logged_in()?;
         let target = target.ok_or(PageError::Fallback("revisions without diffs"))?;
         return crate::raw_diff::download(
             state.as_ref(),

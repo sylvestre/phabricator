@@ -68,8 +68,12 @@ impl User {
         })
     }
 
-    /// The policy viewer acting as this user.
+    /// The policy viewer acting as this user: a user without a PHID (the
+    /// logged-out visitor of a public install) is the anonymous viewer.
     pub fn viewer(&self) -> Viewer {
+        if self.phid.as_str().is_empty() {
+            return Viewer::anonymous();
+        }
         Viewer::user(self.phid.clone(), self.is_admin)
     }
 

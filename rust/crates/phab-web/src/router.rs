@@ -909,6 +909,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         .method_not_allowed_fallback(not_ported)
         .layer(axum::middleware::from_fn(crate::error_pages::render::<S>))
         .layer(axum::middleware::from_fn(style::resolve))
+        .layer(axum::middleware::from_fn(crate::viewer::anonymous_session::<S>))
         // Outermost, as `buildRequest()` runs before any controller.
         .layer(axum::middleware::from_fn(crate::cookies::ephemeral::<S>))
 }

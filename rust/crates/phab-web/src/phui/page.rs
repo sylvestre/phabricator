@@ -99,6 +99,11 @@ pub(crate) struct Chrome {
     /// A logged-out viewer (`!isLoggedIn()`), whose main menu has only the
     /// brand on the pages of `PhabricatorAuthController`s.
     anonymous: bool,
+    /// The "Log In" button of a logged-out viewer on the pages of a public
+    /// install (`PhabricatorAuthMainMenuBarExtension`): its link, to the
+    /// login page with the page's path as `next`. `None` on the pages of
+    /// `PhabricatorAuthController`s, which show only the brand.
+    login_uri: Option<String>,
     /// Whether the install is in read-only mode (`cluster.read-only`).
     read_only: bool,
     /// 76, 120 and 152 pixel icons, the 64 pixel favicon and the one
@@ -332,8 +337,11 @@ fn cache_namespace(config: &Config) -> Result<String, PageError> {
     }
 }
 
-/// The favicons PHP cached; PHP builds and caches missing ones.
-async fn favicons<S: WebState>(state: &S) -> Result<[String; 5], PageError> {
+/// The favicons PHP cached; PHP builds and caches missing ones. Without
+/// `with_message`, the one with the unread dot is left empty: only the
+/// notification menu, which logged-out viewers of public installs don't
+/// have, asks for it.
+async fn favicons<S: WebState>(state: &S, with_message: bool) -> Result<[String; 5], PageError> {
     let config = state.config();
     let namespace = cache_namespace(config)?;
     let database = state.database();
@@ -342,7 +350,12 @@ async fn favicons<S: WebState>(state: &S) -> Result<[String; 5], PageError> {
         database.table("cache", "cache_general")
     );
     let mut found = Vec::new();
-    for key in favicon_keys(config)? {
+    let keys = favicon_keys(config)?;
+    for (index, key) in keys.into_iter().enumerate() {
+        if index == 4 && !with_message {
+            found.push(String::new());
+            continue;
+        }
         let key = format!("{namespace}{key}");
         let row = phab_db::sqlx::query(&sql)
             .bind(phab_core::hash::digest_for_index(key.as_bytes()))
@@ -433,6 +446,9 @@ impl Chrome {
         viewer: &WebUser,
         headers: &HeaderMap,
     ) -> Result<Self, PageError> {
+        if viewer.is_anonymous() {
+            return Self::public(state, viewer, headers).await;
+        }
         let config = state.config();
         let database = state.database();
         let user = &viewer.user;
@@ -574,8 +590,9 @@ impl Chrome {
             server_https: crate::php_headers::is_https(headers),
             unverified: !user.is_email_verified,
             anonymous: false,
+            login_uri: None,
             read_only,
-            favicons: favicons(state).await?,
+            favicons: favicons(state, true).await?,
             favorites,
             time_zone_offset,
             ignore_offset,
@@ -618,6 +635,43 @@ impl Chrome {
                 "the logged-out chrome of public installs",
             ));
         }
+        Self::logged_out_with(state, headers, csrf_token, None).await
+    }
+
+    /// The chrome of a logged-out viewer on the other pages of a public
+    /// install (`PhabricatorMainMenuView::render()` for a viewer who isn't
+    /// logged in, with `policy.allow-public`): the application menu
+    /// button, the search button and menu, the brand and the "Log In"
+    /// button; no notifications, favorites or account menu, and no time
+    /// zone detection. The login link's `next` is the page's path, as
+    /// [`WebUser::login_next()`] gives it.
+    async fn public<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        headers: &HeaderMap,
+    ) -> Result<Self, PageError> {
+        let config = state.config();
+        if !config.allow_public() {
+            return Err(PageError::Fallback("logged out"));
+        }
+        let next = viewer
+            .login_next()
+            .ok_or(PageError::Fallback("a login link Rust can't encode"))?;
+        let login_uri = format!(
+            "{}?next={}",
+            config.uri("/auth/start/").map_err(internal)?,
+            next.replace('/', "%2F")
+        );
+        Self::logged_out_with(state, headers, viewer.csrf_token.clone(), Some(login_uri)).await
+    }
+
+    async fn logged_out_with<S: WebState>(
+        state: &S,
+        headers: &HeaderMap,
+        csrf_token: String,
+        login_uri: Option<String>,
+    ) -> Result<Self, PageError> {
+        let config = state.config();
         if config.is_read_only()
             && config
                 .value("cluster.databases")
@@ -666,6 +720,7 @@ impl Chrome {
         };
         let motd =
             crate::shell::Motd::from_config(config).map(|motd| (motd.title, motd.message_html));
+        let logged_out_favicons = favicons(state, login_uri.is_none()).await?;
         Ok(Self {
             user_name: String::new(),
             real_name: String::new(),
@@ -678,8 +733,9 @@ impl Chrome {
             server_https: crate::php_headers::is_https(headers),
             unverified: false,
             anonymous: true,
+            login_uri,
             read_only: config.is_read_only(),
-            favicons: favicons(state).await?,
+            favicons: logged_out_favicons,
             favorites: None,
             time_zone_offset: 0,
             ignore_offset: Value::Null,
@@ -1477,7 +1533,12 @@ impl Chrome {
     ) -> String {
         resources.require("phabricator-main-menu-view");
         let header_id = resources.unique_id();
-        let (bubble, dropdown, aural) = self.notification_menu(resources);
+        // A logged-out viewer of a public install has no notification menu.
+        let (bubble, dropdown, aural) = if self.anonymous {
+            (String::new(), String::new(), String::new())
+        } else {
+            self.notification_menu(resources)
+        };
 
         // `renderApplicationMenuButton()`.
         let app_button = (!application_menu.is_empty()).then(|| {
@@ -1566,6 +1627,52 @@ impl Chrome {
                 Some(&aural),
             )
         };
+
+        // A logged-out viewer of a public install: the "Log In" button is
+        // the only bar extension (`PhabricatorAuthMainMenuBarExtension`).
+        if let (true, Some(login_uri)) = (self.anonymous, &self.login_uri) {
+            let app_button = app_button.map(|button| button.render(resources));
+            let logo = self.logo(resources);
+            let search = self.search_view(resources, application, &search_id);
+            let search_item = ListItem {
+                kind: "type-link",
+                children: search,
+                view: TagView {
+                    classes: vec!["phabricator-main-menu-search".to_owned()],
+                    ..TagView::default()
+                },
+                ..ListItem::default()
+            };
+            let search_menu = super::views::list_view(
+                resources,
+                &[search_item],
+                &TagView {
+                    classes: vec!["phabricator-search-menu".to_owned()],
+                    ..TagView::default()
+                },
+                None,
+            );
+            let login = Button {
+                text: Some("Log In".to_owned()),
+                no_css: true,
+                ..Button::link(login_uri.clone())
+            }
+            .class("phabricator-core-login-button")
+            .render(resources);
+            return phutil_tag(
+                "div",
+                &Attrs::new()
+                    .with(
+                        "class",
+                        "phabricator-main-menu phabricator-main-menu-background",
+                    )
+                    .with("id", header_id),
+                Some(&format!(
+                    "{}{search_button}{logo}{alerts}{aural}{search_menu}{login}",
+                    app_button.unwrap_or_default(),
+                )),
+            );
+        }
 
         // The bar extensions, by order: favorites, then the account menu.
         let favorites = self.favorites.as_ref().map(|entries| {
@@ -1755,7 +1862,7 @@ impl Chrome {
                 }),
             );
         }
-        let menu = if self.anonymous {
+        let menu = if self.anonymous && self.login_uri.is_none() {
             self.logged_out_menu(resources)
         } else {
             self.main_menu(resources, page.application, &page.application_menu)

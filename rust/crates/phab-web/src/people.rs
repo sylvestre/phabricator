@@ -109,7 +109,7 @@ async fn projects<S: WebState>(
 /// `GET /p/{username}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(username): Path<String>,
@@ -126,6 +126,7 @@ pub(crate) async fn show<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;
