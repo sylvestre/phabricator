@@ -1329,10 +1329,9 @@ pub(crate) async fn render_route<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: Style,
-    headers: HeaderMap,
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
-    uri: axum::http::Uri,
+    (uri, headers): (axum::http::Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
     let id = super::parse_id(&id)?;

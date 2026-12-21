@@ -609,7 +609,7 @@ async fn comparison_changesets<S: WebState>(
         .chain(&versus_changesets)
         .map(|changeset| changeset.id)
         .collect();
-    let mut inlines = inlines(state, viewer, &ids).await?;
+    let inlines = inlines(state, viewer, &ids).await?;
     // What each shown changeset compares: the target's (with the versus
     // changeset of the same file) and the files only `versus` has.
     let mut shown: Vec<(Changeset, Option<Changeset>)> = Vec::new();
@@ -626,89 +626,103 @@ async fn comparison_changesets<S: WebState>(
         ..phab_diff::view::ViewOptions::default()
     };
     let rendered = tokio::task::spawn_blocking(move || {
-        let mut built: Vec<(Changeset, Vec<diff_html::Inline>)> = Vec::new();
-        let side = |inlines: Vec<diff_html::Inline>, new_on: bool| -> Vec<diff_html::Inline> {
-            // Comments on the side `new_on` names show on the left (old)
-            // side of the comparison.
-            inlines
-                .into_iter()
-                .filter(|inline| inline.is_new_file == new_on)
-                .map(|mut inline| {
-                    inline.is_new_file = false;
-                    inline
-                })
-                .collect()
-        };
-        for (changeset, paired) in shown {
-            let own = inlines.remove(&changeset.id).unwrap_or_default();
-            match paired {
-                None => built.push((changeset, own)),
-                Some(other) => {
-                    let comparison = crate::changeset_view::comparison_changeset(
-                        &other,
-                        Some(&changeset),
-                        &options.diff_command,
-                    );
-                    match comparison {
-                        Ok(mut comparison) => {
-                            comparison.file_type = changeset.file_type;
-                            comparison.change_type = ChangeType::Change;
-                            // The right side is `changeset`'s new file, the
-                            // left `other`'s new file.
-                            let mut shown_inlines: Vec<diff_html::Inline> =
-                                own.into_iter().filter(|inline| inline.is_new_file).collect();
-                            shown_inlines.extend(side(
-                                inlines.remove(&other.id).unwrap_or_default(),
-                                true,
-                            ));
-                            built.push((comparison, shown_inlines));
-                        }
-                        Err(_) => built.push((changeset, own)),
-                    }
-                }
-            }
-        }
-        for changeset in reverted {
-            let own = inlines.remove(&changeset.id).unwrap_or_default();
-            let Ok(mut comparison) =
-                crate::changeset_view::comparison_changeset(&changeset, None, &options.diff_command)
-            else {
-                continue;
-            };
-            comparison.file_type = changeset.file_type;
-            comparison.change_type = ChangeType::Change;
-            // Left: its new file; right: its old file.
-            let shown_inlines: Vec<diff_html::Inline> = own
-                .into_iter()
-                .map(|mut inline| {
-                    inline.is_new_file = !inline.is_new_file;
-                    inline
-                })
-                .collect();
-            built.push((comparison, shown_inlines));
-        }
-        let mut order: Vec<Changeset> = built.iter().map(|(changeset, _)| changeset.clone()).collect();
-        phab_diff::sort_for_display(&mut order);
-        order
-            .iter()
-            .filter_map(|sorted| {
-                built
-                    .iter()
-                    .find(|(changeset, _)| changeset.id == sorted.id)
-            })
-            .map(|(changeset, inlines)| match phab_diff::view::build(changeset, &options) {
-                Ok(view) => diff_html::changeset_with_inlines(&view, inlines, searchfox.as_ref()),
-                Err(error) => {
-                    tracing::warn!(%error, changeset = changeset.id, "comparison failed to render");
-                    "<section class=\"changeset\"><p class=\"changeset-shield\">This file could not be shown.</p></section>"
-                        .to_owned()
-                }
-            })
-            .collect()
+        render_comparison((shown, reverted), inlines, &options, searchfox.as_ref())
     })
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
     Ok((Some(target.id), rendered))
+}
+
+/// The changesets of [`comparison_changesets()`] drawn with their inline
+/// comments: runs `diff`, call it from a blocking task.
+fn render_comparison(
+    (shown, reverted): (Vec<(Changeset, Option<Changeset>)>, Vec<Changeset>),
+    mut inlines: std::collections::HashMap<i64, Vec<diff_html::Inline>>,
+    options: &phab_diff::view::ViewOptions,
+    searchfox: Option<&Tree>,
+) -> Vec<String> {
+    let mut built: Vec<(Changeset, Vec<diff_html::Inline>)> = Vec::new();
+    let side = |inlines: Vec<diff_html::Inline>, new_on: bool| -> Vec<diff_html::Inline> {
+        // Comments on the side `new_on` names show on the left (old)
+        // side of the comparison.
+        inlines
+            .into_iter()
+            .filter(|inline| inline.is_new_file == new_on)
+            .map(|mut inline| {
+                inline.is_new_file = false;
+                inline
+            })
+            .collect()
+    };
+    for (changeset, paired) in shown {
+        let own = inlines.remove(&changeset.id).unwrap_or_default();
+        match paired {
+            None => built.push((changeset, own)),
+            Some(other) => {
+                let comparison = crate::changeset_view::comparison_changeset(
+                    &other,
+                    Some(&changeset),
+                    &options.diff_command,
+                );
+                match comparison {
+                    Ok(mut comparison) => {
+                        comparison.file_type = changeset.file_type;
+                        comparison.change_type = ChangeType::Change;
+                        // The right side is `changeset`'s new file, the
+                        // left `other`'s new file.
+                        let mut shown_inlines: Vec<diff_html::Inline> = own
+                            .into_iter()
+                            .filter(|inline| inline.is_new_file)
+                            .collect();
+                        shown_inlines
+                            .extend(side(inlines.remove(&other.id).unwrap_or_default(), true));
+                        built.push((comparison, shown_inlines));
+                    }
+                    Err(_) => built.push((changeset, own)),
+                }
+            }
+        }
+    }
+    for changeset in reverted {
+        let own = inlines.remove(&changeset.id).unwrap_or_default();
+        let Ok(mut comparison) =
+            crate::changeset_view::comparison_changeset(&changeset, None, &options.diff_command)
+        else {
+            continue;
+        };
+        comparison.file_type = changeset.file_type;
+        comparison.change_type = ChangeType::Change;
+        // Left: its new file; right: its old file.
+        let shown_inlines: Vec<diff_html::Inline> = own
+            .into_iter()
+            .map(|mut inline| {
+                inline.is_new_file = !inline.is_new_file;
+                inline
+            })
+            .collect();
+        built.push((comparison, shown_inlines));
+    }
+    let mut order: Vec<Changeset> = built
+        .iter()
+        .map(|(changeset, _)| changeset.clone())
+        .collect();
+    phab_diff::sort_for_display(&mut order);
+    order
+        .iter()
+        .filter_map(|sorted| {
+            built
+                .iter()
+                .find(|(changeset, _)| changeset.id == sorted.id)
+        })
+        .map(|(changeset, inlines)| match phab_diff::view::build(changeset, options) {
+            Ok(view) => diff_html::changeset_with_inlines(&view, inlines, searchfox),
+            Err(error) => {
+                tracing::warn!(%error, changeset = changeset.id, "comparison failed to render");
+                "<section class=\"changeset\"><p class=\"changeset-shield\">This file could not be shown.</p></section>"
+                    .to_owned()
+            }
+        })
+        .collect()
 }
 
 /// The ID of `D123`; `D0123` is not a monogram.
