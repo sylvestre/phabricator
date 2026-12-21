@@ -1164,7 +1164,7 @@ pub(crate) async fn phabricator<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| ENGINE.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key.filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none()) {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
@@ -1559,7 +1559,13 @@ async fn render_saved<S: WebState>(
     let mut controls = controls(viewer, "");
     for control in &mut controls {
         match control {
-            Control::Text { name, value, .. } => *value = Some(saved.text(name)?),
+            Control::Text { name, value, .. } => {
+                *value = Some(match name.as_str() {
+                    // `PhabricatorSearchStringListField`'s control.
+                    "ancestorsOf" | "identifiers" => saved.list(name)?.join(", "),
+                    other => saved.text(other)?,
+                });
+            }
             Control::Tokenizer { name, tokens, .. } => {
                 *tokens =
                     crate::search_form::user_tokens(state, viewer, &saved.list(name)?).await?;
