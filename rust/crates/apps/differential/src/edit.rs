@@ -67,6 +67,7 @@ mod bugzilla;
 mod close_by_commit;
 mod commits;
 mod custom_fields;
+pub mod cycles;
 mod dependencies;
 mod files;
 mod herald_actions;
@@ -3293,15 +3294,6 @@ async fn plan_links(
     wanted: &Wanted,
     revision: &Revision,
 ) -> Result<Vec<Link>, MethodError> {
-    // Parents or children the revision has already have no effect: the
-    // editor drops them as it continues on no effect.
-    let stack = match &wanted.stack {
-        Some((edge_type, edit)) => {
-            let planned = stack::plan(request, revision, *edge_type, edit).await;
-            drop_no_effect((request, wanted.continues), revision, planned).await?
-        }
-        None => None,
-    };
     // expandCustomRemarkupBlockTransactions(): the dependencies, then the
     // reverts, neither of which the texts then mention, in the fields'
     // texts joined (several only in a new revision, whose dropped texts are
@@ -3312,11 +3304,27 @@ async fn plan_links(
         .map(|(_, text)| text.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
-    // combineTransactions() would merge the dependencies into the parents.
-    if wanted.stack.is_some() && !dependencies::depends_on(&corpus).is_empty() {
-        return Err(MethodError::Unsupported("parents and dependencies"));
-    }
-    let (dependency, mut unmentionable) = dependencies::plan(request, revision, &corpus).await?;
+    let named = dependencies::named(request, revision, &corpus).await?;
+    let mut unmentionable: Vec<String> = named
+        .iter()
+        .map(|found| found.phid.as_str().to_owned())
+        .collect();
+    // Parents or children the revision has already have no effect: the
+    // editor drops them as it continues on no effect. combineTransactions()
+    // merges the dependencies into the parents (both edges of type 5).
+    let (stack, dependency) = match &wanted.stack {
+        Some((edge_type, edit)) => {
+            let parents = *edge_type == edges::REVISION_DEPENDS_ON_REVISION;
+            if !parents && !named.is_empty() {
+                return Err(MethodError::Unsupported("children and dependencies"));
+            }
+            let merged: &[String] = if parents { &unmentionable } else { &[] };
+            let planned = stack::plan(request, revision, *edge_type, (edit, merged)).await;
+            let stack = drop_no_effect((request, wanted.continues), revision, planned).await?;
+            (stack, None)
+        }
+        None => (None, dependencies::plan(request, revision, named).await?),
+    };
     let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);
     let mention =

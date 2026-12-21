@@ -55,7 +55,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
-use phab_app_differential::edit::Source;
+use phab_app_differential::edit::{Source, cycles};
 use phab_app_differential::storage::{self, Revision};
 use phab_core::{Phid, PhidType};
 use phab_db::edges;
@@ -413,33 +413,43 @@ async fn transaction<S: WebState>(
 }
 
 /// The cycle PHP's edge editor finds (`PhabricatorEdgeCycleException`)
-/// when the revision's parents become `parents`, if Rust knows it: its
-/// only parent depends only on it, so `detectCycles()` walks there and
-/// back from the revision, the first source of the new edges.
-async fn known_cycle<S: WebState>(
+/// when the revision's related revisions of `edge_type` become `related`.
+async fn find_cycle<S: WebState>(
     state: &S,
     revision: &Revision,
-    parents: &[String],
+    edge_type: i64,
+    related: &[String],
 ) -> Result<Option<Vec<Phid>>, PageError> {
-    let [parent] = parents else {
-        return Ok(None);
-    };
-    let parent = Phid::new(parent.as_str());
-    let grandparents = edges::load_destination_phids(
+    let current: Vec<String> = edges::load_destination_phids(
         state.database(),
-        std::slice::from_ref(&parent),
-        &[edges::REVISION_DEPENDS_ON_REVISION],
+        std::slice::from_ref(&revision.phid),
+        &[edge_type],
         None,
     )
-    .await?;
-    if grandparents != [revision.phid.clone()] {
-        return Ok(None);
-    }
-    Ok(Some(vec![
-        revision.phid.clone(),
-        parent,
-        revision.phid.clone(),
-    ]))
+    .await?
+    .into_iter()
+    .map(Phid::into_string)
+    .collect();
+    let added: Vec<String> = related
+        .iter()
+        .filter(|phid| !current.contains(phid))
+        .cloned()
+        .collect();
+    let removed: Vec<String> = current
+        .iter()
+        .filter(|phid| !related.contains(phid))
+        .cloned()
+        .collect();
+    let cycle = cycles::detect(
+        state.database(),
+        revision.phid.as_str(),
+        edge_type,
+        &added,
+        &removed,
+    )
+    .await
+    .map_err(web_edit::editor_error)?;
+    Ok(cycle.map(|cycle| cycle.iter().map(|phid| Phid::new(phid.as_str())).collect()))
 }
 
 /// PHP's dialog of a refused post (`newUnrelatableObjectResponse()`,
@@ -570,8 +580,9 @@ pub(crate) async fn dialog<S: WebState>(
         // form's does.
         let edit = (revision.id, vec![transaction]);
         match web_edit::apply(state, &viewer, edit, Source::EditForm, false).await {
-            Err(PageError::Fallback(CYCLES)) if relationship == PARENTS => {
-                let Some(cycle) = known_cycle(state, &revision, &parents).await? else {
+            Err(PageError::Fallback(CYCLES)) if relationship != COMMITS => {
+                let edge_type = relationship.edge_type;
+                let Some(cycle) = find_cycle(state, &revision, edge_type, &parents).await? else {
                     return Err(PageError::Fallback(CYCLES));
                 };
                 let handles =
