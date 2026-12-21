@@ -561,6 +561,17 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Expressions régulières des règles de références** : compilées par `preg::compile_php` (PCRE2, comme PHP) seulement pour vérifier qu'elles compilent ; elles ne sont pas exécutées par Rust. Une expression que PHP refuserait avec un avertissement va à PHP.
 - **Nombres flottants** : serde lit désormais les flottants exactement (`float_roundtrip`, pour tout l'espace de travail), comme PHP ; seuls ceux que PHP imprime de la même façon sont écrits.
 
+**Ajouts du 21 décembre, pages modernes** (pages de lecture dans le style moderne ; branche `wip/modern-read` ; `rust/crates/phab-web/src/{revision,revision_queries,changeset_view,people_logs,web_edit}.rs`, `files/mod.rs`, `dashboards/phui_pages.rs`, `system/{fulltext,conduit,home}.rs`, `settings/lists.rs`, `harbormaster/lists.rs`, `profile_menu/view.rs`, et les templates `revision.html`, `file.html`, `settings.html`) :
+
+- **Comparaisons de diffs** (`/D<id>?vs=`, `/D<id>/new/`) : mêmes contrôles qu'avant (application, révision visible, diffs de la révision) ; les commentaires en ligne des deux diffs passent par le même filtre de politique (`visible_subjects`) que la page d'un diff seul, et seuls ceux du côté affiché sont montrés. Le texte des fichiers est échappé par le rendu des changesets existant. Le diff brut d'une comparaison reste à PHP.
+- **Résultats de la recherche plein texte** : même requête et même filtrage que le style Phabricator (poignées complètes, politique de chaque objet) ; les titres sont échappés avant la mise en gras des termes (`embolden()`), les termes affichés sont échappés.
+- **Lignes d'un fichier** (`/F<id>$<lignes>`, `/file/view/<id>/[<moteur>/]$<lignes>`) : même chargement (`load_visible`, politique du fichier, fichiers supprimés exclus) ; le texte est échappé par Askama. La clé de moteur est ignorée.
+- **Journal d'activité des réglages** : les mêmes entrées (celles de l'utilisateur ou qu'il a faites), la même règle d'affichage de l'adresse IP (`remote_address_for`) ; les liens de poignées sont échappés (`link_html`).
+- **Page autonome d'un panneau** (`/dashboard/panel/render/<id>/`) : même contrôle de visibilité (`visible_panel`, exception de politique sinon). La réponse Ajax est la même dans les deux styles (le protocole des tableaux de bord), comme celle des aperçus de commentaire (`web_edit`), qui gardent leurs contrôles (CSRF, politique, brouillon).
+- **Requêtes enregistrées** : une requête de buildables ne s'affiche que si elle ne contraint rien (sinon PHP) ; la page liste ce que liste « All Buildables », avec le même filtrage. Le formulaire avancé des révisions posté sans `__form__` enregistre la requête comme PHP (même validation) puis montre le formulaire moderne ; les jetons sont réaffichés tels quels, échappés.
+- **Accueil personnalisé** : le menu et l'élément par défaut sont ceux de `/home/menu/view/` (mêmes contrôles de visibilité des éléments et des tableaux de bord).
+- **Documentation d'une méthode Conduit** : les méthodes à pages de documentation de moteur ont la page moderne et un lien vers celle de PHP ; la chaîne de requête est ignorée (la page n'a pas de formulaire).
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.

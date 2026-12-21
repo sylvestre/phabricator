@@ -6829,3 +6829,81 @@ Verification:
   `phab-app-dashboard` and `phab-web`: 1293 passed, 0 failed.
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings`, `test-nginx-routing.sh` (0 failures).
+
+## 2026-12-21: modern style of the remaining read pages (branch `wip/modern-read`)
+
+After `wip/modern-tail`, 18 places still sent the modern style (`phab_style=modern`) to PHP
+(421). 13 of them were read pages or features with no modern template. They are now drawn by
+Rust in the modern style, with the existing modern templates and pieces (`PageBuilder` /
+`system.html`, `revision.html`, `file.html`, `settings.html`, `profile_menu.html`,
+`search_form.html`). Each one keeps its handler's data and checks (application, policy,
+visibility); only the rendering differs. The Phabricator style is unchanged: its code paths are
+the same, and a modern page answered to a viewer in the Phabricator style still goes to PHP.
+
+Now drawn in the modern style (13 sites):
+
+- **Comparisons between diffs** (`/D<id>?vs=<id>`, and `/D<id>/new/` when the diff changed since
+  the viewer's last action): `revision.rs` `comparison_changesets()`. Changesets of the same file
+  in both diffs show what changed between their new files (`changeset_view::comparison_changeset()`,
+  the comparison the Ajax renderer uses). A file only the diff shown has shows as it is, and a
+  file only the other diff had shows reverted. Inline comments the viewer may see show on the
+  side they were made on, when that side is shown. A notice names the two diffs and links to the
+  diff alone. The raw diff of a comparison (`&download=true`) stays with PHP in both styles.
+- **File lines and engine keys** (`/F<id>$<lines>`, `/file/view/<id>/[<engine>/][$<lines>]`):
+  text files show numbered lines, with the selected ones highlighted (`.file-lines`). An engine
+  key changes nothing on the modern page (PHP also shows its default engine for a key it doesn't
+  know).
+- **Panel rendering** (`/dashboard/panel/render/<id>/`): the standalone page of a panel the
+  viewer can see ("Standalone View"), drawn by the modern panel renderer. A panel they can't
+  see gets the policy exception. The Ajax answer (`panelMarkup`) is the dashboards' protocol, the
+  same JSON in both styles: in the modern style PHP's fallback gave the same answer.
+- **Fulltext results** (`/search/query/<key>/`): the same query, filtering and pager
+  (`Results::load()`, shared with the Phabricator style), as a list with the terms in bold, the
+  type and "Closed" as attributes, the terms searched for as tags, and the builtin queries as
+  navigation. Queries PHP's compiler rejects, saved and pinned queries, and the advanced form
+  stay PHP's in both styles.
+- **Conduit method pages** (`/conduit/method/<name>/`): methods with engine documentation pages
+  (search and edit engines) get the modern page, with a section linking to PHP's documentation.
+  A query string is ignored, as the page has no form to fill.
+- **Home page**: a query string other than the bucket is ignored. A customized home menu (stored
+  items) is drawn as `/home/menu/view/` draws it (`profile_menu::customized_home()`): the menu and
+  its default item (the builtin home, a dashboard, an empty state).
+- **Settings activity logs** (`/settings/user/<name>/page/activity/`): the same entries
+  (`RelatedLogs`) and the same address rule, as a settings table.
+- **Harbormaster saved buildable queries** (`/harbormaster/query/<key>/`): a saved query which
+  constrains nothing (empty fields, the default order) lists what "All Buildables" lists. Queries
+  with constraints stay with PHP.
+- **Comment previews** (`web_edit`, `__preview__`): the Ajax answer is the same in both styles
+  (the comment form's protocol, which PHP's fallback answered with the same JSON).
+- **The revision advanced search form posted without `__form__`**: the query is validated and
+  saved as PHP saves it, then shown on the modern "Advanced Search" form (`search_form.html`),
+  with its tokens as text and its order and bucket selected. A fulltext query in that post is
+  read by PHP as a saved query's key, so it stays with PHP in both styles.
+
+Counts: modern-style fallback sites in `phab-web/src` went from 18 to 5. The heuristic is the
+one `wip/modern-errors` and `wip/modern-tail` used: each `Fallback` reached only in the modern
+style, outside workflow requests. The 5 left:
+
+- By rule (4): one-time login, email verification, Conduit tokens and the temporary tokens panel
+  (with MFA, passwords and OAuth).
+- Workflow requests (`error_pages::workflow_result`, 1).
+
+Verification (fresh copies `fab70` of `/tmp/parity-dumps/cebu-20261216.sql`, built from this
+branch):
+
+- page-compare `--style phabricator`: alice 841 / 10 / 4, admin (`--viewer-pages admin`)
+  897 / 22 / 4, as on `rust-port`. The 4 DIFFERENT are D9115's, as before.
+- `parity-all.sh` on the corpora of the touched handlers (`previews`, `previews-alice`,
+  `fallbacks`, `differential-saved-queries-alice`, `saved-queries`, `saved-queries-alice`,
+  `saved-queries-harbormaster`, `saved-queries-harbormaster-alice`; Phabricator style, a second
+  fresh copy): 107 / 9 / 0 (116 scenarios, verdicts == scenarios).
+- Tests with MySQL of `phab-web`: 665 passed, 0 failed. Tests that asserted the old fallbacks
+  now assert the modern pages (structure, escaping, policy filtering, no fallback):
+  `changeset_pages` (comparisons, with inline comments of both sides and one not shown),
+  `fulltext` (`results_render_in_the_modern_style`), `styles` (file lines, the activity logs
+  panel with another user's entry hidden, the panel page, its policy exception and its Ajax
+  answer equal in both styles), `system` (method documentation, customized home), `web_edit`
+  (the same preview in both styles), `harbormaster` (saved buildable queries) and
+  `saved_queries` (the advanced form posted without `__form__`).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, and `test-nginx-routing.sh` (0 failures) are clean.
