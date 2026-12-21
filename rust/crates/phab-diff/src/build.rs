@@ -250,7 +250,7 @@ pub fn latin1_text(bytes: &[u8]) -> String {
 /// Whether PHP reads `bytes`, which aren't UTF-8, as ISO-8859-1: the
 /// texts of hunks without an encoding (`getUTF8StringFromStorage()`)
 /// are converted from `mb_detect_encoding()`'s guess among JIS, EUC-JP,
-/// Shift_JIS and ISO-8859-1. Only bytes which can't be any of the
+/// Shift JIS and ISO-8859-1. Only bytes which can't be any of the
 /// Japanese encodings (with the bytes they allow at least, which is
 /// wider than what mbstring maps) and have no C1 control byte are
 /// claimed: ISO-8859-1 is then the only candidate without errors.
@@ -283,7 +283,7 @@ fn could_be_euc_jp(bytes: &[u8]) -> bool {
     true
 }
 
-/// Whether `bytes` follow Shift_JIS's byte structure, its odd single
+/// Whether `bytes` follow Shift JIS's byte structure, its odd single
 /// bytes allowed.
 fn could_be_shift_jis(bytes: &[u8]) -> bool {
     let trail =

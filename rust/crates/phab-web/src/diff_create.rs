@@ -786,9 +786,8 @@ async fn respond<S: WebState>(
             return Err(PageError::Fallback("uploaded diffs which aren't UTF-8"));
         }
         // Only the diff PHP saves: its forms again would show the bytes.
-        let id = match create_diff_from_bytes(state, viewer, (&bytes, &form)).await? {
-            Ok(id) => id,
-            Err(_) => return Err(PageError::Fallback("uploaded diffs which aren't UTF-8")),
+        let Ok(id) = create_diff_from_bytes(state, viewer, (&bytes, &form)).await? else {
+            return Err(PageError::Fallback("uploaded diffs which aren't UTF-8"));
         };
         let path = match revision {
             Some(revision) => format!("/differential/diff/{id}/?revisionID={}", revision.id),

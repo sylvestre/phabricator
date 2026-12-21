@@ -1764,9 +1764,7 @@ async fn comparison_ajax<S: WebState>(
     .await?;
     // PHP forces the encoding on the comparison's own hunks.
     if view_state.encoding.is_some() {
-        return Err(PageError::Fallback(
-            "comparisons in an encoding the viewer forced",
-        ));
+        return Err(PageError::Fallback("comparisons in a forced encoding"));
     }
     let (lint, coverage) = comparison_results(
         state,

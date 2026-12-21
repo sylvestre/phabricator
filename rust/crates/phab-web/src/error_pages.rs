@@ -75,6 +75,18 @@ pub struct Unhandled {
 }
 
 impl Unhandled {
+    /// The exception `class` with `message`, raised by `controller`
+    /// before it made node IDs or metadata.
+    pub(crate) fn raised(class: &'static str, message: &str, controller: Controller) -> PageError {
+        PageError::Unhandled(Box::new(Self {
+            class,
+            message: message.to_owned(),
+            controller,
+            node_ids: 0,
+            metadata: Vec::new(),
+        }))
+    }
+
     /// `AphrontQueryException` of a `NOT NULL` column saved as null
     /// (MySQL's error 1048, in strict mode), as `controller` raises it.
     pub(crate) fn null_column(column: &str, controller: Controller) -> PageError {

@@ -958,7 +958,8 @@ async fn menu_item_forms_create_and_edit_items() {
             "{path}"
         );
     }
-    // Form items show their form; the forms of real engines are PHP's.
+    // Form items show their form; the forms of the configurable engines
+    // are saved.
     let (status, body) = page(&test_db, "/portal/view/1/new/global/editengine/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("formKey"), "{body}");
@@ -967,10 +968,30 @@ async fn menu_item_forms_create_and_edit_items() {
         ("editEngine", "true"),
         ("formKey", "differential.revision/default"),
     ];
+    location(&post(&test_db, item, &revision_form).await);
+    let saved = "FROM `{ns}_search`.search_profilepanelconfiguration WHERE menuItemKey = \
+                 'editengine' AND menuItemProperties LIKE '%differential.revision%'";
     assert_eq!(
-        fallback_reason(&post(&test_db, item, &revision_form).await),
-        "forms of edit engines"
+        lines(
+            &test_db,
+            &format!("SELECT menuItemProperties AS line {saved}")
+        )
+        .await,
+        [r#"{"formKey":"differential.revision\/default"}"#]
     );
+    // Undone, IDs included, for the items below.
+    test_db
+        .execute(&format!(
+            "DELETE x FROM `{{ns}}_search`.search_profilepanelconfigurationtransaction x \
+             JOIN `{{ns}}_search`.search_profilepanelconfiguration c ON c.phid = x.objectPHID \
+             WHERE c.menuItemKey = 'editengine' \
+               AND c.menuItemProperties LIKE '%differential.revision%'; \
+             DELETE {saved}; \
+             ALTER TABLE `{{ns}}_search`.search_profilepanelconfiguration AUTO_INCREMENT = 1; \
+             ALTER TABLE `{{ns}}_search`.search_profilepanelconfigurationtransaction \
+               AUTO_INCREMENT = 1"
+        ))
+        .await;
     // An engine this install lacks has no form: PHP's error, nothing
     // written.
     let missing = [
@@ -1093,13 +1114,13 @@ async fn menu_item_forms_create_and_edit_items() {
             r#"profilepanel.property null "link" {"property.key":"icon","core.default":true}"#,
         ]
     );
-    // One publish task per save.
+    // One publish task per save, the revision form item's included.
     let tasks = lines(
         &test_db,
         "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
     )
     .await;
-    assert_eq!(tasks, ["5"]);
+    assert_eq!(tasks, ["6"]);
 
     test_db.drop_databases().await;
 }

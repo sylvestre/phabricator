@@ -156,9 +156,9 @@ async fn comment_exception<S: WebState>(
     if file.author_phid.as_ref() == Some(&viewer.user.phid) {
         return Ok(saved);
     }
-    let engine = phab_remarkup::phabricator::engine(
-        phab_app_differential::markup::engine_config(state.config()),
-    );
+    let engine = phab_remarkup::phabricator::engine(phab_app_differential::markup::engine_config(
+        state.config(),
+    ));
     let usernames: Vec<String> = engine
         .prepare(comment.as_bytes(), phab_remarkup::Mode::Html)
         .mentioned_usernames()
@@ -208,7 +208,9 @@ async fn comment_exception<S: WebState>(
             && phab_db::rows::flag(row, "isApproved")?
             && !phab_db::rows::flag(row, "isMailingList")?;
         if !active || !matches!(file.view_policy.as_str(), "users" | "public") {
-            return Ok(PageError::Fallback("mentions of users who may not see the file"));
+            return Ok(PageError::Fallback(
+                "mentions of users who may not see the file",
+            ));
         }
         subscribed = true;
     }
@@ -233,15 +235,17 @@ async fn comment_exception<S: WebState>(
     if !only_mentions {
         return Ok(PageError::Fallback("comments with other objects"));
     }
-    Ok(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-        class: "Exception",
-        message: "Testing for capability \"interact\" on an object (\"PhabricatorFile\") \
+    Ok(PageError::Unhandled(Box::new(
+        crate::error_pages::Unhandled {
+            class: "Exception",
+            message: "Testing for capability \"interact\" on an object (\"PhabricatorFile\") \
                   which does not support that capability."
-            .to_owned(),
-        controller: crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/"),
-        node_ids: 0,
-        metadata: [hovercards.clone(), hovercards.clone(), hovercards].concat(),
-    })))
+                .to_owned(),
+            controller: crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/"),
+            node_ids: 0,
+            metadata: [hovercards.clone(), hovercards.clone(), hovercards].concat(),
+        },
+    )))
 }
 
 /// Whether the file has comments (`PhabricatorFileTransactionQuery` of
