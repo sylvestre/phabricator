@@ -67,6 +67,8 @@ pub(crate) struct Engine<'a> {
 /// Other engines' pages are PHP's for them.
 const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorFeedSearchEngine", &["projects"]),
+    ("PhabricatorFileSearchEngine", &["authored"]),
+    ("HeraldRuleSearchEngine", &["authored"]),
     (
         "DifferentialRevisionSearchEngine",
         &[
@@ -126,6 +128,15 @@ impl Engine<'_> {
         self.navigation_of(&builtins, selected, false)
     }
 
+    /// [`Self::navigation()`] of a viewer who may be logged out.
+    pub(crate) fn navigation_for(&self, viewer: &WebUser, selected: Option<&str>) -> Vec<ListItem> {
+        if viewer.is_anonymous() {
+            self.viewer_navigation(&[], selected, true)
+        } else {
+            self.navigation(selected)
+        }
+    }
+
     /// The side navigation of a search page's [`Frame`]: a logged-out
     /// visitor's lists the builtin queries PHP gives them, without "Edit
     /// Queries..." (`addNavigationItems()`).
@@ -133,7 +144,8 @@ impl Engine<'_> {
         self.viewer_navigation(&frame.named, selected, frame.logged_out)
     }
 
-    /// [`Self::named_navigation()`] of a viewer who may be logged out.
+    /// The side navigation of a viewer with these named queries
+    /// ([`load_named_queries()`], of any engine), who may be logged out.
     pub(crate) fn viewer_navigation(
         &self,
         named: &[NamedQuery],
@@ -275,7 +287,10 @@ impl Engine<'_> {
             let builtins = self.builtins_of(true);
             match key {
                 None => builtins.first().copied(),
-                Some(key) => builtins.iter().find(|(builtin, _)| *builtin == key).copied(),
+                Some(key) => builtins
+                    .iter()
+                    .find(|(builtin, _)| *builtin == key)
+                    .copied(),
             }
         } else {
             self.builtin(key)

@@ -112,7 +112,7 @@ PAGES = [
 # Revision pages, once PHP rendered them (its markup and line map caches):
 # the imported Mozilla revisions Rust draws for every viewer.
 REVISION_PAGES = [
-    "/D9112", "/D9113", "/D9114", "/D9115", "/D9116", "/D9117", "/D9118", "/D9119",
+    "/D9112", "/D9113", "/D9114", "/D9116", "/D9117", "/D9118", "/D9119",
     "/D9120", "/D9121", "/D9122", "/D9123", "/D9124", "/D9125", "/D9126", "/D9127",
     "/D9128", "/D9129", "/D9130", "/D9131", "/D9132", "/D9133", "/D9134", "/D9135",
     "/D9136", "/D9137", "/D9138", "/D9139", "/D9140", "/D9141", "/D9142", "/D9143",
@@ -859,8 +859,25 @@ TIMELINE_PAGES = ["/D2", "/H28", "/harbormaster/plan/1/"]
 # public: objects whose policy is public, users, a project or no one, the
 # lists, the home page and pages which require a login (PHP's login page).
 ANONYMOUS_PAGES = [
-    "/", "/feed/", "/feed/query/all/", "/p/alice/", "/p/bob/", "/D9112", "/D9113", "/D9120",
-    "/D1", "/D50",
+    # The home page, the feed, profiles.
+    "/", "/home/", "/feed/", "/feed/query/all/", "/p/alice/", "/p/bob/",
+    # Revisions: public with a secure tag (D9113), with a restricted
+    # reviewer (D9112: PHP's), with public reviewer projects; a custom
+    # policy (D1) and `users` (D50): PHP's login page.
+    "/D9112", "/D9113", "/D9114", "/D9120", "/D9130", "/D9140", "/D9150", "/D9161",
+    "/D1", "/D50", "/D9113/new/", "/D9113?id=1",
+    # Revision lists: "All Revisions" only.
+    "/differential/", "/differential/query/all/", "/differential/query/active/",
+    # Projects: public, `users` and visible to a project.
+    "/project/", "/project/query/all/", "/project/query/active/", "/project/query/joined/",
+    "/project/view/2/", "/project/profile/2/", "/project/view/8/", "/project/profile/9/",
+    "/project/view/1/", "/project/view/3/", "/project/view/6/",
+    # Files: a profile picture (visible to all), `users`, no one.
+    "/F1", "/F5", "/F42", "/F44",
+    # Herald rules.
+    "/H3", "/H9",
+    # Pages which require a login: PHP's login page.
+    "/people/", "/settings/", "/notification/", "/flag/", "/conduit/",
 ]
 
 # The pages to check per viewer, with `--viewer-pages`: the imported

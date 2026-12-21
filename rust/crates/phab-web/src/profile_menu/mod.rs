@@ -501,6 +501,9 @@ struct Loaded {
     forms: HashMap<String, bool>,
     /// The motivators' fact of the day.
     fact: &'static str,
+    /// A logged-out visitor, whose menus have no "Edit Menu"
+    /// (`PhabricatorManageProfileMenuItem` builds no view for them).
+    logged_out: bool,
 }
 
 impl Loaded {
@@ -585,6 +588,7 @@ impl Loaded {
             applications,
             forms,
             fact: motivator::fact_of_the_day(state.config(), state.now()),
+            logged_out: viewer.is_anonymous(),
         })
     }
 }
@@ -669,11 +673,13 @@ fn resolve_item(
             "Manage Menu",
             Some("fa-pencil"),
             named("Edit Menu"),
-            Some(MenuView::link(
-                named("Edit Menu"),
-                engine.item_uri("configure/"),
-                "fa-pencil",
-            )),
+            (!loaded.logged_out).then(|| {
+                MenuView::link(
+                    named("Edit Menu"),
+                    engine.item_uri("configure/"),
+                    "fa-pencil",
+                )
+            }),
         ),
         menu::MANAGE_PORTAL => Resolved {
             content: ItemContent::ManagePortal,

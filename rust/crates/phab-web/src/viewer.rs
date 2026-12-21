@@ -76,7 +76,9 @@ pub async fn anonymous_session<S: WebState>(mut request: Request, next: Next) ->
         return next.run(request).await;
     };
     let config = state.config();
-    if !config.allow_public() || cookie(request.headers(), SESSION_COOKIE).is_some_and(|token| !token.is_empty()) {
+    if !config.allow_public()
+        || cookie(request.headers(), SESSION_COOKIE).is_some_and(|token| !token.is_empty())
+    {
         return next.run(request).await;
     }
     let Some((domain, secure)) = crate::cookies::cookie_domain(request.headers(), config) else {
@@ -88,7 +90,8 @@ pub async fn anonymous_session<S: WebState>(mut request: Request, next: Next) ->
     };
     request.extensions_mut().insert(pending.clone());
     let mut response = next.run(request).await;
-    if !pending.used.load(Ordering::SeqCst) || response.status() == StatusCode::MISDIRECTED_REQUEST {
+    if !pending.used.load(Ordering::SeqCst) || response.status() == StatusCode::MISDIRECTED_REQUEST
+    {
         return response;
     }
     // `setCookie()`: five years.
@@ -103,7 +106,11 @@ pub async fn anonymous_session<S: WebState>(mut request: Request, next: Next) ->
         return crate::fallback_response("an anonymous session cookie");
     };
     let headers = response.headers_mut();
-    let later: Vec<HeaderValue> = headers.get_all(header::SET_COOKIE).iter().cloned().collect();
+    let later: Vec<HeaderValue> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .cloned()
+        .collect();
     headers.remove(header::SET_COOKIE);
     headers.append(header::SET_COOKIE, line);
     for value in later {
@@ -123,7 +130,9 @@ impl<S: WebState> FromRequestParts<Arc<S>> for PublicViewer {
     type Rejection = PageError;
 
     async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, PageError> {
-        WebUser::public_from_parts(state.as_ref(), parts).await.map(Self)
+        WebUser::public_from_parts(state.as_ref(), parts)
+            .await
+            .map(Self)
     }
 }
 

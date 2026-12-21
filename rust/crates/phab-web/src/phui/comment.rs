@@ -733,3 +733,23 @@ mod tests {
         );
     }
 }
+
+/// `PhabricatorApplicationTransactionCommentView::render()` for a
+/// logged-out visitor: the "Log In to Comment" button, to the login page
+/// with the request URI `uri` (a path without a query string; empty when
+/// the controller set none) as `next`.
+pub(crate) fn login_to_comment(resources: &mut Resources, uri: &str) -> String {
+    let next: String = form_urlencoded::byte_serialize(uri.as_bytes()).collect();
+    let button = javelin_tag(
+        resources,
+        "a",
+        Attrs::new()
+            .with("class", "login-to-comment button")
+            .with("href", format!("/login/?next={next}")),
+        Some("Log In to Comment"),
+    );
+    let mut object_box = ObjectBox::new();
+    object_box.flush = true;
+    object_box.children = Box::new(move |_| button);
+    object_box.render(resources)
+}

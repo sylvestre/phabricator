@@ -1730,41 +1730,43 @@ pub(crate) async fn render<S: WebState>(
         ));
         if let Some(visible) = logged_out_form {
             if visible {
-                footer.push_str(&comment::login_to_comment(
+                footer.push_str(&crate::phui::comment::login_to_comment(
                     resources,
                     &format!("/D{}", revision.id),
                 ));
             }
-        } else { match comment::render(
-            resources,
-            &comment::Facts {
-                revision: &revision,
-                reviewers: &reviewers,
-                viewer: &user.phid,
-                authority: &authority,
-                can_edit,
-                active_diff: &active.phid,
-                settings,
-                draft: &draft,
-                projects: &projects,
-                subscribers: &subscribers,
-                handles: &handles,
-                comment_id: &comment_id,
-                csrf: &viewer.csrf_token,
-                viewer_image: &chrome_image(&handles, &user.phid),
-                view_data: &view_data,
-                chunk_threshold: storage.chunk_threshold(),
-                broadcast,
-                secure_member,
-                ai_change_diff,
-            },
-        ) {
-            Ok(html) => footer.push_str(&html),
-            Err(error) => {
-                failure = Some(error);
-                return String::new();
+        } else {
+            match comment::render(
+                resources,
+                &comment::Facts {
+                    revision: &revision,
+                    reviewers: &reviewers,
+                    viewer: &user.phid,
+                    authority: &authority,
+                    can_edit,
+                    active_diff: &active.phid,
+                    settings,
+                    draft: &draft,
+                    projects: &projects,
+                    subscribers: &subscribers,
+                    handles: &handles,
+                    comment_id: &comment_id,
+                    csrf: &viewer.csrf_token,
+                    viewer_image: &chrome_image(&handles, &user.phid),
+                    view_data: &view_data,
+                    chunk_threshold: storage.chunk_threshold(),
+                    broadcast,
+                    secure_member,
+                    ai_change_diff,
+                },
+            ) {
+                Ok(html) => footer.push_str(&html),
+                Err(error) => {
+                    failure = Some(error);
+                    return String::new();
+                }
             }
-        } }
+        }
 
         // The header, then the two columns.
         let (status_name, status_icon, status_color) =
