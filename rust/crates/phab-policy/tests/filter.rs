@@ -482,7 +482,11 @@ fn logged_out_visitors_of_a_public_install() {
         ("PHID-PROJ-team", false),
         ("PHID-USER-user", false),
     ] {
-        assert_eq!(can_view("public", &object(policy), &facts), visible, "{policy}");
+        assert_eq!(
+            can_view("public", &object(policy), &facts),
+            visible,
+            "{policy}"
+        );
     }
     let subject = object("public").with_policy(Capability::EDIT, "public");
     assert!(!has_capability(&viewer("public"), &subject, Capability::EDIT, &facts).unwrap());

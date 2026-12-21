@@ -112,7 +112,7 @@ PAGES = [
 # Revision pages, once PHP rendered them (its markup and line map caches):
 # the imported Mozilla revisions Rust draws for every viewer.
 REVISION_PAGES = [
-    "/D9112", "/D9113", "/D9114", "/D9116", "/D9117", "/D9118", "/D9119",
+    "/D9112", "/D9113", "/D9114", "/D9115", "/D9116", "/D9117", "/D9118", "/D9119",
     "/D9120", "/D9121", "/D9122", "/D9123", "/D9124", "/D9125", "/D9126", "/D9127",
     "/D9128", "/D9129", "/D9130", "/D9131", "/D9132", "/D9133", "/D9134", "/D9135",
     "/D9136", "/D9137", "/D9138", "/D9139", "/D9140", "/D9141", "/D9142", "/D9143",

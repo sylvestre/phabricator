@@ -7545,3 +7545,63 @@ cache (#8), and the medium-frequency workflow requests the other branch didn't t
   a cursor which isn't the rule's stays PHP's). `cargo +nightly fmt --check`, workspace clippy
   `-D warnings` and `test-nginx-routing.sh` (0 failures) are clean. No write path changed: no
   write corpus touched.
+
+## 2026-12-21: logged-out viewers (branch `wip/logged-out`)
+
+FALLBACK_AUDIT.md row #4. Mozilla's install is public (`policy.allow-public`): a reader without a
+session sees public revisions, files, rules, profiles and the feed. Rust used to send every such
+request to PHP ("logged out"). It now draws some of these pages for them, byte for byte, and
+sends PHP everything else.
+
+- **The anonymous viewer** (`viewer.rs`): `PublicViewer` is a `WebUser` which may be anonymous.
+  Only the pages PHP opens to visitors and Rust draws for them take it. The visitor must be on a
+  public install, send a GET or HEAD, and use the Phabricator style. Their `User` has an empty
+  PHID, and `User::viewer()` gives the policy layer `Viewer::anonymous()`: `public` objects are
+  visible, while `users`, `admin`, projects, users and `no-one` are not. Their CSRF token comes
+  from the `csrf.alternate` HMAC of their session token, like PHP's. A request without a
+  `phsid` cookie gets a fresh `A/<40 chars>` token, and the answer sets PHP's cookie (five
+  years, before the page's other cookies) when Rust served the page. A `421` sets none: PHP
+  sets its own. Stale or anonymous cookies are kept, as in PHP. Every other page still takes
+  `WebUser`. Error pages still refuse visitors, so a missing or invisible object goes to PHP,
+  which shows its login page.
+- **The public chrome** (`phui/page.rs`): the application menu, the search, the brand and the
+  "Log In" button to `/auth/start/?next=<path>`. It has no notifications, account menu,
+  favorites or time zone detection, and four favicons.
+- **Pages** (Phabricator style):
+  - home `/` and `/home/`: no "Active Revisions" panel, "Edit Menu" or upload target;
+  - the feed and its queries, without "Projects" and "Edit Queries...";
+  - profiles `/p/…`;
+  - revisions `D…`: disabled actions (edit, Subscribe, Mute, Flag, New Changes, relationship
+    submenus), no file tree settings or "Add Comment" key, no inline comment URIs. In place of
+    the comment form, nothing and a terminated timeline when the visitor can't see the edit
+    form (Mozilla's forms are `users`), else "Log In to Comment";
+  - files `F…` and Herald rules `H…`: the same actions disabled, "Log In to Comment" for files,
+    no "Authored" query in their menus;
+  - `/differential/` and "All Revisions".
+
+  The search engines' builtin queries which PHP lists only for users (`getBuiltinQueryNames()`)
+  are removed and refused.
+- **Left to PHP**:
+  - revisions tagged with a secure project the visitor can't see (PHP's login page), or with a
+    reviewer they can't see;
+  - `/new/`, `?download=true` and revisions with parameters;
+  - the other revision queries and revision lists with a restricted handle;
+  - projects (policy names, join and watch actions not ported for visitors);
+  - Diffusion (its repositories are `users` in the dump), and every page PHP draws only for
+    users (`/people/`, settings, notifications, flags, Conduit, ...);
+  - all posts and the modern style.
+- **Scripts**:
+  - `seed-public-install.sh <copy>`: sets `policy.allow-public` and makes the `secure-revision`
+    project, the reviewer projects but `webrtc-reviewers`, and R2 public;
+  - `page-compare.py --viewer-pages anonymous [A/<token>]`: no session cookie, or an anonymous
+    one. Set-Cookie values are normalized to `phsid=<anonymous>`. `ANONYMOUS_PAGES` has 43
+    pages.
+- **Tests**:
+  - `tests/anonymous.rs`: restricted files (`users`, a project, `no-one`, missing) and the pages
+    PHP draws only for users are `421`s without a cookie, as are posts, the modern style and a
+    private install;
+  - `styles.rs` `logged_out_visitors_see_public_objects_only`: the public file drawn with the
+    public chrome and PHP's cookie, and the others PHP's;
+  - `phab-policy` `logged_out_visitors_of_a_public_install`.
+
+  Policy decisions are in SECURITY_REVIEW.md, "Ajouts du 21 décembre, visiteurs anonymes".
