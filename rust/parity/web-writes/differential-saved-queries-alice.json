@@ -220,7 +220,7 @@
   }
  },
  {
-  "name": "web: revision search: post to the query editor (left to PHP)",
+  "name": "web: revision search: post to the query editor (the Saved Queries page)",
   "path": "/differential/query/edit/",
   "fields": {
    "query": "",
@@ -229,6 +229,13 @@
    "order": "",
    "bucket": "",
    "__submit__": ""
+  }
+ },
+ {
+  "name": "web: revision search: post to the query editor with an invalid CSRF token (PHP doesn't check it)",
+  "path": "/differential/query/edit/",
+  "fields": {
+   "__csrf__": "nope"
   }
  },
  {

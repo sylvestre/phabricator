@@ -1350,6 +1350,25 @@ pub(crate) fn property_list_with_text(
     div("phui-property-list-section", &format!("{container}{text}"))
 }
 
+/// [`property_list()`] followed by sections (`addSectionHeader()`, then
+/// `addTextContent()` of HTML), in one section of the list.
+pub(crate) fn property_list_with_sections(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    sections: &[(&str, String)],
+) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    let mut parts = property_container(resources, &properties, false);
+    for (header, text) in sections {
+        parts.push_str(&div("phui-property-list-section-header", &escape(header)));
+        parts.push_str(&div("phui-property-list-text-content", text));
+    }
+    div("phui-property-list-section", &parts)
+}
+
 /// [`property_list_view()`] whose labels are HTML too.
 pub(crate) fn property_list_view_html(
     resources: &mut Resources,

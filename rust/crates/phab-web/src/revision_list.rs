@@ -637,6 +637,9 @@ pub(crate) async fn render<S: WebState>(
     if key == Some("advanced") {
         return render_advanced(state, viewer, headers, path, query).await;
     }
+    if key == Some("edit") {
+        return render_manage(state, viewer, headers, query).await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     let bucket = bucket(key);
     let results = if let Some(bucket) = bucket {
@@ -668,6 +671,34 @@ pub(crate) async fn render<S: WebState>(
         results,
     )
     .await
+}
+
+/// `/differential/query/edit/`: the "Saved Queries" page
+/// (`processEditRequest()`, which a post shows too).
+pub(crate) async fn render_manage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a search query"));
+    }
+    search_page::manage(state, viewer, headers, &ENGINE, vec![create_diff()]).await
+}
+
+/// Differential's crumb action (`buildApplicationCrumbs()`).
+fn create_diff() -> CrumbAction {
+    CrumbAction {
+        name: "Create Diff".to_owned(),
+        href: "/differential/diff/create/".to_owned(),
+        icon: Some("fa-plus-square".to_owned()),
+        workflow: false,
+        disabled: false,
+    }
 }
 
 /// `/differential/query/<key>/` of a query somebody saved without naming
@@ -941,13 +972,7 @@ async fn render_results<S: WebState>(
         key,
         title,
         controls,
-        crumb_actions: vec![CrumbAction {
-            name: "Create Diff".to_owned(),
-            href: "/differential/diff/create/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        crumb_actions: vec![create_diff()],
         table: false,
         new_user: false,
         application_menu: None,

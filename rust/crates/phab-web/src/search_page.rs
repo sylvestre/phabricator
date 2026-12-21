@@ -566,3 +566,200 @@ pub(crate) fn render_saved<S: WebState>(
         html,
     ))
 }
+
+/// One list of `processEditRequest()`'s page (`newQueryListView()`): the
+/// builtin queries of the engine, which are global, or none (the personal
+/// list, the viewer having saved nothing). `can_edit` gives the list its
+/// ID and the reorder behavior, and the items their "Disable" and
+/// "Builtin" actions and their grip.
+fn query_list_box(
+    resources: &mut Resources,
+    engine: &Engine<'_>,
+    (name, builtins): (&str, &[(&'static str, &'static str)]),
+    default_key: Option<&str>,
+    can_edit: bool,
+) -> String {
+    use crate::phui::TagView;
+    use crate::phui::views::{ObjectItem, ObjectList};
+    use serde_json::json;
+
+    let mut list = ObjectList {
+        no_data: Some("No saved queries.".to_owned()),
+        ..ObjectList::default()
+    };
+    if can_edit {
+        let list_id = resources.unique_id();
+        resources.init_behavior_with(
+            "search-reorder-queries",
+            json!({
+                "listID": list_id,
+                "orderURI": format!("/search/order/{}/", engine.class),
+            }),
+        );
+        list.view.id = Some(list_id);
+    }
+    let class = engine.class;
+    for (key, name) in builtins {
+        let action = |name: &str, icon: String, href: Option<String>| ListItem {
+            kind: "type-link",
+            name: Some(name.to_owned()),
+            href,
+            icon: Some(icon),
+            ..ListItem::default()
+        };
+        let mut actions = Vec::new();
+        if can_edit {
+            actions.push(ListItem {
+                view: TagView {
+                    workflow: true,
+                    ..TagView::default()
+                },
+                ..action(
+                    "Disable",
+                    "fa-times".to_owned(),
+                    Some(format!("/search/delete/key/{key}/{class}/")),
+                )
+            });
+        }
+        let color = if default_key == Some(*key) {
+            "green"
+        } else {
+            ""
+        };
+        actions.push(ListItem {
+            view: TagView {
+                workflow: true,
+                ..TagView::default()
+            },
+            ..action(
+                "Make Default",
+                format!("fa-thumb-tack {color}"),
+                Some(format!("/search/default/{key}/{class}/")),
+            )
+        });
+        if can_edit {
+            actions.push(ListItem {
+                disabled: true,
+                ..action("Builtin", "fa-lock lightgreytext".to_owned(), None)
+            });
+        }
+        list.items.push(ObjectItem {
+            header: (*name).to_owned(),
+            href: Some(format!("{}query/{key}/", engine.base)),
+            actions,
+            grippable: Some(can_edit),
+            sigils: vec!["named-query".to_owned()],
+            metadata: Some(json!({ "queryKey": key })),
+            ..ObjectItem::default()
+        });
+    }
+    let mut object_box = ObjectBox::new();
+    object_box.header_text = Some(name.to_owned());
+    object_box.background = Some("phui-box-blue-property".to_owned());
+    object_box.object_list = Some(list);
+    object_box.render(resources)
+}
+
+/// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
+/// page, with the viewer's personal queries and the global ones. Only the
+/// page of a viewer who saved, reordered and pinned nothing of the engine
+/// (whose global queries are the builtins, the first the default) is
+/// drawn; the others are PHP's.
+pub(crate) async fn manage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    engine: &Engine<'_>,
+    crumb_actions: Vec<CrumbAction>,
+) -> Result<Response, PageError> {
+    viewer
+        .require_application(state, engine.application.class)
+        .await?;
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        engine.class,
+    )
+    .await?
+        || engine.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let frame = Frame::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let default_key = engine.builtin(None).map(|(key, _)| key);
+    let personal = query_list_box(
+        &mut resources,
+        engine,
+        ("Personal Saved Queries", &[]),
+        default_key,
+        true,
+    );
+    let global = query_list_box(
+        &mut resources,
+        engine,
+        ("Global Saved Queries", engine.builtins),
+        default_key,
+        viewer.user.is_admin,
+    );
+    let header = Header {
+        text: "Saved Queries".to_owned(),
+        profile: true,
+        ..Header::default()
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column_footer(
+        &mut resources,
+        &header,
+        &format!("{personal}{global}"),
+    );
+    let management_uri = format!("{}query/edit/", engine.base);
+    let mut items = engine.navigation(None);
+    for item in &mut items {
+        if item.href.as_deref() == Some(management_uri.as_str()) {
+            item.view.classes.push("phui-list-item-selected".to_owned());
+        }
+    }
+    let mut application_menu = Vec::new();
+    if engine.menu_crumb_actions && !crumb_actions.is_empty() {
+        application_menu.push(ListItem::label("Create"));
+        for action in &crumb_actions {
+            application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
+        }
+    }
+    application_menu.extend(engine.navigation(None));
+    let application = engine.application;
+    let page = Page {
+        title: "Saved Queries".to_owned(),
+        application,
+        crumb_actions,
+        crumbs: vec![
+            Crumb {
+                name: application.name.to_owned(),
+                href: Some(engine.application_uri.to_owned()),
+                icon: Some(application.icon.to_owned()),
+            },
+            Crumb {
+                name: "Saved Queries".to_owned(),
+                href: Some(management_uri),
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: Some(SideNav {
+            items,
+            profile_menu: false,
+        }),
+        application_menu,
+        classes: Vec::new(),
+    };
+    let html = frame
+        .chrome
+        .render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
