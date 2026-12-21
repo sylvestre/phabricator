@@ -844,7 +844,7 @@ async fn the_revision_search_form_saves_its_query() {
     for (path, pairs, reason) in [
         (
             "/differential/",
-            &[("projectPHIDs[]", "some-slug")][..],
+            &[("projectPHIDs[]", "Some Slug")][..],
             "search tokens Rust doesn't evaluate",
         ),
         (

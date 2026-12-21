@@ -8166,8 +8166,9 @@ async fn herald_rule_creation_renders_in_the_phabricator_style() {
     ];
     let response = post(&test_db, path, &form, None).await;
     assert_eq!(fallback_reason(&response), "object rules' objects");
+    // A post without an adapter shows the adapter menu, as PHP does.
     let response = post(&test_db, "/herald/create/", &[], None).await;
-    assert_eq!(fallback_reason(&response), "posts");
+    assert_eq!(response.status(), StatusCode::OK);
     test_db.drop_databases().await;
 }
 

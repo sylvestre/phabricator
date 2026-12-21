@@ -7193,3 +7193,87 @@ this branch after the merge):
   - `cargo +nightly fmt --check`;
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
   - `test-nginx-routing.sh` (0 failures).
+
+## 2026-12-21: remaining dashboards, menus, forms and Mercurial pages (branch `wip/tail-misc`)
+
+This branch ports the portable class (c) scenarios of HANDOFF.md that fall outside Differential, plus what `wip/commits-hg` left. Branched from `rust-port` at f9deaf7cb0.
+
+What Rust now answers:
+
+- **Workflow and Quicksand answers to writes Rust already makes.**
+  - A subscribers-list post without a workflow gets the plain page, as in PHP.
+  - "Mark all read" from the notifications menu's workflow.
+  - Disabling a home menu item and archiving a dashboard or panel with Quicksand: PHP's JSON redirect, once the form post and its CSRF token are checked.
+  - The link item dialog with prefilled text fields (`name`).
+- **Saving an application's policies unchanged** (Herald): only PHP's publish task without transactions is written.
+- **Herald.** A post without an adapter shows the adapter menu.
+- **Dashboards.**
+  - Text and query panels visible only to a project that doesn't exist: PHP's "excludes" errors, nothing written.
+  - A query limit PHP reads as a float or exponent (`(int)` semantics).
+  - W914 without its limit and W901 without its text (null values with `remarkup.control: null`).
+  - A portal tagged with a user.
+  - A hashtag tag: a dry run of the editor's validation, then PHP's edge exception page.
+  - A text panel in a column the dashboard lacks: the panel is created, then the form shows PHP's error.
+- **Revision search** with a project slug: resolved as `PhabricatorProjectQuery::withSlugs()` does, using only projects the viewer can see.
+- **Edit engine forms.**
+  - Defaults of a revision form (title only; the other defaultable fields take their default values, read from the field catalog, which now records `defaultable` and the field class).
+  - A preamble mentioning D1: mention edges, the inverse edits and publish tasks of the revisions. `FORM` edges live in `phabricator_search`.
+  - Locks keyed `1` and `0`.
+  - The three subtype pages of a project form, beside other stored project forms: the quick-create menus now fall back only when a builtin `default` form is stored.
+- **People.** A blurb mentioning D1, through the registered mention planner.
+- **Harbormaster.** Manual plan runs on `@alice` (PHP's "Invalid" dialog) and on `B1` (the buildable's object and container are copied).
+- **Diffusion.**
+  - Two URI validation errors at once, in the order of the transaction types (`getTransactionTypes()`), from the web and from Conduit.
+  - Tags on R2: `projects.add|remove|set` in the repository editor, through `plan_object_tags()` of the Differential editor.
+  - rVCT's activate, publish and update dialogs in the Phabricator style.
+
+What stays with PHP, and why:
+
+- `differential-saved-queries-alice` "post to the query editor": PHP answers with the "Saved Queries" management page, which Rust doesn't draw (M).
+- `diffusion-admin` "a URI with markup": PhutilURI reads `<b>&amp;"x"` differently from Rust's URI parser. PHP shows no URI error where Rust can't tell.
+- `menu-item-forms` "add a form item": the form item type's validation queries the forms of every edit engine. Its error form draws the edit engine datasource's "Unknown Object (????)" token. Neither is ported (M).
+- `diffusion-hg`:
+  - rVCT's URI page: the Phabricator-style URI view, with its curtain and properties, isn't drawn (M).
+  - `manage/` and `manage/basics/`: the stored status message's raw error, a Mercurial traceback from the PHP container. It is reproducible from the database, but the "Raw Error" section isn't drawn (M).
+  - `manage/history/`: the repository's transactions (M).
+- `people-admin` "picture form without a choice": class (b), image transforms.
+
+Measures. Before is the `wip/sweep` full run on the same code as f9deaf7cb0. After is a fresh copy `fab71` at this branch's final code. Each corpus shows same / left to PHP / DIFFERENT.
+
+| Corpus | Before | After |
+|---|---|---|
+| subscriptions | 11 / 1 / 0 | 12 / 0 / 0 |
+| notifications-alice | 3 / 1 / 0 | 4 / 0 / 0 |
+| menu-workflows | 63 / 2 / 0 | 65 / 0 / 0 |
+| dashboard-workflows | 44 / 1 / 0 | 45 / 0 / 0 |
+| application-edit | 1 / 1 / 0 | 2 / 0 / 0 |
+| herald-rules | 26 / 1 / 0 | 27 / 0 / 0 |
+| dashboard-create | 30 / 3 / 0 | 33 / 0 / 0 |
+| dashboard-query-panels | 22 / 3 / 0 | 25 / 0 / 0 |
+| dashboards | 17 / 2 / 0 | 19 / 0 / 0 |
+| differential-saved-queries-alice | 18 / 2 / 0 | 19 / 1 / 0 |
+| editengine-forms | 36 / 3 / 0 | 39 / 0 / 0 |
+| editengine-subtype | 7 / 3 / 0 | 10 / 0 / 0 |
+| people-admin | 39 / 2 / 0 | 40 / 1 / 0 |
+| menu-item-forms | 26 / 1 / 0 | 26 / 1 / 0 |
+| diffusion-admin | 31 / 2 / 0 | 32 / 1 / 0 |
+| diffusion-repository-form | 24 / 1 / 0 | 25 / 0 / 0 |
+| diffusion-hg | 24 / 7 / 0 | 27 / 4 / 0 |
+| harbormaster-forms | 31 / 2 / 0 | 33 / 0 / 0 |
+| **Total of these** | **453 / 38 / 0** | **483 / 8 / 0** |
+
+Three related corpora were also run on `fab71`, all with 0 left to PHP and 0 DIFFERENT: `projects-alice` 27, `diffusion-repository-form-pages` 41, `writes/diffusion` 31.
+
+The full `fab71` run covered 21 corpora: writes 31 / 0 / 0, web-writes 551 / 8 / 0. Verdicts equal scenarios.
+
+Checks:
+
+- `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` are clean.
+- `test-nginx-routing.sh` reports 0 failures.
+- Tests of `phab-db`, `phab-app-dashboard`, `phab-app-people`, `phab-app-diffusion`, `phab-app-differential` and `phab-web`, run with a tmpfs MySQL, all pass. Six tests were updated for the new behaviour:
+  - several URI errors over Conduit;
+  - tags PHP refuses;
+  - empty lock keys;
+  - a slug that isn't normal;
+  - the adapter menu;
+  - a preamble mentioning a user.
