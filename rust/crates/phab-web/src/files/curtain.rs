@@ -97,8 +97,8 @@ pub(super) async fn visible_object<S: WebState>(
     }
 }
 
-/// `GET|POST /file/ui/curtain/list/{phid}/`: in the modern style, posts
-/// (a form) go to PHP.
+/// `GET|POST /file/ui/curtain/list/{phid}/`: a post shows the list again,
+/// as PHP's controller does, in either style.
 #[expect(
     clippy::too_many_arguments,
     reason = "the request's parts and the viewer's style, as axum extracts them"
@@ -118,9 +118,6 @@ pub(crate) async fn list<S: WebState>(
     let workflow = crate::workflow::is_workflow(&request);
     if !workflow && transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
-    }
-    if !workflow && style != Style::Phabricator && request.is_post() {
-        return Err(PageError::Fallback("a form"));
     }
     let result = list_page(state, &viewer, style, &request, phid).await;
     crate::project_edit_page::workflow_result(&request, result)

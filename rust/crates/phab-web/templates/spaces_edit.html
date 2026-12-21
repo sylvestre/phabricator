@@ -3,6 +3,7 @@
 <header class="settings-header">
   <h1>{% if id.is_some() %}Edit Space{% else %}Create Space{% endif %}</h1>
 </header>
+{%- include "form_errors.html" %}
 {%- if make_default %}
 <p class="muted">NOTE: You are creating the <strong>default space</strong>. All existing objects will be put into this space. You must create a default space before you can create other spaces.</p>
 {%- endif %}
@@ -10,7 +11,7 @@
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
   <div class="settings-field">
-    <label for="space-name">Name</label>
+    <label for="space-name">Name{% if let Some(error) = name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="space-name" name="name" value="{{ name }}" required>
   </div>
   <div class="settings-field">

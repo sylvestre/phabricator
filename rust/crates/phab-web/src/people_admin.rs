@@ -1078,8 +1078,10 @@ fn one_time_login(
 }
 
 /// The welcome mail's form, in PHP's markup: the instructions, the
-/// custom message's remarkup control. The modern style and a configured
-/// default message (whose instructions link to it) go to PHP.
+/// custom message's remarkup control; in the modern style, a
+/// [`crate::modern_dialog::ModernDialog`] with the same texts and field.
+/// A configured default message (whose instructions link to it) goes to
+/// PHP.
 async fn welcome_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1087,15 +1089,46 @@ async fn welcome_form<S: WebState>(
     recipient: &WelcomeRecipient,
     profile_uri: String,
 ) -> Result<Response, PageError> {
-    if !workflow::is_workflow(request)
-        && Style::from_headers(request.headers()) != Style::Phabricator
-    {
-        return Err(PageError::Fallback("the welcome mail's form"));
-    }
     let default_message =
         phab_auth::user::load_message_text(state.database(), WELCOME_MAIL_MESSAGE).await?;
     if default_message.is_some_and(|text| !text.is_empty()) {
         return Err(PageError::Fallback("a default welcome message"));
+    }
+    if !workflow::is_workflow(request)
+        && Style::from_headers(request.headers()) != Style::Phabricator
+    {
+        let message = request.str("message").unwrap_or_default().to_owned();
+        let dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            &request.uri,
+            "Send Welcome Email".to_owned(),
+            profile_uri,
+        )
+        .action(request.uri.path())
+        .paragraph(format!(
+            "This workflow will send this user (\"{}\") a copy of the \"Welcome to \
+             {SERVER_NAME}\" email that users normally receive when their accounts are created \
+             by an administrator.",
+            recipient.user_name
+        ))
+        .paragraph(
+            "The email will contain a link that the user may use to log in to their account. \
+             This link bypasses authentication requirements and allows them to log in without \
+             credentials. Sending a copy of this email can be useful if the original was lost \
+             or never sent.",
+        )
+        .paragraph(
+            "The email will identify you as the sender. You may optionally include additional \
+             text in the mail body by specifying it below.",
+        )
+        .field(crate::modern_dialog::DialogField::textarea(
+            "Custom Message",
+            "message",
+            message,
+        ))
+        .submit("Send Email");
+        return Ok(dialog.response());
     }
     let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?

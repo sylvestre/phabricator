@@ -593,9 +593,6 @@ pub(crate) async fn post<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    if style != Style::Phabricator {
-        return Err(PageError::Fallback("posts in Fabrique's style"));
-    }
     if uri.path().starts_with("/differential/query/edit/") {
         return Err(PageError::Fallback("the query editor"));
     }
@@ -614,7 +611,13 @@ pub(crate) async fn post<S: WebState>(
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
-        // What Rust runs and shows like PHP, before saving.
+        // What Rust runs and shows like PHP, before saving. The advanced
+        // form is PHP's markup only.
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback(
+                "the advanced search form in the modern style",
+            ));
+        }
         RevisionQuery::from_parameters("", &parameters, true)?;
         let key = crate::saved_query_store::save(
             state.database(),

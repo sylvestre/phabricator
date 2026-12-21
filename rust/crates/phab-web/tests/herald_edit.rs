@@ -220,6 +220,21 @@ async fn page(test_db: &TestDatabase, user: &str, path: &str) -> (StatusCode, St
     )
 }
 
+/// The modern form again with PHP's errors, nothing written.
+async fn modern_errors(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert!(
+        body.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{body}"
+    );
+    body
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(
         response.status(),
@@ -947,20 +962,15 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     // With a URI Rust checks, the form's errors, which only the
     // Phabricator style draws.
-    assert_eq!(
-        fallback_reason(&edit(&[("name", ""), ("uri", "http://93.184.215.14/hook")]).await),
-        "the form's errors in the modern style"
-    );
-    assert_eq!(
-        fallback_reason(
-            &edit(&[
-                ("status", "sometimes"),
-                ("uri", "http://93.184.215.14/hook")
-            ])
-            .await
-        ),
-        "the form's errors in the modern style"
-    );
+    modern_errors(edit(&[("name", ""), ("uri", "http://93.184.215.14/hook")]).await).await;
+    modern_errors(
+        edit(&[
+            ("status", "sometimes"),
+            ("uri", "http://93.184.215.14/hook"),
+        ])
+        .await,
+    )
+    .await;
     // A policy change is checked, then the URI.
     assert_eq!(
         fallback_reason(&edit(&[("policy.edit", "users")]).await),
@@ -988,10 +998,7 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
     );
     // A missing field is empty for PHP: its validation refuses a missing
     // name, and it fails to save a missing (null) policy.
-    assert_eq!(
-        fallback_reason(&edit(&[("name", "-"), ("uri", "http://93.184.215.14/hook")]).await),
-        "the form's errors in the modern style"
-    );
+    modern_errors(edit(&[("name", "-"), ("uri", "http://93.184.215.14/hook")]).await).await;
     assert_eq!(
         fallback_reason(&edit(&[("policy.view", "-"), ("name", "CI builds")]).await),
         "URIs Rust doesn't check as PHP"
@@ -1091,32 +1098,30 @@ async fn webhooks_are_shown_tested_and_rekeyed() {
         .await,
         ["admin admin"]
     );
-    assert_eq!(
-        fallback_reason(
-            &edit(&[
-                ("name", "CI builds"),
-                ("uri", "http://93.184.215.14/hook"),
-                ("status", "firehose"),
-                ("policy.view", "admin"),
-                ("policy.edit", "no-one"),
-            ])
-            .await
-        ),
-        // The policy's error, which only the Phabricator style draws.
-        "the form's errors in the modern style"
-    );
-    assert_eq!(
-        fallback_reason(
-            &post(
-                &test_db,
-                "root",
-                "/herald/webhook/edit/1/",
-                &[("name", "x")]
-            )
-            .await
-        ),
-        "posts which aren't the edit form's"
-    );
+    modern_errors(
+        edit(&[
+            ("name", "CI builds"),
+            ("uri", "http://93.184.215.14/hook"),
+            ("status", "firehose"),
+            ("policy.view", "admin"),
+            ("policy.edit", "no-one"),
+        ])
+        .await,
+    )
+    .await;
+    // Not the form's post: the form again, with the webhook's values.
+    let response = post(
+        &test_db,
+        "root",
+        "/herald/webhook/edit/1/",
+        &[("name", "x")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("name=\"name\" value=\"CI"));
     assert_eq!(
         post(&test_db, "alice", "/herald/webhook/edit/1/", &[])
             .await

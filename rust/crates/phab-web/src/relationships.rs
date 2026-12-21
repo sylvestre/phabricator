@@ -443,9 +443,10 @@ async fn known_cycle<S: WebState>(
 }
 
 /// PHP's dialog of a refused post (`newUnrelatableObjectResponse()`,
-/// `newGraphCycleResponse()`), as a page: its paragraphs (HTML) and the
-/// revision's URI to cancel to. Workflow requests and Rust's own pages
-/// leave it to PHP, for `reason`.
+/// `newGraphCycleResponse()`), as a page: its paragraphs (text) and the
+/// revision's URI to cancel to; in the modern style, a [`crate::modern_dialog::ModernDialog`]
+/// with the same texts. Workflow requests leave it to PHP, for `reason`.
+/// Nothing is written.
 async fn refusal<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -453,13 +454,30 @@ async fn refusal<S: WebState>(
     (title, paragraphs, done): (&str, Vec<String>, String),
     reason: &'static str,
 ) -> Result<Response, PageError> {
-    if workflow || style != Style::Phabricator {
+    if workflow {
         return Err(PageError::Fallback(reason));
+    }
+    if style != Style::Phabricator {
+        let mut dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            &request.uri,
+            title.to_owned(),
+            done,
+        )
+        .action(request.uri.path());
+        for paragraph in paragraphs {
+            dialog = dialog.paragraph(paragraph);
+        }
+        return Ok(crate::style::unwritten(dialog.response()));
     }
     let dialog = crate::phui::views::Dialog {
         title: title.to_owned(),
         submit_uri: Some(request.uri.path().to_owned()),
-        paragraphs,
+        paragraphs: paragraphs
+            .iter()
+            .map(|paragraph| crate::diff_html::escape(paragraph))
+            .collect(),
         cancel_uri: done,
         cancel_text: "Cancel".to_owned(),
         ..crate::phui::views::Dialog::default()
@@ -530,7 +548,7 @@ pub(crate) async fn dialog<S: WebState>(
         let transaction = match planned {
             Planned::Edit(transaction) => transaction,
             Planned::Unrelatable(message) => {
-                let paragraphs = vec![crate::diff_html::escape(&message)];
+                let paragraphs = vec![message];
                 return refusal(
                     state,
                     &viewer,
@@ -566,7 +584,7 @@ pub(crate) async fn dialog<S: WebState>(
                     "You can not create that relationship because it would create a circular \
                      dependency:"
                         .to_owned(),
-                    crate::diff_html::escape(&names.join(" \u{2192} ")),
+                    names.join(" \u{2192} "),
                 ];
                 return refusal(
                     state,

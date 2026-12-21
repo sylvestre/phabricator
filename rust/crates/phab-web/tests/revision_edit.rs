@@ -216,6 +216,11 @@ async fn edit(test_db: &TestDatabase, changes: &[(&str, &str)]) -> Response {
     send(test_db, request).await
 }
 
+/// The cases which show the modern form again with PHP's errors, or
+/// without (a post which isn't the form's).
+const MODERN_ERRORS: &str = "the modern form's errors";
+const MODERN_FORM: &str = "the modern form";
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(
         response.status(),
@@ -444,16 +449,10 @@ async fn what_rust_does_not_write_goes_to_php() {
             &[("author[0]", "PHID-USER-bob")],
             "changes to the author or repository",
         ),
-        (
-            &[("policy.edit", "admin")],
-            "policies which exclude the actor",
-        ),
+        (&[("policy.edit", "admin")], MODERN_ERRORS),
         // No one may see the revision with a policy which doesn't exist,
         // but its author.
-        (
-            &[("policy.view", "PHID-PLCY-nope")],
-            "policies which exclude the actor",
-        ),
+        (&[("policy.view", "PHID-PLCY-nope")], MODERN_ERRORS),
         (
             &[
                 ("policy.view", "PHID-PLCY-bob"),
@@ -462,7 +461,7 @@ async fn what_rust_does_not_write_goes_to_php() {
             "policy changes with subscriber or reviewer changes",
         ),
         (&[("summary", "<none>")], "form posts without every field"),
-        (&[("title", "")], "empty titles"),
+        (&[("title", "")], MODERN_ERRORS),
         (&[("testPlan", "")], "empty test plans"),
         (
             &[(
@@ -471,18 +470,13 @@ async fn what_rust_does_not_write_goes_to_php() {
             )],
             "texts with attached files",
         ),
-        (
-            &[("summary", "Reviewers: dave")],
-            "texts which read as commit message fields",
-        ),
+        (&[("summary", "Reviewers: dave")], MODERN_ERRORS),
         (
             &[("reviewers[0]", "blocking(PHID-USER-bob)")],
             "list changes which add and remove",
         ),
-        (
-            &[("editEngine", "<none>")],
-            "posts which aren't edit form posts",
-        ),
+        // The modern form again, as a get shows it.
+        (&[("editEngine", "<none>")], MODERN_FORM),
         (&[("__csrf__", "bad")], "invalid CSRF tokens"),
         (
             &[("__ajax__", "1"), ("title", "Ajax")],
@@ -491,6 +485,24 @@ async fn what_rust_does_not_write_goes_to_php() {
     ];
     for (changes, reason) in cases {
         let response = edit(&test_db, changes).await;
+        if *reason == MODERN_ERRORS || *reason == MODERN_FORM {
+            // PHP's errors on the modern form, nothing written.
+            assert_eq!(response.status(), StatusCode::OK, "{changes:?}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(
+                body.contains("<ul class=\"errors\" role=\"alert\">"),
+                *reason == MODERN_ERRORS,
+                "{changes:?}: {body}"
+            );
+            assert!(
+                body.contains("name=\"editEngine\" value=\"true\""),
+                "{body}"
+            );
+            continue;
+        }
         assert_eq!(fallback_reason(&response), *reason, "{changes:?}");
     }
     assert_eq!(transactions(&test_db).await, Vec::<String>::new());

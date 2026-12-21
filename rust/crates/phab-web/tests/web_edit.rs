@@ -925,7 +925,17 @@ async fn subscribing_writes_a_web_transaction() {
     let token = csrf_token(&test_db, "PHID-USER-bob", "bob-token").await;
     let form = [("__form__", "1"), ("__csrf__", token.as_str())];
     let response = post(&test_db, "/subscriptions/add/PHID-DREV-1/", BOB, &form).await;
-    assert_eq!(fallback_reason(&response), "automatic subscriptions");
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Automatically Subscribed</h1>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<p>You are automatically subscribed to this object.</p>"),
+        "{page}"
+    );
+    assert!(page.contains("<a href=\"/D1\">Cancel</a>"), "{page}");
     let response = post(&test_db, "/subscriptions/add/PHID-TASK-1/", BOB, &form).await;
     assert_eq!(fallback_reason(&response), "subscriptions to other objects");
 }

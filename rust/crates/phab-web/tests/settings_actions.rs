@@ -830,9 +830,34 @@ async fn the_external_editor_panel_saves_valid_patterns() {
     )
     .await;
     assert_eq!(stored, [r#"{"editor":"vscode:\/\/file\/%f:%l"}"#]);
-    let pairs = [("editEngine", "true"), ("editor", "javascript:alert(1)")];
+    // PHP's refusal on the modern form: the posted value (escaped), the
+    // error and "Invalid"; nothing written.
+    let pairs = [
+        ("editEngine", "true"),
+        ("editor", "javascript:alert(\"<1>\")"),
+    ];
     let response = post(&test_db, path, ALICE, &pairs).await;
-    assert_eq!(fallback_reason(&response), "settings PHP refuses");
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<span class=\"error\">Invalid</span>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("javascript:alert(&#34;&#60;1&#62;&#34;)"),
+        "{page}"
+    );
+    assert!(!page.contains("<1>"), "{page}");
+    let stored = lines(
+        &test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences",
+    )
+    .await;
+    assert_eq!(stored, [r#"{"editor":"vscode:\/\/file\/%f:%l"}"#]);
     test_db.drop_databases().await;
 }
 

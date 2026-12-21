@@ -51,7 +51,7 @@ pub(crate) struct FormView {
     /// What the External Editor panel adds around its form.
     pub(super) editor: Option<EditorView>,
     /// The error of a post PHP refused, which the form shows again with
-    /// the posted value marked "Invalid" (the Phabricator style only).
+    /// the posted value marked "Invalid".
     pub(super) refusal: Option<String>,
 }
 
@@ -284,23 +284,18 @@ pub(super) async fn handle<S: WebState>(
     .await?;
     if saved.is_err() {
         // PHP shows the form again with the error: the editor pattern's
-        // form, of one text field (whose posted value it shows), in the
-        // Phabricator style, with the message of the pattern's exception.
+        // form, of one text field (whose posted value it shows), with the
+        // message of the pattern's exception (in either style).
         let refused = match settings.as_slice() {
-            [setting]
-                if setting.key == setting::EDITOR
-                    && panel.style == crate::style::Style::Phabricator =>
-            {
-                match submitted(&panel, setting.key) {
-                    Value::String(posted) => {
-                        match editor_uri::validate(panel.state.config(), &posted) {
-                            Err(Some(message)) => Some((posted, message)),
-                            _ => None,
-                        }
+            [setting] if setting.key == setting::EDITOR => match submitted(&panel, setting.key) {
+                Value::String(posted) => {
+                    match editor_uri::validate(panel.state.config(), &posted) {
+                        Err(Some(message)) => Some((posted, message)),
+                        _ => None,
                     }
-                    _ => None,
                 }
-            }
+                _ => None,
+            },
             _ => None,
         };
         let Some((posted, message)) = refused else {

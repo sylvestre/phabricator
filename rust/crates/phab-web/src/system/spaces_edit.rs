@@ -372,6 +372,50 @@ pub(crate) struct EditPage {
     name: String,
     description: String,
     policies: Vec<PolicyField>,
+    /// The editor's errors of a refused post, and the name's short one.
+    errors: Vec<String>,
+    name_error: Option<&'static str>,
+}
+
+/// The form in the modern style with a post the editor refused: the
+/// posted values, the name's short error and the errors, as PHP's page
+/// has them; nothing is written.
+async fn render_modern_refusal<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    values: &FormValues<'_>,
+) -> Result<Response, PageError> {
+    let policies = project_edit::policy_controls(
+        state,
+        viewer,
+        None,
+        vec![
+            ("viewPolicy", "Visible To", values.view_policy.to_owned()),
+            ("editPolicy", "Editable By", values.edit_policy.to_owned()),
+        ],
+    )
+    .await?;
+    let title = if values.space.is_some() {
+        "Edit Space"
+    } else {
+        "Create Space"
+    };
+    let response = Page(EditPage {
+        shell: Shell::for_user(state.config(), viewer, title, current(uri)),
+        id: values.space.map(|space| space.id),
+        make_default: values.make_default,
+        name: values.name.to_owned(),
+        description: values.description.to_owned(),
+        policies,
+        errors: values
+            .refusal
+            .map(|refusal| refusal.errors.clone())
+            .unwrap_or_default(),
+        name_error: values.refusal.and_then(|refusal| refusal.name_error),
+    })
+    .into_response();
+    Ok(crate::style::unwritten(response))
 }
 
 /// What the form shows: the space it edits (none for a new one), whether
@@ -675,6 +719,8 @@ pub(crate) async fn edit<S: WebState>(
             name: space.name.clone(),
             description: space.description.clone(),
             policies,
+            errors: Vec::new(),
+            name_error: None,
         })
         .into_response());
     }
@@ -698,9 +744,6 @@ pub(crate) async fn edit<S: WebState>(
     ];
     let (name_error, errors) = validation_errors(state, &viewer, name, new_policies).await?;
     if !errors.is_empty() {
-        if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("posts PHP refuses"));
-        }
         let refusal = Refusal {
             stored: [space.view_policy.clone(), space.edit_policy.clone()],
             name_error,
@@ -715,6 +758,9 @@ pub(crate) async fn edit<S: WebState>(
             edit_policy,
             refusal: Some(&refusal),
         };
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return render_modern_refusal(state, &viewer, &request.uri, &values).await;
+        }
         let response = render_phabricator(state, &viewer, &request, &values).await?;
         return Ok(crate::style::unwritten(response));
     }
@@ -993,6 +1039,8 @@ pub(crate) async fn create<S: WebState>(
             name: String::new(),
             description: String::new(),
             policies,
+            errors: Vec::new(),
+            name_error: None,
         })
         .into_response());
     }
@@ -1013,9 +1061,6 @@ pub(crate) async fn create<S: WebState>(
     let changed = [Some(view_policy), Some(edit_policy)];
     let (name_error, errors) = validation_errors(state, &viewer, name, changed).await?;
     if !errors.is_empty() {
-        if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("posts PHP refuses"));
-        }
         let refusal = Refusal {
             stored: [default(DEFAULT_VIEW), default(DEFAULT_EDIT)],
             name_error,
@@ -1030,6 +1075,9 @@ pub(crate) async fn create<S: WebState>(
             edit_policy,
             refusal: Some(&refusal),
         };
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return render_modern_refusal(state, &viewer, &request.uri, &values).await;
+        }
         let response = render_phabricator(state, &viewer, &request, &values).await?;
         return Ok(crate::style::unwritten(response));
     }

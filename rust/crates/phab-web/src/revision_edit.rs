@@ -131,8 +131,6 @@ pub(crate) struct FormError {
     pub(crate) message: String,
     /// "Required" or "Invalid".
     pub(crate) short: &'static str,
-    /// Why the error goes to PHP where Rust doesn't draw the form.
-    reason: &'static str,
 }
 
 #[derive(Template)]
@@ -143,6 +141,8 @@ pub(crate) struct EditPage {
     action: String,
     heading: String,
     error: Option<String>,
+    /// PHP's validation errors of a refused post, in its order.
+    errors: Vec<String>,
     update: Option<Update>,
     form: Form,
     lists: Vec<TokenField>,
@@ -522,7 +522,6 @@ fn transactions(
             field: "title",
             message: "Revisions must have a title.".to_owned(),
             short: "Required",
-            reason: "empty titles",
         });
     }
     let required = config
@@ -547,7 +546,6 @@ fn transactions(
                 field,
                 message,
                 short: "Invalid",
-                reason: "texts which read as commit message fields",
             });
         }
     }
@@ -729,6 +727,7 @@ async fn page<S: WebState>(
         action,
         heading,
         error,
+        errors: Vec::new(),
         update,
         form,
         lists,
@@ -783,7 +782,6 @@ async fn posted_update<S: WebState>(
         field: "update",
         message,
         short: "Invalid",
-        reason,
     });
     Ok((None, values))
 }
@@ -815,7 +813,15 @@ async fn respond<S: WebState>(
     if !request.bool("editEngine") {
         // PHP shows the form again, with the revision's values.
         if Style::from_headers(request.headers()) != Style::Phabricator {
-            return Err(PageError::Fallback("posts which aren't edit form posts"));
+            let page = page(
+                state,
+                viewer,
+                (&revision, &uri, update),
+                current,
+                (None, Default::default()),
+            )
+            .await?;
+            return Ok(crate::style::unwritten(Page(page).into_response()));
         }
         let path = request.uri.path().to_owned();
         let update = update
@@ -831,6 +837,11 @@ async fn respond<S: WebState>(
     }
     let mut errors = Vec::new();
     let had_update = update.is_some();
+    // The update form a refused post shows again in the modern style.
+    let shown_update = update.clone().map(|update| Update {
+        comment: text(&request, "update.comment").unwrap_or_default(),
+        ..update
+    });
     let (update, update_values) = posted_update(
         state,
         viewer,
@@ -881,7 +892,7 @@ async fn respond<S: WebState>(
             viewer,
             (&revision, &current, form),
             (&request, transactions),
-            submitted,
+            (submitted, shown_update),
         )
         .await;
     }
@@ -896,9 +907,7 @@ async fn respond<S: WebState>(
     match applied {
         // `validatePolicyTransaction()`'s errors: PHP's form again, in
         // the Phabricator style, nothing written.
-        Err(PageError::Fallback(EXCLUDED))
-            if update.is_none() && Style::from_headers(request.headers()) == Style::Phabricator =>
-        {
+        Err(PageError::Fallback(EXCLUDED)) if update.is_none() => {
             let excluded = web_edit::excluded_policies(
                 state,
                 viewer,
@@ -908,6 +917,11 @@ async fn respond<S: WebState>(
             .await?;
             if excluded.is_empty() {
                 return Err(PageError::Fallback(EXCLUDED));
+            }
+            if Style::from_headers(request.headers()) != Style::Phabricator {
+                let messages = excluded.iter().map(|kind| excluded_message(kind)).collect();
+                return modern_refusal(state, viewer, (&revision, &uri, None), form, messages)
+                    .await;
             }
             let initial = |key: &str| posted_initial(&request, key);
             let submitted = crate::revision_edit_page::Submitted {
@@ -958,22 +972,45 @@ fn posted_initial(request: &LoginRequest, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// A post with validation errors PHP shows on the form, in its order, in
-/// the Phabricator style, nothing written: the rest of the edit must be
-/// one the editor accepts, without policy changes (whose errors aren't
-/// ordered with these).
+/// `validatePolicyTransaction()`'s message for the policy transaction
+/// `kind` which excludes the viewer.
+fn excluded_message(kind: &str) -> String {
+    let capability = if kind == "core:view-policy" {
+        "view"
+    } else {
+        "edit"
+    };
+    web_edit::excluded_policy_message(capability)
+}
+
+/// The modern form again with the posted values and PHP's `errors`, in
+/// its order; nothing is written.
+async fn modern_refusal<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    shown: (&Revision, &Uri, Option<Update>),
+    form: Form,
+    errors: Vec<String>,
+) -> Result<Response, PageError> {
+    let mut page = page(state, viewer, shown, form, (None, Default::default())).await?;
+    page.errors = errors;
+    Ok(crate::style::unwritten(Page(page).into_response()))
+}
+
+/// A post with validation errors PHP shows on the form, in its order,
+/// nothing written: the rest of the edit must be one the editor accepts,
+/// without policy changes (whose errors aren't ordered with these). The
+/// modern style shows the same errors on its form, with the update form
+/// `shown_update`.
 async fn form_errors<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (revision, current, form): (&Revision, &Form, Form),
     (request, transactions): (&LoginRequest, Vec<Value>),
-    submitted: SubmittedErrors,
+    (submitted, shown_update): (SubmittedErrors, Option<Update>),
 ) -> Result<Response, PageError> {
     let SubmittedErrors { mut errors, update } = submitted;
     errors.sort_by_key(|error| error.order);
-    if Style::from_headers(request.headers()) != Style::Phabricator {
-        return Err(PageError::Fallback(errors[0].reason));
-    }
     if form.view_policy != current.view_policy || form.edit_policy != current.edit_policy {
         return Err(PageError::Fallback("form errors with policy changes"));
     }
@@ -982,6 +1019,11 @@ async fn form_errors<S: WebState>(
             .await?;
     if !excluded.is_empty() {
         return Err(PageError::Fallback(EXCLUDED));
+    }
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        let messages = errors.into_iter().map(|error| error.message).collect();
+        let shown = (revision, &request.uri, shown_update);
+        return modern_refusal(state, viewer, shown, form, messages).await;
     }
     let path = request.uri.path().to_owned();
     let submitted = crate::revision_edit_page::Submitted {

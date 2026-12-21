@@ -396,12 +396,6 @@ async fn posts_rust_does_not_write_go_to_php() {
             "relationships with other objects",
         ),
         (
-            vec![("phids", "PHID-DREV-1")],
-            "revisions related to themselves",
-        ),
-        // D2 depends on D1 already.
-        (vec![("phids", "PHID-DREV-2")], "dependency cycles"),
-        (
             vec![
                 ("phids", "PHID-DREV-3"),
                 ("__wflow__", "true"),
@@ -412,6 +406,27 @@ async fn posts_rust_does_not_write_go_to_php() {
     ] {
         let response = save(&test_db, PATH, &fields).await;
         assert_eq!(fallback_reason(&response), reason, "{fields:?}");
+    }
+    // PHP's refusals, as modern dialogs; nothing written.
+    for (phid, expected) in [
+        (
+            "PHID-DREV-1",
+            "<h1 id=\"dialog-title\">Invalid Relationship</h1>",
+        ),
+        // D2 depends on D1 already.
+        (
+            "PHID-DREV-2",
+            "<h1 id=\"dialog-title\">Circular Dependency</h1>",
+        ),
+    ] {
+        let response = save(&test_db, PATH, &[("phids", phid)]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{phid}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(expected), "{body}");
+        assert!(body.contains("<a href=\"/D1\">Cancel</a>"), "{body}");
     }
     let response = post(
         &test_db,

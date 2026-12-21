@@ -780,7 +780,7 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
         .await,
         "objects of a type Rust doesn't load"
     );
-    // PHP's workflow answers it, posts in the modern style go to PHP.
+    // A post shows the list again, as PHP's controller does.
     let response = post_form(
         test_db,
         "/file/ui/curtain/list/PHID-USER-alice/",
@@ -788,7 +788,8 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
         &[("x", "1")],
     )
     .await;
-    assert_eq!(header_value(&response, FALLBACK_HEADER), Some("a form"));
+    assert_eq!(header_value(&response, FALLBACK_HEADER), None);
+    assert_eq!(response.status(), StatusCode::OK);
 
     let dialog = page(
         test_db,
@@ -1402,10 +1403,26 @@ async fn form_uploads(test_db: &TestDatabase) {
             .body(Body::from(body))
             .unwrap()
     };
-    let response = send(test_db, post(multipart("", "", ""))).await;
-    assert_eq!(
-        header_value(&response, FALLBACK_HEADER),
-        Some("an upload without a file")
+    // Without a file: the modern form again with PHP's error and the
+    // posted name (escaped), nothing written.
+    let response = send(test_db, post(multipart("<b>x</b>", "", ""))).await;
+    assert_eq!(header_value(&response, FALLBACK_HEADER), None);
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&bytes);
+    assert!(
+        body.contains("<li>You must select a file to upload.</li>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("File <span class=\"error\">Required</span>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("value=\"&#60;b&#62;x&#60;/b&#62;\""),
+        "{body}"
     );
     if !std::path::Path::new("/usr/bin/file").exists() {
         return;

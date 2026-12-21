@@ -1425,34 +1425,93 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
     let Some(test_db) = setup().await else {
         return;
     };
-    // The dialogs are PHP's markup, which the modern style leaves to PHP.
-    for path in [
-        "/dashboard/install/1/",
-        "/dashboard/install/1/home/",
-        "/dashboard/install/1/home/personal/",
+    // The dialogs in the modern style: their texts, links and buttons.
+    for (path, expected) in [
+        (
+            "/dashboard/install/1/",
+            &[
+                "<h1 id=\"dialog-title\">Add Dashboard to Menu</h1>",
+                "<a href=\"/dashboard/install/1/home/\">Add to Home Page Menu</a>",
+                "<a href=\"/dashboard/install/1/project/\">",
+                "<a href=\"/dashboard/view/1/\">Cancel</a>",
+            ][..],
+        ),
+        (
+            "/dashboard/install/1/home/",
+            &[
+                "<h1 id=\"dialog-title\">Add Dashboard to Home Menu</h1>",
+                "<a href=\"/dashboard/install/1/home/personal/\">",
+                "<a href=\"/dashboard/install/1/home/global/\">",
+            ][..],
+        ),
+        (
+            "/dashboard/install/1/home/personal/",
+            &[
+                "<h1 id=\"dialog-title\">Add Dashboard to Personal Home Page</h1>",
+                "Team",
+                "name=\"__csrf__\"",
+                "<button type=\"submit\">",
+            ][..],
+        ),
+        (
+            "/dashboard/install/1/project/",
+            &[
+                "<h1 id=\"dialog-title\">Add Dashboard to Project Menu</h1>",
+                "name=\"target\" value=\"\"",
+                "<input type=\"hidden\" name=\"pick\" value=\"1\">",
+            ][..],
+        ),
     ] {
-        assert_eq!(
-            fallback_reason(&get(&test_db, path).await),
-            "the dialogs of installing dashboards",
-            "{path}"
-        );
+        let (status, body) = page(&test_db, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        for expected in expected {
+            assert!(body.contains(expected), "{path}: {expected}\n{body}");
+        }
     }
+    // An object which doesn't exist: PHP's error, nothing written.
+    let response = post(
+        &test_db,
+        "/dashboard/install/1/project/",
+        &[("target", "999")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&body).contains("<li>Choose a valid object.</li>"),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
     let response = post(&test_db, "/dashboard/install/1/home/personal/", &[]).await;
     assert_eq!(
         location(&response),
         "http://phabricator.test/home/menu/view/4/"
     );
-    // Bob can't edit portal 2, nor the global home menu.
-    for path in [
-        "/dashboard/install/1/portal/2/",
-        "/dashboard/install/1/home/global/",
-        "/dashboard/install/1/portal/1/",
+    // Bob can't edit portal 2, nor the global home menu: PHP's dialogs
+    // (refusals, the confirmation of portal 1), nothing written.
+    for (path, expected) in [
+        (
+            "/dashboard/install/1/portal/2/",
+            "<li>You do not have permission to edit the selected object.",
+        ),
+        (
+            "/dashboard/install/1/home/global/",
+            "<h1 id=\"dialog-title\">No Permission</h1>",
+        ),
+        (
+            "/dashboard/install/1/portal/1/",
+            "<input type=\"hidden\" name=\"confirm\" value=\"1\">",
+        ),
     ] {
-        assert_eq!(
-            fallback_reason(&post(&test_db, path, &[]).await),
-            "the dialogs of installing dashboards",
-            "{path}"
-        );
+        let response = post(&test_db, path, &[]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(expected), "{path}: {body}");
     }
     let confirmed = [("confirm", "1"), ("target", "PHID-PRTL-1")];
     let response = post(&test_db, "/dashboard/install/2/portal/", &confirmed).await;

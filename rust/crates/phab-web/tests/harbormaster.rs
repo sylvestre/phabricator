@@ -1006,15 +1006,16 @@ async fn commands(test_db: &TestDatabase) {
     let page = page_as(test_db, "/harbormaster/build/restart/1/buildable/", ROOT).await;
     assert!(page.contains("<a href=\"/B1\">Cancel</a>"), "{page}");
     // Builds can't pause once complete; Alice can't run the plan; PHP
-    // explains both.
-    assert_eq!(
-        fallback(test_db, "/harbormaster/build/pause/1/", Some(ROOT)).await,
-        "commands the build can't take"
+    // explains both, in a modern dialog here.
+    let page = page_as(test_db, "/harbormaster/build/pause/1/", ROOT).await;
+    assert!(page.contains("<h1 id=\"dialog-title\">"), "{page}");
+    assert!(
+        page.contains("<a href=\"/harbormaster/build/1/\">Cancel</a>"),
+        "{page}"
     );
-    assert_eq!(
-        fallback(test_db, "/harbormaster/build/restart/1/", Some(ALICE)).await,
-        "commands the build can't take"
-    );
+    assert!(!page.contains("<button type=\"submit\">"), "{page}");
+    let page = page_as(test_db, "/harbormaster/build/restart/1/", ALICE).await;
+    assert!(page.contains("Build Plan Permission</h1>"), "{page}");
     assert_eq!(
         status(test_db, "/harbormaster/build/restart/99/", ROOT).await,
         StatusCode::NOT_FOUND
@@ -1068,9 +1069,10 @@ async fn commands(test_db: &TestDatabase) {
         ["PHID-USER-root PHID-HMBD-1 restart 0 HarbormasterBuildWorker PHID-HMBD-1 PHID-HMBB-1"]
     );
     // Restarting now, the build can't restart again.
-    assert_eq!(
-        fallback(test_db, "/harbormaster/build/restart/1/", Some(ROOT)).await,
-        "commands the build can't take"
+    let page = page_as(test_db, "/harbormaster/build/restart/1/", ROOT).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Already Restarting</h1>"),
+        "{page}"
     );
 }
 
@@ -1352,16 +1354,6 @@ async fn forms(test_db: &TestDatabase) {
     .await;
     assert_eq!(response.status(), StatusCode::FOUND);
     for (pairs, reason) in [
-        (
-            &[
-                ("editEngine", "true"),
-                ("name", "x"),
-                ("policy.view", "no-one"),
-                ("policy.edit", "admin"),
-                ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
-            ][..],
-            "policies which exclude the viewer",
-        ),
         // A tag less, or none: PHP removes them.
         (
             &[
@@ -1401,7 +1393,6 @@ async fn forms(test_db: &TestDatabase) {
             ][..],
             "a form post without one of its fields",
         ),
-        (&[("name", "x")][..], "posts which aren't the edit form's"),
     ] {
         let response = post_as_root(test_db, "/harbormaster/plan/edit/1/", pairs).await;
         assert_eq!(
@@ -1410,6 +1401,33 @@ async fn forms(test_db: &TestDatabase) {
             "{pairs:?}"
         );
     }
+    // A policy which excludes root: the modern form again with PHP's
+    // error and the posted name (escaped); a post which isn't the form's
+    // shows the form. Nothing written.
+    let response = post_as_root(
+        test_db,
+        "/harbormaster/plan/edit/1/",
+        &[
+            ("editEngine", "true"),
+            ("name", "<x>"),
+            ("policy.view", "no-one"),
+            ("policy.edit", "admin"),
+            ("projectPHIDs", "PHID-PROJ-ci,PHID-PROJ-hush"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{body}"
+    );
+    assert!(body.contains("value=\"&#60;x&#62;\""), "{body}");
+    let response = post_as_root(test_db, "/harbormaster/plan/edit/1/", &[("name", "x")]).await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         lines(
             test_db,

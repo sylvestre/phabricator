@@ -744,8 +744,28 @@ async fn small_system_pages(test_db: &TestDatabase) {
     let response =
         post_as_alice(test_db, "/services/encoding/", &[("encoding[]", "x")], None).await;
     assert_eq!(fallback_reason(&response), "an array parameter");
+    // The encodings PHP's mbstring lists stay PHP's; the other choosers
+    // are modern dialogs posting the same form.
     let response = get(test_db, "/services/encoding/", ALICE).await;
-    assert_eq!(fallback_reason(&response), "the chooser dialog");
+    assert_eq!(
+        fallback_reason(&response),
+        "the encodings of PHP's mbstring, which Rust doesn't list"
+    );
+    let response = get(test_db, "/services/highlight/?highlight=c", ALICE).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Select Syntax Highlighting</h1>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<option value=\"c\" selected>C</option>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<button type=\"submit\">Choose Highlighting</button>"),
+        "{page}"
+    );
 }
 
 /// The choosers' dialogs, to PHP's workflow.
@@ -1075,7 +1095,17 @@ async fn space_forms(test_db: &TestDatabase) {
     let mut fields = vec![("name", "")];
     fields.extend(unchanged);
     let response = post_as_alice(test_db, "/spaces/edit/2/", &fields, None).await;
-    assert_eq!(fallback_reason(&response), "posts PHP refuses");
+    // PHP's refusal on the modern form, nothing written.
+    assert_eq!(response.status(), StatusCode::OK);
+    let refused = text(response).await;
+    assert!(
+        refused.contains("<li>Spaces must have a name.</li>"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("Name <span class=\"error\">Required</span></label>"),
+        "{refused}"
+    );
 
     let mut fields = vec![("name", "Crew")];
     fields.extend(unchanged);
@@ -1153,7 +1183,7 @@ async fn spaces_are_created(test_db: &TestDatabase) {
                 ("viewPolicy", "no-one"),
                 ("editPolicy", "admin"),
             ],
-            "posts PHP refuses",
+            MODERN_REFUSAL,
         ),
         (
             &[
@@ -1171,7 +1201,7 @@ async fn spaces_are_created(test_db: &TestDatabase) {
                 ("viewPolicy", "users"),
                 ("editPolicy", "admin"),
             ],
-            "posts PHP refuses",
+            MODERN_REFUSAL,
         ),
         (
             &[
@@ -1185,8 +1215,27 @@ async fn spaces_are_created(test_db: &TestDatabase) {
     ];
     for (fields, reason) in refused {
         let response = post_as(test_db, "root", "/spaces/create/", fields, None).await;
+        if *reason == MODERN_REFUSAL {
+            modern_refusal(response, "<h1>Create Space</h1>").await;
+            continue;
+        }
         assert_eq!(fallback_reason(&response), *reason, "{fields:?}");
     }
+}
+
+/// The cases of the space forms which show the modern form again with
+/// PHP's errors.
+const MODERN_REFUSAL: &str = "the modern form's errors";
+
+/// The modern form again with PHP's errors, nothing written.
+async fn modern_refusal(response: Response, title: &str) {
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{page}"
+    );
+    assert!(page.contains(title), "{page}");
 }
 
 /// One set of databases for every page: creating them is what makes

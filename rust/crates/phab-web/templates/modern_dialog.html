@@ -32,7 +32,9 @@
     {%- for field in fields %}
     <div class="settings-field">
       <label for="dialog-field-{{ loop.index }}">{{ field.label }}{% if let Some(error) = field.error %} <span class="error">{{ error }}</span>{% endif %}</label>
-      {%- if field.options.is_empty() %}
+      {%- if field.multiline %}
+      <textarea id="dialog-field-{{ loop.index }}" name="{{ field.name }}" rows="6">{{ field.value }}</textarea>
+      {%- else if field.options.is_empty() %}
       <input type="text" id="dialog-field-{{ loop.index }}" name="{{ field.name }}" value="{{ field.value }}">
       {%- else %}
       <select id="dialog-field-{{ loop.index }}" name="{{ field.name }}">

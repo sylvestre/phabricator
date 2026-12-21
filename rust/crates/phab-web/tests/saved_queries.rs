@@ -849,11 +849,10 @@ async fn the_revision_search_form_saves_its_query() {
             "{path}"
         );
     }
-    // The modern style's pages don't post this form.
-    assert_eq!(
-        fallback(&post(&test_db, "/differential/", "alice", &pairs).await),
-        Some("posts in Fabrique's style")
-    );
+    // The same save in the modern style: the redirect is the same.
+    let response = post(&test_db, "/differential/", "alice", &pairs).await;
+    assert_eq!(fallback(&response), None);
+    assert_eq!(response.status(), StatusCode::FOUND);
 }
 
 /// Sends `request` in the Phabricator style (no style cookie).
