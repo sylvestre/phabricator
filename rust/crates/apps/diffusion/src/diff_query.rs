@@ -39,6 +39,9 @@ fn changes(diff: &str) -> Result<Value, MethodError> {
         Ok(keyed) => keyed,
         Err(ParseError::Empty) => return Err(MethodError::Unsupported("diffs of whitespace")),
         Err(ParseError::Unsupported(what)) => return Err(MethodError::Unsupported(what)),
+        Err(ParseError::Failed(_)) => {
+            return Err(MethodError::Unsupported("diffs the parser refuses"));
+        }
     };
     if keyed.iter().all(|(key, _)| key.is_none()) {
         return Ok(Value::Array(

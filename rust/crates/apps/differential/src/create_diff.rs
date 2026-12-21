@@ -2,13 +2,14 @@
 //! a diff from arcanist's change dictionaries, as `arc` and `moz-phab`
 //! send them.
 //!
-//! Ported: every parameter, for Git working copies, with Mozilla's
+//! Ported: every parameter, for Git, Mercurial and Subversion working
+//! copies (the system is only stored), with Mozilla's
 //! `properties` (Bug 2074873): diff properties saved with the diff, their
 //! values as given, as `differential.setdiffproperty` would save them.
 //! Left to PHP: form-encoded calls, change dictionaries missing keys or
-//! with values of types PHP would convert or reject, other version
-//! control systems, a missing `repositoryPHID` when PHP would guess the
-//! repository from the base commit or a repository UUID, property values
+//! with values of types PHP would convert or reject, unknown version
+//! control systems, base commits named with a repository's monogram
+//! when PHP guesses the repository of a diff without one, property values
 //! with floats, property names MySQL compares as the same, and what
 //! [`crate::diff_editor`] leaves to PHP.
 
@@ -94,6 +95,62 @@ fn nonempty(value: &Value) -> Value {
     } else {
         Value::Array(Vec::new())
     }
+}
+
+/// The keys `ArcanistDiffHunk::newFromDictionary()` reads, in order.
+const HUNK_KEYS: [&str; 9] = [
+    "oldOffset",
+    "newOffset",
+    "oldLength",
+    "newLength",
+    "addLines",
+    "delLines",
+    "isMissingOldNewline",
+    "isMissingNewNewline",
+    "corpus",
+];
+
+/// The keys `ArcanistDiffChange::newFromDictionary()` reads after the
+/// hunks, in order.
+const CHANGE_KEYS: [&str; 9] = [
+    "metadata",
+    "oldPath",
+    "currentPath",
+    "awayPaths",
+    "oldProperties",
+    "newProperties",
+    "type",
+    "fileType",
+    "commitHash",
+];
+
+/// The warning PHP raises (as an exception) for the first key
+/// `newFromDictionary()` reads which a change or hunk lacks, in the order
+/// it reads them, before any value is checked. Changes and hunks which
+/// aren't arrays are left to PHP (its `TypeError` and `foreach()`
+/// warnings).
+fn missing_keys(change_data: &Value) -> Result<(), MethodError> {
+    let missing = |name: &str| {
+        Err(phab_conduit::pager::core_error(format!(
+            "Undefined array key \"{name}\""
+        )))
+    };
+    for change in entries(change_data)? {
+        let change = dictionary(change)?;
+        let Some(hunks) = change.get("hunks") else {
+            return missing("hunks");
+        };
+        for hunk in entries(hunks)? {
+            let hunk = dictionary(hunk)?;
+            if let Some(name) = HUNK_KEYS.iter().find(|name| !hunk.contains_key(**name)) {
+                return missing(name);
+            }
+        }
+        if let Some(name) = CHANGE_KEYS.iter().find(|name| !change.contains_key(**name)) {
+            return missing(name);
+        }
+    }
+    Ok(())
 }
 
 /// `ArcanistDiffHunk::newFromDictionary()`.
@@ -247,9 +304,11 @@ async fn fields(request: &ApiRequest<'_>, actor: String) -> Result<DiffFields, M
     let unit_status = status(request, "unitStatus")?;
     let source_path = source_path(request)?;
     let source_control_system = diff_editor::text_value(request.value("sourceControlSystem"))?;
+    // The system is only stored: the changesets don't depend on it, and
+    // the repository lookup reads Git and Mercurial base commits alike.
     if source_control_system
         .as_deref()
-        .is_some_and(|system| system != "git")
+        .is_some_and(|system| !matches!(system, "git" | "hg" | "svn"))
     {
         return Err(unsupported("version control systems other than Git"));
     }
@@ -274,16 +333,103 @@ async fn fields(request: &ApiRequest<'_>, actor: String) -> Result<DiffFields, M
         return Err(unsupported("values longer than their column"));
     }
     // applyFinalEffects(): without a repository, PHP looks one up by its
-    // UUID, then by the base commit.
+    // UUID, then by the base commit, and saves the diff with it. The
+    // diff's row is the same as if it was given (the transaction's value
+    // has the fields as sent, and Herald ran before, during validation).
     let truthy = |value: &Option<String>| value.as_deref().is_some_and(php::is_truthy_str);
+    let mut fields = fields;
     if !truthy(&fields.repository_phid)
-        && (truthy(&fields.repository_uuid)
-            || fields.source_control_system.is_some()
-                && truthy(&fields.source_control_base_revision))
+        && let Some((phid, uuid)) = lookup_repository(request, &fields).await?
     {
-        return Err(unsupported("diffs whose repository PHP must guess"));
+        fields.repository_phid = Some(phid);
+        fields.repository_uuid = uuid;
     }
     Ok(fields)
+}
+
+/// `DifferentialRepositoryLookup::lookupRepository()`: the newest
+/// repository the viewer sees with the diff's UUID, else, for Git and
+/// Mercurial, the repository of the visible commits its base commit names
+/// when they are all in one (`DiffusionCommitQuery::withIdentifiers()`: a
+/// bare hash of 7 characters or more, the prefix of a full hash). Its PHID
+/// and UUID. Qualified identifiers (`rX...`) are left to PHP.
+async fn lookup_repository(
+    request: &ApiRequest<'_>,
+    fields: &DiffFields,
+) -> Result<Option<(String, Option<String>)>, MethodError> {
+    let database = &request.context.database;
+    let table = database.table("repository", "repository");
+    let visible = |ids: Vec<i64>| async move {
+        let found = crate::repository::load_by_ids(database, &ids).await?;
+        crate::repository::visible(
+            database,
+            &request.context.config,
+            &request.viewer,
+            found,
+            request.now,
+        )
+        .await
+        .map_err(MethodError::internal)
+    };
+    let uuid_of = |id: i64| {
+        let sql = format!("SELECT phid, uuid FROM {table} WHERE id = ?");
+        async move {
+            let (phid, uuid): (Vec<u8>, Option<String>) = phab_db::sqlx::query_as(&sql)
+                .bind(id)
+                .fetch_one(database.pool())
+                .await?;
+            Ok::<_, MethodError>((String::from_utf8_lossy(&phid).into_owned(), uuid))
+        }
+    };
+    if let Some(uuid) = fields
+        .repository_uuid
+        .as_deref()
+        .filter(|uuid| php::is_truthy_str(uuid))
+    {
+        let sql = format!("SELECT id FROM {table} WHERE uuid = ?");
+        let ids: Vec<i64> = phab_db::sqlx::query_scalar(&sql)
+            .bind(uuid)
+            .fetch_all(database.pool())
+            .await?;
+        if let Some(newest) = visible(ids).await?.iter().map(|found| found.id).max() {
+            return Ok(Some(uuid_of(newest).await?));
+        }
+    }
+    if !matches!(fields.source_control_system.as_deref(), Some("git" | "hg")) {
+        return Ok(None);
+    }
+    let Some(base) = fields
+        .source_control_base_revision
+        .as_deref()
+        .filter(|base| php::is_truthy_str(base))
+    else {
+        return Ok(None);
+    };
+    if base.starts_with(['r', 'R']) || base.contains('\n') {
+        return Err(unsupported("diffs whose repository PHP must guess"));
+    }
+    // `MINIMUM_UNQUALIFIED_HASH`: shorter identifiers are discarded, and
+    // a query without any finds nothing.
+    if base.len() < 7 {
+        return Ok(None);
+    }
+    let escaped = base
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let sql = format!(
+        "SELECT DISTINCT repositoryID FROM {} WHERE commitIdentifier LIKE ? AND \
+         LENGTH(commitIdentifier) = 40",
+        database.table("repository", "repository_commit")
+    );
+    let ids: Vec<i64> = phab_db::sqlx::query_scalar(&sql)
+        .bind(format!("{escaped}%"))
+        .fetch_all(database.pool())
+        .await?;
+    match visible(ids).await?.as_slice() {
+        [repository] => Ok(Some(uuid_of(repository.id).await?)),
+        _ => Ok(None),
+    }
 }
 
 /// `differential.creatediff`.
@@ -300,6 +446,7 @@ impl CreateDiff {
             return Err(conduit_error(ERR_NO_CONTENT));
         }
         let properties = properties(request)?;
+        missing_keys(change_data)?;
         let changes = entries(change_data)?
             .into_iter()
             .map(change)

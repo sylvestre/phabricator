@@ -272,6 +272,19 @@ async fn updates_coverage() {
     });
     assert_eq!(result(update(params).await), Value::Null);
     assert_eq!(coverage().await, ["5 2 10 X", "6 1 10 NCU", "6 2 10 C"]);
+    // By the repository's monogram; a path without a row is path 0.
+    let params = json!({
+        "repositoryPHID": "PHID-REPO-one",
+        "branch": "main",
+        "commit": "rONE:aaaaa1",
+        "coverage": {"README": "Y", "nope": "C"},
+        "mode": "update",
+    });
+    assert_eq!(result(update(params).await), Value::Null);
+    assert_eq!(
+        coverage().await,
+        ["5 0 10 C", "5 2 10 Y", "6 1 10 NCU", "6 2 10 C"]
+    );
 
     // Errors.
     let call_with = |changes: Value| {
@@ -290,7 +303,8 @@ async fn updates_coverage() {
         call_with(json!({"repositoryPHID": "PHID-REPO-nope"})).await,
         core_error("No repository exists with PHID \"PHID-REPO-nope\".")
     );
-    for commit in ["aaaaa", "aaaa", "bbbbbbb"] {
+    // Another repository's monogram finds no commit of this one.
+    for commit in ["aaaaa", "aaaa", "bbbbbbb", "rTHREEaaaaa1", "R2:aaaaa1"] {
         let expected = if commit == "aaaaa" {
             core_error("Expected a single result!")
         } else {
@@ -319,8 +333,7 @@ async fn updates_coverage() {
     // Left to PHP, before anything is written.
     for changes in [
         json!({"repositoryPHID": "PHID-REPO-three"}),
-        json!({"commit": "rONEaaaaa1"}),
-        json!({"coverage": {"nope": "C"}, "branch": "unwritten"}),
+        json!({"commit": "R01:aaaaa1"}),
         json!({"coverage": {}}),
         json!({"coverage": ["C"]}),
         json!({"coverage": {"README": 1}}),

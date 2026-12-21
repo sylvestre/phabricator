@@ -278,14 +278,13 @@ fn plan(
     for change in changes {
         let (kind, old, new) = match change {
             Change::Uri(uri) => {
-                if uri.is_empty() {
-                    // A missing field error, which edits drop.
-                    return Err(unsupported("empty URIs on edits"));
-                }
+                // An empty URI is a missing field error, which Conduit's
+                // editor drops (`setContinueOnMissingFields()`), without
+                // checking the URI; the web forms show it.
                 if uri.chars().count() > 255 {
                     return Err(unsupported("URIs longer than their column"));
                 }
-                if uri != row.uri {
+                if uri != row.uri && !uri.is_empty() {
                     let error = remote_uri::validation_error(&uri)
                         .ok_or(unsupported("URIs PhutilURI may read differently"))?;
                     errors.extend(error);
@@ -337,7 +336,10 @@ fn final_effects(
     base: &RemoteUri,
 ) -> Result<FinalEffects, MethodError> {
     let mut details = repository.details.clone();
+    // `PhutilURI` of an empty URI prints nothing, and normalizes to the
+    // void domain.
     let remote = match uris.iter().find(|uri| uri.io == IO_OBSERVE) {
+        Some(observe) if observe.uri.is_empty() => json!(""),
         Some(observe) => json!(observe.effective_uri()?.to_uri_string()),
         None => Value::Null,
     };
@@ -348,6 +350,9 @@ fn final_effects(
         .iter()
         .filter(|uri| !uri.disabled)
         .map(|uri| {
+            if uri.uri.is_empty() {
+                return Ok("<void>/".to_owned());
+            }
             let display = uri.effective_uri()?.to_uri_string();
             remote_uri::normalized_git(&display, &domains)
                 .ok_or(unsupported("URIs PhutilURI may read differently"))
@@ -555,6 +560,69 @@ pub async fn create_from_web(
     repository_phid: &str,
     (uri, io, display): (String, String, String),
 ) -> Result<Result<i64, Vec<String>>, MethodError> {
+    let created = create(
+        request,
+        (repository_phid, false),
+        uri,
+        vec![Change::Io(io), Change::Display(display)],
+        phab_db::editor::WEB_SOURCE,
+    )
+    .await?;
+    Ok(created.map(|(id, _)| id))
+}
+
+/// `diffusion.uri.edit` without an object: a URI created from its
+/// `repository`, `uri` and other transactions, in this order (as
+/// `DiffusionURIEditEngine` lists its fields), each once. The
+/// `diffusion.uri.repository` transaction is written after `core:create`.
+/// A missing repository or URI, an empty URI (a missing field error PHP
+/// drops, creating a URI without one) and other orders are left to PHP.
+async fn create_from_conduit(
+    request: &ApiRequest<'_>,
+    raw: &[RawTransaction],
+) -> Result<Value, MethodError> {
+    edit::check_types(raw, &["repository", "uri", "io", "display", "disable"])?;
+    let (repository, rest) = match raw {
+        [repository, rest @ ..] if repository.kind == "repository" => (repository, rest),
+        _ => return Err(unsupported("new URIs without a repository first")),
+    };
+    let repository_phid = edit::string("repository", &repository.value)?;
+    let mut changes = changes(request, rest)?.into_iter();
+    let Some(Change::Uri(uri)) = changes.next() else {
+        return Err(unsupported("new URIs without a URI second"));
+    };
+    if uri.is_empty() {
+        return Err(unsupported("new URIs without a URI"));
+    }
+    match create(
+        request,
+        (&repository_phid, true),
+        uri,
+        changes.collect(),
+        CONDUIT_SOURCE,
+    )
+    .await?
+    {
+        Ok((id, publication)) => Ok(publication.response(id)),
+        Err(errors) => Err(edit::validation_error(&errors)),
+    }
+}
+
+/// A URI of the repository `repository_phid` (with its
+/// `diffusion.uri.repository` transaction when the flag says so), its URI
+/// `uri` and the `others` changes, on a URI `initializeNewURI()` makes
+/// (default I/O and display types, enabled), with the content source
+/// `source`. The transactions are `core:create` and those with an effect,
+/// each marked `core.create`; then the final effects and the publish task,
+/// as for edits. Returns the new URI's ID and the publication, or PHP's
+/// validation error (nothing is written).
+async fn create(
+    request: &ApiRequest<'_>,
+    (repository_phid, repository_transaction): (&str, bool),
+    uri: String,
+    others: Vec<Change>,
+    source: &'static str,
+) -> Result<Result<(i64, Publication), Vec<String>>, MethodError> {
     edit::require_writes(request)?;
     let actor = edit::actor(request)?;
     let repository = load_repository(request, repository_phid.to_owned()).await?;
@@ -583,8 +651,10 @@ pub async fn create_from_web(
             .ok_or(unsupported("URIs PhutilURI may read differently"))?;
         errors.extend(error);
     }
-    let (mut transactions, mut edited, more) =
-        plan(&new, &uris, vec![Change::Io(io), Change::Display(display)])?;
+    if others.iter().any(|change| matches!(change, Change::Uri(_))) {
+        return Err(unsupported("several URI transactions"));
+    }
+    let (mut transactions, mut edited, more) = plan(&new, &uris, others)?;
     errors.extend(more);
     match errors.as_slice() {
         [] => {}
@@ -601,6 +671,16 @@ pub async fn create_from_web(
             (Value::Null, json!(uri)),
         ),
     );
+    if repository_transaction {
+        transactions.insert(
+            0,
+            Planned::new(
+                URI_PHID_TYPE,
+                "diffusion.uri.repository",
+                (Value::Null, json!(repository.phid)),
+            ),
+        );
+    }
     transactions.insert(
         0,
         Planned::new(URI_PHID_TYPE, "core:create", (Value::Null, Value::Null)),
@@ -621,7 +701,7 @@ pub async fn create_from_web(
     let database = &request.context.database;
     let mut publication =
         Publication::new(database, actor, edited.phid.clone(), transactions).await?;
-    publication.content_source = phab_db::editor::WEB_SOURCE;
+    publication.content_source = source;
     publication.is_new_object = true;
     let id = write(
         database,
@@ -630,7 +710,7 @@ pub async fn create_from_web(
         request.now,
     )
     .await?;
-    Ok(Ok(id))
+    Ok(Ok((id, publication)))
 }
 
 /// Applies the transactions of `request` (its `objectIdentifier` and
@@ -654,7 +734,10 @@ impl UriEdit {
     async fn run(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
-            return Err(unsupported("creating repository URIs"));
+            if source != CONDUIT_SOURCE {
+                return Err(unsupported("creating repository URIs"));
+            }
+            return create_from_conduit(request, &raw).await;
         };
         edit::require_writes(request)?;
         let actor = edit::actor(request)?;
@@ -678,6 +761,13 @@ impl UriEdit {
             .ok_or(unsupported("base URIs PhutilURI may read differently"))?;
         let uris = repository_uris(&request.context.database, &repository.phid).await?;
         let changes = changes(request, &raw)?;
+        if source != CONDUIT_SOURCE
+            && changes
+                .iter()
+                .any(|change| matches!(change, Change::Uri(uri) if uri.is_empty()))
+        {
+            return Err(unsupported("empty URIs on edits"));
+        }
         let (transactions, edited, errors) = plan(&row, &uris, changes)?;
         match errors.as_slice() {
             [] => {}

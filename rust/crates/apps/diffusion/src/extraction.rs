@@ -254,6 +254,7 @@ fn parse(raw: Vec<u8>) -> Result<Vec<RawChange>, MethodError> {
         // "Can't parse an empty diff!" fails the task.
         Err(ParseError::Empty) => Err(MethodError::Unsupported("diffs of whitespace")),
         Err(ParseError::Unsupported(what)) => Err(MethodError::Unsupported(what)),
+        Err(ParseError::Failed(_)) => Err(MethodError::Unsupported("diffs the parser refuses")),
     }
 }
 

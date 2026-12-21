@@ -22,7 +22,7 @@ use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction}
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
 use phab_db::editor::{CONDUIT_SOURCE, WEB_SOURCE};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::plan::BEHAVIORS;
 use crate::storage::{self, Plan};
@@ -253,19 +253,26 @@ impl BuildPlanEdit {
 }
 
 /// `harbormaster.buildplan.edit` without an identifier: a plan with a
-/// name, as the edit engine creates it for an actor who may create plans
-/// (`requireCreateCapability()`), with the application's default
-/// policies. Its `core:create` and name transactions are written, with no
-/// policy transaction (Conduit sends no policy). Behaviors, other types,
-/// empty names (PHP's missing field error) and actors who may not create
-/// plans (PHP's policy exception) are left to PHP.
+/// name and behaviors, as the edit engine creates it for an actor who may
+/// create plans (`requireCreateCapability()`), with the application's
+/// default policies. Its `core:create`, name and behavior transactions are
+/// written, with no policy transaction (Conduit sends no policy); a plan
+/// without a name gets PHP's required error (new objects don't drop it).
+/// Other types, other orders and actors who may not create plans (PHP's
+/// policy exception) are left to PHP.
 async fn create(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Value, MethodError> {
     let actor = crate::writes::actor(request)?;
-    let name = match changes(raw)?.as_slice() {
-        [Change::Name(name)] if !name.is_empty() => name.clone(),
-        [Change::Name(_)] | [] => return Err(unsupported("new plans without a name")),
-        _ => return Err(unsupported("new plans with other transactions")),
-    };
+    let changes = changes(raw)?;
+    // The name first, then behaviors: their transactions follow in this
+    // order.
+    if changes
+        .iter()
+        .skip(1)
+        .any(|change| !matches!(change, Change::Behavior(..)))
+        || matches!(changes.first(), Some(Change::Behavior(..)))
+    {
+        return Err(unsupported("new plans with other transactions"));
+    }
     let context = request.context;
     let applications = phab_policy::ApplicationPolicies::from_config(&context.config);
     let policy = |(capability, default): (&'static str, &'static str)| {
@@ -294,12 +301,43 @@ async fn create(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Valu
         return Err(unsupported("actors who may not create plans"));
     }
     let policies = (policy(DEFAULT_VIEW), policy(DEFAULT_EDIT));
+    // `initializeNewBuildPlan()`: an empty name, no behavior set.
+    let blank = Plan {
+        id: 0,
+        phid: phab_core::Phid::new(""),
+        name: String::new(),
+        status: "active".to_owned(),
+        auto_key: None,
+        view_policy: policies.0.clone(),
+        edit_policy: policies.1.clone(),
+        properties: Map::new(),
+        dates: (0, 0),
+    };
+    let (planned, edited, mut errors) = plan_changes(&blank, changes)?;
+    // The name's required error, which new plans don't drop; the name
+    // validates first.
+    if edited.name.is_empty() {
+        errors.insert(0, "You must choose a name for your build plan.".to_owned());
+    }
+    match errors.as_slice() {
+        [] => {}
+        [_] => return Err(edit::validation_error(&errors)),
+        _ => return Err(unsupported("several validation errors")),
+    }
+    // The name's transaction is written by `insert_plan()`; the behaviors
+    // with an effect follow it.
+    let behaviors: Vec<Planned> = planned
+        .into_iter()
+        .skip(1)
+        .filter(Planned::has_effect)
+        .collect();
     let (id, publication) = insert_plan(
         request,
         (actor, CONDUIT_SOURCE),
-        &name,
+        &edited.name,
         policies,
         (None, &[]),
+        (behaviors, &edited.properties),
     )
     .await?;
     Ok(publication.response(id))
@@ -404,6 +442,7 @@ pub async fn create_plan_from_web(
         &new.name,
         policies,
         (new.posted_policies.then_some(defaults), &new.tags),
+        (Vec::new(), &Map::new()),
     )
     .await?;
     Ok(id)
@@ -420,6 +459,7 @@ async fn insert_plan(
     name: &str,
     (view_policy, edit_policy): (String, String),
     (policy_transactions, tags): (Option<(bool, bool)>, &[String]),
+    (behaviors, properties): (Vec<Planned>, &Map<String, Value>),
 ) -> Result<(i64, Publication), MethodError> {
     if name.len() > NAME_LENGTH {
         return Err(unsupported("names longer than their column"));
@@ -445,6 +485,7 @@ async fn insert_plan(
             false,
         ),
     ];
+    transactions.extend(behaviors.into_iter().map(|planned| created(planned, false)));
     if let Some((view_default, edit_default)) = policy_transactions {
         transactions.push(created(
             Planned::new(PLAN, "core:view-policy", (Value::Null, json!(view_policy))),
@@ -472,7 +513,7 @@ async fn insert_plan(
     let mut transaction = database.pool().begin().await?;
     let inserted = phab_db::sqlx::query(&format!(
         "INSERT INTO {table} (phid, name, planStatus, dateCreated, dateModified, planAutoKey, \
-         viewPolicy, editPolicy, properties) VALUES (?, ?, 'active', ?, ?, NULL, ?, ?, '[]')"
+         viewPolicy, editPolicy, properties) VALUES (?, ?, 'active', ?, ?, NULL, ?, ?, ?)"
     ))
     .bind(&phid)
     .bind(name)
@@ -480,6 +521,11 @@ async fn insert_plan(
     .bind(now)
     .bind(&view_policy)
     .bind(&edit_policy)
+    .bind(if properties.is_empty() {
+        "[]".to_owned()
+    } else {
+        php::json_encode(&Value::Object(properties.clone()))
+    })
     .execute(&mut *transaction)
     .await?;
     let table = database.table("harbormaster", "harbormaster_buildplantransaction");

@@ -109,7 +109,7 @@ fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, M
 /// `PhabricatorUserPHIDResolver::resolvePHIDs()` of the members: what is
 /// not a PHID is a username (`@<name>`, `loadNamedObjects()`: without
 /// case), replaced by its user's PHID. Usernames no user has stay as they
-/// are for PHP, whose edge editor then refuses them: left to PHP.
+/// are for PHP, whose edge editor then refuses them with its exception.
 async fn resolve_usernames(
     request: &ApiRequest<'_>,
     changes: &mut [Change],
@@ -135,14 +135,38 @@ async fn resolve_usernames(
     let users = phab_auth::user::load_users_by_username(&request.context.database, &wanted)
         .await
         .map_err(MethodError::internal)?;
+    let find = |name: &str| {
+        users
+            .iter()
+            .find(|user| user.user_name.eq_ignore_ascii_case(name))
+            .map(|user| user.phid.as_str().to_owned())
+    };
+    // A name no user has stays, and the edge editor refuses it
+    // (`checkEdgeList()`) before anything is written: the first such
+    // name of the list. Several lists with such names are left to PHP
+    // (the editor may combine them).
+    let unknown: Vec<&String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Members(_, items) => items.iter().find(|item| is_name(item) && find(item).is_none()),
+            _ => None,
+        })
+        .collect();
+    match unknown.as_slice() {
+        [] => {}
+        [name] => {
+            return Err(phab_conduit::pager::core_error(format!(
+                "Edge transactions must have destination PHIDs as in edge lists (found key \
+                 \"{name}\" on transaction of type \"{}\").",
+                phab_db::edges::PROJECT_HAS_MEMBER
+            )));
+        }
+        _ => return Err(unsupported("members which are not users")),
+    }
     for change in changes.iter_mut() {
         if let Change::Members(_, items) = change {
             for item in items.iter_mut().filter(|item| is_name(item)) {
-                let user = users
-                    .iter()
-                    .find(|user| user.user_name.eq_ignore_ascii_case(item))
-                    .ok_or_else(|| unsupported("members which are not users"))?;
-                *item = user.phid.as_str().to_owned();
+                *item = find(item).ok_or_else(|| unsupported("members which are not users"))?;
             }
         }
     }

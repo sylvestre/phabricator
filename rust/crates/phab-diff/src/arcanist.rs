@@ -8,6 +8,7 @@
 //! diff it rejects (with an error message quoting the input), is
 //! [`ParseError::Unsupported`].
 
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use pcre2::bytes::Regex;
@@ -187,6 +188,9 @@ pub enum ParseError {
     /// What PHP does is not ported, or PHP fails with a message quoting the
     /// input.
     Unsupported(&'static str),
+    /// `didFailParse()`: the message of PHP's exception, with the lines
+    /// around the one the parser stopped at.
+    Failed(String),
 }
 
 /// `filterPath()`.
@@ -420,6 +424,26 @@ fn header_length(length: Option<String>) -> Result<i64, ParseError> {
 }
 
 impl Parser {
+    /// `didFailParse()` (without `writeDiffOnFailure`): the message, then
+    /// the five lines around the current one on each side, numbered from
+    /// 1, the current one marked.
+    fn did_fail_parse(&self, message: &str) -> ParseError {
+        const CONTEXT: usize = 5;
+        let min = self.line.saturating_sub(CONTEXT);
+        let max = (self.line + CONTEXT).min(self.lines.len().saturating_sub(1));
+        let mut context = String::new();
+        for index in min..=max {
+            let Some(text) = self.lines.get(index) else {
+                break;
+            };
+            let marker = if index == self.line { ">>>  " } else { "" };
+            // `%6.6s`: at most six characters.
+            let number: String = (index + 1).to_string().chars().take(6).collect();
+            let _ = write!(context, "{marker:>8} {number:>6}   {text}");
+        }
+        ParseError::Failed(format!("Diff Parse Exception: {message}\n\n{context}"))
+    }
+
     fn get_line(&self) -> Option<&str> {
         self.lines.get(self.line).map(String::as_str)
     }
@@ -726,7 +750,7 @@ impl Parser {
                 }
             }
             if old_len != 0 || new_len != 0 {
-                return unsupported("hunks with the wrong number of lines");
+                return Err(self.did_fail_parse("Found the wrong number of hunk lines."));
             }
             hunk.corpus = real;
             self.changes[index].hunks.push(hunk);

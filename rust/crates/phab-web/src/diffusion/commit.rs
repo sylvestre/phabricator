@@ -398,6 +398,9 @@ pub(crate) async fn changeset(
         Err(phab_diff::arcanist::ParseError::Unsupported(reason)) => {
             return Err(PageError::Fallback(reason));
         }
+        Err(phab_diff::arcanist::ParseError::Failed(_)) => {
+            return Err(PageError::Fallback("diffs the parser refuses"));
+        }
     };
     let (changesets, _) = phab_diff::build::changesets(&changes)
         .map_err(|phab_diff::build::Unsupported(reason)| PageError::Fallback(reason))?;
