@@ -1353,7 +1353,10 @@ pub async fn list_paged(
 
 /// `executeWithCursorPager()` of a revision query: up to a page and one
 /// more from the cursor, cut by `AphrontCursorPagerView`.
-async fn paged(query: &Revisions<'_>, paging: &Paging) -> Result<pager::Paged<Revision>, MethodError> {
+async fn paged(
+    query: &Revisions<'_>,
+    paging: &Paging,
+) -> Result<pager::Paged<Revision>, MethodError> {
     let (cursor, direction) = paging.start();
     let found = pager::execute(query, cursor, direction, paging.size.value + 1)
         .await

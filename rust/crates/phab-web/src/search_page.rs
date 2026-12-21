@@ -235,9 +235,7 @@ impl Engine<'_> {
         // the builtin's key: PHP's title and form follow
         // `loadEnabledNamedQueries()`, which doesn't name the builtin.
         if named.iter().any(|row| {
-            row.engine == self.class
-                && row.key == builtin.0
-                && (!row.is_builtin || row.is_disabled)
+            row.engine == self.class && row.key == builtin.0 && (!row.is_builtin || row.is_disabled)
         }) {
             return Err(PageError::Fallback("saved search queries"));
         }
@@ -487,7 +485,7 @@ pub(crate) fn enabled_queries(
 ) -> Vec<(String, String)> {
     let mut builtins: Vec<(&str, &str)> = builtins.to_vec();
     let mut kept: Vec<(&NamedQuery, String)> = Vec::new();
-for row in named.iter().filter(|row| row.engine == class) {
+    for row in named.iter().filter(|row| row.engine == class) {
         let builtin = builtins.iter().position(|(key, _)| *key == row.key);
         if row.is_builtin {
             if let Some(index) = builtin {
@@ -1076,19 +1074,26 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case(None, Some(None))]
-    #[case(Some(""), Some(None))]
-    #[case(Some("after=12"), Some(Some(PageCursor::After(12))))]
-    #[case(Some("before=9131"), Some(Some(PageCursor::Before(9131))))]
-    #[case(Some("after=0"), None)]
-    #[case(Some("after=012"), None)]
-    #[case(Some("after="), None)]
-    #[case(Some("after=x"), None)]
-    #[case(Some("after=1&before=2"), None)]
-    #[case(Some("order=updated"), None)]
-    #[case(Some("after=1&__ajax__=1"), None)]
-    fn reads_only_one_cursor(#[case] query: Option<&str>, #[case] expected: Option<Option<PageCursor>>) {
-        assert_eq!(PageCursor::parse(query).ok(), expected);
+    #[case(None, true, None)]
+    #[case(Some(""), true, None)]
+    #[case(Some("after=12"), true, Some(PageCursor::After(12)))]
+    #[case(Some("before=9131"), true, Some(PageCursor::Before(9131)))]
+    #[case(Some("after=0"), false, None)]
+    #[case(Some("after=012"), false, None)]
+    #[case(Some("after="), false, None)]
+    #[case(Some("after=x"), false, None)]
+    #[case(Some("after=1&before=2"), false, None)]
+    #[case(Some("order=updated"), false, None)]
+    #[case(Some("after=1&__ajax__=1"), false, None)]
+    fn reads_only_one_cursor(
+        #[case] query: Option<&str>,
+        #[case] read: bool,
+        #[case] expected: Option<PageCursor>,
+    ) {
+        match PageCursor::parse(query) {
+            Ok(cursor) => assert!(read && cursor == expected),
+            Err(error) => assert!(!read && matches!(error, PageError::Fallback(_))),
+        }
     }
 
     #[test]
@@ -1097,7 +1102,10 @@ mod tests {
         // The first page: only "Next" when there is more.
         assert!(Pager::from_cursor(path, None, None, None).is_none());
         let pager = Pager::from_cursor(path, None, Some("7".to_owned()), None).unwrap();
-        assert_eq!(pager.next.as_deref(), Some("/differential/query/all/?after=7"));
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/differential/query/all/?after=7")
+        );
         assert!(pager.first.is_none() && pager.prev.is_none());
         // After a cursor, "First" even without results.
         let pager = Pager::from_cursor(path, Some(PageCursor::After(9)), None, None).unwrap();
@@ -1112,11 +1120,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pager.first.as_deref(), Some(path));
-        assert_eq!(pager.prev.as_deref(), Some("/differential/query/all/?before=20"));
-        assert_eq!(pager.next.as_deref(), Some("/differential/query/all/?after=10"));
+        assert_eq!(
+            pager.prev.as_deref(),
+            Some("/differential/query/all/?before=20")
+        );
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/differential/query/all/?after=10")
+        );
     }
 
-    fn named(id: i64, key: &str, user: &str, builtin: bool, disabled: bool, sequence: i64) -> NamedQuery {
+    fn named(
+        id: i64,
+        key: &str,
+        user: &str,
+        builtin: bool,
+        disabled: bool,
+        sequence: i64,
+    ) -> NamedQuery {
         NamedQuery {
             id,
             engine: "E".to_owned(),
@@ -1131,7 +1152,11 @@ mod tests {
 
     #[test]
     fn named_queries_come_first_then_the_other_builtins() {
-        const BUILTINS: &[(&str, &str)] = &[("active", "Active"), ("authored", "Authored"), ("all", "All")];
+        const BUILTINS: &[(&str, &str)] = &[
+            ("active", "Active"),
+            ("authored", "Authored"),
+            ("all", "All"),
+        ];
         let rows = [
             // A reordered builtin keeps the builtin's name.
             named(5, "authored", "PHID-USER-a", true, false, 1),
