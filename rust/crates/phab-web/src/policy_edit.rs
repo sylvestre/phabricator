@@ -337,6 +337,47 @@ async fn error_dialog<S: WebState>(
     crate::workflow::dialog_then(state, viewer, request, resources, (&dialog, after))
 }
 
+/// PHP walks the posted rules in order, and throws on the first invalid
+/// action (an exception it doesn't handle), then on an unknown class.
+fn check_rules(
+    given: &[Value],
+    rules: &[(&'static str, &'static str, &'static str)],
+) -> Result<(), PageError> {
+    for rule in given {
+        match rule.get("action") {
+            Some(Value::String(action)) if action == "allow" || action == "deny" => {}
+            Some(Value::String(action)) if rule.is_object() => {
+                return Err(PageError::Unhandled(Box::new(
+                    crate::error_pages::Unhandled {
+                        class: "Exception",
+                        message: format!("Invalid action '{action}'!"),
+                        controller: crate::system::policy::controller(),
+                        // The dialog's root ID, made first.
+                        node_ids: 1,
+                    },
+                )));
+            }
+            // PHP's loose comparisons and warnings.
+            _ => return Err(PageError::Fallback("unusual rule actions")),
+        }
+        let Some(class) = rule.get("rule").and_then(Value::as_str) else {
+            return Err(PageError::Fallback("unusual rule classes"));
+        };
+        if class != LUNAR.0 && !rules.iter().any(|(known, ..)| *known == class) {
+            // A rule of another object type, or no rule.
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Exception",
+                    message: format!("Invalid rule class '{class}'!"),
+                    controller: crate::system::policy::controller(),
+                    node_ids: 1,
+                },
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// `GET|POST /policy/edit/<kind>/<target>/[<phid>/]`.
 async fn edit<S: WebState>(
     state: &S,
@@ -399,40 +440,7 @@ async fn edit<S: WebState>(
         };
         return error_dialog(state, viewer, &request, shown).await;
     }
-    // PHP walks the rules in order, and throws on the first invalid
-    // action (an exception it doesn't handle), then on an unknown class.
-    for rule in &given {
-        match rule.get("action") {
-            Some(Value::String(action)) if action == "allow" || action == "deny" => {}
-            Some(Value::String(action)) if rule.is_object() => {
-                return Err(PageError::Unhandled(Box::new(
-                    crate::error_pages::Unhandled {
-                        class: "Exception",
-                        message: format!("Invalid action '{action}'!"),
-                        controller: crate::system::policy::controller(),
-                        // The dialog's root ID, made first.
-                        node_ids: 1,
-                    },
-                )));
-            }
-            // PHP's loose comparisons and warnings.
-            _ => return Err(PageError::Fallback("unusual rule actions")),
-        }
-        let Some(class) = rule.get("rule").and_then(Value::as_str) else {
-            return Err(PageError::Fallback("unusual rule classes"));
-        };
-        if class != LUNAR.0 && !rules.iter().any(|(known, ..)| *known == class) {
-            // A rule of another object type, or no rule.
-            return Err(PageError::Unhandled(Box::new(
-                crate::error_pages::Unhandled {
-                    class: "Exception",
-                    message: format!("Invalid rule class '{class}'!"),
-                    controller: crate::system::policy::controller(),
-                    node_ids: 1,
-                },
-            )));
-        }
-    }
+    check_rules(&given, &rules)?;
     let default = request.str("default").map(|text| json!(text));
     let context = web_edit::context(state);
     let create_request = web_edit::request(state, &context, viewer, Map::new());
