@@ -404,7 +404,11 @@ impl PageCursor {
         };
         let mut cursors = Vec::new();
         let mut others = Vec::new();
-        for pair in query.unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
+        for pair in query
+            .unwrap_or_default()
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+        {
             // `PhutilURI` writes a parameter without `=` back with one.
             let Some((name, value)) = pair.split_once('=') else {
                 return Err(PageError::Fallback("a search query"));
@@ -588,7 +592,7 @@ impl PageCursor {
 /// its query loads by ID as a cursor; one which isn't in the list is left
 /// to PHP.
 pub(crate) fn page_list<T: Clone>(
-    rows: Vec<T>,
+    rows: &[T],
     id: impl Fn(&T) -> i64,
     cursor: Option<PageCursor>,
     size: usize,
@@ -1275,7 +1279,8 @@ mod tests {
     #[test]
     fn named_queries_ignore_plain_parameters() {
         let path = "/differential/query/all/";
-        let (cursor, base) = PageCursor::parse_on(path, Some("all"), Some("order=updated&after=5")).unwrap();
+        let (cursor, base) =
+            PageCursor::parse_on(path, Some("all"), Some("order=updated&after=5")).unwrap();
         assert_eq!(cursor, Some(PageCursor::After(5)));
         assert_eq!(base, "/differential/query/all/?order=updated");
         let pager = Pager::from_cursor(&base, cursor, Some("4".to_owned()), None).unwrap();
@@ -1287,29 +1292,31 @@ mod tests {
         // The default page saves a query from them.
         assert!(PageCursor::parse_on("/differential/", None, Some("order=updated")).is_err());
         for query in ["nux=1", "__ajax__=1", "a%20b=1", "after=1&before=2", "x=<"] {
-            assert!(PageCursor::parse_on(path, Some("all"), Some(query)).is_err(), "{query}");
+            assert!(
+                PageCursor::parse_on(path, Some("all"), Some(query)).is_err(),
+                "{query}"
+            );
         }
     }
 
     #[test]
     fn lists_page_around_their_cursor() {
         let rows: Vec<i64> = (1..=7).rev().collect();
-        let ids = |page: &phab_conduit::pager::Paged<i64>| {
-            (page.items.clone(), page.next, page.previous)
-        };
+        let ids =
+            |page: &phab_conduit::pager::Paged<i64>| (page.items.clone(), page.next, page.previous);
         // The first page, then after 5, then before 3.
-        let page = page_list(rows.clone(), |id| *id, None, 3).unwrap();
+        let page = page_list(&rows, |id| *id, None, 3).unwrap();
         assert_eq!(ids(&page), (vec![7, 6, 5], Some(5), None));
-        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::After(5)), 3).unwrap();
+        let page = page_list(&rows, |id| *id, Some(PageCursor::After(5)), 3).unwrap();
         assert_eq!(ids(&page), (vec![4, 3, 2], Some(2), Some(4)));
-        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::After(2)), 3).unwrap();
+        let page = page_list(&rows, |id| *id, Some(PageCursor::After(2)), 3).unwrap();
         assert_eq!(ids(&page), (vec![1], None, Some(1)));
-        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::Before(2)), 3).unwrap();
+        let page = page_list(&rows, |id| *id, Some(PageCursor::Before(2)), 3).unwrap();
         assert_eq!(ids(&page), (vec![5, 4, 3], Some(3), Some(5)));
-        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::Before(5)), 3).unwrap();
+        let page = page_list(&rows, |id| *id, Some(PageCursor::Before(5)), 3).unwrap();
         assert_eq!(ids(&page), (vec![7, 6], Some(6), None));
         // A cursor outside the list.
-        assert!(page_list(rows, |id| *id, Some(PageCursor::After(9)), 3).is_err());
+        assert!(page_list(&rows, |id| *id, Some(PageCursor::After(9)), 3).is_err());
     }
 
     fn named(

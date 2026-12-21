@@ -211,7 +211,11 @@ async fn query<S: WebState>(
             database,
             Page {
                 after,
-                order: if backward { Order::Oldest } else { Order::Newest },
+                order: if backward {
+                    Order::Oldest
+                } else {
+                    Order::Newest
+                },
                 limit: Some(raw),
                 column: Column::ChronologicalKey,
                 references: query.references,

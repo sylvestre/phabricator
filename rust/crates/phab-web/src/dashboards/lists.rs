@@ -111,7 +111,7 @@ where
     let visible = storage::visible(state.database(), state.config(), viewer, rows, state.now())
         .await
         .map_err(internal)?;
-    crate::search_page::page_list(visible, id, cursor, PAGE_SIZE)
+    crate::search_page::page_list(&visible, id, cursor, PAGE_SIZE)
 }
 
 /// A dashboard or panel of a list.

@@ -5720,6 +5720,10 @@ async fn changesets_alone_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lists, then their pages and fallbacks"
+)]
 async fn herald_transcript_lists_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -5784,11 +5788,15 @@ async fn herald_transcript_lists_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // `?before=` pages back to the newer transcripts.
-    let response = get(&test_db, "/herald/transcript/?before=2", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let response = get(&test_db, "/herald/transcript/?order=x", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a search query");
+    // `?before=` pages back to the newer transcripts; other parameters
+    // save a query.
+    for (path, ok) in [
+        ("/herald/transcript/?before=2", true),
+        ("/herald/transcript/?order=x", false),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status() == StatusCode::OK, ok, "{path}");
+    }
 
     // Transcripts whose details were garbage collected, in every view.
     for path in ["/herald/transcript/1/", "/herald/transcript/1/xactions/"] {

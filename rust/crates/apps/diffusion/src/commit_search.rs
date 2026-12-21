@@ -814,7 +814,14 @@ pub async fn list_page(
         text: id.to_string(),
         truthy: id != 0,
     });
-    let rows = list_rows(request, query, cursor.as_ref(), Direction::Forward, size + 1).await?;
+    let rows = list_rows(
+        request,
+        query,
+        cursor.as_ref(),
+        Direction::Forward,
+        size + 1,
+    )
+    .await?;
     let mut listed = rows
         .into_iter()
         .map(listed_commit)

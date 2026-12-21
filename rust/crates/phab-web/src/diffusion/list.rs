@@ -230,7 +230,8 @@ pub(crate) async fn panel_items<S: WebState>(
             spaces.in_active_space(repository.subject().space.clone().flatten().as_ref())
         })
         .collect();
-    let paged = crate::search_page::page_list(shown, |(repository, _)| repository.id, cursor, limit)?;
+    let paged =
+        crate::search_page::page_list(&shown, |(repository, _)| repository.id, cursor, limit)?;
     let ids = PageIds {
         next: paged.next.as_ref().map(|(repository, _)| repository.id),
         previous: paged.previous.as_ref().map(|(repository, _)| repository.id),

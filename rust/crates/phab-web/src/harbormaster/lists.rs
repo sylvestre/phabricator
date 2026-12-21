@@ -228,8 +228,8 @@ async fn show_buildables<S: WebState>(
         &scope.request(),
         &harbormaster::paging_after(PAGE_SIZE, after).map_err(method_error)?,
     )
-        .await
-        .map_err(method_error)?;
+    .await
+    .map_err(method_error)?;
 
     let mut displays = Vec::new();
     let mut phids = Vec::new();

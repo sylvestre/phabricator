@@ -248,7 +248,7 @@ pub(crate) async fn render<S: WebState>(
         watcher: (key == "watching").then(|| viewer_phid.clone()),
         active_only: key != "all",
     };
-    let paged = phab_app_project::web::list_paged(
+    let sliced = phab_app_project::web::list_paged(
         &scope.request(),
         &list_query,
         &search_page::PageCursor::paging(cursor, crate::search_form::PAGE_SIZE),
@@ -261,8 +261,8 @@ pub(crate) async fn render<S: WebState>(
         }
         other => crate::harbormaster::method_error(other),
     })?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |project| project.id);
-    let projects = paged.items;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |project| project.id);
+    let projects = sliced.items;
     // `withSpaceIsArchived(false)`; the list has no milestones, whose
     // space is their parent's.
     let shown = projects.len();
@@ -272,7 +272,9 @@ pub(crate) async fn render<S: WebState>(
         .collect();
     if projects.len() != shown && pager.is_some() {
         // PHP's query pages past them.
-        return Err(PageError::Fallback("projects of archived spaces on paged lists"));
+        return Err(PageError::Fallback(
+            "projects of archived spaces on sliced lists",
+        ));
     }
     let database = state.database();
     let phids: Vec<Phid> = projects

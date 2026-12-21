@@ -644,9 +644,7 @@ pub(crate) async fn save_from_get<S: WebState>(
             // `getStr()` reads the last value of a repeated parameter.
             posted.texts[index] = Some(value.into_owned());
         } else {
-            return Err(PageError::Fallback(
-                "search parameters Rust doesn't read",
-            ));
+            return Err(PageError::Fallback("search parameters Rust doesn't read"));
         }
     }
     if as_arrays.iter().any(|name| as_strings.contains(name)) {

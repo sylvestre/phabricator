@@ -962,7 +962,10 @@ pub(crate) async fn render<S: WebState>(
     }
     let requested = diff_parameters(query)?;
     // `buildCurtain()`: the request's URI with `download=true`.
-    let download_uri = match (raw_query.filter(|query| !query.is_empty()), new_changes.is_some()) {
+    let download_uri = match (
+        raw_query.filter(|query| !query.is_empty()),
+        new_changes.is_some(),
+    ) {
         (_, true) => format!("/D{}/new/?download=true", revision.id),
         (Some(query), false) => format!("/D{}?{query}&download=true", revision.id),
         (None, false) => format!("/D{}?download=true", revision.id),
@@ -2658,7 +2661,14 @@ mod tests {
             Some(Some("34".to_owned()))
         );
         assert_eq!(diff_parameters(Some("vs=12")).ok(), Some(None));
-        for query in ["id=012", "vs=1&vs=2", "id=", "large=a&large=b", "id=1&", "vs=-1"] {
+        for query in [
+            "id=012",
+            "vs=1&vs=2",
+            "id=",
+            "large=a&large=b",
+            "id=1&",
+            "vs=-1",
+        ] {
             assert!(diff_parameters(Some(query)).is_err(), "{query}");
         }
     }

@@ -1163,18 +1163,18 @@ pub(crate) async fn phabricator<S: WebState>(
         return Err(PageError::Fallback("a cursor on a bucketed query"));
     }
     let scope = Scope::new(state, viewer);
-    let paged = commit_search::list_paged(
+    let sliced = commit_search::list_paged(
         &scope.request(),
         &list_query,
         &search_page::PageCursor::paging(cursor, size),
     )
     .await
     .map_err(method_error)?;
-    if key == "active" && paged.next.is_some() {
+    if key == "active" && sliced.next.is_some() {
         return Err(PageError::Fallback("more than a page of commits"));
     }
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |commit| commit.id);
-    let listed = paged.items;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |commit| commit.id);
+    let listed = sliced.items;
     let context = Context::load(state, viewer, &listed).await?;
     let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
     let frame = Frame::load(state, viewer, headers).await?;

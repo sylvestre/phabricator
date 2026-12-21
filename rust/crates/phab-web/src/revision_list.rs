@@ -634,8 +634,9 @@ pub(crate) async fn render<S: WebState>(
         if ENGINE.has_pinned_queries(state, viewer).await? {
             return Err(PageError::Fallback("saved search queries"));
         }
-        let saved = crate::revision_queries::save_from_get(state, viewer, query.unwrap_or_default())
-            .await?;
+        let saved =
+            crate::revision_queries::save_from_get(state, viewer, query.unwrap_or_default())
+                .await?;
         return render_saved_of(state, viewer, headers, (path, &saved, true), query).await;
     }
     if key == Some("advanced") {
@@ -733,15 +734,18 @@ fn request_cursor(
     };
     let mut cursors = Vec::new();
     let mut others = Vec::new();
-    for pair in query.unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
         match pair.split_once('=') {
             Some(("after" | "before", _)) => cursors.push(pair),
             Some((name, value)) if plain(name) && plain(value) => others.push(pair),
             _ => others.push(""),
         }
     }
-    let (cursor, _) =
-        search_page::PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
+    let (cursor, _) = search_page::PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
     let base = if others.iter().all(|pair| !pair.is_empty()) {
         format!("{path}?{}", others.join("&"))
     } else {
@@ -755,8 +759,7 @@ fn request_cursor(
 /// (`getPassthroughRequestData()` but the pager's and NUX's exempt keys).
 fn has_query_data(query: Option<&str>) -> bool {
     form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
-        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated")
-            && !key.starts_with("__")
+        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
     })
 }
 

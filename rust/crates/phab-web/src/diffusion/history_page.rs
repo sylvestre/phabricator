@@ -314,6 +314,10 @@ fn graph_table(
 /// commits): the commits on `head` but not on `against`, or "Up To
 /// Date", with the curtain's "Reverse Comparison" and "Compare
 /// Against...".
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps, then the graph and the pager, in PHP's order"
+)]
 pub(super) async fn compare<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -429,6 +433,10 @@ pub(super) async fn compare<S: WebState>(
 }
 
 /// `GET /source/<x>/history/<branch>/` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps, then the graph and the pager, in PHP's order"
+)]
 pub(super) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,

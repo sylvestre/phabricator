@@ -262,14 +262,14 @@ pub(crate) async fn render<S: WebState>(
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     let mut page = load_rule_list(state, &scope, viewer, key).await?;
-    let paged = search_page::page_list(
-        std::mem::take(&mut page.rules),
+    let sliced = search_page::page_list(
+        &std::mem::take(&mut page.rules),
         |rule| rule.id,
         cursor,
         crate::search_form::PAGE_SIZE,
     )?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |rule| rule.id);
-    page.rules = paged.items;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |rule| rule.id);
+    page.rules = sliced.items;
     let authors: Vec<Phid> = page
         .rules
         .iter()
@@ -469,15 +469,16 @@ pub(crate) async fn render_transcripts<S: WebState>(
     let (key, title) = TRANSCRIPT_ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
     if let Some(cursor) = cursor {
-        let id = i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))?;
+        let id =
+            i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))?;
         check_cursor(state, &scope, id).await?;
     }
-    let (paged, page) = super::lists::load_transcript_paged(state, &scope, cursor).await?;
+    let (sliced, page) = super::lists::load_transcript_paged(state, &scope, cursor).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     let resources = Resources::new(0);
     let items = transcript_items(&frame.chrome, &page)?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, |row| row.id);
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |row| row.id);
     let query = search_page::Query {
         key,
         title,

@@ -290,12 +290,15 @@ pub(crate) async fn dashboards<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Dashboard) -> i64 = |dashboard| dashboard.id;
-    let paged = visible_paged(state, &viewer.user.viewer(), (cursor, id), |before, limit| {
-        storage::dashboard_page(database, &list_filter, (before, limit))
-    })
+    let sliced = visible_paged(
+        state,
+        &viewer.user.viewer(),
+        (cursor, id),
+        |before, limit| storage::dashboard_page(database, &list_filter, (before, limit)),
+    )
     .await?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, id);
-    let shown = paged.items;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, id);
+    let shown = sliced.items;
     let phids: Vec<Phid> = shown
         .iter()
         .map(|dashboard| dashboard.phid.clone())
@@ -434,12 +437,15 @@ pub(crate) async fn panels<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Panel) -> i64 = |panel| panel.id;
-    let paged = visible_paged(state, &viewer.user.viewer(), (cursor, id), |before, limit| {
-        storage::panel_page(database, &list_filter, (before, limit))
-    })
+    let sliced = visible_paged(
+        state,
+        &viewer.user.viewer(),
+        (cursor, id),
+        |before, limit| storage::panel_page(database, &list_filter, (before, limit)),
+    )
     .await?;
-    let pager = search_page::Pager::from_paged(&base, cursor, &paged, id);
-    let shown = paged.items;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, id);
+    let shown = sliced.items;
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
     let mut items = Vec::new();

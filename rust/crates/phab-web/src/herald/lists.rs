@@ -384,7 +384,13 @@ pub(crate) async fn load_transcript_paged<S: WebState>(
     state: &S,
     scope: &Scope,
     cursor: Option<crate::search_page::PageCursor>,
-) -> Result<(phab_conduit::pager::Paged<herald::TranscriptRow>, TranscriptPage), PageError> {
+) -> Result<
+    (
+        phab_conduit::pager::Paged<herald::TranscriptRow>,
+        TranscriptPage,
+    ),
+    PageError,
+> {
     use crate::search_page::PageCursor;
     let mut shown = Vec::new();
     let mut handles = std::collections::HashMap::new();
