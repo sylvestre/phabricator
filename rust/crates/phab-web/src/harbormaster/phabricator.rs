@@ -1640,6 +1640,8 @@ pub(crate) struct PhuiTimeline<'a> {
     groups: Vec<Vec<Shown<'a>>>,
     handles: PageHandles,
     images: std::collections::HashMap<Phid, (String, String)>,
+    /// The next page's cursor, when the timeline is longer than a page.
+    next_page: Option<i64>,
 }
 
 impl<'a> PhuiTimeline<'a> {
@@ -1667,9 +1669,8 @@ impl<'a> PhuiTimeline<'a> {
             .zip(visible)
             .filter_map(|(transaction, visible)| visible.then_some(transaction))
             .collect();
-        if visible.len() > 100 {
-            return Err(PageError::Fallback("a long Harbormaster timeline"));
-        }
+        // The newest page (`executeWithCursorPager()`).
+        let (visible, next_page) = crate::herald::rule_page::page_of(visible, None);
         let mut shown = Vec::new();
         for transaction in visible {
             if transaction.comment_phid.is_some() {
@@ -1714,6 +1715,7 @@ impl<'a> PhuiTimeline<'a> {
             groups,
             handles,
             images,
+            next_page,
         })
     }
 
@@ -1736,6 +1738,16 @@ impl<'a> PhuiTimeline<'a> {
         object: &Phid,
         terminate: bool,
     ) -> Result<String, PageError> {
+        // The link to older transactions: a page with a comment form
+        // (which doesn't terminate) quotes into it, which Rust doesn't
+        // name.
+        let older = match self.next_page {
+            Some(_) if !terminate => {
+                return Err(PageError::Fallback("a long timeline with a comment form"));
+            }
+            Some(next) => Some(timeline::older_href(object.as_str(), next, (None, None))),
+            None => None,
+        };
         let mut events = Vec::new();
         for group in &self.groups {
             let mut titles = Vec::new();
@@ -1768,10 +1780,10 @@ impl<'a> PhuiTimeline<'a> {
                 titles,
             });
         }
-        Ok(timeline::render(
+        Ok(timeline::render_paged(
             resources,
             chrome,
-            &events,
+            (&events, older.as_deref()),
             &json!([]),
             terminate,
         ))
@@ -2010,6 +2022,25 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
             color: None,
             discard_object: true,
         })),
+        // `HarbormasterBuildPlanNameTransaction`, its values quoted.
+        "harbormaster:name" => {
+            let value = |value: &serde_json::Value| match value {
+                serde_json::Value::Null => Ok(String::new()),
+                serde_json::Value::String(text) => Ok(escape(text)),
+                _ => Err(PageError::Fallback("an unusual build plan name")),
+            };
+            Ok(Some(Title {
+                text: format!(
+                    " renamed this build plan from \"<span class=\"phui-timeline-value\">{}\
+                     </span>\" to \"<span class=\"phui-timeline-value\">{}</span>\".",
+                    value(&transaction.old_value)?,
+                    value(&transaction.new_value)?
+                ),
+                icon: "fa-pencil",
+                color: None,
+                discard_object: false,
+            }))
+        }
         _ => Err(PageError::Fallback("a build plan transaction not ported")),
     }
 }
