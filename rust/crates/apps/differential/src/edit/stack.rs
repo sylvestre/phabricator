@@ -29,9 +29,10 @@ pub(super) async fn plan(
     let mut new = lists::new_list(&old, wanted);
     // `getEdgeTransactionNewValue()`: the set, the additions (the
     // dependencies after), then the removals.
-    let removes = |phid: &String| wanted.operation == Operation::Remove && wanted.phids.contains(phid);
+    let wanted_removed =
+        |phid: &String| wanted.operation == Operation::Remove && wanted.phids.contains(phid);
     for phid in dependencies {
-        if !new.contains(phid) && !removes(phid) {
+        if !new.contains(phid) && !wanted_removed(phid) {
             new.push(phid.clone());
         }
     }
@@ -43,9 +44,15 @@ pub(super) async fn plan(
     if !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
-    let cycle = super::cycles::detect(database, revision.phid.as_str(), edge_type, &added, &removed)
-        .await?
-        .map(|cycle| super::cycles::message(&cycle));
+    let cycle = super::cycles::detect(
+        database,
+        revision.phid.as_str(),
+        edge_type,
+        &added,
+        &removed,
+    )
+    .await?
+    .map(|cycle| super::cycles::message(&cycle));
     // A cycle refuses the edit before the inverse edits.
     let mut targets = Vec::new();
     if cycle.is_none() {
@@ -106,7 +113,10 @@ pub(super) fn parse(
             return Err(refused("value", "Expected a list, but value is an object."));
         }
         Value::String(_) | Value::Number(_) | Value::Bool(_) if strict => {
-            return Err(refused("value", "Expected a list, but value is not a list."));
+            return Err(refused(
+                "value",
+                "Expected a list, but value is not a list.",
+            ));
         }
         _ => return Err(unsupported()),
     };

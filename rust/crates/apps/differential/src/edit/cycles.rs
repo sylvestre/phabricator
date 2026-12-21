@@ -129,7 +129,10 @@ async fn load(
         }
     }
     while !frontier.is_empty() {
-        let phids: Vec<Phid> = frontier.iter().map(|phid| Phid::new(phid.as_str())).collect();
+        let phids: Vec<Phid> = frontier
+            .iter()
+            .map(|phid| Phid::new(phid.as_str()))
+            .collect();
         let old = edges::load_edges(database, &phids, &[DEPENDS_ON], None).await?;
         for node in &frontier {
             let mut list: Vec<String> = new.get(node).cloned().unwrap_or_default();
@@ -163,9 +166,9 @@ fn walk(
 ) -> Result<Option<Vec<String>>, MethodError> {
     let node = path.last().cloned().unwrap_or_default();
     for dst in graph.get(&node).into_iter().flatten() {
-        *budget = budget
-            .checked_sub(1)
-            .ok_or(MethodError::Unsupported("dependency graphs with many paths"))?;
+        *budget = budget.checked_sub(1).ok_or(MethodError::Unsupported(
+            "dependency graphs with many paths",
+        ))?;
         if path.contains(dst) {
             let mut cycle = path.clone();
             cycle.push(dst.clone());

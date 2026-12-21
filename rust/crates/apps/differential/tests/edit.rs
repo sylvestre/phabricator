@@ -1648,7 +1648,12 @@ async fn edits_parents_and_children() {
             "PHID-DREV-4 PHID-DREV-1 0"
         ]
     );
-    assert!(!edge_transactions().await.to_string().contains("PHID-DREV-2 "));
+    assert!(
+        !edge_transactions()
+            .await
+            .to_string()
+            .contains("PHID-DREV-2 ")
+    );
     test_db
         .execute("DELETE FROM `{ns}_differential`.edge WHERE 'PHID-DREV-2' IN (src, dst)")
         .await;

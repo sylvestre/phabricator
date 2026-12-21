@@ -46,7 +46,9 @@ PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
 
 PAGES = [
-    "/", "/D1", "/D2", "/D3", "/D50", "/D7", "/differential/",
+    "/", "/D1", "/D2", "/D3", "/D50", "/D7",
+    # D5 depends on D4, which alice can't see: a restricted row in its stack.
+    "/D5", "/differential/",
     "/differential/diff/1/", "/p/alice/", "/p/bob/", "/people/",
     "/project/", "/project/view/1/", "/project/members/1/", "/tag/build_reviewers/",
     "/feed/", "/notification/", "/H3", "/H9", "/herald/", "/herald/transcript/",

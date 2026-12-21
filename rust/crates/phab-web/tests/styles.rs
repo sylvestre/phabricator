@@ -2553,18 +2553,25 @@ async fn the_revision_page_shows_its_stack() {
     ] {
         assert!(page.contains(expected), "{expected} not in {page}");
     }
-    // A revision of the stack alice can't see, and cycles, are PHP's.
+    // A revision of the stack alice can't see: its restricted handle, and
+    // no open parent in the tab's name.
     test_db
         .execute(&format!(
             "UPDATE `{{ns}}_differential`.differential_revision SET viewPolicy = '{BOB_PHID}' \
-             WHERE id = 3"
+             WHERE id = 3; \
+             DELETE FROM `{{ns}}_differential`.differential_transaction WHERE id = 40"
         ))
         .await;
-    let response = get_configured(&test_db, "/D2", Some(ALICE), &bugzilla).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "stacks with revisions the viewer can't see"
-    );
+    let page = text(get_configured(&test_db, "/D2", Some(ALICE), &bugzilla).await).await;
+    for expected in [
+        r#"<span class="phui-list-item-name">Stack</span>"#,
+        r#"<td class="graph-status"></td><td></td><td class="wide pri object-link"><div class="single-display-line-bounds"><span class="single-display-line-content"><span class="phui-handle"><span class="visual-only phui-icon-view phui-font-fa fa-lock lightgreytext" data-meta="0_"#,
+        "Restricted Differential Revision</span></span>\u{a0}</div></td></tr>",
+    ] {
+        assert!(page.contains(expected), "{expected} not in {page}");
+    }
+    assert!(!page.contains("Three &lt;i&gt;"), "{page}");
+    // Cycles are PHP's.
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \

@@ -187,13 +187,11 @@ impl Stack {
             .collect();
         let phids: Vec<Phid> = ancestry.iter().map(|(phid, _)| phid.clone()).collect();
         let revisions = storage::load_revisions(database, &phids).await?;
-        // Nodes which aren't revisions (users, PHIDs of nothing) have other
-        // handles.
-        if phids
-            .iter()
-            .any(|phid| !revisions.iter().any(|revision| revision.phid == *phid))
-        {
-            return Err(PageError::Fallback("stacks with objects which aren't revisions"));
+        // Nodes which aren't revisions (users, PHIDs of nothing): other handles.
+        if revisions.len() != phids.len() {
+            return Err(PageError::Fallback(
+                "stacks with objects which aren't revisions",
+            ));
         }
         let visible = storage::visible_revisions(
             database,
