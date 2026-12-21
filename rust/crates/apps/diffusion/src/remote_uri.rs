@@ -358,6 +358,25 @@ mod tests {
     }
 
     #[test]
+    fn mercurial_uris_keep_their_suffix() {
+        let domains = [("<base-uri>", "phabricator.example.com".to_owned())];
+        let normalized = |uri| normalized_hg(uri, &domains);
+        assert_eq!(
+            normalized("https://hg.example.com/vct.git/").as_deref(),
+            Some("hg.example.com/vct.git")
+        );
+        assert_eq!(
+            normalized("ssh://hg@Example.com/vct").as_deref(),
+            Some("example.com/vct")
+        );
+        assert_eq!(
+            normalized("https://phabricator.example.com/diffusion/VCT/x").as_deref(),
+            Some("<base-uri>/diffusion/VCT")
+        );
+        assert_eq!(normalized("git@example.com:vct"), None);
+    }
+
+    #[test]
     fn validates_like_php() {
         assert_eq!(validation_error("https://github.com/a/b"), Some(None));
         assert_eq!(validation_error("git@github.com:a/b"), Some(None));
