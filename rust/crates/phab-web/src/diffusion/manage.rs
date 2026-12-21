@@ -1333,8 +1333,12 @@ impl HistoryTimeline {
         chrome: &crate::phui::page::Chrome,
     ) -> Result<String, PageError> {
         let groups = self.groups()?;
-        let events =
-            crate::herald::rule_page::build_events(resources, &self.handles, &groups, &self.images)?;
+        let events = crate::herald::rule_page::build_events(
+            resources,
+            &self.handles,
+            &groups,
+            &self.images,
+        )?;
         Ok(crate::phui::timeline::render(
             resources,
             chrome,
@@ -1348,7 +1352,13 @@ impl HistoryTimeline {
         crate::herald::rule_page::group_shown(
             &self.transactions,
             crate::herald::rule_page::should_hide,
-            |transaction| Ok(("fa-pencil", None, repository_title(transaction, &self.object)?)),
+            |transaction| {
+                Ok((
+                    "fa-pencil",
+                    None,
+                    repository_title(transaction, &self.object)?,
+                ))
+            },
         )
     }
 }
@@ -1404,8 +1414,7 @@ async fn history_timeline<S: WebState>(
         &repository.phid,
     )
     .await?;
-    let transactions =
-        crate::herald::rule_page::visible_transactions(state, &scope, &all).await?;
+    let transactions = crate::herald::rule_page::visible_transactions(state, &scope, &all).await?;
     let object = repository.phid.clone();
     let mut timeline = HistoryTimeline {
         transactions,

@@ -385,7 +385,8 @@ async fn view_phabricator<S: WebState>(
     resources.require("diffusion-repository-css");
     // `newCurtainView()`'s action list, as the controller builds it first.
     let action_list_id = resources.unique_id();
-    let status = |resources: &mut Resources, (icon, color, label, note): (&str, &str, &str, &str)| {
+    let status = |resources: &mut Resources,
+                  (icon, color, label, note): (&str, &str, &str, &str)| {
         status_list(
             resources,
             &[StatusItem {

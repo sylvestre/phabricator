@@ -958,9 +958,34 @@ async fn menu_item_forms_create_and_edit_items() {
             "{path}"
         );
     }
+    // Form items show their form; the forms of real engines are PHP's.
+    let (status, body) = page(&test_db, "/portal/view/1/new/global/editengine/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("formKey"), "{body}");
+    let item = "/portal/view/1/new/global/editengine/";
+    let revision_form = [
+        ("editEngine", "true"),
+        ("formKey", "differential.revision/default"),
+    ];
     assert_eq!(
-        fallback_reason(&get(&test_db, "/portal/view/1/new/global/editengine/").await),
-        "menu item types not ported"
+        fallback_reason(&post(&test_db, item, &revision_form).await),
+        "forms of edit engines"
+    );
+    // An engine this install lacks has no form: PHP's error, nothing
+    // written.
+    let missing = [
+        ("editEngine", "true"),
+        ("formKey", "maniphest.task/default"),
+    ];
+    let response = post(&test_db, item, &missing).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("is not a valid form which you have permission to see."),
+        "{body}"
     );
     assert_eq!(
         fallback_reason(&get(&test_db, "/portal/view/1/new/global/link/?name=x").await),

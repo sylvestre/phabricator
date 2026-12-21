@@ -744,8 +744,7 @@ pub(crate) async fn post<S: WebState>(
         if crate::workflow::is_ajax(&form) || crate::workflow::is_quicksand(&form) {
             return Err(PageError::Fallback("a workflow request"));
         }
-        return crate::revision_list::render_manage(state, &viewer, &headers, uri.query())
-            .await;
+        return crate::revision_list::render_manage(state, &viewer, &headers, uri.query()).await;
     }
     if uri.path() == "/differential/query/advanced/" && !form.exists("__form__") {
         // Not a form post: PHP saves the query the request makes, as a

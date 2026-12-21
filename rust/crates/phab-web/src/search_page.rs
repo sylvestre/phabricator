@@ -621,7 +621,11 @@ fn query_list_box(
                 )
             });
         }
-        let color = if default_key == Some(*key) { "green" } else { "" };
+        let color = if default_key == Some(*key) {
+            "green"
+        } else {
+            ""
+        };
         actions.push(ListItem {
             view: TagView {
                 workflow: true,
