@@ -257,14 +257,54 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key.is_none() && search_page::has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows
+        // it; what Rust leaves to PHP is checked before writing.
+        ENGINE.check_saved(state, viewer, None).await?;
+        search_page::request_cursor(path, query)?;
+        if ENGINE.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let saved = save_from_get(state, viewer, query).await?;
+        return render_saved(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    if let Some(saved) = key.filter(|key| ENGINE.builtin(Some(key)).is_none()) {
+        return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
+    let page = load_rule_list(state, &scope, viewer, key).await?;
+    let controls = controls(state, viewer, key).await?;
+    render_rules(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        page,
+        (key, title, controls),
+        search_page::Saved::default(),
+    )
+    .await
+}
+
+/// The page of a query of rules (`page`, the whole list in the query's
+/// order), paged from `cursor` (`base` is the URI the pager's links
+/// alter), with the form's `controls`; `saved` says what differs on a
+/// saved query's page.
+async fn render_rules<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, base, cursor): (&str, &str, Option<search_page::PageCursor>),
+    mut page: super::lists::RulePage,
+    (key, title, controls): (&'static str, &'static str, Vec<Control>),
+    mut saved: search_page::Saved,
+) -> Result<Response, PageError> {
     let errors =
         search_page::invalid_cursor(state, cursor, ("herald", "herald_rule"), "HeraldRuleQuery")
             .await?;
-    let mut page = load_rule_list(state, &scope, viewer, key).await?;
     let rules = std::mem::take(&mut page.rules);
     let sliced = if errors.is_empty() {
         search_page::page_list(
@@ -280,7 +320,10 @@ pub(crate) async fn render<S: WebState>(
             previous: None,
         }
     };
-    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |rule| rule.id);
+    let pager = search_page::Pager::from_paged(base, cursor, &sliced, |rule| rule.id);
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
     page.rules = sliced.items;
     let authors: Vec<Phid> = page
         .rules
@@ -292,7 +335,6 @@ pub(crate) async fn render<S: WebState>(
     if authors.iter().any(|author| !handles.contains_key(author)) {
         return Err(PageError::Fallback("rule authors Rust can't render"));
     }
-    let controls = controls(state, viewer, key).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -330,9 +372,244 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render_errors(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
+    saved.query_errors = errors;
+    search_page::render_saved(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, saved,
     )
+}
+
+/// The keys and aliases of the fields which read lists with
+/// `getListFromRequest()`.
+const REQUEST_LISTS: &[&str] = &[
+    "authorPHIDs",
+    "author",
+    "authors",
+    "authorPHID",
+    "ruleTypes",
+    "ruleType",
+    "contentTypes",
+    "subscriberPHIDs",
+    "subscriber",
+    "subscribers",
+];
+
+/// `GET /herald/` with parameters: PHP builds the query from them
+/// (`buildSavedQueryFromRequest()`, every field of the engine, in its
+/// order), saves it and shows its results. Saves the query Rust runs like
+/// PHP and returns its key; affected objects, IDs, PHIDs, subscribers,
+/// user functions but `viewer()` and other orders are PHP's, before
+/// anything is written.
+async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+) -> Result<String, PageError> {
+    let request = crate::search_form::RequestQuery::parse_with_lists(query, REQUEST_LISTS)?;
+    let list = |values: Vec<String>| {
+        serde_json::Value::Array(values.into_iter().map(serde_json::Value::String).collect())
+    };
+    let mut parameters = serde_json::Map::new();
+    let mut put = |key: &str, value: serde_json::Value| {
+        parameters.insert(key.to_owned(), value);
+    };
+    put(
+        "authorPHIDs",
+        request
+            .users(
+                state,
+                &["authorPHIDs", "author", "authors", "authorPHID"],
+                false,
+            )
+            .await?,
+    );
+    put("ruleTypes", list(request.list_of(&["ruleTypes", "ruleType"])));
+    put("contentTypes", list(request.list_of(&["contentTypes"])));
+    put("active", request.three_state(&["active"]));
+    put("disabled", request.three_state(&["disabled"]));
+    put(
+        "affectedPHIDs",
+        request.list(&["affectedPHIDs", "affectedPHID"]),
+    );
+    put("ids", request.list(&["ids"]));
+    put("phids", request.list(&["phids"]));
+    put(
+        "subscriberPHIDs",
+        request
+            .users(
+                state,
+                &["subscriberPHIDs", "subscriber", "subscribers"],
+                true,
+            )
+            .await?,
+    );
+    put("order", request.text(&["order"], serde_json::Value::Null));
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    RuleQuery::read(&saved, viewer)?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE.class,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
+/// A saved rule query, as `buildQueryFromParameters()` reads it.
+struct RuleQuery {
+    /// `withAuthorPHIDs()`, `viewer()` evaluated.
+    authors: Vec<Phid>,
+    rule_types: Vec<String>,
+    content_types: Vec<String>,
+    active: Option<bool>,
+    disabled: Option<bool>,
+    /// `oldest`: by ID ascending.
+    oldest: bool,
+}
+
+impl RuleQuery {
+    fn read(saved: &crate::search_form::SavedQuery, viewer: &WebUser) -> Result<Self, PageError> {
+        let empty_only = ["affectedPHIDs", "ids", "phids", "subscriberPHIDs"];
+        let mut known = vec![
+            "authorPHIDs",
+            "ruleTypes",
+            "contentTypes",
+            "active",
+            "disabled",
+            "order",
+            "limit",
+        ];
+        known.extend(empty_only);
+        saved.only(&known)?;
+        for key in empty_only {
+            if !saved.list(key)?.is_empty() {
+                return Err(PageError::Fallback("saved query parameters not ported"));
+            }
+        }
+        let mut authors = Vec::new();
+        for token in saved.list("authorPHIDs")? {
+            if token == "viewer()" {
+                authors.push(viewer.user.phid.clone());
+            } else if crate::search_form::php_function_token(&token) {
+                return Err(PageError::Fallback("functions in saved queries"));
+            } else {
+                authors.push(Phid::new(token.as_str()));
+            }
+        }
+        let oldest = match saved.order()?.as_deref() {
+            None | Some("" | "newest") => false,
+            Some("oldest") => true,
+            Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+        };
+        Ok(Self {
+            authors,
+            rule_types: saved.list("ruleTypes")?,
+            content_types: saved.list("contentTypes")?,
+            active: saved.three_state("active")?,
+            disabled: saved.three_state("disabled")?,
+            oldest,
+        })
+    }
+}
+
+/// `/herald/query/<key>/` of a query somebody saved without naming it,
+/// which PHP shows as an "Advanced Search" with its form open, or the
+/// default page of a query built from the request (`from_request`), whose
+/// parameters stay in the pager's links.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (cursor, base) = if from_request {
+        search_page::request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
+    ENGINE.check_saved(state, viewer, Some(key)).await?;
+    if ENGINE.has_pinned_queries(state, viewer).await? {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    if saved.page_size() != crate::search_form::PAGE_SIZE {
+        return Err(PageError::Fallback("saved queries with a limit"));
+    }
+    let filter = RuleQuery::read(&saved, viewer)?;
+    let scope = Scope::new(state, viewer);
+    let mut page = load_rule_list(state, &scope, viewer, "all").await?;
+    let rules = std::mem::take(&mut page.rules);
+    let mut rules: Vec<_> = rules
+        .into_iter()
+        .filter(|rule| {
+            let active = !rule.is_disabled && page.has_valid_author(rule);
+            (filter.authors.is_empty() || filter.authors.contains(&rule.author_phid))
+                && (filter.rule_types.is_empty() || filter.rule_types.contains(&rule.rule_type))
+                && (filter.content_types.is_empty()
+                    || filter.content_types.contains(&rule.content_type))
+                && filter.disabled.is_none_or(|disabled| rule.is_disabled == disabled)
+                // `isDisabled = !active` in SQL, then the authors.
+                && filter
+                    .active
+                    .is_none_or(|wanted| if wanted { active } else { rule.is_disabled })
+        })
+        .collect();
+    if filter.oldest {
+        rules.reverse();
+    }
+    page.rules = rules;
+    let mut controls = controls(state, viewer, "").await?;
+    for control in &mut controls {
+        match control {
+            Control::Tokenizer { name, tokens, .. } => {
+                *tokens =
+                    crate::search_form::user_tokens(state, viewer, &saved.list(name)?).await?;
+            }
+            Control::Checkboxes { name, boxes, .. } => {
+                let checked = saved.list(name.trim_end_matches("[]"))?;
+                for (value, _, on) in boxes.iter_mut() {
+                    *on = checked.contains(value);
+                }
+            }
+            Control::Select { name, value, .. } => {
+                *value = if name == "order" {
+                    saved.order()?
+                } else {
+                    Some(match saved.three_state(name)? {
+                        None => String::new(),
+                        Some(true) => "true".to_owned(),
+                        Some(false) => "false".to_owned(),
+                    })
+                };
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = controls.last_mut() {
+        *last = crate::search_form::save_query_button(key);
+    }
+    render_rules(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        page,
+        ("advanced", "Advanced Search", controls),
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            from_request,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
 }
 
 /// A rule of `HeraldRuleListView::newObjectList()`: its type, author,

@@ -134,6 +134,36 @@ pub async fn list_saved(
     after: Option<i64>,
     limit: usize,
 ) -> Result<(Vec<Project>, bool), MethodError> {
+    let projects = saved_projects(request, query)?;
+    let cursor = after.map(|id| pager::Cursor {
+        text: id.to_string(),
+        truthy: id != 0,
+    });
+    let mut found =
+        pager::execute(&projects, cursor.as_ref(), Direction::Forward, limit + 1).await?;
+    let more = found.len() > limit;
+    found.truncate(limit);
+    Ok((found, more))
+}
+
+/// [`list_saved()`] of the page `paging` names, as
+/// `executeWithCursorPager()` cuts it.
+pub async fn list_saved_paged(
+    request: &ApiRequest<'_>,
+    query: &SavedQuery,
+    paging: &pager::Paging,
+) -> Result<pager::Paged<Project>, MethodError> {
+    let projects = saved_projects(request, query)?;
+    let (cursor, direction) = paging.start();
+    let found = pager::execute(&projects, cursor, direction, paging.size.value + 1).await?;
+    Ok(paging.pager().slice(found))
+}
+
+/// The query of a saved query, as [`list_saved()`] runs it.
+fn saved_projects<'a>(
+    request: &'a ApiRequest<'a>,
+    query: &SavedQuery,
+) -> Result<Projects<'a>, MethodError> {
     let mut constraints = Map::new();
     let mut add = |key: &str, value: Value| {
         constraints.insert(key.to_owned(), value);
@@ -176,21 +206,12 @@ pub async fn list_saved(
         _ => None,
     };
     let order = Order::parse(query.order.as_ref().map(|order| json!(order)).as_ref())?;
-    let projects = Projects {
+    Ok(Projects {
         request,
         filters,
         order,
         ancestor_paths: Vec::new(),
-    };
-    let cursor = after.map(|id| pager::Cursor {
-        text: id.to_string(),
-        truthy: id != 0,
-    });
-    let mut found =
-        pager::execute(&projects, cursor.as_ref(), Direction::Forward, limit + 1).await?;
-    let more = found.len() > limit;
-    found.truncate(limit);
-    Ok((found, more))
+    })
 }
 
 /// An icon of `projects.icons`, as the form offers it.

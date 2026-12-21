@@ -213,34 +213,26 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key.is_none() && search_page::has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows
+        // it; what Rust leaves to PHP is checked before writing.
+        ENGINE.check_saved(state, viewer, None).await?;
+        search_page::request_cursor(path, query)?;
+        if ENGINE.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let spaces = page_checks(state, viewer).await?;
+        let saved = save_from_get(state, viewer, query, &spaces).await?;
+        return render_saved(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    if let Some(saved) = key.filter(|key| ENGINE.builtin(Some(key)).is_none()) {
+        return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
-    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
-    if !spaces.any_active() {
-        return Err(PageError::Fallback("a viewer without an active space"));
-    }
+    let spaces = page_checks(state, viewer).await?;
     let config = state.config();
-    if config
-        .value("projects.subtypes")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(PageError::Fallback("project subtypes"));
-    }
-    if crate::favorites::has_stored_forms(state).await? {
-        return Err(PageError::Fallback("configured project forms"));
-    }
-    let form = &crate::favorites::QUICK_CREATE[0];
-    if !crate::favorites::has_application_capability(
-        state,
-        &viewer.user.viewer(),
-        form.application,
-        form.capability,
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("a viewer who can't create projects"));
-    }
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let viewer_phid = viewer.user.phid.as_str().to_owned();
     let list_query = phab_app_project::web::ListQuery {
@@ -277,7 +269,95 @@ pub(crate) async fn render<S: WebState>(
         }
     };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |project| project.id);
-    let projects = sliced.items;
+    let icons = Icons::load(config);
+    let items = list_items(state, viewer, &spaces, &icons, sliced.items, pager.is_some()).await?;
+    // The viewer's own token, which PHP renders from their handle.
+    crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
+    let controls = controls(viewer, key, &icons, spaces.exist())?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let resources = Resources::new(0);
+    let query = search_page::Query {
+        result_actions: Vec::new(),
+        key,
+        title,
+        controls,
+        crumb_actions: crumb_actions(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No projects found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
+    )
+}
+
+/// The checks of every page of the engine: the viewer's spaces (with an
+/// active one when spaces exist), no subtypes or configured forms, and a
+/// viewer who can create projects (whose crumb action is the builtin
+/// form's).
+async fn page_checks<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<crate::system::spaces::ViewerSpaces, PageError> {
+    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
+    if !spaces.any_active() {
+        return Err(PageError::Fallback("a viewer without an active space"));
+    }
+    if state
+        .config()
+        .value("projects.subtypes")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(PageError::Fallback("project subtypes"));
+    }
+    if crate::favorites::has_stored_forms(state).await? {
+        return Err(PageError::Fallback("configured project forms"));
+    }
+    let form = &crate::favorites::QUICK_CREATE[0];
+    if !crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        form.application,
+        form.capability,
+    )
+    .await?
+    {
+        return Err(PageError::Fallback("a viewer who can't create projects"));
+    }
+    Ok(spaces)
+}
+
+/// `buildApplicationCrumbs()`: the builtin create form.
+fn crumb_actions() -> Vec<CrumbAction> {
+    let form = &crate::favorites::QUICK_CREATE[0];
+    vec![CrumbAction {
+        name: form.name.to_owned(),
+        href: form.uri.to_owned(),
+        icon: Some("fa-plus".to_owned()),
+        workflow: false,
+        disabled: false,
+    }]
+}
+
+/// `PhabricatorProjectListView::renderList()` of a page of `projects`
+/// (`paged` when the pager shows).
+async fn list_items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    spaces: &crate::system::spaces::ViewerSpaces,
+    icons: &Icons,
+    projects: Vec<phab_app_project::storage::Project>,
+    paged: bool,
+) -> Result<Vec<ObjectItem>, PageError> {
     // `withSpaceIsArchived(false)`; the list has no milestones, whose
     // space is their parent's.
     let shown = projects.len();
@@ -285,7 +365,7 @@ pub(crate) async fn render<S: WebState>(
         .into_iter()
         .filter(|project| spaces.in_active_space(project.space_phid.as_ref()))
         .collect();
-    if projects.len() != shown && pager.is_some() {
+    if projects.len() != shown && paged {
         // PHP's query pages past them.
         return Err(PageError::Fallback(
             "projects of archived spaces on sliced lists",
@@ -317,11 +397,6 @@ pub(crate) async fn render<S: WebState>(
         .map(|edge| &edge.src)
         .collect();
     let images = crate::datasource::project_images(state, viewer, &projects).await?;
-    let icons = Icons::load(config);
-    // The viewer's own token, which PHP renders from their handle.
-    crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
-    let controls = controls(viewer, key, &icons, spaces.exist())?;
-    let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     // `PhabricatorProjectListView::renderList()`.
     let mut items = Vec::new();
@@ -359,20 +434,248 @@ pub(crate) async fn render<S: WebState>(
         }
         items.push(item);
     }
+    Ok(items)
+}
 
+/// The keys and aliases of the fields which read lists with
+/// `getListFromRequest()` (users, subtypes, icons and colors).
+const REQUEST_LISTS: &[&str] = &[
+    "memberPHIDs",
+    "member",
+    "members",
+    "watcherPHIDs",
+    "watcher",
+    "watchers",
+    "subtypes",
+    "subtype",
+    "icons",
+    "colors",
+];
+
+/// `GET /project/` with parameters: PHP builds the query from them
+/// (`buildSavedQueryFromRequest()`, every field of the engine, in its
+/// order), saves it (`saveQuery()`) and shows its results. Saves the query
+/// Rust runs like PHP and returns its key; what Rust doesn't run (a
+/// fulltext query, depths, subtypes, ancestors, IDs, user functions, the
+/// relevance order, spaces) is PHP's, before anything is written.
+async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+    spaces: &crate::system::spaces::ViewerSpaces,
+) -> Result<String, PageError> {
+    if spaces.exist() {
+        // Their field joins the engine's.
+        return Err(PageError::Fallback("saved queries of projects in spaces"));
+    }
+    let request = crate::search_form::RequestQuery::parse_with_lists(query, REQUEST_LISTS)?;
+    if request.text(&["minDepth"], Value::Null) != Value::Null
+        || request.text(&["maxDepth"], Value::Null) != Value::Null
+    {
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    let list = |values: Vec<String>| Value::Array(values.into_iter().map(Value::String).collect());
+    let mut parameters = serde_json::Map::new();
+    let mut put = |key: &str, value: Value| {
+        parameters.insert(key.to_owned(), value);
+    };
+    put("name", request.text(&["name"], Value::String(String::new())));
+    put("slugs", request.list(&["slugs"]));
+    put(
+        "memberPHIDs",
+        request
+            .users(state, &["memberPHIDs", "member", "members"], false)
+            .await?,
+    );
+    put(
+        "watcherPHIDs",
+        request
+            .users(state, &["watcherPHIDs", "watcher", "watchers"], false)
+            .await?,
+    );
+    put("status", request.text(&["status"], Value::Null));
+    put("isMilestone", request.three_state(&["isMilestone"]));
+    put("isRoot", request.three_state(&["isRoot"]));
+    put("minDepth", Value::Null);
+    put("maxDepth", Value::Null);
+    put("subtypes", list(request.list_of(&["subtypes", "subtype"])));
+    put("icons", list(request.list_of(&["icons"])));
+    put("colors", list(request.list_of(&["colors"])));
+    put(
+        "parentPHIDs",
+        request.list(&["parentPHIDs", "parent", "parents", "parentPHID"]),
+    );
+    put(
+        "ancestorPHIDs",
+        request.list(&["ancestorPHIDs", "ancestor", "ancestors", "ancestorPHID"]),
+    );
+    put("query", request.text(&["query"], Value::String(String::new())));
+    put("ids", request.list(&["ids"]));
+    put("phids", request.list(&["phids"]));
+    put("order", request.text(&["order"], Value::Null));
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    saved_query(state, viewer, &saved).await?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE.class,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
+/// The query of a saved query Rust runs, as `buildQueryFromParameters()`
+/// reads it (see `projects::saved_filters()`); the PHID fields, which
+/// the form shows only once they have a value, are PHP's.
+async fn saved_query<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    saved: &crate::search_form::SavedQuery,
+) -> Result<phab_app_project::web::SavedQuery, PageError> {
+    let filters = crate::projects::saved_filters_for(saved, Some(viewer.user.phid.as_str()))?;
+    if filters
+        .members
+        .iter()
+        .chain(&filters.watchers)
+        .any(|token| crate::search_form::php_function_token(token))
+    {
+        return Err(PageError::Fallback("functions in saved queries"));
+    }
+    if !filters.parents.is_empty() {
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    if filters.order.as_deref() == Some("relevance") {
+        return Err(PageError::Fallback("the relevance order"));
+    }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    if let Some(reason) = phab_app_project::web::unported_search(&scope.request())
+        .await
+        .map_err(crate::harbormaster::method_error)?
+    {
+        return Err(PageError::Fallback(reason));
+    }
+    Ok(filters)
+}
+
+/// The search form filled with a saved query's values, with "Save Query".
+async fn saved_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    saved: &crate::search_form::SavedQuery,
+    icons: &Icons,
+) -> Result<Vec<Control>, PageError> {
+    let mut controls = controls(viewer, "", icons, false)?;
+    for control in &mut controls {
+        match control {
+            Control::Text { name, value, .. } => *value = Some(saved.text(name)?),
+            Control::Tokenizer { name, tokens, .. } => {
+                *tokens =
+                    crate::search_form::user_tokens(state, viewer, &saved.list(name)?).await?;
+            }
+            Control::Select { name, value, .. } => {
+                *value = match name.as_str() {
+                    "status" => Some(saved.text("status")?).filter(|status| !status.is_empty()),
+                    "order" => saved.order()?,
+                    other => Some(match saved.three_state(other)? {
+                        None => String::new(),
+                        Some(true) => "true".to_owned(),
+                        Some(false) => "false".to_owned(),
+                    }),
+                };
+            }
+            Control::Checkboxes { name, boxes, .. } => {
+                let checked = saved.list(name.trim_end_matches("[]"))?;
+                for (key, _, on) in boxes.iter_mut() {
+                    *on = checked.contains(key);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = controls.last_mut() {
+        *last = crate::search_form::save_query_button(&saved.key);
+    }
+    Ok(controls)
+}
+
+/// `/project/query/<key>/` of a query somebody saved without naming it,
+/// which PHP shows as an "Advanced Search" with its form open, or the
+/// default page of a query built from the request (`from_request`), whose
+/// parameters stay in the pager's links.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (cursor, base) = if from_request {
+        search_page::request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
+    ENGINE.check_saved(state, viewer, Some(key)).await?;
+    if ENGINE.has_pinned_queries(state, viewer).await? {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let spaces = page_checks(state, viewer).await?;
+    if spaces.exist() {
+        return Err(PageError::Fallback("saved queries of projects in spaces"));
+    }
+    let saved =
+        crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let filters = saved_query(state, viewer, &saved).await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("project", "project"),
+        "PhabricatorProjectQuery",
+    )
+    .await?;
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let sliced = if errors.is_empty() {
+        phab_app_project::web::list_saved_paged(
+            &scope.request(),
+            &filters,
+            &search_page::PageCursor::paging(cursor, saved.page_size()),
+        )
+        .await
+        .map_err(|error| match error {
+            phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
+                PageError::Fallback("an invalid cursor")
+            }
+            other => crate::search_form::query_error(other),
+        })?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
+        }
+    };
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |project| project.id);
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
+    let icons = Icons::load(state.config());
+    let items = list_items(state, viewer, &spaces, &icons, sliced.items, pager.is_some()).await?;
+    let controls = saved_controls(state, viewer, &saved, &icons).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
     let query = search_page::Query {
         result_actions: Vec::new(),
-        key,
-        title,
+        key: "advanced",
+        title: "Advanced Search",
         controls,
-        crumb_actions: vec![CrumbAction {
-            name: form.name.to_owned(),
-            href: form.uri.to_owned(),
-            icon: Some("fa-plus".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        crumb_actions: crumb_actions(),
         table: false,
         new_user: false,
         application_menu: None,
@@ -386,7 +689,20 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render_errors(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        &ENGINE,
+        &frame,
+        resources,
+        query,
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            from_request,
+            query_errors: errors,
+            ..search_page::Saved::default()
+        },
     )
 }

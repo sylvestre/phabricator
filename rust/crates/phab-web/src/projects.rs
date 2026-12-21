@@ -519,7 +519,16 @@ const EMPTY_ONLY: [&str; 6] = [
 ];
 
 /// A saved query, as `buildQueryFromParameters()` reads it.
-fn saved_filters(saved: &SavedQuery) -> Result<web::SavedQuery, PageError> {
+pub(crate) fn saved_filters(saved: &SavedQuery) -> Result<web::SavedQuery, PageError> {
+    saved_filters_for(saved, None)
+}
+
+/// [`saved_filters()`] which evaluates `viewer()` to `viewer`'s PHID
+/// when it is given.
+pub(crate) fn saved_filters_for(
+    saved: &SavedQuery,
+    viewer: Option<&str>,
+) -> Result<web::SavedQuery, PageError> {
     let mut known = vec![
         "name",
         "slugs",
@@ -548,7 +557,14 @@ fn saved_filters(saved: &SavedQuery) -> Result<web::SavedQuery, PageError> {
         }
     }
     let users = |key: &str| -> Result<Vec<String>, PageError> {
-        let list = saved.list(key)?;
+        let list: Vec<String> = saved
+            .list(key)?
+            .into_iter()
+            .map(|token| match viewer {
+                Some(phid) if token == "viewer()" => phid.to_owned(),
+                _ => token,
+            })
+            .collect();
         if list
             .iter()
             .any(|token| search_form::is_function_token(token))

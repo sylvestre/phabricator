@@ -227,6 +227,72 @@ async fn is_named<S: WebState>(
         .is_some())
 }
 
+/// The tokens of a users or subscribers field of a saved query: the
+/// handles of its PHIDs, and the "Current Viewer" function; other
+/// functions are PHP's.
+pub(crate) async fn user_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    values: &[String],
+) -> Result<Vec<crate::phui::form::Token>, PageError> {
+    let phids: Vec<String> = values
+        .iter()
+        .filter(|value| value.as_str() != "viewer()")
+        .cloned()
+        .collect();
+    if phids.iter().any(|value| php_function_token(value)) {
+        return Err(PageError::Fallback("functions in saved queries"));
+    }
+    let mut handles = crate::revision_edit_page::tokens(state, viewer, &phids)
+        .await?
+        .into_iter();
+    let mut tokens = Vec::new();
+    for value in values {
+        tokens.push(if value == "viewer()" {
+            crate::phui::form::Token {
+                key: value.clone(),
+                value: "Current Viewer".to_owned(),
+                icon: Some("fa-user".to_owned()),
+                color: None,
+                kind: "function",
+            }
+        } else {
+            handles
+                .next()
+                .ok_or(PageError::Fallback("tokens of objects which don't exist"))?
+        });
+    }
+    Ok(tokens)
+}
+
+/// The submit button of a saved query's form, with "Save Query".
+pub(crate) fn save_query_button(key: &str) -> crate::phui::form::Control {
+    crate::phui::form::Control::SubmitButton {
+        value: "Search".to_owned(),
+        button: Box::new(crate::phui::views::Button {
+            text: Some("Save Query".to_owned()),
+            icon: Some(crate::phui::views::Icon::new("fa-bookmark")),
+            color: Some("grey"),
+            ..crate::phui::views::Button::link(format!("/search/edit/key/{key}/"))
+        }),
+    }
+}
+
+/// `getStrList()`: the items between commas and whitespace (PCRE's `\s`).
+fn str_list(value: &str) -> Vec<String> {
+    value
+        .split(|c: char| c == ',' || c.is_ascii_whitespace() || c == '\u{b}')
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `PhabricatorTypeaheadDatasource::isFunctionToken()`: a truthy string
+/// with a `(`.
+pub(crate) fn php_function_token(token: &str) -> bool {
+    phab_core::php::is_truthy_str(token) && token.contains('(')
+}
+
 /// Whether a token is a datasource function, like `viewer()`
 /// (`PhabricatorTypeaheadDatasource::isFunctionToken()`).
 pub(crate) fn is_function_token(token: &str) -> bool {
@@ -380,27 +446,122 @@ pub(crate) fn edited_key(query: Option<&str>) -> Result<Option<String>, PageErro
 /// what it doesn't run.
 pub(crate) struct RequestQuery {
     values: Vec<(String, String)>,
+    /// The lists given as `name[]=…` (`getArr()`), by name.
+    arrays: Vec<(String, Vec<String>)>,
 }
 
 impl RequestQuery {
     pub(crate) fn parse(query: Option<&str>) -> Result<Self, PageError> {
+        Self::parse_with_lists(query, &[])
+    }
+
+    /// [`Self::parse()`] which reads `name[]=…` as a list for the names of
+    /// `lists`: the keys and aliases of the fields which read lists with
+    /// `getListFromRequest()` (tokenizers and checkboxes). A name given
+    /// both ways, or another array, is PHP's.
+    pub(crate) fn parse_with_lists(query: Option<&str>, lists: &[&str]) -> Result<Self, PageError> {
         let mut values: Vec<(String, String)> = Vec::new();
+        let mut arrays: Vec<(String, Vec<String>)> = Vec::new();
         for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
             if key.contains('\u{fffd}') || value.contains('\u{fffd}') {
                 return Err(PageError::Fallback("parameters which aren't UTF-8"));
             }
-            if key.contains('[') || key.is_empty() || key.starts_with("__") {
-                return Err(PageError::Fallback("search parameters Rust doesn't read"));
-            }
             if value.contains('\r') {
                 return Err(PageError::Fallback("values with carriage returns"));
+            }
+            if let Some(name) = key.strip_suffix("[]")
+                && lists.contains(&name)
+            {
+                match arrays.iter_mut().find(|(known, _)| known == name) {
+                    Some((_, list)) => list.push(value.into_owned()),
+                    None => arrays.push((name.to_owned(), vec![value.into_owned()])),
+                }
+                continue;
+            }
+            if key.contains('[') || key.is_empty() || key.starts_with("__") {
+                return Err(PageError::Fallback("search parameters Rust doesn't read"));
             }
             match values.iter_mut().find(|(name, _)| *name == key) {
                 Some((_, last)) => *last = value.into_owned(),
                 None => values.push((key.into_owned(), value.into_owned())),
             }
         }
-        Ok(Self { values })
+        if arrays
+            .iter()
+            .any(|(name, _)| values.iter().any(|(key, _)| key == name))
+        {
+            return Err(PageError::Fallback("lists given both ways"));
+        }
+        Ok(Self { values, arrays })
+    }
+
+    /// `getListFromRequest()` of the first of `keys` the request has: the
+    /// array (`name[]`), else `getStrList()`.
+    pub(crate) fn list_of(&self, keys: &[&str]) -> Vec<String> {
+        for wanted in keys {
+            if let Some((_, list)) = self.arrays.iter().find(|(key, _)| key == wanted) {
+                return list.clone();
+            }
+            if self.values.iter().any(|(key, _)| key == wanted) {
+                return str_list(self.value(&[wanted]).unwrap_or_default());
+            }
+        }
+        Vec::new()
+    }
+
+    /// `PhabricatorUsersSearchField` (and `PhabricatorSearchSubscribersField`
+    /// with `projects`): `getUsersFromRequest()`, users' PHIDs (and
+    /// projects') and functions as given, then the PHIDs of the users
+    /// named, newest first (`PhabricatorPeopleQuery`'s order), then
+    /// `array_unique()`. A repeated value which would leave a hole in the
+    /// list (PHP saves it as a map) is PHP's.
+    pub(crate) async fn users<S: WebState>(
+        &self,
+        state: &S,
+        keys: &[&str],
+        projects: bool,
+    ) -> Result<Value, PageError> {
+        use phab_core::PhidType;
+        let list = self.list_of(keys);
+        let (mut phids, names): (Vec<String>, Vec<String>) = list.into_iter().partition(|item| {
+            let kind = Phid::new(item.as_str()).phid_type();
+            kind == PhidType::USER
+                || (projects && kind == PhidType::PROJECT)
+                || php_function_token(item)
+        });
+        if !names.is_empty() {
+            let database = state.database();
+            let marks = vec!["?"; names.len()].join(", ");
+            let sql = format!(
+                "SELECT phid FROM {} WHERE userName IN ({marks}) ORDER BY id DESC",
+                database.table("user", "user")
+            );
+            let mut query = phab_db::sqlx::query(&sql);
+            for name in &names {
+                query = query.bind(name);
+            }
+            for row in query
+                .fetch_all(database.pool())
+                .await
+                .map_err(DbError::from)?
+            {
+                phids.push(rows::text(&row, "phid")?);
+            }
+            let mut unique: Vec<String> = Vec::new();
+            for (position, phid) in phids.iter().enumerate() {
+                if unique.contains(phid) {
+                    if position + 1 < phids.len()
+                        && phids[position + 1..].iter().any(|later| !unique.contains(later))
+                    {
+                        return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+                    }
+                } else {
+                    unique.push(phid.clone());
+                }
+            }
+            phids = unique;
+        }
+        Ok(Value::Array(phids.into_iter().map(Value::String).collect()))
     }
 
     /// The value of the first of `keys` (a field's key, then its aliases)
@@ -426,13 +587,7 @@ impl RequestQuery {
     pub(crate) fn list(&self, keys: &[&str]) -> Value {
         Value::Array(
             self.value(keys)
-                .map(|value| {
-                    value
-                        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                        .filter(|item| !item.is_empty())
-                        .map(|item| Value::String(item.to_owned()))
-                        .collect()
-                })
+                .map(|value| str_list(value).into_iter().map(Value::String).collect())
                 .unwrap_or_default(),
         )
     }
