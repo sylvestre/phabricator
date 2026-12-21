@@ -134,7 +134,7 @@
   "csrf_header": true
  },
  {
-  "name": "web: admin opens the encoding chooser (left to PHP) (workflow)",
+  "name": "web: admin opens the encoding chooser (workflow)",
   "path": "/services/encoding/",
   "fields": {
    "__wflow__": "true",
@@ -173,7 +173,7 @@
   "fields": {}
  },
  {
-  "name": "web: admin opens the encoding chooser (left to PHP) (GET)",
+  "name": "web: admin opens the encoding chooser (GET)",
   "path": "/services/encoding/",
   "method": "GET",
   "fields": {}

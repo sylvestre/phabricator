@@ -10,11 +10,11 @@
 //! The form is PHP's page byte for byte in the Phabricator style, and a
 //! form of the Rust templates in the modern style. Saved by Rust, as
 //! `PhabricatorUserEditor::createNewUser()` writes them: bots and mailing
-//! lists, and standard accounts without the welcome mail. Left to PHP:
-//! the welcome mail (a one-time login link), `auth.email-domains`, event
-//! listeners, an address another account has (PHP writes the search task
-//! of the account it rolls back), names Rust doesn't tokenize as PHP,
-//! workflow requests.
+//! lists, and standard accounts without the welcome mail. An address
+//! another account has shows the form's error, after the search task of
+//! the account PHP rolls back. Left to PHP: the welcome mail (a one-time
+//! login link), `auth.email-domains`, event listeners, names Rust doesn't
+//! tokenize as PHP, workflow requests.
 
 use std::sync::Arc;
 
@@ -485,7 +485,15 @@ pub(crate) async fn new_user<S: WebState>(
                     e_email = Marker::Message("Duplicate".to_owned());
                 }
             } else if register::email_exists(database, &email).await? {
-                return Err(PageError::Fallback("an address another account has"));
+                if config.is_read_only() {
+                    return Err(PageError::Fallback("writes on a read-only install"));
+                }
+                // The user's row is saved (its search task goes through the
+                // worker's connection), then the address fails and the
+                // user is rolled back: only the task stays.
+                orphan_search_task(state).await?;
+                errors.push("Username and email must be unique.".to_owned());
+                e_email = Marker::Message("Duplicate".to_owned());
             } else {
                 if kind == Kind::Standard && welcome {
                     return Err(PageError::Fallback("the welcome mail"));
@@ -622,4 +630,35 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/people/new/{kind}/",
             routing::get(new_user::<S>).post(new_user::<S>),
         )
+}
+
+/// The `PhabricatorSearchWorker` task of a user whose creation failed
+/// after its row was saved (`queueDocumentForIndexing()` writes it outside
+/// the user's transaction), for a PHID no user keeps.
+async fn orphan_search_task<S: WebState>(state: &S) -> Result<(), PageError> {
+    let phid = phab_core::Phid::generate(phab_core::PhidType::USER, None).into_string();
+    let data = phab_core::php::json_encode(&serde_json::json!({
+        "documentPHID": phid,
+        "parameters": [],
+        "strict": false,
+    }));
+    let database = state.database();
+    let mut connection = database
+        .pool()
+        .acquire()
+        .await
+        .map_err(phab_db::DbError::from)?;
+    phab_db::worker::schedule_task(
+        &mut connection,
+        database,
+        phab_db::worker::Task {
+            class: "PhabricatorSearchWorker",
+            data: &data,
+            priority: 3500,
+            object_phid: Some(&phid),
+        },
+        state.now(),
+    )
+    .await?;
+    Ok(())
 }

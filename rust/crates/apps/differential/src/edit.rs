@@ -731,7 +731,7 @@ fn wanted_inline(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), M
         wanted.state_trigger.get_or_insert(wanted.order.len());
         return Ok(());
     }
-    match inline_state::parse_done(value)? {
+    match inline_state::parse_done(value) {
         Ok(done) => {
             wanted.value_checks.push(ValueCheck::Done(done.clone()));
             wanted.inline_done.push(done);
@@ -3992,6 +3992,15 @@ async fn plan(
 ) -> Result<Plan, MethodError> {
     let is_new = is_creation(request)?;
     let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
+    // `getConduitTransactions()` checks every type, once the revision is
+    // loaded, before it reads any value.
+    if explains
+        && let Some(error) = invalid_type(request)
+        && (is_new || load_revision(request).await.is_ok())
+    {
+        return Err(error);
+    }
+    let drafts = editor.drafts;
     let planned = match wanted(request, (is_new, editor.drafts), &editor.source) {
         Ok(mut wanted) => {
             wanted.reports_excluded = editor.reports_excluded;
@@ -3999,6 +4008,16 @@ async fn plan(
         }
         Err(error) => Err(error),
     };
+    if explains
+        && !is_new
+        && matches!(
+            planned,
+            Err(MethodError::Unsupported("policies which exclude the actor"))
+        )
+        && only_policies(request)
+    {
+        return Err(excluded_policies_error(request, finder, drafts).await);
+    }
     // `newObjectFromIdentifier()` comes before the transactions are read.
     if planned.is_err() && explains && !is_new {
         match load_revision(request).await {
@@ -4022,6 +4041,129 @@ async fn plan(
         }
         planned => planned,
     }
+}
+
+/// Whether the call's transactions are only policy changes and comments
+/// without remarkup effects, whose validation is only the policies'.
+fn only_policies(request: &ApiRequest<'_>) -> bool {
+    let Some(Value::Array(transactions)) = request.value("transactions") else {
+        return false;
+    };
+    transactions.iter().all(|transaction| {
+        match (
+            transaction.get("type").and_then(Value::as_str),
+            transaction.get("value"),
+        ) {
+            (Some("view" | "edit"), Some(Value::String(_))) => true,
+            (Some("comment"), Some(Value::String(text))) => is_inert(request, text),
+            _ => false,
+        }
+    })
+}
+
+/// PHP's validation errors for the policies of an edit which take their
+/// capability away from the actor (`validatePolicyTransaction()`), the
+/// view policy's first; an edit planned without error otherwise is left
+/// to PHP, as before.
+async fn excluded_policies_error(
+    request: &ApiRequest<'_>,
+    finder: Option<FileFinder>,
+    drafts: bool,
+) -> MethodError {
+    let unsupported = MethodError::Unsupported("policies which exclude the actor");
+    let mut editor = Editor::of_request(Source::Conduit, drafts);
+    editor.reports_excluded = true;
+    let wanted = match wanted(request, (false, drafts), &Source::Conduit) {
+        Ok(mut wanted) => {
+            wanted.reports_excluded = true;
+            wanted
+        }
+        Err(error) => return error,
+    };
+    let plan = match plan_wanted(request, finder, editor, (wanted, false)).await {
+        Ok(plan) => plan,
+        Err(error) => return error,
+    };
+    let mut excluded: Vec<policies::Kind> = plan
+        .actions
+        .policies
+        .iter()
+        .filter(|edit| edit.excludes)
+        .map(|edit| edit.kind)
+        .collect();
+    if excluded.is_empty() {
+        return unsupported;
+    }
+    excluded.sort_by_key(|kind| *kind != policies::Kind::View);
+    let errors: Vec<String> = excluded
+        .into_iter()
+        .map(|kind| {
+            let capability = match kind {
+                policies::Kind::View => "view",
+                policies::Kind::Edit => "edit",
+            };
+            format!(
+                "You can not select this {capability} policy, because you would no longer be \
+                 able to {capability} the object."
+            )
+        })
+        .collect();
+    phab_conduit::edit::validation_error(&errors)
+}
+
+/// The edit types of the revision edit engine, in the order of its fields
+/// (`getConduitTransactions()` lists them in its exception).
+const EDIT_TYPES: &[&str] = &[
+    "update",
+    "inline",
+    "inline.done",
+    "ai-change.request",
+    "title",
+    "author",
+    "summary",
+    "testPlan",
+    "reviewers.add",
+    "reviewers.remove",
+    "reviewers.set",
+    "repositoryPHID",
+    "parents.add",
+    "parents.remove",
+    "parents.set",
+    "children.add",
+    "children.remove",
+    "children.set",
+    "plan-changes",
+    "request-review",
+    "close",
+    "reopen",
+    "ai-change.approve",
+    "abandon",
+    "accept",
+    "reclaim",
+    "reject",
+    "commandeer",
+    "resign",
+    "draft",
+    "view",
+    "edit",
+    "projects.add",
+    "projects.remove",
+    "projects.set",
+    "subscribers.add",
+    "subscribers.remove",
+    "subscribers.set",
+    "phabricator:auditors",
+    "bugzilla.bug-id",
+    "uplift.request",
+    "comment",
+];
+
+/// PHP's exception for a transaction of a type the engine doesn't have,
+/// when every transaction is well formed (PHP's other exceptions come
+/// first, and are left as they were).
+fn invalid_type(request: &ApiRequest<'_>) -> Option<MethodError> {
+    let raw = phab_conduit::edit::raw_transactions(request).ok()?;
+    phab_conduit::edit::check_types(&raw, EDIT_TYPES).err()
 }
 
 /// Plans the `wanted` transactions.

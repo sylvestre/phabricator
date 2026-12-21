@@ -595,6 +595,7 @@ async fn create_from_conduit(
     edit::check_types(raw, &["repository", "uri", "io", "display", "disable"])?;
     let (repository, rest) = match raw {
         [repository, rest @ ..] if repository.kind == "repository" => (repository, rest),
+        [uri] if uri.kind == "uri" => return Err(without_repository(request, &uri.value)?),
         _ => return Err(unsupported("new URIs without a repository first")),
     };
     let repository_phid = edit::string("repository", &repository.value)?;
@@ -617,6 +618,27 @@ async fn create_from_conduit(
         Ok((id, publication)) => Ok(publication.response(id)),
         Err(errors) => Err(edit::validation_error(&errors)),
     }
+}
+
+/// A new URI given only its `uri`: PHP's validation errors, the missing
+/// repository's (`TYPE_REPOSITORY` validates first) then the URI's.
+/// Empty URIs and URIs Rust doesn't read are left to PHP.
+fn without_repository(request: &ApiRequest<'_>, value: &Value) -> Result<MethodError, MethodError> {
+    let uri = edit::string("uri", value)?;
+    edit::require_writes(request)?;
+    edit::actor(request)?;
+    if uri.is_empty() {
+        return Err(unsupported("new URIs without a URI"));
+    }
+    let uri_error = remote_uri::validation_error(&uri)
+        .ok_or(unsupported("URIs PhutilURI may read differently"))?;
+    let mut errors = vec![
+        "When creating a repository URI, you must specify which repository the URI will belong \
+         to."
+        .to_owned(),
+    ];
+    errors.extend(uri_error);
+    Ok(edit::validation_error(&errors))
 }
 
 /// A URI of the repository `repository_phid` (with its

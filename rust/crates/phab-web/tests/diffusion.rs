@@ -2146,7 +2146,10 @@ async fn identity_edits(fixture: &Fixture) {
         fixture,
         root_request(
             "/diffusion/identity/edit/2/",
-            Some(&[("editEngine", "true"), ("manuallySetUserPHID", "alice")]),
+            Some(&[
+                ("editEngine", "true"),
+                ("manuallySetUserPHID", "nobody-has-it"),
+            ]),
             token,
         ),
     )
@@ -2155,7 +2158,7 @@ async fn identity_edits(fixture: &Fixture) {
         (status, reason),
         (
             StatusCode::MISDIRECTED_REQUEST,
-            "assignees named by username".to_owned()
+            "assignees named by usernames no user has".to_owned()
         )
     );
     // An assignee who isn't a user: the form again with PHP's error.

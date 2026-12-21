@@ -7,11 +7,11 @@
 //! Rust sends byte for byte. The dialogs of the highlighting and of the
 //! document engine (any other request) are rendered in PHP's markup, as
 //! JSON to `JX.Workflow` and as pages in the Phabricator style, and as
-//! modern dialogs in the modern style. The
-//! encoding's dialog lists `mb_list_encodings()`, which depends on PHP's
-//! build, and goes to PHP, as do posts with an invalid CSRF token (PHP's
-//! error page), values PHP's `getStr()` would rewrite (arrays, carriage
-//! returns) and a configured `pygments.dropdown-choices`.
+//! modern dialogs in the modern style. The encoding's dialog lists
+//! `mb_list_encodings()` of PHP's image ([`ENCODINGS`], to update with
+//! PHP's mbstring). Posts with an invalid CSRF token (PHP's error page),
+//! values PHP's `getStr()` would rewrite (arrays, carriage returns) and a
+//! configured `pygments.dropdown-choices` go to PHP.
 
 use std::sync::Arc;
 
@@ -104,7 +104,93 @@ struct Chooser {
     options: Vec<(&'static str, &'static str)>,
 }
 
-/// The chooser of `key`: the highlighting's or the document engine's.
+/// `mb_list_encodings()` of PHP's image (PHP 8.4's mbstring), as the
+/// encoding chooser lists them: sorted by `asort()`, without `pass` and
+/// `auto`.
+const ENCODINGS: [&str; 79] = [
+    "7bit",
+    "8bit",
+    "ASCII",
+    "ArmSCII-8",
+    "BASE64",
+    "BIG-5",
+    "CP50220",
+    "CP50221",
+    "CP50222",
+    "CP51932",
+    "CP850",
+    "CP866",
+    "CP932",
+    "CP936",
+    "CP950",
+    "EUC-CN",
+    "EUC-JP",
+    "EUC-JP-2004",
+    "EUC-KR",
+    "EUC-TW",
+    "GB18030",
+    "GB18030-2022",
+    "HTML-ENTITIES",
+    "HZ",
+    "ISO-2022-JP",
+    "ISO-2022-JP-2004",
+    "ISO-2022-JP-MOBILE#KDDI",
+    "ISO-2022-JP-MS",
+    "ISO-2022-KR",
+    "ISO-8859-1",
+    "ISO-8859-10",
+    "ISO-8859-13",
+    "ISO-8859-14",
+    "ISO-8859-15",
+    "ISO-8859-16",
+    "ISO-8859-2",
+    "ISO-8859-3",
+    "ISO-8859-4",
+    "ISO-8859-5",
+    "ISO-8859-6",
+    "ISO-8859-7",
+    "ISO-8859-8",
+    "ISO-8859-9",
+    "JIS",
+    "KOI8-R",
+    "KOI8-U",
+    "Quoted-Printable",
+    "SJIS",
+    "SJIS-2004",
+    "SJIS-Mobile#DOCOMO",
+    "SJIS-Mobile#KDDI",
+    "SJIS-Mobile#SOFTBANK",
+    "SJIS-mac",
+    "SJIS-win",
+    "UCS-2",
+    "UCS-2BE",
+    "UCS-2LE",
+    "UCS-4",
+    "UCS-4BE",
+    "UCS-4LE",
+    "UHC",
+    "UTF-16",
+    "UTF-16BE",
+    "UTF-16LE",
+    "UTF-32",
+    "UTF-32BE",
+    "UTF-32LE",
+    "UTF-7",
+    "UTF-8",
+    "UTF-8-Mobile#DOCOMO",
+    "UTF-8-Mobile#KDDI-A",
+    "UTF-8-Mobile#KDDI-B",
+    "UTF-8-Mobile#SOFTBANK",
+    "UTF7-IMAP",
+    "UUENCODE",
+    "Windows-1251",
+    "Windows-1252",
+    "Windows-1254",
+    "eucJP-win",
+];
+
+/// The chooser of `key`: the highlighting's, the encoding's or the
+/// document engine's.
 fn chooser<S: WebState>(
     state: &S,
     key: &str,
@@ -140,9 +226,16 @@ fn chooser<S: WebState>(
                     .collect(),
             })
         }
-        _ => Err(PageError::Fallback(
-            "the encodings of PHP's mbstring, which Rust doesn't list",
-        )),
+        _ => Ok(Chooser {
+            title: "Select Character Encoding",
+            instructions: "Choose a text encoding to use.",
+            label: "Encoding",
+            submit: "Choose Encoding",
+            options: ENCODINGS
+                .iter()
+                .map(|encoding| (*encoding, *encoding))
+                .collect(),
+        }),
     }
 }
 

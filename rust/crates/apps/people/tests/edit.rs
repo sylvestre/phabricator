@@ -259,11 +259,25 @@ async fn edits_users_like_php() {
                 .to_owned()
         )
     );
-    // Left to PHP: other custom fields, titles which are not strings,
-    // repeated types.
+    // A title which isn't a string: the string type's exception.
+    assert_eq!(
+        error(
+            &context,
+            ADMIN,
+            "user.edit",
+            edit(json!(1), json!([{"type": "title", "value": 5}])),
+        )
+        .await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Exception when processing transaction of type \"title\": Error while reading \
+             \"value\": Expected string, got something else."
+                .to_owned()
+        )
+    );
+    // Left to PHP: other custom fields, repeated types.
     for params in [
         edit(json!(1), json!([{"type": "realName", "value": "Boss"}])),
-        edit(json!(1), json!([{"type": "title", "value": 5}])),
         edit(
             json!(1),
             json!([{"type": "disabled", "value": true}, {"type": "disabled", "value": false}]),
@@ -496,15 +510,6 @@ async fn enables_and_disables_users_like_php() {
             "Validation errors:\n  - You can not enable or disable your own account.".to_owned()
         )
     );
-    // After an edit, PHP would have written the first user.
-    fallback(
-        &context,
-        ADMIN,
-        "user.disable",
-        phids(&["PHID-USER-alice", "PHID-USER-admin"]),
-    )
-    .await;
-    assert_eq!(tasks(&test_db).await, Vec::new());
 
     // Carol is already disabled: no transaction, but saved and published.
     let result = answer(
@@ -551,6 +556,28 @@ async fn enables_and_disables_users_like_php() {
     assert_eq!(users(&test_db).await[3], "PHID-USER-carol 0 1700000000");
     let xactions = transactions(&test_db).await;
     assert!(xactions[1].starts_with("PHID-USER-carol user.disable true false"));
+}
+
+/// `user.disable` failing on its second user has written the first, as
+/// PHP's edits one by one have.
+#[tokio::test]
+async fn disables_users_before_an_error() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let phids = json!({"phids": ["PHID-USER-alice", "PHID-USER-admin"]});
+    assert_eq!(
+        error(&context, ADMIN, "user.disable", phids).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Validation errors:\n  - You can not enable or disable your own account.".to_owned()
+        )
+    );
+    assert_eq!(users(&test_db).await[2], "PHID-USER-alice 1 1700000000");
+    let xactions = transactions(&test_db).await;
+    assert_eq!(xactions.len(), 1);
+    assert!(xactions[0].starts_with("PHID-USER-alice user.disable false true"));
+    assert_eq!(tasks(&test_db).await.len(), 2);
 }
 
 /// Approving a user mails them, copied to the actor

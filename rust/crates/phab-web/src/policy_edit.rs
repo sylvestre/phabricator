@@ -12,9 +12,10 @@
 //!
 //! Ported: policies for revisions (an existing revision the viewer sees,
 //! or the type), projects and users (the types), with the rules Mozilla
-//! uses ([`create::rule_classes()`]). Left to PHP (`421`, before
-//! writing): other objects and types, the project selection
-//! (`select:project`, which saves the viewer's favorite projects), policies
+//! uses ([`create::rule_classes()`]), and repositories (the type). The
+//! project selection (`select:project`) saves the project as the viewer's
+//! favorite and answers its entry. Left to PHP (`421`, before writing):
+//! other objects and types, the project selection's dialog, policies
 //! to start from which aren't custom ones, unknown rule types (the lunar
 //! phase), what PHP refuses (rules which aren't JSON, unknown rule
 //! classes: exceptions; no rule with an effect: the dialog with its
@@ -378,6 +379,115 @@ fn check_rules(
     Ok(())
 }
 
+/// `handleProjectRequest()`: a form post naming a project the viewer sees
+/// saves it as the viewer's last favorite project (the preferences editor,
+/// continuing on no effect) and answers its policy entry as
+/// `AphrontAjaxResponse`. The dialog, other objects and posts without a
+/// project the viewer sees (the dialog's error) are left to PHP.
+async fn select_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    headers: &HeaderMap,
+) -> Result<Response, PageError> {
+    let unsupported = PageError::Fallback("the project selection");
+    if !(request.is_post() && request.exists("__form__") && !request.exists("__hisec__")) {
+        return Err(unsupported);
+    }
+    let token = request.str("__csrf__").unwrap_or_default();
+    if !viewer.is_valid_csrf_token(token, state.now())? {
+        return Err(PageError::Fallback("invalid CSRF tokens"));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let Some((_, first)) = request.array("projectPHIDs").into_iter().next() else {
+        return Err(unsupported);
+    };
+    let phid = Phid::new(first.as_str());
+    if phid.phid_type() != PhidType::PROJECT {
+        return Err(unsupported);
+    }
+    let database = state.database();
+    let found =
+        phab_app_project::storage::load_by_phid(database, std::slice::from_ref(&phid)).await?;
+    let (mut visible, _) = phab_app_project::policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        found,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let Some(project) = visible.pop() else {
+        return Err(unsupported);
+    };
+    let icons = phab_app_project::typeahead::Icons::load(state.config());
+    let Some(Value::String(icon)) = icons.display_icon(&project) else {
+        return Err(PageError::Fallback("unusual project icons"));
+    };
+    // `getUserSetting()`: the viewer's value, the global default's, or
+    // the setting's (an empty array); anything but an array is one.
+    let settings_error = |error: phab_app_settings::Error| match error {
+        phab_app_settings::Error::Unsupported(reason) => PageError::Fallback(reason),
+        phab_app_settings::Error::Db(error) => error.into(),
+    };
+    let key = phab_app_settings::setting::POLICY_FAVORITES;
+    let own = phab_app_settings::preferences::load(database, &viewer.user.phid)
+        .await
+        .map_err(settings_error)?;
+    let stored = match own.values.get(key) {
+        Some(value) => Some(value.clone()),
+        None => phab_app_settings::preferences::load_global(database)
+            .await
+            .map_err(settings_error)?
+            .and_then(|global| global.get(key).cloned()),
+    };
+    let mut favorites = match stored {
+        Some(Value::Object(map)) => map,
+        Some(Value::Array(list)) if !list.is_empty() => {
+            return Err(PageError::Fallback("favorite projects stored as lists"));
+        }
+        _ => Map::new(),
+    };
+    // Added, or moved to the end of the list.
+    favorites.shift_remove(phid.as_str());
+    favorites.insert(phid.as_str().to_owned(), Value::Bool(true));
+    let context = phab_app_settings::setting::Context {
+        config: state.config(),
+        viewer_name: &viewer.user.user_name,
+        now: state.now(),
+    };
+    let user = &viewer.user.phid;
+    let change = phab_app_settings::editor::Change {
+        key,
+        value: Value::Object(favorites),
+        is_default: false,
+    };
+    let saved = phab_app_settings::editor::apply(
+        database,
+        &context,
+        (user, user),
+        vec![change],
+        state.now(),
+    )
+    .await
+    .map_err(settings_error)?;
+    if saved.is_err() {
+        return Err(PageError::Fallback("settings PHP refuses"));
+    }
+    let payload = json!({
+        "phid": project.phid.as_str(),
+        "info": {"name": project.name, "full": project.name, "icon": icon},
+    });
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&json!({"error": null, "payload": payload}))
+    );
+    Ok(datasource::ajax_response(state, headers, body))
+}
+
 /// `GET|POST /policy/edit/<kind>/<target>/[<phid>/]`.
 async fn edit<S: WebState>(
     state: &S,
@@ -388,7 +498,10 @@ async fn edit<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     let object_type = object_type(state, viewer, (kind, target)).await?;
     let phid = match phid {
-        Some("select:project") => return Err(PageError::Fallback("the project selection")),
+        Some("select:project") => {
+            let request = LoginRequest::new(method, uri, headers.clone(), &body);
+            return select_project(state, viewer, &request, &headers).await;
+        }
         Some(SELECT_CUSTOM) | None => None,
         Some(phid) => Some(phid),
     };
@@ -427,9 +540,16 @@ async fn edit<S: WebState>(
         // "None of these policy rules have any effect.": PHP's dialog
         // again, nothing written.
         if !is_workflow {
-            // As a page, PHP's dialog fails ("Attempting to add more
-            // metadata after metadata has been locked").
-            return Err(PageError::Fallback("edits PHP refuses"));
+            // As a page, PHP's dialog fails while the page renders.
+            return Ok(crate::error_pages::standalone_exception(
+                state.config(),
+                &headers,
+                state.now(),
+                (
+                    "Exception",
+                    "Attempting to add more metadata after metadata has been locked.",
+                ),
+            ));
         }
         let title = dialog_title(request.str("capability"))?;
         let shown = Shown {

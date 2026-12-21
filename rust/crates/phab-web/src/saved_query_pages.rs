@@ -156,10 +156,15 @@ pub(crate) struct EditForm<'a> {
     /// Whether the "global" box shows (administrators saving a query).
     pub(crate) can_global: bool,
     pub(crate) cancel_uri: String,
+    /// Whether a post gave no name: PHP's error, and "Required" on the
+    /// name.
+    pub(crate) unnamed: bool,
+    /// Whether the "global" box is checked (as posted).
+    pub(crate) global: bool,
 }
 
-/// The page of `PhabricatorSearchEditController` for a `GET`, in the
-/// Phabricator style.
+/// The page of `PhabricatorSearchEditController` for a `GET` or a post
+/// without a name, in the Phabricator style.
 pub(crate) async fn edit_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -168,13 +173,18 @@ pub(crate) async fn edit_page<S: WebState>(
 ) -> Result<Response, PageError> {
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let mut controls = vec![Control::EditText {
+    let name = Control::EditText {
         label: "Query Name".to_owned(),
         name: "name".to_owned(),
         value: edit.name.map(str::to_owned),
         // `$e_name = true` until a post names the query.
-        required: true,
+        required: !edit.unnamed,
         caption: None,
+    };
+    let mut controls = vec![if edit.unnamed {
+        Control::Error(Box::new(name), "Required".to_owned())
+    } else {
+        name
     }];
     if edit.can_global {
         controls.push(Control::NamedCheckboxes {
@@ -185,7 +195,7 @@ pub(crate) async fn edit_page<S: WebState>(
                 CheckboxLabel::Text(
                     "Save this query as a global query, making it visible to all users.".to_owned(),
                 ),
-                false,
+                edit.global,
             )],
         });
     }
@@ -198,6 +208,10 @@ pub(crate) async fn edit_page<S: WebState>(
     let mut object_box = ObjectBox::new();
     object_box.header_text = Some("Query".to_owned());
     object_box.background = Some("phui-box-blue-property".to_owned());
+    if edit.unnamed {
+        // `setFormErrors()` without a title.
+        object_box.validation_errors = vec!["You must name the query.".to_owned()];
+    }
     object_box.children = Box::new(move |resources: &mut Resources| {
         form::form_view_with(resources, &csrf_token, &user_name, None, &[], &controls)
     });

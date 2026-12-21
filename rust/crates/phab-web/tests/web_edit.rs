@@ -1084,8 +1084,11 @@ async fn muting_writes_the_muted_by_edge() {
     let data: serde_json::Value = serde_json::from_str(&data[1]).unwrap();
     assert_eq!(data["state"]["mailMutedPHIDs"], json!([]));
 
-    let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
+    // Other subscribable objects are PHP's; the others are PHP's 400.
+    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "muting other objects");
+    let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // A revision which doesn't exist: PHP's 400, nothing written.
     let response = post(&test_db, "/subscriptions/mute/PHID-DREV-nope/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -1187,6 +1190,7 @@ async fn the_custom_policy_dialog_saves_a_policy() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn custom_policies_php_refuses() {
     let Some(test_db) = setup().await else {
         return;
@@ -1211,9 +1215,21 @@ async fn custom_policies_php_refuses() {
         ),
         ("default", "deny"),
     ];
-    assert_eq!(
-        fallback_reason(&post(&test_db, path, DAVE, &empty).await),
-        "edits PHP refuses"
+    // As a page, PHP's dialog fails while the page renders: its bare
+    // exception page.
+    let response = post(&test_db, path, DAVE, &empty).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let page = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        page.contains(
+            "<h1 class=\"unhandled-exception-title\">Exception</h1><div \
+             class=\"unhandled-exception-body\">Attempting to add more metadata after metadata \
+             has been locked.</div>"
+        ),
+        "{page}"
     );
     // From a workflow: PHP's dialog again with its error, as JSON;
     // nothing written.
@@ -1265,7 +1281,7 @@ async fn custom_policies_php_refuses() {
         "PHP's unhandled exceptions"
     );
     assert_eq!(
-        fallback_reason(&post(&test_db, "/policy/edit/type/REPO/", DAVE, &reviewers).await),
+        fallback_reason(&post(&test_db, "/policy/edit/type/HRUL/", DAVE, &reviewers).await),
         "policies of other object types"
     );
     assert_eq!(

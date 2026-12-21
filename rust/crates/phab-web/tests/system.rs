@@ -766,12 +766,14 @@ async fn small_system_pages(test_db: &TestDatabase) {
     let response =
         post_as_alice(test_db, "/services/encoding/", &[("encoding[]", "x")], None).await;
     assert_eq!(fallback_reason(&response), "an array parameter");
-    // The encodings PHP's mbstring lists stay PHP's; the other choosers
-    // are modern dialogs posting the same form.
-    let response = get(test_db, "/services/encoding/", ALICE).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the encodings of PHP's mbstring, which Rust doesn't list"
+    // The choosers are modern dialogs posting the same form; the encodings
+    // are those PHP's mbstring lists.
+    let response = get(test_db, "/services/encoding/?encoding=UTF-8", ALICE).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<option value=\"UTF-8\" selected>UTF-8</option>"),
+        "{page}"
     );
     let response = get(test_db, "/services/highlight/?highlight=c", ALICE).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -821,9 +823,14 @@ async fn chooser_dialogs(test_db: &TestDatabase) {
     assert!(body.contains("Choose Highlighting"), "{body}");
     assert!(body.contains("Brainf*ck"), "{body}");
     let response = workflow("/services/encoding/?__wflow__=true&__ajax__=true").await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the encodings of PHP's mbstring, which Rust doesn't list"
+    let body = text(response).await;
+    let json: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("Ajax")).expect("JSON");
+    let dialog = json["payload"]["dialog"].as_str().expect("a dialog");
+    assert!(dialog.contains("Choose Encoding"), "{dialog}");
+    assert!(
+        dialog.contains("<option value=\"7bit\">7bit</option><option value=\"8bit\">8bit</option>"),
+        "{dialog}"
     );
 }
 

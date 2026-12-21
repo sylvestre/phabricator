@@ -83,6 +83,40 @@ impl Unhandled {
     }
 }
 
+/// The `Error` of the picture forms (`isTransformableImage()` called on
+/// the null their file query returns) for a posted `phid` which names no
+/// file: `None` when it isn't truthy (PHP reads it otherwise) or a file
+/// has the PHID (whether the viewer sees it is left to PHP).
+pub(crate) async fn missing_picture_file<S: WebState>(
+    state: &S,
+    phid: &str,
+    controller: impl FnOnce() -> Controller,
+) -> Result<Option<PageError>, PageError> {
+    if !php::is_truthy_str(phid) {
+        return Ok(None);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("file", "file")
+    );
+    let exists = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some();
+    if exists {
+        return Ok(None);
+    }
+    Ok(Some(PageError::Unhandled(Box::new(Unhandled {
+        class: "Error",
+        message: "Call to a member function isTransformableImage() on null".to_owned(),
+        controller: controller(),
+        node_ids: 0,
+    }))))
+}
+
 /// A `PhabricatorPolicyException` raised by `rejectObject()`, with what
 /// its dialog shows, and the controller which raised it
 /// (`PhabricatorController::willSendResponse()` adds its crumbs).
@@ -1154,6 +1188,39 @@ pub(crate) fn workflow_result(
 /// `resources` before finding nothing.
 pub(crate) fn not_found_requiring(resources: &'static [&'static str]) -> Response {
     PageError::NotFoundRequiring(resources).into_response()
+}
+
+/// `AphrontUnhandledExceptionResponse`, the bare page of an exception
+/// raised while PHP rendered its answer (`AphrontStandaloneHTMLResponse`,
+/// the stylesheets inline, no stack traces): a 500 with the class and the
+/// message of the exception.
+pub(crate) fn standalone_exception(
+    config: &phab_core::Config,
+    headers: &HeaderMap,
+    now: i64,
+    (class, message): (&str, &str),
+) -> Response {
+    const STYLES: [&str; 2] = [
+        include_str!("../assets/php/config-template.css"),
+        include_str!("../assets/php/unhandled-exception.css"),
+    ];
+    let resources: Vec<String> = STYLES
+        .iter()
+        .map(|css| format!("<style type=\"text/css\">{css}</style>"))
+        .collect();
+    let html = format!(
+        "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    \
+         <title>Unhandled Exception</title>\n    {}\n  </head>\n  <body \
+         class=\"unhandled-exception\"><div class=\"unhandled-exception-detail\"><h1 \
+         class=\"unhandled-exception-title\">{}</h1><div \
+         class=\"unhandled-exception-body\">{}</div></div></body>\n</html>",
+        resources.join("\n"),
+        escape(class),
+        escape(message).replace('\n', "<br />\n"),
+    );
+    let mut response = page::html_response(config, headers, now, html);
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    response
 }
 
 #[cfg(test)]

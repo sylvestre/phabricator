@@ -577,7 +577,7 @@
     ]
   },
   {
-    "name": "web: admin opens the welcome form of carol with a default message (workflow, left to PHP)",
+    "name": "web: admin opens the welcome form of carol with a default message",
     "path": "/people/welcome/6/",
     "sql": [
       "UPDATE phabricator_user.user SET isDisabled = 0, isAdmin = 0, isApproved = 1, isSystemAgent = 0 WHERE userName IN ('alice', 'bob', 'carol')",

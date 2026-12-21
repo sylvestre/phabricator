@@ -20,6 +20,9 @@
 //! post with names doesn't write, it shows the dialog again with their
 //! users checked, so that the post which writes is a PHP form post.
 //!
+//! The archive of a project the viewer can't edit is PHP's policy
+//! exception, drawn by Rust (subprojects and milestones go to PHP).
+//!
 //! Left to PHP (`421`, before writing): projects the viewer can't edit
 //! (PHP raises a policy exception), invalid CSRF tokens, Quicksand
 //! requests and workflow requests ending in an error, silencing milestones
@@ -554,7 +557,26 @@ async fn archive_as<S: WebState>(
     request: &LoginRequest,
 ) -> Result<Response, PageError> {
     let uri = &request.uri;
-    let project = editable(state, viewer, id).await?;
+    let project = load(state, viewer, id).await?;
+    if !has(state, viewer, &project, Capability::EDIT).await? {
+        // The query requires `CAN_EDIT`: its policy exception, titled
+        // after the handle's object name (the hashtag, or the name).
+        if project.is_milestone() || project.parent_phid.is_some() {
+            return Err(PageError::Fallback("projects the viewer can't edit"));
+        }
+        let object_name = match &project.primary_slug {
+            Some(slug) => format!("#{slug}"),
+            None => project.name.clone(),
+        };
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (&object_name, &project.edit_policy),
+            &[],
+            crate::error_pages::Controller::new(&project_edit_page::PROJECTS_DIALOG, "/project/"),
+        )
+        .await);
+    }
     let done = format!("/project/manage/{id}/");
     let is_archived = project.is_archived();
     if project_edit_page::is_form_post(state, viewer, request).await? {
@@ -831,6 +853,24 @@ pub(crate) async fn picture<S: WebState>(
         return Err(PageError::Fallback("the project picture form"));
     }
     if request.str("phid") != Some(PHID_VOID) {
+        let phid = request.str("phid").unwrap_or_default();
+        if project.parent_phid.is_none() {
+            // The query's builtin images, which PHP may write first.
+            crate::datasource::project_images(state, &viewer, std::slice::from_ref(&project))
+                .await?;
+            let crumb = format!("/project/profile/{id}/");
+            let missing = crate::error_pages::missing_picture_file(state, phid, || {
+                crate::error_pages::Controller::new(
+                    &project_edit_page::PROJECTS_DIALOG,
+                    "/project/",
+                )
+                .with_crumb(&project.name, Some(&crumb))
+            })
+            .await?;
+            if let Some(error) = missing {
+                return Err(error);
+            }
+        }
         return Err(PageError::Fallback("project pictures (image transforms)"));
     }
     // `needImages()`: the query creates the builtin image of the

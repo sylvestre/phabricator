@@ -113,7 +113,7 @@
   }
  },
  {
-  "name": "web: admin creates a bot with alice's address (left to PHP)",
+  "name": "web: admin creates a bot with alice's address",
   "path": "/people/new/bot/",
   "fields": {
    "username": "parity-bot3",

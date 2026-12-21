@@ -763,6 +763,75 @@ impl Submitted {
     }
 }
 
+/// A form post without some of its policies, the other fields there: PHP
+/// saves the null policies once the rest validates, and fails on the first
+/// (`AphrontQueryException`, nothing committed). Only a rename PHP accepts
+/// (or no change) is known to validate; `None` otherwise.
+async fn missing_policies<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    project: &Project,
+    request: &LoginRequest,
+) -> Result<Option<PageError>, PageError> {
+    let keys = [
+        ("policy.view", "viewPolicy", &project.view_policy),
+        ("policy.edit", "editPolicy", &project.edit_policy),
+        ("policy.join", "joinPolicy", &project.join_policy),
+    ];
+    let Some(column) = keys
+        .iter()
+        .find(|(key, ..)| !request.exists(key))
+        .map(|(_, column, _)| *column)
+    else {
+        return Ok(None);
+    };
+    let field = |key: &str| request.str(key).map(str::to_owned);
+    let (Some(name), Some(description), Some(icon), Some(color), Some(slugs)) = (
+        field("name"),
+        field(DESCRIPTION),
+        field("icon"),
+        field("color"),
+        field("slugs"),
+    ) else {
+        return Ok(None);
+    };
+    if request.exists("slugs[]") || !request.array("slugs").is_empty() {
+        return Ok(None);
+    }
+    let policy = |index: usize| {
+        let (key, _, stored) = keys[index];
+        request.str(key).unwrap_or(stored).to_owned()
+    };
+    let submitted = Submitted {
+        name,
+        description: Some(description).filter(|text| !text.is_empty()),
+        icon,
+        color,
+        slugs: str_list(&slugs),
+        policies: [policy(0), policy(1), policy(2)],
+    };
+    let (changes, _) = changes(state, viewer, project, submitted).await?;
+    match changes.as_slice() {
+        [] => {}
+        [Change::Name(name)] => {
+            if !web::is_valid_rename(state.database(), project, name)
+                .await
+                .map_err(method_error)?
+            {
+                return Ok(None);
+            }
+        }
+        _ => return Ok(None),
+    }
+    if state.config().is_read_only() {
+        return Ok(None);
+    }
+    Ok(Some(crate::error_pages::Unhandled::null_column(
+        column,
+        crate::error_pages::Controller::new(&project_edit_page::PROJECTS_DIALOG, "/project/"),
+    )))
+}
+
 /// The editor's changes for the fields which differ from the project's
 /// values, in the form's order; the others have no effect. Changes Rust
 /// doesn't write are left to PHP.
@@ -967,7 +1036,14 @@ pub(crate) async fn edit<S: WebState>(
         // doesn't offer: whatever it posts is a color transaction.
         return Err(PageError::Fallback("edit forms of archived projects"));
     }
-    let submitted = Submitted::from_request(&request).map_err(PageError::Fallback)?;
+    let submitted = match Submitted::from_request(&request) {
+        Ok(submitted) => submitted,
+        Err(reason) => {
+            return Err(missing_policies(state, &viewer, &project, &request)
+                .await?
+                .unwrap_or(PageError::Fallback(reason)));
+        }
+    };
     let posted_name = submitted.name.clone();
     // A post without a change saves the project all the same.
     let (changes, excluded) = changes(state, &viewer, &project, submitted).await?;

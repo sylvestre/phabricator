@@ -7124,3 +7124,72 @@ Verification:
   `phab-app-diffusion`, `phab-app-harbormaster` and `phab-web` with a tmpfs MySQL: 1050 passed,
   0 failed (updated: hidden and nonexistent revisions in the relationship dialog are Rust's; new:
   the Mercurial URI normalization).
+
+## 2026-12-21: sweep of the scattered leftovers (branch `wip/sweep`)
+
+The scattered leftovers the full run of `20261221.2` left to PHP: 12 write and 110 web-write
+scenarios. `rust/HANDOFF.md` ("What is left to PHP, by class") sorts what remains into four
+groups: PHP by rule, PHP fails or can't be reproduced, the stacks agent's, and portable. Each
+portable one has a reason and a size.
+
+Now Rust's:
+
+- Conduit refusals PHP explains:
+  - `user.edit` titles which are not strings: the type error;
+  - `user.disable`/`user.enable` failing after some edits: the earlier users are written, then
+    the error, as PHP does;
+  - `differential.revision.edit`: unknown transaction types, with PHP's list of valid types,
+    checked before anything else;
+  - policies which exclude the actor: "You can not select this view/edit policy…";
+  - `inline.done` with a list as `done`: PHP's `TypeError`;
+  - `diffusion.uri.edit` creating a URI without a repository: the validation error.
+- The policy dialog:
+  - rules without effect: PHP's standalone 500 page (`AphrontUnhandledExceptionResponse`,
+    `error_pages::standalone_exception`);
+  - "select a project": writes `policy.favorites` and answers the token;
+  - custom policies of repositories.
+- Saved queries:
+  - builtin keys longer than `queryKey`'s column, and builtin queries disabled twice: PHP's
+    exception pages, after the same partial writes;
+  - queries without a name: the form again with "You must name the query.".
+- Settings:
+  - `/settings/adjust/` with a key neither PHP nor Rust knows: PHP's validation error;
+  - the time zone dialog in workflows.
+- Small pages and dialogs:
+  - muting objects that aren't subscribable: PHP's 400;
+  - the encoding chooser: PHP 8.4's mbstring list.
+- Webhooks: the creation form's validation errors (Phabricator style).
+- People:
+  - a bot created with another account's address: the form's error, after the orphan search
+    task PHP leaves;
+  - the welcome form with a default message: its linked instruction.
+- Null policies: spaces and projects posted without a policy get PHP's `#1048` exception page.
+- Picture files that don't exist: PHP's `Error` page, for project pictures (Diffusion's came
+  from `wip/commits-hg`).
+- Projects: archiving a project the viewer can't edit gets PHP's policy exception, as a page and
+  as a workflow dialog.
+- Identities: assignees named by username are resolved as `AphrontUserListHTTPParameterType`
+  does.
+
+Merged `rust-port` at `a0e8d56365` (`wip/commits-hg`). Its two Mercurial `diffusion-admin`
+scenarios are renamed, as Rust answers them.
+
+Verification (fresh copies `fab70`/`fab71` of `/tmp/parity-dumps/cebu-20261216.sql`, built from
+this branch after the merge):
+
+- parity-all, all corpora:
+  - writes: 1080 / 12 / 0 -> 1118 / 4 / 0 (1122 scenarios);
+  - web writes: 1740 / 110 / 0 -> 1827 / 89 / 0 (1916 scenarios);
+  - verdicts == scenarios, 0 DIFFERENT.
+  - The new scenarios came from the merged branches. Of those left, 9 web writes come from
+    `wip/commits-hg`'s new corpora; HANDOFF.md classifies them all.
+- page-compare `--style phabricator` (a fresh copy, after the merge): alice 842 / 10 / 4, admin
+  (`--viewer-pages admin`) 898 / 22 / 4. Before the merge it was 841 / 10 / 4 and 897 / 22 / 4.
+  No regression; the 4 DIFFERENT are D9115's.
+- Tests with MySQL of `phab-app-people`, `phab-app-differential`, `phab-app-diffusion`,
+  `phab-app-policy`, `phab-app-settings` and `phab-web`: 1064 passed, 0 failed. Tests that
+  asserted the old fallbacks now assert the errors and pages.
+- These are clean:
+  - `cargo +nightly fmt --check`;
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
+  - `test-nginx-routing.sh` (0 failures).

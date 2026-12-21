@@ -195,6 +195,26 @@ async fn settings_are_adjusted() {
         ],
     )
     .await;
+    // No setting has the key: PHP's validation error.
+    assert_eq!(
+        text(response).await,
+        "for (;;);{\"error\":{\"code\":\"PhabricatorApplicationTransactionValidationException\",\
+         \"info\":\"Validation errors:\\n  - There is no known application setting with key \
+         \\\"filetree.visible\\\".\"},\"payload\":null}"
+    );
+    // A setting PHP has and Rust's editor doesn't know.
+    let response = post(
+        &test_db,
+        "/settings/adjust/",
+        "alice",
+        &[
+            ("__ajax__", "1"),
+            ("__csrf__", &csrf),
+            ("key", "app-pinned"),
+            ("value", "1"),
+        ],
+    )
+    .await;
     assert_eq!(fallback(&response), Some("settings Rust doesn't know"));
     let response = post(
         &test_db,

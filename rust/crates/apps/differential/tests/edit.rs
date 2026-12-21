@@ -242,13 +242,30 @@ async fn leaves_the_rest_to_php() {
         // Files are the files application's.
         comment("See {F1}."),
         comment("   "),
-        json!({"objectIdentifier": "D1", "transactions": [{"type": "reviewers", "value": []}]}),
     ] {
         assert!(
             matches!(edit(&context, params.clone()).await, Response::Fallback(_)),
             "{params}"
         );
     }
+    // A type the engine doesn't have: PHP's list of the valid ones.
+    let response = edit(
+        &context,
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "reviewers", "value": []}]}),
+    )
+    .await;
+    let expected = format!(
+        "Transaction with key \"0\" has invalid type \"reviewers\". This type is not \
+         recognized. Valid types are: {}.",
+        "update, inline, inline.done, ai-change.request, title, author, summary, testPlan, \
+         reviewers.add, reviewers.remove, reviewers.set, repositoryPHID, parents.add, \
+         parents.remove, parents.set, children.add, children.remove, children.set, \
+         plan-changes, request-review, close, reopen, ai-change.approve, abandon, accept, \
+         reclaim, reject, commandeer, resign, draft, view, edit, projects.add, projects.remove, \
+         projects.set, subscribers.add, subscribers.remove, subscribers.set, \
+         phabricator:auditors, bugzilla.bug-id, uplift.request, comment"
+    );
+    assert!(core_error(&response, &expected), "{response:?}");
     // A monogram of a revision alice can't see, or which doesn't exist, or
     // a name nothing has: `newObjectFromIdentifier()`'s exception; an ID
     // no revision has too.

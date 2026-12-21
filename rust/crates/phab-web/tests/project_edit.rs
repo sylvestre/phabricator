@@ -578,8 +578,10 @@ async fn the_edit_form_writes_what_changed() {
     assert!(body.contains(r#"value="Locked Team""#), "{body}");
     let mut partial = edit_form(&[("name", "Build")]);
     partial.retain(|(key, _)| *key != "policy.join");
+    // A post without a policy which PHP validates: its save fails on the
+    // null column (PHP's unhandled exception), nothing written.
     let response = post(&test_db, "/project/edit/1/", &partial).await;
-    assert_eq!(fallback_reason(&response), "form posts without every field");
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
     assert_eq!(
         transactions(&test_db, "PHID-PROJ-build").await,
         Vec::<String>::new()
@@ -946,9 +948,10 @@ async fn projects_are_archived_and_locked_from_the_web() {
         .await,
         ["0"]
     );
-    // Bob can't edit project 2; milestones are archived as projects are.
+    // Bob can't edit project 2 (PHP's policy exception); milestones are
+    // archived as projects are.
     let response = post(&test_db, "/project/archive/2/", &[]).await;
-    assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = post(&test_db, "/project/archive/3/", &[]).await;
     assert_eq!(
         location(&response),
@@ -1061,7 +1064,10 @@ async fn project_dialogs_answer_workflow_requests() {
         Some("workflow requests PHP answers with an error")
     );
     let (_, reason, _) = workflow(&test_db, "/project/archive/2/", &[], None).await;
-    assert_eq!(reason.as_deref(), Some("projects the viewer can't edit"));
+    assert_eq!(
+        reason.as_deref(),
+        Some("workflow requests PHP answers with an error")
+    );
     assert_eq!(
         edges(&test_db, "project", 13).await,
         [
@@ -1122,6 +1128,14 @@ async fn archived_projects_take_member_edits_and_the_default_picture() {
         &test_db,
         "/project/picture/1/",
         &[("phid", "PHID-FILE-other")],
+    )
+    .await;
+    // A file which doesn't exist: PHP's `Error` page.
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
+    let response = post(
+        &test_db,
+        "/project/picture/1/",
+        &[("phid", "PHID-FILE-briefcase")],
     )
     .await;
     assert_eq!(

@@ -47,6 +47,28 @@ async fn is_muted<S: WebState>(
     Ok(!found.is_empty())
 }
 
+/// The PHID types of the objects which are subscribable
+/// (`PhabricatorSubscribableInterface`): revisions, calendar events, Herald
+/// rules, commits, build plans and files.
+const SUBSCRIBABLE: &[&str] = &["DREV", "CEVT", "HRUL", "CMIT", "HMCP", "FILE"];
+
+/// The title, text and button of the mute (`is_mute`) or unmute dialog.
+fn dialog_texts(is_mute: bool) -> (&'static str, &'static str, &'static str) {
+    if is_mute {
+        (
+            "Mute Notifications",
+            "Mute this object? You will no longer receive notifications or email about it.",
+            "Mute",
+        )
+    } else {
+        (
+            "Unmute Notifications",
+            "Unmute this object? You will receive notifications and email again.",
+            "Unmute",
+        )
+    }
+}
+
 /// `GET|POST /subscriptions/mute/<phid>/`.
 pub(crate) async fn mute<S: WebState>(
     State(state): State<Arc<S>>,
@@ -62,12 +84,20 @@ pub(crate) async fn mute<S: WebState>(
         .require_application(state, web_edit::SUBSCRIPTIONS)
         .await?;
     let phid = Phid::new(phid.as_str());
-    if phid.phid_type() != PhidType::REVISION {
-        return Err(PageError::Fallback("muting other objects"));
-    }
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let workflow = crate::workflow::is_workflow(&request);
+    if phid.phid_type() != PhidType::REVISION {
+        if SUBSCRIBABLE.contains(&phid.phid_type().as_str()) {
+            return Err(PageError::Fallback("muting other objects"));
+        }
+        // No object of these types is subscribable: `Aphront400Response`,
+        // whether it exists or not.
+        if workflow {
+            crate::workflow::resources(state, &viewer, &request).await?;
+        }
+        return Ok(crate::flags::bad_request(state, &page_headers));
+    }
     if workflow {
         // The checks of the answer, before anything is written.
         crate::workflow::resources(state, &viewer, &request).await?;
@@ -125,20 +155,7 @@ pub(crate) async fn mute<S: WebState>(
         }
         return Ok(request.redirect(state.config(), &object_uri));
     }
-    let dialog = if is_mute {
-        (
-            "Mute Notifications",
-            "Mute this object? You will no longer receive notifications or email about it.",
-            "Mute",
-        )
-    } else {
-        (
-            "Unmute Notifications",
-            "Unmute this object? You will receive notifications and email again.",
-            "Unmute",
-        )
-    };
-    let (title, paragraph, submit) = dialog;
+    let (title, paragraph, submit) = dialog_texts(is_mute);
     if workflow {
         let dialog = crate::phui::views::Dialog {
             title: title.to_owned(),

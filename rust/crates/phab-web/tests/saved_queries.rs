@@ -415,7 +415,7 @@ async fn builtin_queries_are_disabled_by_key() {
     );
     assert_eq!(
         fallback(&post(&test_db, &path, "admin", &[("__dialog__", "1")]).await),
-        Some("builtin queries disabled twice")
+        Some("PHP's unhandled exceptions")
     );
     let path = format!("/search/delete/key/nope/{ENGINE}/");
     assert_eq!(
@@ -437,12 +437,6 @@ async fn queries_are_ordered() {
     let Some(test_db) = setup().await else {
         return;
     };
-    // Mozilla's builtin keys are longer than the column: PHP fails on them.
-    let path = format!("/search/order/{ENGINE}/");
-    assert_eq!(
-        fallback(&post(&test_db, &path, "alice", &[("order", "all")]).await),
-        Some("builtin keys longer than their column")
-    );
     let path = "/search/order/PhabricatorProjectSearchEngine/";
     test_db
         .execute(
@@ -471,6 +465,28 @@ async fn queries_are_ordered() {
             "1 PHID-USER-alice bbbbbbbbbbbb Mine 0 3 1700000000",
             "5 scope.global joined Joined 1 4 1700000000",
             "6 scope.global watching Watching 1 5 1700000000",
+        ]
+    );
+    // Mozilla's builtin keys are longer than the column: PHP fails on the
+    // first, after saving the queries before it.
+    let order = format!("/search/order/{ENGINE}/");
+    assert_eq!(
+        fallback(&post(&test_db, &order, "alice", &[("order", "all")]).await),
+        Some("PHP's unhandled exceptions")
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', CAST(userPHID AS CHAR), queryKey, queryName, isBuiltin, \
+                 sequence) FROM `{{ns}}_search`.search_namedquery WHERE engineClassName = \
+                 '{ENGINE}' ORDER BY sequence"
+            ),
+        )
+        .await,
+        [
+            "scope.global all All Revisions 1 1",
+            "scope.global active Active Revisions 1 2"
         ]
     );
     let response = post(
