@@ -24,26 +24,12 @@ pub(crate) async fn uri(
     if let Some(uri) = phab_app_people::profile_image::cached_uri(database, config, user).await? {
         return Ok(Some(uri));
     }
-    let phid = match &user.profile_image_phid {
-        Some(phid) => phid.clone(),
-        None => {
-            let sql = format!(
-                "SELECT defaultProfileImagePHID, defaultProfileImageVersion FROM {} WHERE phid = ?",
-                database.table("user", "user")
-            );
-            let Some(row) = phab_db::sqlx::query(&sql)
-                .bind(user.phid.as_str())
-                .fetch_optional(database.pool())
-                .await?
-            else {
-                return Ok(None);
-            };
-            let default = rows::opt_text(&row, "defaultProfileImagePHID")?;
-            let version = rows::opt_text(&row, "defaultProfileImageVersion")?;
-            match (default, version.as_deref()) {
-                (Some(default), Some(AVATAR_VERSION)) if !default.is_empty() => Phid::new(default),
-                _ => return Ok(None),
-            }
+    let phid = if let Some(phid) = &user.profile_image_phid {
+        phid.clone()
+    } else {
+        match default_avatar(database, user).await? {
+            Some(phid) => phid,
+            None => return Ok(None),
         }
     };
     Ok(
@@ -53,4 +39,25 @@ pub(crate) async fn uri(
             .next()
             .map(|file| file.best_uri(config)),
     )
+}
+
+/// The user's default avatar file, if it is of the current version.
+async fn default_avatar(database: &Database, user: &User) -> Result<Option<Phid>, DbError> {
+    let sql = format!(
+        "SELECT defaultProfileImagePHID, defaultProfileImageVersion FROM {} WHERE phid = ?",
+        database.table("user", "user")
+    );
+    let Some(row) = phab_db::sqlx::query(&sql)
+        .bind(user.phid.as_str())
+        .fetch_optional(database.pool())
+        .await?
+    else {
+        return Ok(None);
+    };
+    let default = rows::opt_text(&row, "defaultProfileImagePHID")?;
+    let version = rows::opt_text(&row, "defaultProfileImageVersion")?;
+    Ok(match (default, version.as_deref()) {
+        (Some(default), Some(AVATAR_VERSION)) if !default.is_empty() => Some(Phid::new(default)),
+        _ => None,
+    })
 }

@@ -759,6 +759,45 @@ fn mention_transaction(mentions: &Mentions) -> Planned {
     planned
 }
 
+/// The files the descriptions embed (`core:file`; the description is
+/// modular, but its old value is generated after the expansion: none), the
+/// metadata's `attachedFilePHIDs` attached when embedded.
+async fn plan_files(
+    request: &ApiRequest<'_>,
+    repository: &str,
+    texts: &[&str],
+    control: Option<&Value>,
+) -> Result<Option<phab_conduit::files::FileEdit>, MethodError> {
+    let changes: Vec<RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| RemarkupChange { old: None, new })
+        .collect();
+    let attached: Vec<String> = control
+        .and_then(|control| control.get("attachedFilePHIDs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    phab_conduit::files::plan(request, Some(repository), &changes, &attached).await
+}
+
+/// The web form's remarkup metadata, kept on the description's
+/// transaction (`remarkup.control`).
+fn keep_control(transactions: &mut [Planned], control: Option<&Value>) {
+    let Some(control) = control else {
+        return;
+    };
+    for planned in transactions {
+        if planned.kind == "repo:description" {
+            planned
+                .metadata
+                .insert("remarkup.control".to_owned(), control.clone());
+        }
+    }
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
@@ -798,34 +837,13 @@ impl RepositoryEdit {
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
         transactions.extend(mentions.as_ref().map(mention_transaction));
-        let changes: Vec<RemarkupChange<'_>> = texts
-            .iter()
-            .map(|new| RemarkupChange { old: None, new })
-            .collect();
-        let attached: Vec<String> = control
-            .and_then(|control| control.get("attachedFilePHIDs"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        let files =
-            phab_conduit::files::plan(request, Some(&row.phid), &changes, &attached).await?;
+        let files = plan_files(request, &row.phid, &texts, control).await?;
         transactions.extend(
             files
                 .as_ref()
                 .map(|edit| edit.planned(PhidType::REPOSITORY)),
         );
-        if let Some(control) = control {
-            for planned in &mut transactions {
-                if planned.kind == "repo:description" {
-                    planned
-                        .metadata
-                        .insert("remarkup.control".to_owned(), control.clone());
-                }
-            }
-        }
+        keep_control(&mut transactions, control);
         // Conduit's editor and the web forms' continue on no effect
         // (`setContinueOnNoEffect()`): they save the repository, apply the
         // final effects and queue the publish task anyway.
@@ -862,10 +880,8 @@ impl RepositoryEdit {
                 .await?;
         }
         if let Some(files) = &files {
-            let attacher = publication.actor.as_str();
-            files
-                .write(&mut transaction, database, (&row.phid, attacher), now)
-                .await?;
+            let by = (row.phid.as_str(), publication.actor.as_str());
+            files.write(&mut transaction, database, by, now).await?;
         }
         transaction.commit().await?;
         // applyFinalEffects(), in PHP's transaction too; then the inverse

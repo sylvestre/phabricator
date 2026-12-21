@@ -63,6 +63,9 @@ pub struct RemarkupChange<'a> {
     pub new: &'a str,
 }
 
+/// File PHIDs and their attachment modes, in PHP's order.
+pub type ModeMap = Vec<(String, String)>;
+
 /// The planned `core:file` transaction, with the values
 /// `newFileTransactionInternalValues()` gives it: the attachments it
 /// changes, before and after (in PHP's order).
@@ -280,7 +283,7 @@ pub async fn implicit_map(
 pub fn internal_values(
     existing: &[(String, String)],
     wanted: &[(String, String)],
-) -> (Vec<(String, String)>, Vec<(String, String)>) {
+) -> (ModeMap, ModeMap) {
     let mut new_map: Vec<(String, String)> = existing.to_vec();
     for (phid, mode) in wanted {
         let index = new_map.iter().position(|(file, _)| file == phid);

@@ -1083,6 +1083,31 @@ fn remarkup_texts(changes: &[Change]) -> Result<Vec<String>, MethodError> {
     Ok(texts)
 }
 
+/// `expandSupportTransactions()` for the descriptions: the mention edges
+/// and the files they embed (`core:file`), after the edit's own.
+async fn support_changes(
+    request: &ApiRequest<'_>,
+    (origin, object): ((&str, &str, &str), Option<&str>),
+    descriptions: &[String],
+) -> Result<(Option<Box<dyn ObjectMentions>>, Vec<Change>), MethodError> {
+    let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
+    let mut changes = Vec::new();
+    let mentions = phab_conduit::remarkup::plan_mentions(request, origin, &texts).await?;
+    if let Some(mentions) = &mentions {
+        changes.push(Change::Mentions(mentions.phids()));
+    }
+    // The description is a custom field, whose remarkup blocks have no old
+    // value: every file it embeds is referenced, unless the project has it.
+    let remarkup: Vec<RemarkupChange<'_>> = texts
+        .iter()
+        .map(|new| RemarkupChange { old: None, new })
+        .collect();
+    if let Some(edit) = phab_conduit::files::plan(request, object, &remarkup, &[]).await? {
+        changes.push(Change::Files(edit));
+    }
+    Ok((mentions, changes))
+}
+
 async fn plan(
     request: &ApiRequest<'_>,
     target: Target,
@@ -1151,24 +1176,16 @@ async fn plan(
     if let Some(project) = &target.project {
         check_capabilities(request, project, &capabilities).await?;
     }
-    let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
-    let origin = (state.phid.as_str(), actor.as_str(), source.content_source());
-    let mentions = phab_conduit::remarkup::plan_mentions(request, origin, &texts).await?;
-    if let Some(mentions) = &mentions {
-        let change = Change::Mentions(mentions.phids());
-        let (planned, _) = plan_transaction(change, &state, (&slugs, &lists), is_new);
-        transactions.push(planned);
-    }
-    // The description is a custom field, whose remarkup blocks have no old
-    // value: every file it embeds is referenced, unless the project has it.
-    let changes: Vec<RemarkupChange<'_>> = texts
-        .iter()
-        .map(|new| RemarkupChange { old: None, new })
-        .collect();
-    if let Some(edit) = phab_conduit::files::plan(request, object, &changes, &[]).await? {
-        let (planned, _) = plan_transaction(Change::Files(edit), &state, (&slugs, &lists), is_new);
-        transactions.push(planned);
-    }
+    let mentions = {
+        let origin = (state.phid.as_str(), actor.as_str(), source.content_source());
+        let support = support_changes(request, (origin, object), &descriptions).await?;
+        let (mentions, support) = support;
+        for change in support {
+            let (planned, _) = plan_transaction(change, &state, (&slugs, &lists), is_new);
+            transactions.push(planned);
+        }
+        mentions
+    };
 
     // applyInternalEffects().
     for planned in &transactions {
@@ -1721,6 +1738,27 @@ async fn write_transactions(
 
 /// Writes the planned edit in one transaction, in PHP's order. Returns the
 /// project ID.
+/// The mention edges, then the file attachments.
+async fn write_support(
+    request: &ApiRequest<'_>,
+    connection: &mut MySqlConnection,
+    plan: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
+    let project = plan.state.phid.as_str();
+    if let Some(mentions) = &plan.mentions {
+        mentions.write_edges(request, project, connection).await?;
+    }
+    for planned in &plan.transactions {
+        if let Change::Files(edit) = &planned.change {
+            let database = &request.context.database;
+            edit.write(connection, database, (project, &plan.actor), now)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
     let database = &request.context.database;
     let now = request.now;
@@ -1786,15 +1824,7 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
         }
     }
 
-    if let Some(mentions) = &plan.mentions {
-        mentions.write_edges(request, project, connection).await?;
-    }
-    for planned in &plan.transactions {
-        if let Change::Files(edit) = &planned.change {
-            edit.write(connection, database, (project, &plan.actor), now)
-                .await?;
-        }
-    }
+    write_support(request, connection, plan, now).await?;
 
     // applyFinalEffects().
     if materialize {

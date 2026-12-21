@@ -1514,7 +1514,7 @@ async fn preview<S: WebState>(
     params.insert("transactions".to_owned(), Value::Array(transactions));
     let edit_request = self::request(state, &context, viewer, params);
     let files: edit::FileFinder = phab_app_files::search::embedded_files;
-    let rows = edit::preview(&edit_request, Some(files), source)
+    let rows = Box::pin(edit::preview(&edit_request, Some(files), source))
         .await
         .map_err(|error| match error {
             // PHP's preview validates nothing.
@@ -1966,7 +1966,11 @@ mod tests {
             parse_metadata(r#"{"attachedFilePHIDs": []}"#),
             Ok(json!({"attachedFilePHIDs": []}))
         );
-        assert!(parse_metadata(r#"{"attachedFilePHIDs": ["PHID-FILE-1"]}"#).is_err());
+        assert_eq!(
+            parse_metadata(r#"{"attachedFilePHIDs": ["PHID-FILE-1"]}"#),
+            Ok(json!({"attachedFilePHIDs": ["PHID-FILE-1"]}))
+        );
+        assert!(parse_metadata(r#"{"attachedFilePHIDs": [1]}"#).is_err());
         assert!(parse_metadata("nope").is_err());
     }
 
