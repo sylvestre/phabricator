@@ -54,6 +54,11 @@ const PAGE_SIZE: usize = 100;
 /// `PhabricatorSearchResultBucket::getDefaultPageSize()`.
 const BUCKET_PAGE_SIZE: usize = 1000;
 
+/// `newOverflowingView()`'s message.
+pub(crate) const OVERFLOWING: &str = "The query matched more than one page of results. Results are \
+                           paginated before bucketing, so later pages may contain additional \
+                           results in any bucket.";
+
 /// A commit of the list (`PHUIObjectItemView`).
 pub(crate) struct Item {
     name: String,
@@ -1158,22 +1163,33 @@ pub(crate) async fn phabricator<S: WebState>(
         "audited" => (ListQuery::Audited(me), PAGE_SIZE),
         _ => (ListQuery::All, PAGE_SIZE),
     };
-    if key == "active" && cursor.is_some() {
-        // A bucketed query's pager is the bucket's.
-        return Err(PageError::Fallback("a cursor on a bucketed query"));
-    }
     let scope = Scope::new(state, viewer);
-    let sliced = commit_search::list_paged(
-        &scope.request(),
-        &list_query,
-        &search_page::PageCursor::paging(cursor, size),
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("repository", "repository_commit"),
+        "DiffusionCommitQuery",
     )
-    .await
-    .map_err(method_error)?;
-    if key == "active" && sliced.next.is_some() {
-        return Err(PageError::Fallback("more than a page of commits"));
-    }
+    .await?;
+    let sliced = if errors.is_empty() {
+        commit_search::list_paged(
+            &scope.request(),
+            &list_query,
+            &search_page::PageCursor::paging(cursor, size),
+        )
+        .await
+        .map_err(method_error)?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
+        }
+    };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |commit| commit.id);
+    // A bucketed query pages before bucketing (the bucket's page size):
+    // with paging controls, PHP warns that the buckets overflow.
+    let overflowing = key == "active" && pager.is_some();
     let listed = sliced.items;
     let context = Context::load(state, viewer, &listed).await?;
     let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
@@ -1181,8 +1197,11 @@ pub(crate) async fn phabricator<S: WebState>(
 
     // `renderResultList()`: the lists of the groups, built now.
     let mut resources = Resources::new(0);
-    // `newObjectItemViews()` requires its CSS first.
-    resources.require("diffusion-css");
+    // `newObjectItemViews()` requires its CSS first (the results PHP
+    // renders only when the query ran).
+    if errors.is_empty() {
+        resources.require("diffusion-css");
+    }
     let mut lists = Vec::new();
     if key == "active" {
         for (name, no_data, indexes) in bucket_groups(&listed, &context.audits, &viewer.user.phid) {
@@ -1213,14 +1232,23 @@ pub(crate) async fn phabricator<S: WebState>(
         application_menu: None,
         pager,
         results: Box::new(move |resources: &mut Resources| {
-            lists
-                .into_iter()
-                .map(|list| list.render(resources))
-                .collect()
+            let mut html = String::new();
+            if overflowing {
+                html.push_str(&crate::phui::layout::info_list_flush(
+                    resources,
+                    "warning",
+                    Some("Buckets Overflowing"),
+                    &[OVERFLOWING.to_owned()],
+                ));
+            }
+            for list in lists {
+                html.push_str(&list.render(resources));
+            }
+            html
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }
 

@@ -2011,6 +2011,9 @@ pub(crate) struct ObjectBox<'a> {
     /// `setValidationException()`: the messages of its errors, in a
     /// `PHUIInfoView` of errors after the info view.
     pub(crate) validation_errors: Vec<String>,
+    /// `setFormErrors()`: errors under a title, in a `PHUIInfoView` after
+    /// the info view.
+    pub(crate) form_errors: Option<(String, Vec<String>)>,
     pub(crate) children: Render<'a>,
     pub(crate) object_list: Option<ObjectList>,
     /// `newTailButton()`: grey buttons after the list.
@@ -2034,6 +2037,7 @@ impl ObjectBox<'_> {
             background: None,
             info: None,
             validation_errors: Vec::new(),
+            form_errors: None,
             children: Box::new(|_| String::new()),
             object_list: None,
             tail_buttons: Vec::new(),
@@ -2076,6 +2080,7 @@ impl ObjectBox<'_> {
         let anchor = self.anchor;
         let info = self.info;
         let validation_errors = self.validation_errors;
+        let form_errors = self.form_errors;
         let children = self.children;
         let object_list = self.object_list;
         let tail_buttons = self.tail_buttons;
@@ -2158,6 +2163,14 @@ impl ObjectBox<'_> {
             }
             if let Some((severity, text)) = &info {
                 content.push_str(&info_view(resources, severity, None, &escape(text)));
+            }
+            if let Some((title, errors)) = &form_errors {
+                content.push_str(&super::layout::info_list_titled(
+                    resources,
+                    "error",
+                    Some(title),
+                    errors,
+                ));
             }
             if !validation_errors.is_empty() {
                 content.push_str(&super::layout::info_errors(resources, &validation_errors));

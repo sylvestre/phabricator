@@ -426,8 +426,15 @@ pub(crate) async fn render<S: WebState>(
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = engine.check(state, viewer, key, None).await?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
+            .await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
-    let (items, result) = items_paged(state, viewer, &frame.chrome, key, cursor).await?;
+    let (items, result) = if errors.is_empty() {
+        items_paged(state, viewer, &frame.chrome, key, cursor).await?
+    } else {
+        (Vec::new(), Value::Null)
+    };
     let pager = search_page::Pager::from_conduit(&base, cursor, &result);
 
     let resources = Resources::new(0);
@@ -461,7 +468,7 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, engine, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, engine, &frame, resources, query, errors,
     )
 }

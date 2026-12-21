@@ -171,23 +171,35 @@ pub(crate) async fn render<S: WebState>(
     }
     .crumb_action(state, viewer)
     .await?;
-    let frame = search_page::Frame::load(state, viewer, headers).await?;
-    let mut resources = Resources::new(0);
-    let (items, ids) = super::list::panel_items(
+    let errors = search_page::invalid_cursor(
         state,
-        viewer,
-        &mut resources,
-        &frame.chrome,
-        (PAGE_SIZE, cursor),
-        key == "all",
+        cursor,
+        ("repository", "repository"),
+        "PhabricatorRepositoryQuery",
     )
     .await?;
-    let pager = search_page::Pager::from_cursor(
-        &base,
-        cursor,
-        ids.next.map(|id| id.to_string()),
-        ids.previous.map(|id| id.to_string()),
-    );
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let (items, pager) = if errors.is_empty() {
+        let (items, ids) = super::list::panel_items(
+            state,
+            viewer,
+            &mut resources,
+            &frame.chrome,
+            (PAGE_SIZE, cursor),
+            key == "all",
+        )
+        .await?;
+        let pager = search_page::Pager::from_cursor(
+            &base,
+            cursor,
+            ids.next.map(|id| id.to_string()),
+            ids.previous.map(|id| id.to_string()),
+        );
+        (items, pager)
+    } else {
+        (Vec::new(), None)
+    };
     let query = search_page::Query {
         key,
         title,
@@ -207,7 +219,7 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    search_page::render_errors(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }

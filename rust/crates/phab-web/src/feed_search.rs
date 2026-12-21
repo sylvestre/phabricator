@@ -114,6 +114,39 @@ pub(crate) async fn render<S: WebState>(
         "projects" => crate::feed::viewer_projects(state, viewer).await?,
         _ => Vec::new(),
     };
+    let errors = search_page::invalid_cursor_by(
+        state,
+        cursor,
+        (("feed", "feed_storydata"), "chronologicalKey"),
+        "PhabricatorFeedQuery",
+    )
+    .await?;
+    if !errors.is_empty() {
+        let frame = search_page::Frame::load(state, viewer, headers).await?;
+        let query = search_page::Query {
+            result_actions: Vec::new(),
+            key,
+            title,
+            controls: controls(&frame.chrome, key),
+            crumb_actions: Vec::new(),
+            table: false,
+            new_user: false,
+            application_menu: None,
+            pager: None,
+            results: Box::new(|_: &mut Resources| String::new()),
+        };
+        return search_page::render_errors(
+            state,
+            viewer,
+            headers,
+            path,
+            &ENGINE,
+            &frame,
+            Resources::new(0),
+            query,
+            errors,
+        );
+    }
     let mut feed = crate::feed_builder::load(
         state,
         viewer,

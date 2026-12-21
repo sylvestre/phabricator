@@ -760,6 +760,95 @@ pub(crate) struct Saved {
     /// "Use Results" or anchor (PHP runs no query), "Advanced Search"
     /// selected.
     pub(crate) advanced: bool,
+    /// The errors the query raised (`PhabricatorInvalidQueryCursorException`
+    /// and the like): PHP shows them as the box's "Query Errors", without
+    /// results, result actions, "Use Results" or pager.
+    pub(crate) query_errors: Vec<String>,
+}
+
+/// The message of `PhabricatorInvalidQueryCursorException` for a cursor
+/// which names no object the query `class` loads.
+pub(crate) fn invalid_cursor_message(cursor: PageCursor, class: &str) -> String {
+    format!(
+        "Cursor \"{}\" does not identify a valid object in query \"{class}\".",
+        cursor.id()
+    )
+}
+
+/// The errors of a query paged by a cursor which names no row of `table`
+/// (`(database, table)`) by ID: PHP's subquery (`withIDs()`) loads
+/// nothing whoever the viewer is, and its query (`class`) raises
+/// `PhabricatorInvalidQueryCursorException`. An object the viewer can't
+/// see, or which the list leaves out, is left to the pager.
+pub(crate) async fn invalid_cursor<S: WebState>(
+    state: &S,
+    cursor: Option<PageCursor>,
+    table: (&str, &str),
+    class: &str,
+) -> Result<Vec<String>, PageError> {
+    invalid_cursor_by(state, cursor, (table, "id"), class).await
+}
+
+/// [`invalid_cursor()`] of a query whose cursors name `column` (like a
+/// chronological key) instead of the ID.
+pub(crate) async fn invalid_cursor_by<S: WebState>(
+    state: &S,
+    cursor: Option<PageCursor>,
+    ((database_name, table), column): ((&str, &str), &str),
+    class: &str,
+) -> Result<Vec<String>, PageError> {
+    let Some(cursor) = cursor else {
+        return Ok(Vec::new());
+    };
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE {column} = ? LIMIT 1",
+        database.table(database_name, table)
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(cursor.id())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_some();
+    Ok(if found {
+        Vec::new()
+    } else {
+        vec![invalid_cursor_message(cursor, class)]
+    })
+}
+
+/// [`render()`] of a query which raised `errors` instead of results (as
+/// [`render()`] when there are none).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request, the engine and what it rendered, in PHP's order"
+)]
+pub(crate) fn render_errors<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    engine: &Engine<'_>,
+    frame: &Frame,
+    resources: Resources,
+    query: Query<'_>,
+    errors: Vec<String>,
+) -> Result<Response, PageError> {
+    render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        engine,
+        frame,
+        resources,
+        query,
+        Saved {
+            query_errors: errors,
+            ..Saved::default()
+        },
+    )
 }
 
 /// Renders the page of `query` with `resources`, in which the engine
@@ -823,6 +912,13 @@ pub(crate) fn render_saved<S: WebState>(
     let query_key = saved.key.clone().unwrap_or_else(|| key.to_owned());
     // "Use Results" (`newBuiltinUseActions()`).
     let run = !saved.advanced;
+    // The query raised an exception: no results, actions or pager.
+    let failed = !saved.query_errors.is_empty();
+    let (results, pager, new_user): (Render<'_>, _, _) = if failed {
+        (Box::new(|_: &mut Resources| String::new()), None, true)
+    } else {
+        (results, pager, new_user)
+    };
     let mut use_actions = Vec::new();
     if run && frame.can_use_dashboards && engine.can_use_in_panel && !new_user {
         use_actions.push(Action {
@@ -892,6 +988,9 @@ pub(crate) fn render_saved<S: WebState>(
             form,
         ));
         search_box.children = results;
+        if failed {
+            search_box.form_errors = Some(("Query Errors".to_owned(), saved.query_errors));
+        }
     } else {
         search_box.children = form;
     }

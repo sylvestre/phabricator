@@ -125,6 +125,35 @@ pub(crate) fn info_errors(resources: &mut Resources, errors: &[String]) -> Strin
 
 /// [`info_errors()`] of a severity.
 pub(crate) fn info_list(resources: &mut Resources, severity: &str, errors: &[String]) -> String {
+    info_list_titled(resources, severity, None, errors)
+}
+
+/// [`info_list()`] with a title (`setTitle()`).
+pub(crate) fn info_list_titled(
+    resources: &mut Resources,
+    severity: &str,
+    title: Option<&str>,
+    errors: &[String],
+) -> String {
+    info_list_view(resources, (severity, false), title, errors)
+}
+
+/// [`info_list_titled()`], flush (`setFlush(true)`).
+pub(crate) fn info_list_flush(
+    resources: &mut Resources,
+    severity: &str,
+    title: Option<&str>,
+    errors: &[String],
+) -> String {
+    info_list_view(resources, (severity, true), title, errors)
+}
+
+fn info_list_view(
+    resources: &mut Resources,
+    (severity, flush): (&str, bool),
+    title: Option<&str>,
+    errors: &[String],
+) -> String {
     let body = if let [error] = errors {
         escape(error)
     } else {
@@ -134,7 +163,7 @@ pub(crate) fn info_list(resources: &mut Resources, severity: &str, errors: &[Str
             .collect();
         format!("<ul class=\"phui-info-view-list\">{items}</ul>")
     };
-    info_view_icon(resources, severity, None, Some(&body))
+    info_view_icon_flush(resources, severity, title, Some(&body), flush)
 }
 
 /// A row of `PHUIStatusListView`: `PHUIStatusItemView`.

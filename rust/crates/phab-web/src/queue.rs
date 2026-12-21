@@ -178,6 +178,26 @@ pub(crate) async fn bucket_groups<S: WebState>(
     viewer: &WebUser,
     bucket: Bucket,
 ) -> Result<Vec<BucketGroup>, PageError> {
+    let (groups, next, previous) = bucket_groups_paged(state, viewer, bucket, None).await?;
+    if next.is_some() || previous.is_some() {
+        return Err(PageError::Fallback("more than a page of bucketed revisions"));
+    }
+    Ok(groups)
+}
+
+/// The bucket's page size (`getDefaultPageSize()`).
+pub(crate) const BUCKET_PAGE_SIZE: usize = 1000;
+
+/// [`bucket_groups()`] of the page the pager's cursor names (the query
+/// pages by ID, newest first, `BUCKET_PAGE_SIZE` at a time, before
+/// bucketing), with the IDs the pager's next and previous links name. A
+/// cursor which isn't one of the listed revisions is left to PHP.
+pub(crate) async fn bucket_groups_paged<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    bucket: Bucket,
+    cursor: Option<crate::search_page::PageCursor>,
+) -> Result<(Vec<BucketGroup>, Option<i64>, Option<i64>), PageError> {
     let phids: Vec<Phid> = responsible(state, viewer).await?.into_iter().collect();
     let mut revisions = storage::load_responsible_revisions(state.database(), &phids).await?;
     // The search engine's first builtin order, "newest" (`buildQueryFromSavedQuery()`).
@@ -195,12 +215,18 @@ pub(crate) async fn bucket_groups<S: WebState>(
         .config()
         .value("differential.sticky-accept")
         .is_none_or(phab_core::php::is_truthy);
-    Ok(
-        buckets::group(revisions, &phids, &viewer.user.phid, bucket, sticky_accept)
+    let sliced =
+        crate::search_page::page_list(&revisions, |revision| revision.id, cursor, BUCKET_PAGE_SIZE)?;
+    let next = sliced.next.as_ref().map(|revision| revision.id);
+    let previous = sliced.previous.as_ref().map(|revision| revision.id);
+    Ok((
+        buckets::group(sliced.items, &phids, &viewer.user.phid, bucket, sticky_accept)
             .into_iter()
             .map(|group| (group.name, group.no_data, group.revisions))
             .collect(),
-    )
+        next,
+        previous,
+    ))
 }
 
 /// The builtin queries of `DifferentialRevisionSearchEngine` for a

@@ -290,13 +290,23 @@ pub(crate) async fn dashboards<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Dashboard) -> i64 = |dashboard| dashboard.id;
-    let sliced = visible_paged(
-        state,
-        &viewer.user.viewer(),
-        (cursor, id),
-        |before, limit| storage::dashboard_page(database, &list_filter, (before, limit)),
-    )
-    .await?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("dashboard", "dashboard"), "PhabricatorDashboardQuery").await?;
+    let sliced = if errors.is_empty() {
+        visible_paged(
+            state,
+            &viewer.user.viewer(),
+            (cursor, id),
+            |before, limit| storage::dashboard_page(database, &list_filter, (before, limit)),
+        )
+        .await?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
+        }
+    };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, id);
     let shown = sliced.items;
     let phids: Vec<Phid> = shown
@@ -398,7 +408,7 @@ pub(crate) async fn dashboards<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -407,6 +417,7 @@ pub(crate) async fn dashboards<S: WebState>(
         &frame,
         resources,
         query,
+        errors,
     )
 }
 
@@ -437,13 +448,23 @@ pub(crate) async fn panels<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Panel) -> i64 = |panel| panel.id;
-    let sliced = visible_paged(
-        state,
-        &viewer.user.viewer(),
-        (cursor, id),
-        |before, limit| storage::panel_page(database, &list_filter, (before, limit)),
-    )
-    .await?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("dashboard", "dashboard_panel"), "PhabricatorDashboardPanelQuery").await?;
+    let sliced = if errors.is_empty() {
+        visible_paged(
+            state,
+            &viewer.user.viewer(),
+            (cursor, id),
+            |before, limit| storage::panel_page(database, &list_filter, (before, limit)),
+        )
+        .await?
+    } else {
+        phab_conduit::pager::Paged {
+            items: Vec::new(),
+            next: None,
+            previous: None,
+        }
+    };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, id);
     let shown = sliced.items;
     let frame = Frame::load(state, viewer, headers).await?;
@@ -520,7 +541,7 @@ pub(crate) async fn panels<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render(
+    search_page::render_errors(
         state,
         viewer,
         headers,
@@ -529,6 +550,7 @@ pub(crate) async fn panels<S: WebState>(
         &frame,
         resources,
         query,
+        errors,
     )
 }
 
