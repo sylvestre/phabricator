@@ -524,16 +524,16 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         {
             return Err(PageError::Fallback("query panels with a limit"));
         }
-        let (items, has_more) = crate::diffusion::list::panel_items(
+        let (items, ids) = crate::diffusion::list::panel_items(
             self.state,
             self.viewer,
             resources,
             chrome,
-            100,
+            (100, None),
             key == "all",
         )
         .await?;
-        if has_more {
+        if ids.next.is_some() {
             return Err(PageError::Fallback("more than a page of repositories"));
         }
         Ok(Box::new(move |resources: &mut Resources| {

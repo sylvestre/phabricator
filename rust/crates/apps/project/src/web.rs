@@ -61,6 +61,39 @@ pub async fn list(
     Ok((found, more))
 }
 
+/// [`list()`] as `executeWithCursorPager()` runs it from the web pager's
+/// `after` or `before` (`paging`): the page, and the projects the
+/// pager's next and previous links name.
+///
+/// # Errors
+///
+/// What [`list()`] answers, and PHP's error for a cursor which names no
+/// project the viewer sees.
+pub async fn list_paged(
+    request: &ApiRequest<'_>,
+    query: &ListQuery,
+    paging: &pager::Paging,
+) -> Result<pager::Paged<Project>, MethodError> {
+    let filters = Filters {
+        members: query.member.clone().map(|phid| vec![phid]),
+        watchers: query.watcher.clone().map(|phid| vec![phid]),
+        is_milestone: Some(false),
+        statuses: query
+            .active_only
+            .then(|| vec![crate::storage::STATUS_ACTIVE.to_owned()]),
+        ..Filters::default()
+    };
+    let projects = Projects {
+        request,
+        filters,
+        order: Order::Name,
+        ancestor_paths: Vec::new(),
+    };
+    let (cursor, direction) = paging.start();
+    let found = pager::execute(&projects, cursor, direction, paging.size.value + 1).await?;
+    Ok(paging.pager().slice(found))
+}
+
 /// A saved query of `PhabricatorProjectSearchEngine`, as its fields read
 /// it (`buildQueryFromParameters()`): empty values are no constraint.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

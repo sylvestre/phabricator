@@ -810,6 +810,54 @@ pub async fn list_page(
     size: usize,
     after: Option<i64>,
 ) -> Result<(Vec<ListedCommit>, Option<i64>), MethodError> {
+    let cursor = after.map(|id| pager::Cursor {
+        text: id.to_string(),
+        truthy: id != 0,
+    });
+    let rows = list_rows(request, query, cursor.as_ref(), Direction::Forward, size + 1).await?;
+    let mut listed = rows
+        .into_iter()
+        .map(listed_commit)
+        .collect::<Result<Vec<_>, MethodError>>()?;
+    let next = (listed.len() > size).then(|| listed[size - 1].id);
+    listed.truncate(size);
+    Ok((listed, next))
+}
+
+/// [`list_page()`] as `executeWithCursorPager()` runs it from the web
+/// pager's `after` or `before` (`paging`): the page, and the commits the
+/// pager's next and previous links name.
+///
+/// # Errors
+///
+/// What [`list_page()`] leaves to PHP.
+pub async fn list_paged(
+    request: &ApiRequest<'_>,
+    query: &ListQuery,
+    paging: &pager::Paging,
+) -> Result<pager::Paged<ListedCommit>, MethodError> {
+    let (cursor, direction) = paging.start();
+    let rows = list_rows(request, query, cursor, direction, paging.size.value + 1).await?;
+    let paged = paging.pager().slice(rows);
+    Ok(pager::Paged {
+        items: paged
+            .items
+            .into_iter()
+            .map(listed_commit)
+            .collect::<Result<_, _>>()?,
+        next: paged.next.map(listed_commit).transpose()?,
+        previous: paged.previous.map(listed_commit).transpose()?,
+    })
+}
+
+/// Up to `limit` rows of a builtin query from `cursor`.
+async fn list_rows(
+    request: &ApiRequest<'_>,
+    query: &ListQuery,
+    cursor: Option<&pager::Cursor>,
+    direction: Direction,
+    limit: usize,
+) -> Result<Vec<CommitRow>, MethodError> {
     let one = |phid: &Phid| Some(vec![phid.as_str().to_owned()]);
     let filters = match query {
         ListQuery::Active(viewer) => Filters {
@@ -838,36 +886,28 @@ pub async fn list_page(
         _ => Order::Newest,
     };
     let commits = Commits::resolve(request, &filters, order).await?;
-    let cursor = after.map(|id| pager::Cursor {
-        text: id.to_string(),
-        truthy: id != 0,
-    });
-    let mut found = pager::execute(&commits, cursor.as_ref(), Direction::Forward, size + 1)
+    pager::execute(&commits, cursor, direction, limit)
         .await
         .map_err(|error| match error {
             MethodError::Conduit { .. } => {
                 MethodError::Unsupported("invalid or overheated queries")
             }
             other => other,
-        })?;
-    let next = (found.len() > size).then(|| found[size - 1].id);
-    found.truncate(size);
-    let listed = found
-        .into_iter()
-        .map(|row| {
-            Ok(ListedCommit {
-                id: row.id,
-                phid: row.phid,
-                identifier: row.identifier,
-                author_phid: row.author_phid,
-                audit_status: row.audit_status,
-                repository: row
-                    .repository
-                    .ok_or_else(|| MethodError::internal("commit without its repository"))?,
-            })
         })
-        .collect::<Result<_, MethodError>>()?;
-    Ok((listed, next))
+}
+
+/// A row of a list as [`ListedCommit`].
+fn listed_commit(row: CommitRow) -> Result<ListedCommit, MethodError> {
+    Ok(ListedCommit {
+        id: row.id,
+        phid: row.phid,
+        identifier: row.identifier,
+        author_phid: row.author_phid,
+        audit_status: row.audit_status,
+        repository: row
+            .repository
+            .ok_or_else(|| MethodError::internal("commit without its repository"))?,
+    })
 }
 
 /// `diffusion.commit.search`.

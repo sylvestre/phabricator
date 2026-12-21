@@ -474,6 +474,63 @@ impl Pager {
         };
         (pager.first.is_some() || pager.prev.is_some() || pager.next.is_some()).then_some(pager)
     }
+
+    /// [`Self::from_cursor()`] with the page a query sliced, whose items
+    /// have IDs.
+    pub(crate) fn from_paged<T>(
+        path: &str,
+        cursor: Option<PageCursor>,
+        page: &phab_conduit::pager::Paged<T>,
+        id: impl Fn(&T) -> i64,
+    ) -> Option<Self> {
+        Self::from_cursor(
+            path,
+            cursor,
+            page.next.as_ref().map(|item| id(item).to_string()),
+            page.previous.as_ref().map(|item| id(item).to_string()),
+        )
+    }
+}
+
+impl PageCursor {
+    /// The ID the cursor names.
+    pub(crate) fn id(self) -> u64 {
+        match self {
+            Self::After(id) | Self::Before(id) => id,
+        }
+    }
+}
+
+/// `executeWithCursorPager()` over the whole result list of a query
+/// (`rows`, in the query's order, which pages by the cursor object's
+/// paging values: the rows after or before it in that order), `size` at a
+/// time, cut as `AphrontCursorPagerView` cuts it. PHP takes any object
+/// its query loads by ID as a cursor; one which isn't in the list is left
+/// to PHP.
+pub(crate) fn page_list<T: Clone>(
+    rows: Vec<T>,
+    id: impl Fn(&T) -> i64,
+    cursor: Option<PageCursor>,
+    size: usize,
+) -> Result<phab_conduit::pager::Paged<T>, PageError> {
+    let position = |cursor: PageCursor| {
+        let wanted = i64::try_from(cursor.id()).ok();
+        rows.iter()
+            .position(|row| Some(id(row)) == wanted)
+            .ok_or(PageError::Fallback("a cursor outside the list"))
+    };
+    let found: Vec<T> = match cursor {
+        None => rows.iter().take(size + 1).cloned().collect(),
+        Some(after @ PageCursor::After(_)) => {
+            let at = position(after)?;
+            rows.iter().skip(at + 1).take(size + 1).cloned().collect()
+        }
+        Some(before @ PageCursor::Before(_)) => {
+            let at = position(before)?;
+            rows[at.saturating_sub(size + 1)..at].to_vec()
+        }
+    };
+    Ok(PageCursor::paging(cursor, size).pager().slice(found))
 }
 
 /// `loadEnabledNamedQueries()` of the engine `class`, whose builtin
@@ -1128,6 +1185,27 @@ mod tests {
             pager.next.as_deref(),
             Some("/differential/query/all/?after=10")
         );
+    }
+
+    #[test]
+    fn lists_page_around_their_cursor() {
+        let rows: Vec<i64> = (1..=7).rev().collect();
+        let ids = |page: &phab_conduit::pager::Paged<i64>| {
+            (page.items.clone(), page.next, page.previous)
+        };
+        // The first page, then after 5, then before 3.
+        let page = page_list(rows.clone(), |id| *id, None, 3).unwrap();
+        assert_eq!(ids(&page), (vec![7, 6, 5], Some(5), None));
+        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::After(5)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![4, 3, 2], Some(2), Some(4)));
+        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::After(2)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![1], None, Some(1)));
+        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::Before(2)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![5, 4, 3], Some(3), Some(5)));
+        let page = page_list(rows.clone(), |id| *id, Some(PageCursor::Before(5)), 3).unwrap();
+        assert_eq!(ids(&page), (vec![7, 6], Some(6), None));
+        // A cursor outside the list.
+        assert!(page_list(rows, |id| *id, Some(PageCursor::After(9)), 3).is_err());
     }
 
     fn named(

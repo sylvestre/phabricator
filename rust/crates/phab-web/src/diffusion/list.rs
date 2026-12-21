@@ -175,9 +175,17 @@ async fn latest_commits<S: WebState>(
 
 /// `renderResultList()` of the `active` query (the "Active Repositories"
 /// panel of the home page), or of the `all` query when `include_inactive`:
-/// the first `limit` repositories as `PHUIObjectItemView`s, and whether
-/// there are more. Repositories with projects or a custom image, or still
-/// importing, go to PHP.
+/// the `limit` repositories of the page the pager's `cursor` names (the
+/// first one for `None`) as `PHUIObjectItemView`s, and the IDs the
+/// pager's next and previous links name. Repositories with projects or a
+/// custom image, or still importing, go to PHP.
+/// The IDs a cursor pager's next and previous links name.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PageIds {
+    pub(crate) next: Option<i64>,
+    pub(crate) previous: Option<i64>,
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the query, then `renderResultList()`, in PHP's order"
@@ -187,9 +195,9 @@ pub(crate) async fn panel_items<S: WebState>(
     viewer: &WebUser,
     resources: &mut crate::phui::Resources,
     chrome: &crate::phui::page::Chrome,
-    limit: usize,
+    (limit, cursor): (usize, Option<crate::search_page::PageCursor>),
     include_inactive: bool,
-) -> Result<(Vec<crate::phui::views::ObjectItem>, bool), PageError> {
+) -> Result<(Vec<crate::phui::views::ObjectItem>, PageIds), PageError> {
     use crate::phui::views::{Attribute, ObjectItem};
 
     let database = state.database();
@@ -213,7 +221,7 @@ pub(crate) async fn panel_items<S: WebState>(
         .into_iter()
         .map(|repository| (repository.id, repository))
         .collect();
-    let mut shown: Vec<(Repository, Summary)> = ordered
+    let shown: Vec<(Repository, Summary)> = ordered
         .iter()
         .filter_map(|(id, summary)| Some((visible.remove(id)?, *summary)))
         .filter(|(repository, _)| include_inactive || repository.is_tracked())
@@ -222,8 +230,12 @@ pub(crate) async fn panel_items<S: WebState>(
             spaces.in_active_space(repository.subject().space.clone().flatten().as_ref())
         })
         .collect();
-    let has_more = shown.len() > limit;
-    shown.truncate(limit);
+    let paged = crate::search_page::page_list(shown, |(repository, _)| repository.id, cursor, limit)?;
+    let ids = PageIds {
+        next: paged.next.as_ref().map(|(repository, _)| repository.id),
+        previous: paged.previous.as_ref().map(|(repository, _)| repository.id),
+    };
+    let shown = paged.items;
     let phids: Vec<Phid> = shown
         .iter()
         .map(|(repository, _)| repository.phid.clone())
@@ -262,7 +274,7 @@ pub(crate) async fn panel_items<S: WebState>(
         }
     }
     if shown.is_empty() {
-        return Ok((Vec::new(), has_more));
+        return Ok((Vec::new(), ids));
     }
     let key = phab_app_project::typeahead::builtin_file_key("repo/code.png").map_err(internal)?;
     let image = phab_app_files::load_builtins(database, std::slice::from_ref(&key))
@@ -332,7 +344,7 @@ pub(crate) async fn panel_items<S: WebState>(
         }
         items.push(item);
     }
-    Ok((items, has_more))
+    Ok((items, ids))
 }
 
 #[allow(clippy::too_many_lines)]

@@ -3,7 +3,7 @@
 //! projects listed by `PhabricatorProjectListView`.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! lists with more than a page of projects, viewers without an active
+//! query strings but the pager's cursor, viewers without an active
 //! space when spaces exist, configured subtypes or project forms, viewers
 //! who can't create projects (whose crumb action is disabled), and icon
 //! or color specifications Rust can't read. With Spaces, the form has
@@ -213,7 +213,9 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
     if !spaces.any_active() {
         return Err(PageError::Fallback("a viewer without an active space"));
@@ -246,23 +248,32 @@ pub(crate) async fn render<S: WebState>(
         watcher: (key == "watching").then(|| viewer_phid.clone()),
         active_only: key != "all",
     };
-    let (projects, more) = phab_app_project::web::list(
+    let paged = phab_app_project::web::list_paged(
         &scope.request(),
         &list_query,
-        None,
-        crate::search_form::PAGE_SIZE,
+        &search_page::PageCursor::paging(cursor, crate::search_form::PAGE_SIZE),
     )
     .await
-    .map_err(crate::harbormaster::method_error)?;
-    if more {
-        return Err(PageError::Fallback("more than a page of projects"));
-    }
+    .map_err(|error| match error {
+        // PHP's exception for a cursor which names no project.
+        phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
+            PageError::Fallback("an invalid cursor")
+        }
+        other => crate::harbormaster::method_error(other),
+    })?;
+    let pager = search_page::Pager::from_paged(path, cursor, &paged, |project| project.id);
+    let projects = paged.items;
     // `withSpaceIsArchived(false)`; the list has no milestones, whose
     // space is their parent's.
+    let shown = projects.len();
     let projects: Vec<_> = projects
         .into_iter()
         .filter(|project| spaces.in_active_space(project.space_phid.as_ref()))
         .collect();
+    if projects.len() != shown && pager.is_some() {
+        // PHP's query pages past them.
+        return Err(PageError::Fallback("projects of archived spaces on paged lists"));
+    }
     let database = state.database();
     let phids: Vec<Phid> = projects
         .iter()
@@ -348,7 +359,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

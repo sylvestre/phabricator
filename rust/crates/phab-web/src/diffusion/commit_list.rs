@@ -1148,7 +1148,9 @@ pub(crate) async fn phabricator<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let me = viewer.user.phid.clone();
     let (list_query, size) = match key {
         "active" => (ListQuery::Active(me), BUCKET_PAGE_SIZE),
@@ -1156,13 +1158,23 @@ pub(crate) async fn phabricator<S: WebState>(
         "audited" => (ListQuery::Audited(me), PAGE_SIZE),
         _ => (ListQuery::All, PAGE_SIZE),
     };
+    if key == "active" && cursor.is_some() {
+        // A bucketed query's pager is the bucket's.
+        return Err(PageError::Fallback("a cursor on a bucketed query"));
+    }
     let scope = Scope::new(state, viewer);
-    let (listed, next) = commit_search::list_page(&scope.request(), &list_query, size, None)
-        .await
-        .map_err(method_error)?;
-    if next.is_some() {
+    let paged = commit_search::list_paged(
+        &scope.request(),
+        &list_query,
+        &search_page::PageCursor::paging(cursor, size),
+    )
+    .await
+    .map_err(method_error)?;
+    if key == "active" && paged.next.is_some() {
         return Err(PageError::Fallback("more than a page of commits"));
     }
+    let pager = search_page::Pager::from_paged(path, cursor, &paged, |commit| commit.id);
+    let listed = paged.items;
     let context = Context::load(state, viewer, &listed).await?;
     let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
     let frame = Frame::load(state, viewer, headers).await?;
@@ -1199,7 +1211,7 @@ pub(crate) async fn phabricator<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             lists
                 .into_iter()
