@@ -18,7 +18,12 @@
 //! (`cache_markupcache`): comments with either which PHP hasn't cached go
 //! to PHP.
 //!
-//! Left to PHP: more than a page of transactions, transaction types and titles not
+//! A timeline longer than a page (`AphrontCursorPagerView`, 100
+//! transactions) shows its newest page, behind the same link ("There are a
+//! very large number of changes"), as do the older pages
+//! `/transactions/showolder/` answers.
+//!
+//! Left to PHP: transaction types and titles not
 //! ported (custom fields, buildables, edges other than projects, mentions
 //! and commits, legacy actions), deleted or removed inline comments,
 //! silent, MFA and lock
@@ -1292,6 +1297,10 @@ pub(super) struct Timeline {
     /// When the viewer commented: the first group shown, and the ID of
     /// its first transaction (the pager's next page).
     hidden: Option<(usize, i64)>,
+    /// When there are older transactions than the page's
+    /// (`getHasMoreResults()`): the cursor of the next page, the oldest
+    /// transaction of this one.
+    next_page: Option<i64>,
     /// The rendered comments of every transaction, in order, with their
     /// metadata marks.
     markup: Vec<String>,
@@ -1471,8 +1480,9 @@ pub(super) async fn load_page<S: WebState>(
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
            transactionType, oldValue, newValue, contentSource, metadata, dateCreated \
-         FROM {} WHERE objectPHID = ?{before} ORDER BY id",
-        database.table("differential", "differential_transaction")
+         FROM {} WHERE objectPHID = ?{before} ORDER BY id DESC LIMIT {}",
+        database.table("differential", "differential_transaction"),
+        PAGE_SIZE + 1
     );
     let mut query = phab_db::sqlx::query(&sql).bind(revision.phid.as_str());
     if let Page::Older(Some(after)) = page {
@@ -1497,13 +1507,20 @@ pub(super) async fn load_page<S: WebState>(
         }
         query = query.bind(after);
     }
-    let found = query
+    // `executeWithCursorPager()`: the newest page, one more to tell
+    // whether there are older ones, whose cursor is the page's oldest
+    // transaction; then in order (`array_reverse()`).
+    let mut found = query
         .fetch_all(database.pool())
         .await
         .map_err(DbError::from)?;
-    if found.len() > PAGE_SIZE {
-        return Err(PageError::Fallback("more than a page of transactions"));
-    }
+    let next_page = if found.len() > PAGE_SIZE {
+        found.truncate(PAGE_SIZE);
+        found.last().map(|row| rows::int(row, "id")).transpose()?
+    } else {
+        None
+    };
+    found.reverse();
     let mut transactions = Vec::new();
     let mut comment_phids = Vec::new();
     for row in &found {
@@ -1783,6 +1800,7 @@ pub(super) async fn load_page<S: WebState>(
         transactions: loaded,
         groups,
         hidden,
+        next_page,
         markup,
         paths,
         viewer: viewer.user.phid.clone(),
@@ -2029,6 +2047,62 @@ impl Timeline {
             .collect())
     }
 
+    /// `PHUITimelineView::buildEvents()`'s "Show Older Changes" block, when
+    /// the viewer's comment hides older events (the pager's next page
+    /// starting at the first event shown) or the page doesn't hold the
+    /// oldest transactions (`getHasMoreResults()`), with the quote target.
+    fn older_block(
+        &self,
+        resources: &mut Resources,
+        quote_target: &str,
+        quote_ref: &str,
+    ) -> Option<String> {
+        let (help, after) = match (self.hidden, self.next_page) {
+            (Some((_, after)), _) => (
+                "Changes from before your most recent comment are hidden.",
+                after,
+            ),
+            (None, Some(after)) => (
+                "There are a very large number of changes, so older changes are hidden.",
+                after,
+            ),
+            (None, None) => return None,
+        };
+        let object = self
+            .transactions
+            .first()
+            .map_or("", |first| first.object.as_str());
+        let link = javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with(
+                    "href",
+                    format!(
+                        "/transactions/showolder/{object}/?after={after}&quoteTargetID={}\
+                         &quoteRef={}",
+                        String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                            quote_target.as_bytes()
+                        )),
+                        String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                            quote_ref.as_bytes()
+                        ))
+                    ),
+                )
+                .with("mustcapture", true)
+                .with("sigil", "show-older-link"),
+            Some("Show Older Changes"),
+        );
+        Some(javelin_tag(
+            resources,
+            "div",
+            Attrs::new()
+                .with("sigil", "show-older-block")
+                .with("class", "phui-timeline-older-transactions-are-hidden"),
+            Some(&format!("{help} {link}")),
+        ))
+    }
+
     /// `PHUITimelineView::buildEvents()` of a page without hiding or
     /// spacers around it (`/transactions/showolder/`): the events, with
     /// spacers between them, or a spacer alone.
@@ -2055,10 +2129,22 @@ impl Timeline {
                 )
             })
             .collect();
+        // The block of a page which doesn't hold the oldest transactions,
+        // then a spacer when events follow.
+        let mut html = self
+            .older_block(resources, quote_target, quote_ref)
+            .unwrap_or_default();
         if rendered.is_empty() {
-            return Ok(spacer);
+            if html.is_empty() {
+                return Ok(spacer);
+            }
+            return Ok(html);
         }
-        Ok(rendered.join(&spacer))
+        if !html.is_empty() {
+            html.push_str(&spacer);
+        }
+        html.push_str(&rendered.join(&spacer));
+        Ok(html)
     }
 
     /// `PhabricatorApplicationTransactionView::render()`.
@@ -2106,44 +2192,8 @@ impl Timeline {
             Some("Event Timeline"),
         );
         body.push_str(&spacer);
-        if let Some((_, after)) = self.hidden {
-            // `PHUITimelineView::buildEvents()`: the pager's next page,
-            // with the quote target.
-            let object = self
-                .transactions
-                .first()
-                .map_or("", |first| first.object.as_str());
-            let link = javelin_tag(
-                resources,
-                "a",
-                Attrs::new()
-                    .with(
-                        "href",
-                        format!(
-                            "/transactions/showolder/{object}/?after={after}&quoteTargetID={}\
-                             &quoteRef={}",
-                            String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
-                                quote_target.as_bytes()
-                            )),
-                            String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
-                                quote_ref.as_bytes()
-                            ))
-                        ),
-                    )
-                    .with("mustcapture", true)
-                    .with("sigil", "show-older-link"),
-                Some("Show Older Changes"),
-            );
-            body.push_str(&javelin_tag(
-                resources,
-                "div",
-                Attrs::new()
-                    .with("sigil", "show-older-block")
-                    .with("class", "phui-timeline-older-transactions-are-hidden"),
-                Some(&format!(
-                    "Changes from before your most recent comment are hidden. {link}"
-                )),
-            ));
+        if let Some(block) = self.older_block(resources, quote_target, quote_ref) {
+            body.push_str(&block);
             body.push_str(&spacer);
         }
         // Without events, a single spacer.
@@ -2581,6 +2631,7 @@ pub(crate) async fn comment_history<S: WebState>(
         transactions,
         groups,
         hidden: None,
+        next_page: None,
         markup,
         paths: HashMap::new(),
         viewer: viewer.user.phid.clone(),
@@ -2675,6 +2726,7 @@ pub(crate) async fn preview<S: WebState>(
         transactions,
         groups,
         hidden: None,
+        next_page: None,
         markup,
         paths: HashMap::new(),
         viewer: viewer.user.phid.clone(),

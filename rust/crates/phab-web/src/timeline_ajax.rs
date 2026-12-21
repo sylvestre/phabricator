@@ -9,7 +9,7 @@
 //! the rule page (`herald::rule_older_events()`). Left to PHP (`421`):
 //! other objects,
 //! objects which don't load or the viewer can't see (PHP's 404), pages
-//! before a cursor (`before`) or of more than a page of transactions,
+//! before a cursor (`before`), a rule's pages after a cursor,
 //! requests without the quote target the pages send, view data unlike the
 //! revision page's, what the timeline leaves to PHP, and viewers whose
 //! resources PHP serves otherwise.
