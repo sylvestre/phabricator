@@ -476,7 +476,7 @@ async fn creates_diffs_with_properties() {
     );
     // Floats, which PHP prints its own way, and names the unique key
     // compares as the same, are left to PHP.
-    for properties in [json!({"f": 1.5}), json!({"a": 1, "a ": 2})] {
+    for properties in [json!({"f": 1e25}), json!({"a": 1, "a ": 2})] {
         let mut params = create_params(&json!([change("x", "+x\n")]));
         params["properties"] = properties;
         fallback(&context, "differential.creatediff", params).await;
@@ -737,7 +737,8 @@ async fn sets_diff_properties_like_php() {
          \"Bug 1002 - x\\n\\nhttp:\\/\\/phabricator.test\\/D55\",\"parents\":[\"7b22790\"]}} \
          1700000000 1700000000"
     );
-    fallback(
+    // A fraction, which PHP prints as serde does.
+    answer(
         &context,
         "differential.setdiffproperty",
         set(
@@ -745,6 +746,17 @@ async fn sets_diff_properties_like_php() {
             "local:commits",
             r#"{"6b80": {"time": 1795176000.5}}"#,
         ),
+    )
+    .await;
+    assert_eq!(
+        properties().await[1],
+        "100 local:commits {\"6b80\":{\"time\":1795176000.5}} 1700000000 1700000000"
+    );
+    // An exponent, which PHP prints its own way.
+    fallback(
+        &context,
+        "differential.setdiffproperty",
+        set(json!(100), "local:commits", r#"{"6b80": {"time": 1e25}}"#),
     )
     .await;
 

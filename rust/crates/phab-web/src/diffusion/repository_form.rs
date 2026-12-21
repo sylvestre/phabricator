@@ -54,7 +54,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
-use phab_app_diffusion::repository_edit::FieldError;
+use phab_app_diffusion::repository_edit::{self, FieldError};
 use phab_conduit::MethodError;
 use phab_db::edges;
 use phab_db::editor::WEB_SOURCE;
@@ -695,6 +695,14 @@ fn page_errors(
                     "repo:track-only"
                 };
                 for rule in rules {
+                    if let Some(regexp) = repository_edit::rule_regexp(rule) {
+                        // Expressions PHP compiles are saved; its warnings
+                        // are left to PHP.
+                        if repository_edit::php_regexp_compiles(regexp) != Some(true) {
+                            return Err(PageError::Fallback("ref rules with regular expressions"));
+                        }
+                        continue;
+                    }
                     if rule.starts_with("regexp(") {
                         return Err(PageError::Fallback("ref rules with regular expressions"));
                     }

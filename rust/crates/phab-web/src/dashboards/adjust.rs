@@ -59,6 +59,17 @@ pub(super) fn panel_chooser(
     field: &str,
     instructions: Option<&str>,
 ) -> crate::phui::views::LazyHtml {
+    panel_chooser_marked(viewer, field, instructions, None)
+}
+
+/// [`panel_chooser()`], the tokenizer marked with `error` (`setError()`
+/// of a string) instead of "Required".
+pub(super) fn panel_chooser_marked(
+    viewer: &WebUser,
+    field: &str,
+    instructions: Option<&str>,
+    error: Option<&str>,
+) -> crate::phui::views::LazyHtml {
     use crate::phui::form::Control;
 
     let user_name = viewer.user.user_name.clone();
@@ -74,7 +85,10 @@ pub(super) fn panel_chooser(
     let controls = match instructions {
         Some(text) => vec![
             Control::Instructions(format!("<p>{}</p>", escape(text))),
-            Control::Required(Box::new(tokenizer)),
+            match error {
+                Some(error) => Control::Error(Box::new(tokenizer), error.to_owned()),
+                None => Control::Required(Box::new(tokenizer)),
+            },
         ],
         None => vec![tokenizer],
     };
@@ -202,16 +216,22 @@ pub(super) async fn posted_panel<S: WebState>(
     request: &LoginRequest,
     field: &str,
 ) -> Result<Panel, PageError> {
-    let phid = request
+    let phid =
+        posted_panel_phid(request, field).ok_or(PageError::Fallback("add dialogs without a panel"))?;
+    visible_panel(state, viewer, &phid)
+        .await?
+        .ok_or(PageError::Fallback("panels the viewer can't see"))
+}
+
+/// The posted panel PHID of an add dialog (`head(getArr())`), when it is
+/// truthy.
+pub(super) fn posted_panel_phid(request: &LoginRequest, field: &str) -> Option<String> {
+    request
         .array(field)
         .into_iter()
         .map(|(_, value)| value)
         .next()
         .filter(|phid| phab_core::php::is_truthy_str(phid))
-        .ok_or(PageError::Fallback("add dialogs without a panel"))?;
-    visible_panel(state, viewer, &phid)
-        .await?
-        .ok_or(PageError::Fallback("panels the viewer can't see"))
 }
 
 /// A panel placed on the dashboard, with its column.
@@ -449,7 +469,14 @@ async fn adjust_as<S: WebState>(
             if typed && workflow::is_workflow(request) {
                 return Err(PageError::Fallback("workflow posts with Rust's own input"));
             }
-            if !typed && dialogs::is_form_post(state, viewer, request).await? {
+            let posting = !typed && dialogs::is_form_post(state, viewer, request).await?;
+            // `handleAddRequest()`'s error when no panel is posted: the
+            // dialog again, its tokenizer marked "Required".
+            let missing = posting && posted_panel_phid(request, "panelPHIDs").is_none();
+            if missing && !dialogs::is_php_markup(request) {
+                return Err(PageError::Fallback("add dialogs without a panel"));
+            }
+            if posting && !missing {
                 let panel = posted_panel(state, viewer, request, "panelPHIDs").await?;
                 let mut refs = refs;
                 refs.push(Placed {
@@ -469,11 +496,17 @@ async fn adjust_as<S: WebState>(
                         dialogs::hidden("columnKey", column_key),
                     ],
                     width_form: true,
-                    children: Some(panel_chooser(
+                    children: Some(panel_chooser_marked(
                         viewer,
                         "panelPHIDs",
                         Some("Choose a panel to add to this dashboard:"),
+                        missing.then_some("Required"),
                     )),
+                    errors: if missing {
+                        vec!["You must choose a panel to add to the dashboard.".to_owned()]
+                    } else {
+                        Vec::new()
+                    },
                     submit: Some("Add Panel".to_owned()),
                     ..dialogs::new_dialog(request, "Add Panel", done.clone())
                 };

@@ -56,6 +56,20 @@ pub fn json_encode(value: &Value) -> String {
     output
 }
 
+/// The path of `relative` (`src/...`) in PHP's tree, as PHP's messages
+/// name its files (`called in <path> on line <n>`): the tree is two levels
+/// above `PHAB_CONFIG_DIR` (`<root>/conf/local`), `/app/phabricator` by
+/// default, as in PHP's image.
+pub fn source_path(relative: &str) -> String {
+    let config = std::env::var("PHAB_CONFIG_DIR").unwrap_or_default();
+    let root = config
+        .trim_end_matches('/')
+        .strip_suffix("/conf/local")
+        .filter(|root| !root.is_empty())
+        .unwrap_or("/app/phabricator");
+    format!("{root}/{relative}")
+}
+
 /// A JSON value as `json_encode(json_decode($json, true))` gives it back: PHP decodes
 /// objects to arrays, so an empty object or one keyed `0..n` is a list.
 pub fn round_trip(value: &Value) -> Value {

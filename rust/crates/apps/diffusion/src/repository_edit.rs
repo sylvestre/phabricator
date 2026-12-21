@@ -392,6 +392,74 @@ fn is_integer_key(text: &str) -> bool {
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && (digits == "0" || !digits.starts_with('0'))
         && !(text.starts_with('-') && digits == "0")
+        && text.parse::<i64>().is_ok()
+}
+
+/// The expression of a `regexp(...)` rule
+/// (`PhabricatorRepository::extractBranchRegexp()`), if it is one.
+pub fn rule_regexp(rule: &str) -> Option<&str> {
+    // `/^regexp\((.*)\)\z/`: the dot doesn't match newlines.
+    rule.strip_prefix("regexp(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .filter(|regexp| !regexp.contains('\n'))
+}
+
+/// Whether `preg_match()` compiles `regexp`, for the expressions Rust
+/// reads as PHP does: `Some(true)` when it compiles, `None` when Rust
+/// can't tell (PHP's warnings: a closing delimiter inside the pattern,
+/// unknown modifiers, patterns PCRE refuses).
+pub fn php_regexp_compiles(regexp: &str) -> Option<bool> {
+    let open = regexp.chars().next()?;
+    let close = match open {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '<' => '>',
+        other => other,
+    };
+    // PHP ends the pattern at the first unescaped closing delimiter;
+    // `compile_php()` at the last one. They agree when there is one.
+    let body = &regexp[open.len_utf8()..];
+    let mut escaped = false;
+    let mut closes = 0;
+    let mut depth = 0usize;
+    for character in body.chars() {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if open != close && character == open {
+            depth += 1;
+        } else if character == close {
+            if depth == 0 {
+                closes += 1;
+            } else {
+                depth -= 1;
+            }
+        }
+    }
+    if closes != 1 {
+        return None;
+    }
+    phab_remarkup::preg::compile_php(regexp.as_bytes()).map(|_| true)
+}
+
+/// `array_fill_keys($rules, true)` as Lisk stores it: integer rules are
+/// integer keys, and keys `0..n` in order make a list.
+fn ref_filter(rules: &[String]) -> Value {
+    let mut filter = Map::new();
+    for rule in rules {
+        filter.entry(rule.clone()).or_insert(json!(true));
+    }
+    let is_list = filter
+        .keys()
+        .enumerate()
+        .all(|(index, key)| *key == index.to_string());
+    if filter.is_empty() || is_list {
+        Value::Array(filter.values().cloned().collect())
+    } else {
+        Value::Object(filter)
+    }
 }
 
 /// The rules of a ref list as `generateOldValue()` reads them: the list of
@@ -413,12 +481,14 @@ fn old_rules(details: &Map<String, Value>, list: RefList) -> Result<Vec<Value>, 
 }
 
 /// `validateRefList()` and the fetch rules' validation, for the rules
-/// Rust checks: none with a function (`regexp(...)`, which PHP compiles),
-/// none an integer.
+/// Rust checks: none with a function but `regexp(...)` of an expression
+/// PHP compiles ([`php_regexp_compiles()`]).
 fn check_rules(list: RefList, rules: &[String]) -> Result<(), MethodError> {
     for rule in rules {
-        if rule.contains('(') || is_integer_key(rule) {
-            return Err(unsupported("ref rules with functions or integers"));
+        let valid_regexp = list != RefList::Fetch
+            && rule_regexp(rule).and_then(php_regexp_compiles) == Some(true);
+        if rule.contains('(') && !valid_regexp {
+            return Err(unsupported("ref rules with functions"));
         }
         if list == RefList::Fetch && (rule.is_empty() || rule.contains(':')) {
             return Err(unsupported("the validation errors of fetch rules"));
@@ -428,16 +498,30 @@ fn check_rules(list: RefList, rules: &[String]) -> Result<(), MethodError> {
 }
 
 /// Whether `PhabricatorRepository::assertValidRemoteURI()` accepts `uri`,
-/// for the URIs Rust reads as `PhutilURI` does: `http`, `https` or `git`,
-/// a plain host and port, and a plain path.
+/// for the URIs Rust reads as `PhutilURI` does: `http`, `https`, `git` or
+/// `ssh`, a plain user, host and port, and a plain path.
 fn is_plain_remote_uri(uri: &str) -> bool {
     let Some((protocol, rest)) = uri.split_once("://") else {
         return false;
     };
-    if !matches!(protocol, "http" | "https" | "git") {
+    if !matches!(protocol, "http" | "https" | "git" | "ssh") {
         return false;
     }
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // A plain user (`git@`), which `PhutilURI` reads as the user.
+    let authority = match authority.split_once('@') {
+        Some((user, host)) => {
+            if user.is_empty()
+                || !user
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            {
+                return false;
+            }
+            host
+        }
+        None => authority,
+    };
     let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
     !host.is_empty()
         && host
@@ -523,17 +607,7 @@ fn plan_detail(
             let stored = match list {
                 RefList::Fetch => json!(rules),
                 // `array_fill_keys($rules, true)`.
-                RefList::Permanent | RefList::TrackOnly => {
-                    let mut filter = Map::new();
-                    for rule in &rules {
-                        filter.entry(rule.clone()).or_insert(json!(true));
-                    }
-                    if filter.is_empty() {
-                        json!([])
-                    } else {
-                        Value::Object(filter)
-                    }
-                }
+                RefList::Permanent | RefList::TrackOnly => ref_filter(&rules),
             };
             edited.details.insert(list.detail().to_owned(), stored);
             (list.transaction(), Value::Array(old), json!(rules))
@@ -925,14 +999,19 @@ mod tests {
         for key in ["0", "12", "-3"] {
             assert!(is_integer_key(key), "{key}");
         }
-        for key in ["012", "-0", "a1", "", "master", "1.5"] {
+        for key in ["012", "-0", "a1", "", "master", "1.5", "9223372036854775808"] {
             assert!(!is_integer_key(key), "{key}");
         }
         assert!(is_plain_remote_uri("https://stage.example.com/parity.git"));
         assert!(is_plain_remote_uri("git://host:9418/a"));
         assert!(!is_plain_remote_uri("file:///tmp/x"));
-        assert!(!is_plain_remote_uri("ssh://host/x"));
-        assert!(!is_plain_remote_uri("https://user@host/x"));
+        assert!(is_plain_remote_uri("ssh://host/x"));
+        assert!(is_plain_remote_uri("ssh://git@stage.example.com/parity.git"));
+        assert!(is_plain_remote_uri("https://user@host/x"));
+        assert!(!is_plain_remote_uri("ssh://git@host:/x"));
+        assert!(!is_plain_remote_uri("ssh://@host/x"));
+        assert!(!is_plain_remote_uri("ssh://a:b@host/x"));
+        assert!(!is_plain_remote_uri("ssh://a@b@host/x"));
         assert!(!is_plain_remote_uri("https://host:/x"));
         assert!(!is_plain_remote_uri(" https://host/x"));
         assert!(encoding_is_known("utf-8"));
