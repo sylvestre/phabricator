@@ -19,7 +19,7 @@ mod install_dialog;
 mod lists;
 mod panel_type;
 pub(crate) mod phabricator;
-mod phui_pages;
+pub(crate) mod phui_pages;
 mod phui_panels;
 mod portals;
 pub(crate) mod query_panel;

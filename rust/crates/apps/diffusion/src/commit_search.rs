@@ -772,6 +772,29 @@ pub enum ListQuery {
     /// The commits a user wrote, as their profile lists them
     /// (`withAuthorPHIDs()` in the query's default order, by ID).
     ByAuthor(Phid),
+    /// A saved query, as `buildQueryFromParameters()` reads it.
+    Saved(SavedFilters),
+}
+
+/// The constraints of a saved query Rust runs: empty lists are no
+/// constraint.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedFilters {
+    /// `withAuthorPHIDs()`.
+    pub authors: Vec<String>,
+    /// `withAuditorPHIDs()`.
+    pub auditors: Vec<String>,
+    /// `withStatuses()`.
+    pub statuses: Vec<String>,
+    /// `withRepositoryPHIDs()`.
+    pub repositories: Vec<String>,
+    /// `withUnreachable()`.
+    pub unreachable: Option<bool>,
+    /// `withPermanent()`.
+    pub permanent: Option<bool>,
+    /// The builtin order: `newest` (by default), `oldest`, `importnew`
+    /// or `importold`.
+    pub order: String,
 }
 
 /// A commit of a list, with its repository.
@@ -887,9 +910,27 @@ async fn list_rows(
             ..Filters::default()
         },
         ListQuery::All => Filters::default(),
+        ListQuery::Saved(saved) => {
+            let list = |values: &Vec<String>| (!values.is_empty()).then(|| values.clone());
+            Filters {
+                authors: list(&saved.authors),
+                auditors: list(&saved.auditors),
+                statuses: list(&saved.statuses),
+                repositories: list(&saved.repositories),
+                unreachable: saved.unreachable,
+                permanent: saved.permanent,
+                ..Filters::default()
+            }
+        }
     };
     let order = match query {
         ListQuery::ByAuthor(_) => Order::ImportNew,
+        ListQuery::Saved(saved) => match saved.order.as_str() {
+            "oldest" => Order::Oldest,
+            "importnew" => Order::ImportNew,
+            "importold" => Order::ImportOld,
+            _ => Order::Newest,
+        },
         _ => Order::Newest,
     };
     let commits = Commits::resolve(request, &filters, order).await?;

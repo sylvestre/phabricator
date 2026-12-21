@@ -142,7 +142,6 @@ async fn load<S: WebState>(
     key: &str,
     cursor: Option<search_page::PageCursor>,
 ) -> Result<(Vec<File>, Value), PageError> {
-    let scope = Scope::new(state, viewer);
     let mut params = serde_json::Map::new();
     if key == "authored" {
         params.insert(
@@ -151,6 +150,18 @@ async fn load<S: WebState>(
         );
     }
     params.insert("limit".to_owned(), json!(super::PAGE_SIZE));
+    load_with(state, viewer, params, cursor).await
+}
+
+/// [`load()`] of `file.search`'s parameters.
+async fn load_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    mut params: serde_json::Map<String, Value>,
+    cursor: Option<search_page::PageCursor>,
+) -> Result<(Vec<File>, Value), PageError> {
+    let scope = Scope::new(state, viewer);
+    let oldest = params.get("order").and_then(Value::as_str) == Some("oldest");
     search_page::PageCursor::insert_param(cursor, &mut params);
     let result = files::search::FileSearch
         .execute(&scope.request_with(params))
@@ -170,7 +181,11 @@ async fn load<S: WebState>(
         .filter_map(|item| item.get("id").and_then(Value::as_i64))
         .collect();
     let mut loaded = files::load_by_ids(state.database(), &ids).await?;
-    loaded.sort_by_key(|file| std::cmp::Reverse(file.id));
+    if oldest {
+        loaded.sort_by_key(|file| file.id);
+    } else {
+        loaded.sort_by_key(|file| std::cmp::Reverse(file.id));
+    }
     let order: Vec<i64> = loaded.iter().map(|file| file.id).collect();
     if order != ids {
         return Err(PageError::Fallback("files Rust can't load"));
@@ -188,6 +203,22 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key.is_none() && search_page::has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows
+        // it; what Rust leaves to PHP is checked before writing.
+        ENGINE.check_saved(state, viewer, None).await?;
+        search_page::request_cursor(path, query)?;
+        if ENGINE.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let saved = save_from_get(state, viewer, query).await?;
+        return render_saved(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
+    {
+        return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
@@ -199,6 +230,33 @@ pub(crate) async fn render<S: WebState>(
     } else {
         (Vec::new(), serde_json::Value::Null)
     };
+    render_files(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (rows, result),
+        (key, title, controls(viewer, key)),
+        search_page::Saved {
+            query_errors: errors,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
+}
+
+/// The page of a query's files (`rows`, with `file.search`'s answer,
+/// whose cursors name the pages around), with the form's `controls`;
+/// `saved` says what differs on a saved query's page.
+async fn render_files<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, base, cursor): (&str, &str, Option<search_page::PageCursor>),
+    (rows, result): (Vec<File>, Value),
+    (key, title, controls): (&'static str, &'static str, Vec<Control>),
+    saved: search_page::Saved,
+) -> Result<Response, PageError> {
     let database = state.database();
     let config = state.config();
     let phids: Vec<Phid> = rows.iter().map(|file| file.phid.clone()).collect();
@@ -256,11 +314,14 @@ pub(crate) async fn render<S: WebState>(
             ..ObjectItem::default()
         });
     }
-    let pager = Pager::from_conduit(&base, cursor, &result);
+    let pager = Pager::from_conduit(base, cursor, &result);
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
     let query = search_page::Query {
         key,
         title,
-        controls: controls(viewer, key),
+        controls,
         crumb_actions: vec![CrumbAction {
             name: "Upload File".to_owned(),
             href: "/file/upload/".to_owned(),
@@ -284,7 +345,221 @@ pub(crate) async fn render<S: WebState>(
             .render(resources)
         }),
     };
-    search_page::render_errors(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
+    search_page::render_saved(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query, saved,
     )
+}
+
+/// The keys and aliases of the fields which read lists with
+/// `getListFromRequest()`.
+const REQUEST_LISTS: &[&str] = &[
+    "authorPHIDs",
+    "author",
+    "authors",
+    "subscriberPHIDs",
+    "subscriber",
+    "subscribers",
+];
+
+/// `GET /file/` with parameters: PHP builds the query from them
+/// (`buildSavedQueryFromRequest()`, every field of the engine, in its
+/// order), saves it and shows its results. Saves the query Rust runs like
+/// PHP and returns its key; dates, names, IDs, PHIDs, subscribers, user
+/// functions but `viewer()` and other orders are PHP's, before anything
+/// is written.
+async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+) -> Result<String, PageError> {
+    let request = crate::search_form::RequestQuery::parse_with_lists(query, REQUEST_LISTS)?;
+    let mut parameters = serde_json::Map::new();
+    let mut put = |key: &str, value: Value| {
+        parameters.insert(key.to_owned(), value);
+    };
+    put(
+        "authorPHIDs",
+        request
+            .users(state, &["authorPHIDs", "author", "authors"], false)
+            .await?,
+    );
+    put("explicit", request.three_state(&["explicit"]));
+    put("createdStart", request.text(&["createdStart"], Value::Null));
+    put("createdEnd", request.text(&["createdEnd"], Value::Null));
+    put(
+        "name",
+        request.text(&["name"], Value::String(String::new())),
+    );
+    put("ids", request.list(&["ids"]));
+    put("phids", request.list(&["phids"]));
+    put(
+        "subscriberPHIDs",
+        request
+            .users(
+                state,
+                &["subscriberPHIDs", "subscriber", "subscribers"],
+                true,
+            )
+            .await?,
+    );
+    put("order", request.text(&["order"], Value::Null));
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    saved_params(&saved, viewer)?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE.class,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
+/// `file.search`'s parameters of a saved query, as
+/// `buildQueryFromParameters()` reads it; what Rust doesn't run is PHP's.
+fn saved_params(
+    saved: &crate::search_form::SavedQuery,
+    viewer: &WebUser,
+) -> Result<serde_json::Map<String, Value>, PageError> {
+    let empty_only = ["ids", "phids", "subscriberPHIDs"];
+    let mut known = vec![
+        "authorPHIDs",
+        "explicit",
+        "createdStart",
+        "createdEnd",
+        "name",
+        "order",
+        "limit",
+    ];
+    known.extend(empty_only);
+    saved.only(&known)?;
+    for key in empty_only {
+        if !saved.list(key)?.is_empty() {
+            return Err(PageError::Fallback("saved query parameters not ported"));
+        }
+    }
+    if !saved.text("name")?.is_empty()
+        || !saved.text("createdStart")?.is_empty()
+        || !saved.text("createdEnd")?.is_empty()
+    {
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    let mut constraints = serde_json::Map::new();
+    let mut authors = Vec::new();
+    for token in saved.list("authorPHIDs")? {
+        if token == "viewer()" {
+            authors.push(viewer.user.phid.as_str().to_owned());
+        } else if crate::search_form::php_function_token(&token)
+            || Phid::new(token.as_str()).phid_type() != phab_core::PhidType::USER
+        {
+            return Err(PageError::Fallback("functions in saved queries"));
+        } else {
+            authors.push(token);
+        }
+    }
+    if !authors.is_empty() {
+        constraints.insert("authorPHIDs".to_owned(), json!(authors));
+    }
+    if let Some(explicit) = saved.three_state("explicit")? {
+        constraints.insert("explicit".to_owned(), json!(explicit));
+    }
+    let mut params = serde_json::Map::new();
+    params.insert("constraints".to_owned(), Value::Object(constraints));
+    match saved.order()?.as_deref() {
+        None | Some("") => {}
+        Some(order @ ("newest" | "oldest")) => {
+            params.insert("order".to_owned(), json!(order));
+        }
+        Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+    }
+    params.insert("limit".to_owned(), json!(saved.page_size()));
+    Ok(params)
+}
+
+/// `/file/query/<key>/` of a query somebody saved without naming it,
+/// which PHP shows as an "Advanced Search" with its form open, or the
+/// default page of a query built from the request (`from_request`), whose
+/// parameters stay in the pager's links.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (cursor, base) = if from_request {
+        search_page::request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
+    ENGINE.check_saved(state, viewer, Some(key)).await?;
+    if ENGINE.has_pinned_queries(state, viewer).await? {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let params = saved_params(&saved, viewer)?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("file", "file"), "PhabricatorFileQuery")
+            .await?;
+    let (rows, result) = if errors.is_empty() {
+        load_with(state, viewer, params, cursor).await?
+    } else {
+        (Vec::new(), Value::Null)
+    };
+    let mut controls = controls(viewer, "");
+    for control in &mut controls {
+        match control {
+            Control::Tokenizer { name, tokens, .. } => {
+                *tokens =
+                    crate::search_form::user_tokens(state, viewer, &saved.list(name)?).await?;
+            }
+            Control::Text { name, value, .. } => {
+                *value = match name.as_str() {
+                    // `null` renders no value.
+                    "createdStart" | "createdEnd" => match saved.parameters.get(name.as_str()) {
+                        Some(Value::String(text)) => Some(text.clone()),
+                        _ => None,
+                    },
+                    other => Some(saved.text(other)?),
+                };
+            }
+            Control::Select { name, value, .. } => {
+                *value = if name == "order" {
+                    saved.order()?
+                } else {
+                    Some(match saved.three_state(name)? {
+                        None => String::new(),
+                        Some(true) => "true".to_owned(),
+                        Some(false) => "false".to_owned(),
+                    })
+                };
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = controls.last_mut() {
+        *last = crate::search_form::save_query_button(key);
+    }
+    render_files(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (rows, result),
+        ("advanced", "Advanced Search", controls),
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            from_request,
+            query_errors: errors,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
 }

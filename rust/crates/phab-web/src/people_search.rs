@@ -446,7 +446,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| engine.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && engine.builtin(Some(key)).is_none())
+    {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.

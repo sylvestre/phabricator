@@ -91,3 +91,46 @@ UPDATE phabricator_harbormaster.harbormaster_buildplan SET name = 'Renamed plan 
 SQL
 count=$(docker exec "$PHAB_COMPARE_DB" mysql -uroot -ppassword -N -e "SELECT COUNT(*) FROM phabricator_harbormaster.harbormaster_buildplantransaction t JOIN phabricator_harbormaster.harbormaster_buildplan p ON p.phid = t.objectPHID WHERE p.id = 1" 2>/dev/null)
 echo "seed-long-timelines: plan 1 has $count transactions"
+
+# `wip/ranking-leftovers`: build step 1, and, on a copy seeded by
+# `seed-dev-dashboards.php` and `seed-dev-file-edits.py`, dashboard 1,
+# panel W1 and the first renamed file get 120 renames each, so their
+# older pages (`/transactions/showolder/`) exist too. `renames <database>
+# <object table> <transaction table> <type> <where> <name prefix> <PHID
+# type>` inserts them, a thousand seconds apart, by the object's first
+# author.
+renames() {
+  local database=$1 objects=$2 transactions=$3 type=$4 where=$5 prefix=$6 kind=$7
+  docker exec -i "$PHAB_COMPARE_DB" mysql -uroot -ppassword 2>/dev/null <<SQL
+INSERT INTO $database.$transactions
+  (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion,
+   transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified)
+SELECT CONCAT('PHID-XACT-$kind-seedlong', LPAD(n, 7, '0')), t.authorPHID, o.phid, 'public',
+    t.authorPHID, NULL, 0, '$type',
+    JSON_QUOTE(CONCAT('$prefix ', n - 1)), JSON_QUOTE(CONCAT('$prefix ', n)),
+    '{"source":"web","params":[]}', '[]', 1700000000 + n * 1000, 1700000000 + n * 1000
+  FROM $database.$objects o
+  JOIN (SELECT objectPHID, MIN(id) AS first FROM $database.$transactions GROUP BY objectPHID) f
+    ON f.objectPHID = o.phid
+  JOIN $database.$transactions t ON t.id = f.first
+  JOIN (SELECT b.i * 10 + c.i + 1 AS n
+          FROM (SELECT 0 i UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4
+                UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9
+                UNION SELECT 10 UNION SELECT 11) b,
+               (SELECT 0 i UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4
+                UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c) numbers
+ WHERE $where;
+SQL
+  local count
+  count=$(docker exec "$PHAB_COMPARE_DB" mysql -uroot -ppassword -N -e "SELECT COUNT(*) FROM $database.$transactions t JOIN $database.$objects o ON o.phid = t.objectPHID WHERE $where" 2>/dev/null)
+  echo "seed-long-timelines: $objects ($where) has $count transactions"
+}
+renames phabricator_harbormaster harbormaster_buildstep harbormaster_buildsteptransaction \
+  harbormaster:step:name "o.id = 1" "Renamed step" HMCS
+renames phabricator_dashboard dashboard dashboard_transaction dashboard:name "o.id = 1" \
+  "Renamed dashboard" DSHB
+renames phabricator_dashboard dashboard_panel dashboard_paneltransaction dashpanel:name \
+  "o.id = 1" "Renamed panel" DSHP
+renames phabricator_file file file_transaction file:name \
+  "o.id = (SELECT MIN(objectID) FROM (SELECT f.id AS objectID FROM phabricator_file.file f JOIN phabricator_file.file_transaction x ON x.objectPHID = f.phid WHERE x.transactionType = 'file:name') named)" \
+  "Renamed file" FILE
