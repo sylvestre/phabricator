@@ -134,8 +134,31 @@ impl Context {
         blob: Option<Blob>,
         uri: &Uri,
     ) -> Result<Self, Box<Response>> {
+        Self::load_of(state, viewer, (prefix, identifier), blob, uri, false).await
+    }
+
+    /// [`Self::load()`] for the management and edit pages, which run no
+    /// VCS command: Mercurial repositories too.
+    async fn load_without_commands<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (prefix, identifier): (Prefix, &str),
+        uri: &Uri,
+    ) -> Result<Self, Box<Response>> {
+        Self::load_of(state, viewer, (prefix, identifier), None, uri, true).await
+    }
+
+    async fn load_of<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        (prefix, identifier): (Prefix, &str),
+        blob: Option<Blob>,
+        uri: &Uri,
+        without_commands: bool,
+    ) -> Result<Self, Box<Response>> {
         let repository = load_repository(state, viewer, prefix, identifier, uri).await?;
-        if repository.vcs != "git" {
+        let hg = without_commands && repository.vcs == "hg";
+        if repository.vcs != "git" && !hg {
             return Err(Box::new(crate::fallback_response("Mercurial repositories")));
         }
         let blob = blob.unwrap_or_default();
@@ -145,9 +168,13 @@ impl Context {
         params.insert("branch".to_owned(), json!(blob.branch));
         params.insert("path".to_owned(), json!(blob.path));
         params.insert("commit".to_owned(), json!(blob.commit));
-        let drequest = DiffusionRequest::from_query(&scope.request_with(params))
-            .await
-            .map_err(|error| Box::new(method_error(error).into_response()))?;
+        let request = scope.request_with(params);
+        let drequest = if without_commands {
+            DiffusionRequest::from_query_without_commands(&request).await
+        } else {
+            DiffusionRequest::from_query(&request).await
+        }
+        .map_err(|error| Box::new(method_error(error).into_response()))?;
         let branch = drequest
             .branch()
             .map_err(|error| Box::new(method_error(error).into_response()))?;
@@ -835,7 +862,9 @@ async fn dispatch<S: WebState>(
         if query.is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("a query string the pages don't read"));
         }
-        let context = match load(None).await {
+        let loaded =
+            Context::load_without_commands(&*state, &viewer, (prefix, identifier), uri).await;
+        let context = match loaded {
             Ok(context) => context,
             Err(response) => return Ok(*response),
         };
@@ -876,7 +905,9 @@ async fn dispatch<S: WebState>(
         if page == "view" && request.body.is_some() {
             return Err(PageError::Fallback("a form post"));
         }
-        let context = match load(None).await {
+        let loaded =
+            Context::load_without_commands(&*state, &viewer, (prefix, identifier), uri).await;
+        let context = match loaded {
             Ok(context) => context,
             Err(response) => return Ok(*response),
         };

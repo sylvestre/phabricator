@@ -4,11 +4,15 @@
 //! after PHP's checks (the repository's 404, the policy exceptions of its
 //! view and edit capabilities, the CSRF token).
 //!
-//! Left to PHP (`421`): the form (it loads the builtin images with
-//! `PhabricatorFile::loadBuiltin()`, which writes the files it lacks),
-//! uploads and every other picture (a thumbnail made with PHP's image
-//! library), files which don't exist or the viewer can't see (PHP's
-//! unhandled exception), workflow requests.
+//! A file which doesn't exist gets PHP's unhandled exception page (its
+//! controller calls `isTransformableImage()` on null).
+//!
+//! Left to PHP (`421`): the form, also after a post without a choice or
+//! without `__form__` (it loads the builtin images with
+//! `PhabricatorFile::loadBuiltin()`, which writes the files it lacks, with
+//! new random keys: two PHP runs differ), uploads and every other picture
+//! (a thumbnail made with PHP's image library, which Rust can't make byte
+//! for byte), files the viewer can't see, workflow requests.
 
 use std::sync::Arc;
 
@@ -36,6 +40,21 @@ const UNSUPPORTED_FIELDS: &[&str] = &[
     "__dialog__",
 ];
 
+/// Whether the file `phid` exists, whoever may see it.
+async fn file_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("file", "file")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
 /// `GET|POST /diffusion/picture/{id}/`.
 pub(crate) async fn picture<S: WebState>(
     State(state): State<Arc<S>>,
@@ -61,10 +80,28 @@ pub(crate) async fn picture<S: WebState>(
             "the repository picture form (builtin images)",
         ));
     }
-    if request.str("phid") != Some(PHID_VOID) {
-        return Err(PageError::Fallback(
-            "repository pictures (image transforms)",
-        ));
+    match request.str("phid") {
+        Some(PHID_VOID) => {}
+        // A file which doesn't exist: PHP calls `isTransformableImage()`
+        // on the null its query gives. Nothing is written.
+        Some(phid) if !phid.is_empty() && !file_exists(state, phid).await? => {
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "Error",
+                    message: "Call to a member function isTransformableImage() on null".to_owned(),
+                    controller: crate::error_pages::Controller::new(
+                        &super::dialogs::DIFFUSION_DIALOG,
+                        "/diffusion/",
+                    ),
+                    node_ids: 0,
+                },
+            )));
+        }
+        _ => {
+            return Err(PageError::Fallback(
+                "repository pictures (image transforms)",
+            ));
+        }
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));

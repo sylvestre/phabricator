@@ -65,6 +65,7 @@
 mod ai_change;
 mod bugzilla;
 mod close_by_commit;
+pub mod commit_revisions;
 mod commits;
 mod custom_fields;
 pub mod cycles;
@@ -934,11 +935,15 @@ fn wanted_list(
             wanted.projects = Some(lists::parse(kind, value, &["PHID-PROJ-"])?);
             wanted.order.push(Action::Projects);
         }
-        "parents" | "children" if wanted.stack.is_none() => {
-            let edge_type = if list == "parents" {
-                edges::REVISION_DEPENDS_ON_REVISION
-            } else {
-                edges::REVISION_DEPENDED_ON_BY_REVISION
+        // The relationship dialog's commits: not a Conduit transaction
+        // (`typing` is only known for Conduit calls).
+        "parents" | "children" | "commits"
+            if wanted.stack.is_none() && (list != "commits" || typing.is_none()) =>
+        {
+            let edge_type = match list {
+                "parents" => edges::REVISION_DEPENDS_ON_REVISION,
+                "children" => edges::REVISION_DEPENDED_ON_BY_REVISION,
+                _ => edges::REVISION_HAS_COMMIT,
             };
             let list = match stack::parse(kind, value, edge_type, typing)? {
                 stack::Parsed::List(list) => list,
@@ -1676,17 +1681,17 @@ async fn commit_link(
     let targets = commits
         .into_iter()
         .filter(|commit| !old.contains(&commit.phid))
-        .map(commit_target)
+        .map(|commit| commit_target(commit, true))
         .collect();
     Ok(new_link(edge_type, targets))
 }
 
-/// The inverse edit of a commit an edge is added to.
-fn commit_target(commit: commits::Linked) -> Target {
+/// The inverse edit of a commit an edge is `added` to, or removed from.
+fn commit_target(commit: commits::Linked, added: bool) -> Target {
     Target {
         object: Linked::Commit(commit),
         inverse_phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::COMMIT)).into_string(),
-        added: true,
+        added,
     }
 }
 
@@ -3347,9 +3352,13 @@ async fn plan_links(
         }
         None => None,
     };
-    let dependency = match &wanted.stack {
-        Some((edges::REVISION_DEPENDS_ON_REVISION, _)) => None,
-        _ => dependencies::plan(request, revision, named, stack.as_ref()).await?,
+    let dependency = if let Some((edges::REVISION_DEPENDS_ON_REVISION, _)) = &wanted.stack {
+        None
+    } else {
+        let children = stack
+            .as_ref()
+            .filter(|link| link.edge_type != edges::REVISION_HAS_COMMIT);
+        dependencies::plan(request, revision, named, children).await?
     };
     let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);

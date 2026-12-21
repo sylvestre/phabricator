@@ -28,16 +28,24 @@
 //! around its search form and its form of buttons), with the selector's
 //! behavior and the related revisions' handles; the posts are the same.
 //!
-//! Related commits (`revision.has-commit`, whose edges the Rust editor
-//! doesn't write) are Rust's only in posts which change nothing (the
-//! edge transaction without effect, which the editor drops).
+//! The form posts of the commit relationships are Rust's too: a
+//! revision's related commits (`revision.has-commit`, edge 31, the
+//! revision editor's `commits` list, with each commit's inverse edit) and a
+//! commit's related revisions (`commit.has-revision`, edge 32, the audit
+//! editor's edit, `phab_app_differential::edit::commit_revisions`). A
+//! commit the viewer can't see, as the dialog's object or among the posted
+//! PHIDs, gets PHP's policy exception (its policy reads as `""`, as its
+//! repository isn't attached); a hidden revision among the posted PHIDs
+//! gets the revision's. An addition which doesn't exist, is the object
+//! itself or isn't of the relationship's type gets PHP's "Invalid
+//! Relationship" dialog.
 //!
-//! Left to PHP (`421`, before writing): objects other than revisions,
-//! other posts, dialogs and sources of related commits, workflow (Ajax) requests but the dialog's form posts (answered
-//! in JSON), Quicksand and workflow requests without Ajax, invalid CSRF
-//! tokens of other posts than Ajax ones, PHIDs which are
-//! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
-//! or policy exception), and every edit the editor leaves to PHP. The
+//! Left to PHP (`421`, before writing): objects other than revisions and
+//! commits, posts with PHIDs of other types or several hidden objects,
+//! other posts, the dialogs and sources of commit relationships, workflow
+//! (Ajax) requests but the dialog's form posts (answered in JSON),
+//! Quicksand and workflow requests without Ajax, invalid CSRF tokens of
+//! other posts than Ajax ones, and every edit the editors leave to PHP. The
 //! revision itself (PHP's "Invalid Relationship" dialog) and the cycles of
 //! parents and children (its "Circular Dependency" dialog, with the cycle
 //! the edge editor finds, `phab_app_differential::edit::cycles`) are
@@ -78,9 +86,15 @@ const CYCLES: &str = "dependency cycles";
 /// `PhabricatorSearchDocumentQuery`'s limit in the selector's source.
 const SOURCE_LIMIT: usize = 100;
 
-/// A relationship of revisions to revisions.
+/// A relationship of revisions or commits (`PhabricatorObjectRelationship`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Relationship {
+    /// `getRelationshipConstant()`.
+    key: &'static str,
+    /// The objects it is enabled for (`isEnabledForObject()`).
+    subject: PhidType,
+    /// The objects it relates them to (`canRelateObjects()`).
+    target: PhidType,
     /// `getEdgeConstant()`.
     edge_type: i64,
     /// The Conduit list of the edge in the revision editor.
@@ -95,6 +109,9 @@ struct Relationship {
 
 /// `DifferentialRevisionHasParentRelationship`.
 const PARENTS: Relationship = Relationship {
+    key: "revision.has-parent",
+    subject: PhidType::REVISION,
+    target: PhidType::REVISION,
     edge_type: edges::REVISION_DEPENDS_ON_REVISION,
     list: "parents",
     title: "Edit Parent Revisions",
@@ -104,6 +121,9 @@ const PARENTS: Relationship = Relationship {
 
 /// `DifferentialRevisionHasChildRelationship`.
 const CHILDREN: Relationship = Relationship {
+    key: "revision.has-child",
+    subject: PhidType::REVISION,
+    target: PhidType::REVISION,
     edge_type: edges::REVISION_DEPENDED_ON_BY_REVISION,
     list: "children",
     title: "Edit Child Revisions",
@@ -111,48 +131,148 @@ const CHILDREN: Relationship = Relationship {
     button: "Save Child Revisions",
 };
 
-/// `DifferentialRevisionHasCommitRelationship`, whose edges the Rust
-/// editor doesn't write: only its posts which change nothing, whose edge
-/// transaction has no effect whatever its type (the parents' list as it
-/// is stands for it).
+/// `DifferentialRevisionHasCommitRelationship`: the revision editor's
+/// `commits` list, which only the dialog writes (not a Conduit
+/// transaction), with the commits' inverse edits.
 const COMMITS: Relationship = Relationship {
-    edge_type: edges::REVISION_DEPENDS_ON_REVISION,
-    list: "parents",
+    key: "revision.has-commit",
+    subject: PhidType::REVISION,
+    target: PhidType::COMMIT,
+    edge_type: edges::REVISION_HAS_COMMIT,
+    list: "commits",
     title: "Edit Related Commits",
     header: "Current Commits",
     button: "Save Related Commits",
 };
 
-/// Why commit relationships go to PHP.
+/// `DiffusionCommitHasRevisionRelationship`, which the audit editor writes
+/// (`phab_app_differential::edit::commit_revisions`).
+const COMMIT_REVISIONS: Relationship = Relationship {
+    key: "commit.has-revision",
+    subject: PhidType::COMMIT,
+    target: PhidType::REVISION,
+    edge_type: edges::COMMIT_HAS_REVISION,
+    list: "",
+    title: "Edit Related Revisions",
+    header: "Current Revisions",
+    button: "Save Related Revisions",
+};
+
+/// Why the dialogs and sources of commit relationships go to PHP.
 const COMMIT_RELATIONSHIPS: &str = "commit relationships";
 
-/// The relationship `key` of a revision (`getRelationship()`): PHP has no
-/// other one, so it answers 404.
-fn relationship(key: &str) -> Result<Relationship, PageError> {
-    match key {
-        "revision.has-parent" => Ok(PARENTS),
-        "revision.has-child" => Ok(CHILDREN),
-        "revision.has-commit" => Ok(COMMITS),
-        _ => Err(PageError::NotFound),
+/// `DiffusionApplication`.
+const DIFFUSION: &str = "PhabricatorDiffusionApplication";
+
+/// The relationship `key` of an object of type `subject`
+/// (`getRelationship()` of the object's list): PHP has no other one, so it
+/// answers 404.
+fn relationship(key: &str, subject: PhidType) -> Result<Relationship, PageError> {
+    [PARENTS, CHILDREN, COMMITS, COMMIT_REVISIONS]
+        .into_iter()
+        .find(|relationship| relationship.key == key && relationship.subject == subject)
+        .ok_or(PageError::NotFound)
+}
+
+/// The object whose relationship the dialog edits.
+enum Subject {
+    Revision(Box<Revision>),
+    /// A commit, with its handle's URI.
+    Commit {
+        phid: Phid,
+        uri: String,
+    },
+}
+
+impl Subject {
+    fn phid(&self) -> &Phid {
+        match self {
+            Self::Revision(revision) => &revision.phid,
+            Self::Commit { phid, .. } => phid,
+        }
     }
+
+    /// The handle's URI, where the dialog goes back.
+    fn done(&self) -> String {
+        match self {
+            Self::Revision(revision) => format!("/D{}", revision.id),
+            Self::Commit { uri, .. } => uri.clone(),
+        }
+    }
+}
+
+/// `PhabricatorRepositoryCommit::describeAutomaticCapability()`.
+const COMMIT_RULES: &[&str] = &["Commits inherit the policies of the repository they belong to."];
+
+/// The policy exception of a commit the viewer can't see: its repository
+/// isn't attached, so its policy reads as `""`.
+async fn commit_rejection<S: WebState>(state: &S) -> PageError {
+    crate::error_pages::view_rejection(
+        state,
+        "Diffusion Commit",
+        "",
+        COMMIT_RULES,
+        crate::error_pages::Controller::new(&system::search::SEARCH_DIALOG, "/search/"),
+    )
+    .await
+}
+
+/// Which of the commits `phids` exist.
+async fn existing_commits<S: WebState>(state: &S, phids: &[Phid]) -> Result<Vec<Phid>, PageError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT phid FROM {} WHERE phid IN ({})",
+        database.table("repository", "repository_commit"),
+        phab_db::placeholders(phids.len())
+    );
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    rows.iter()
+        .map(|row| Ok(Phid::new(phab_db::rows::text(row, "phid")?.as_str())))
+        .collect()
+}
+
+/// The commits `phids` the viewer can see.
+async fn visible_commits<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, phab_app_differential::commit::Commit>, PageError> {
+    phab_app_differential::commit::load_visible_by_phids(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        phids,
+        state.now(),
+    )
+    .await
+    .map_err(internal)
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
     PageError::Internal(Box::new(error))
 }
 
-/// Loads the revision `phid` the viewer can see and edit, and the
-/// relationship `key` (`loadRelationshipObject()` and
+/// Loads the revision or commit `phid` the viewer can see and edit, and
+/// the relationship `key` (`loadRelationshipObject()` and
 /// `loadRelationship()`).
 async fn load<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (key, phid): (&str, &str),
-) -> Result<(Revision, Relationship), PageError> {
+) -> Result<(Subject, Relationship), PageError> {
     viewer
         .require_application(state, system::search::APPLICATION)
         .await?;
     let phid = Phid::new(phid);
+    if phid.phid_type() == PhidType::COMMIT {
+        return load_commit(state, viewer, key, phid).await;
+    }
     if phid.phid_type() != PhidType::REVISION {
         return Err(PageError::Fallback("relationships of other objects"));
     }
@@ -179,10 +299,46 @@ async fn load<S: WebState>(
         .await);
     }
     // `isEnabledForObject()` of the relationship and of its source.
-    if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await? {
+    let relationship = relationship(key, PhidType::REVISION)?;
+    let source_application = if relationship.target == PhidType::COMMIT {
+        DIFFUSION
+    } else {
+        application::DIFFERENTIAL
+    };
+    if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await?
+        || !harbormaster::can_use(state, viewer, source_application).await?
+    {
         return Err(PageError::NotFound);
     }
-    Ok((revision, relationship(key)?))
+    Ok((Subject::Revision(Box::new(revision)), relationship))
+}
+
+/// [`load()`] of a commit: PHP's policy exception when the viewer can't see
+/// it, its 404 when it doesn't exist. Every user may edit a commit
+/// (`CAN_EDIT` is `users`).
+async fn load_commit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+    phid: Phid,
+) -> Result<(Subject, Relationship), PageError> {
+    let wanted = std::slice::from_ref(&phid);
+    let Some(commit) = visible_commits(state, viewer, wanted).await?.remove(&phid) else {
+        if existing_commits(state, wanted).await?.is_empty() {
+            return Err(PageError::NotFound);
+        }
+        return Err(commit_rejection(state).await);
+    };
+    let relationship = relationship(key, PhidType::COMMIT)?;
+    // `isEnabledForObject()` of the relationship (Diffusion) and of its
+    // source (Differential).
+    if !harbormaster::can_use(state, viewer, DIFFUSION).await?
+        || !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await?
+    {
+        return Err(PageError::NotFound);
+    }
+    let uri = commit.repository.commit_uri(&commit.identifier);
+    Ok((Subject::Commit { phid, uri }, relationship))
 }
 
 /// A related revision of the dialog.
@@ -325,10 +481,52 @@ fn new_list(current: &[String], added: &[String], removed: &[String]) -> Vec<Str
 
 /// What a post of the dialog's form plans.
 enum Planned {
-    /// The editor's transaction.
+    /// The revision editor's transaction.
     Edit(Value),
+    /// The audit editor's edge transaction: the revisions added and
+    /// removed.
+    CommitEdit(Vec<String>, Vec<String>),
     /// PHP's "Invalid Relationship" dialog, with its message.
     Unrelatable(String),
+}
+
+/// The objects of `phids` which exist, and those the viewer can see
+/// (`PhabricatorObjectQuery`), when they are revisions or commits.
+async fn load_objects<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[String],
+) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    let of_type = |kind: PhidType| -> Vec<Phid> {
+        phids
+            .iter()
+            .map(|phid| Phid::new(phid.as_str()))
+            .filter(|phid| phid.phid_type() == kind)
+            .collect()
+    };
+    let (revisions, commits) = (of_type(PhidType::REVISION), of_type(PhidType::COMMIT));
+    if revisions.len() + commits.len() != phids.len() {
+        // Objects PHP loads with their own queries and policies.
+        return Err(PageError::Fallback("relationships with other objects"));
+    }
+    let database = state.database();
+    let loaded = storage::load_revisions(database, &revisions).await?;
+    let mut existing: Vec<Phid> = loaded.iter().map(|found| found.phid.clone()).collect();
+    let mut visible: Vec<Phid> = storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?
+    .into_iter()
+    .map(|found| found.phid)
+    .collect();
+    existing.extend(existing_commits(state, &commits).await?);
+    visible.extend(visible_commits(state, viewer, &commits).await?.into_keys());
+    Ok((existing, visible))
 }
 
 /// The editor's transaction for PHP's form post, PHP's refusal, or why
@@ -336,7 +534,7 @@ enum Planned {
 async fn transaction<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    (revision, relationship): (&Revision, Relationship),
+    (subject, relationship): (&Subject, Relationship),
     request: &LoginRequest,
 ) -> Result<Planned, PageError> {
     let selected = posted_phids(request.str("phids").unwrap_or_default());
@@ -349,7 +547,7 @@ async fn transaction<S: WebState>(
         Ok::<Vec<String>, PageError>(
             edges::load_destination_phids(
                 database,
-                std::slice::from_ref(&revision.phid),
+                std::slice::from_ref(subject.phid()),
                 &[relationship.edge_type],
                 None,
             )
@@ -361,50 +559,67 @@ async fn transaction<S: WebState>(
     };
     let list =
         |list: Vec<String>| json!({"type": format!("{}.set", relationship.list), "value": list});
+    let is_commit = matches!(subject, Subject::Commit { .. });
     if all.is_empty() {
         // PHP loads no object, and its edge transaction has no effect: the
-        // editor drops it and saves the revision all the same, as the
-        // list unchanged does.
+        // editor drops it and saves the object all the same, as the list
+        // unchanged does.
+        if is_commit {
+            return Ok(Planned::CommitEdit(Vec::new(), Vec::new()));
+        }
         return Ok(Planned::Edit(list(current().await?)));
     }
-    if relationship == COMMITS {
-        return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
-    }
-    if !all
+    // `setRaisePolicyExceptions(true)`: PHP explains a hidden object.
+    let (existing, visible) = load_objects(state, viewer, &all).await?;
+    let hidden: Vec<&Phid> = existing
         .iter()
-        .all(|phid| Phid::new(phid.as_str()).phid_type() == PhidType::REVISION)
-    {
-        // "Invalid Relationship", or objects PHP loads with their policy.
-        return Err(PageError::Fallback("relationships with other objects"));
+        .filter(|phid| !visible.contains(phid))
+        .collect();
+    match hidden.as_slice() {
+        [] => {}
+        [phid] if phid.phid_type() == PhidType::COMMIT => {
+            return Err(commit_rejection(state).await);
+        }
+        [phid] => {
+            let found = storage::load_revisions(database, std::slice::from_ref(*phid))
+                .await?
+                .pop()
+                .ok_or(PageError::NotFound)?;
+            crate::revision::visible_or_rejected(state, viewer, found, || {
+                crate::error_pages::Controller::new(&system::search::SEARCH_DIALOG, "/search/")
+            })
+            .await?;
+            return Err(PageError::Fallback("objects the viewer can't see"));
+        }
+        // Which one PHP's query raises first.
+        _ => return Err(PageError::Fallback("several objects the viewer can't see")),
     }
-    // `setRaisePolicyExceptions(true)`: PHP explains a hidden one.
-    let phids: Vec<Phid> = all.iter().map(|phid| Phid::new(phid.as_str())).collect();
-    let loaded = storage::load_revisions(database, &phids).await?;
-    let visible = storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        loaded,
-        state.now(),
-    )
-    .await
-    .map_err(internal)?;
-    if !all
-        .iter()
-        .all(|phid| visible.iter().any(|found| found.phid.as_str() == phid))
-    {
-        return Err(PageError::Fallback(
-            "revisions the viewer can't see or which don't exist",
-        ));
+    // The additions are checked in order, once every object loaded.
+    for phid in &added {
+        let loaded = visible.iter().any(|found| found.as_str() == phid);
+        let message = if !loaded {
+            format!(
+                "You can not create a relationship to object \"{phid}\" because the object \
+                 does not exist or could not be loaded."
+            )
+        } else if phid == subject.phid().as_str() {
+            format!(
+                "You can not create a relationship to object \"{phid}\" because objects can \
+                 not be related to themselves."
+            )
+        } else if Phid::new(phid.as_str()).phid_type() != relationship.target {
+            format!(
+                "You can not create a relationship (of type \"{}\") to object \"{phid}\" \
+                 because it is not the right type of object for this relationship.",
+                relationship.key
+            )
+        } else {
+            continue;
+        };
+        return Ok(Planned::Unrelatable(message));
     }
-    // The additions are checked in order, once every object loaded:
-    // revisions the viewer sees can always be related, but not to
-    // themselves.
-    if let Some(phid) = added.iter().find(|phid| *phid == revision.phid.as_str()) {
-        return Ok(Planned::Unrelatable(format!(
-            "You can not create a relationship to object \"{phid}\" because objects can not be \
-             related to themselves."
-        )));
+    if is_commit {
+        return Ok(Planned::CommitEdit(added, removed));
     }
     // An edge the revision has already, or a removal of one it doesn't
     // have, has no effect: the editor drops it and saves the revision.
@@ -527,23 +742,29 @@ pub(crate) async fn dialog<S: WebState>(
     if transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let (revision, relationship) = load(state, &viewer, (&key, &phid)).await?;
-    if relationship == COMMITS && !(method == Method::POST && body_has_form(&body)) {
-        // The commits' dialog and Rust's own forms.
+    let (subject, relationship) = load(state, &viewer, (&key, &phid)).await?;
+    let is_form_post = method == Method::POST && body_has_form(&body);
+    let revision = match &subject {
+        Subject::Revision(revision) => Some(revision.as_ref()),
+        Subject::Commit { .. } => None,
+    };
+    if !is_form_post && (relationship.target != PhidType::REVISION || revision.is_none()) {
+        // The commits' dialog (its source finds commits), the commit's,
+        // and Rust's own forms.
         return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
     }
+    let only_revision = || revision.ok_or(PageError::Fallback(COMMIT_RELATIONSHIPS));
     if style == Style::Phabricator && method == Method::GET {
         return dialog_phabricator(
             state,
             &viewer,
             &headers,
-            (&revision, relationship, &key),
+            (only_revision()?, relationship, &key),
             uri.query(),
         )
         .await;
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    let context = (&revision, relationship, &uri);
     if request.is_post() && request.exists("__form__") {
         // The dialog's form, which `JX.Workflow` posts with Ajax from
         // PHP's pages: answered in JSON.
@@ -553,10 +774,19 @@ pub(crate) async fn dialog<S: WebState>(
         } else {
             web_edit::check_form_post(state, &viewer, &request)?;
         }
-        let done = format!("/D{}", revision.id);
-        let planned = transaction(state, &viewer, (&revision, relationship), &request).await?;
+        let done = subject.done();
+        let planned = transaction(state, &viewer, (&subject, relationship), &request).await?;
         let transaction = match planned {
             Planned::Edit(transaction) => transaction,
+            Planned::CommitEdit(added, removed) => {
+                let commit = subject.phid().as_str();
+                web_edit::apply_commit_revisions(state, &viewer, commit, (&added, &removed))
+                    .await?;
+                if workflow {
+                    return crate::workflow::redirect(state, &viewer, &request, Some(&done)).await;
+                }
+                return Ok(request.redirect(state.config(), &done));
+            }
             Planned::Unrelatable(message) => {
                 let paragraphs = vec![message];
                 return refusal(
@@ -578,11 +808,12 @@ pub(crate) async fn dialog<S: WebState>(
             .collect();
         // The controller's editor continues on no effect, as the edit
         // form's does.
+        let revision = only_revision()?;
         let edit = (revision.id, vec![transaction]);
         match web_edit::apply(state, &viewer, edit, Source::EditForm, false).await {
-            Err(PageError::Fallback(CYCLES)) if relationship != COMMITS => {
+            Err(PageError::Fallback(CYCLES)) if relationship.target == PhidType::REVISION => {
                 let edge_type = relationship.edge_type;
-                let Some(cycle) = find_cycle(state, &revision, edge_type, &parents).await? else {
+                let Some(cycle) = find_cycle(state, revision, edge_type, &parents).await? else {
                     return Err(PageError::Fallback(CYCLES));
                 };
                 let handles =
@@ -616,6 +847,8 @@ pub(crate) async fn dialog<S: WebState>(
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }
+    let revision = only_revision()?;
+    let context = (revision, relationship, &uri);
     // PHP's dialog posts its form; Rust's own posts are the modern page's.
     if style == Style::Phabricator {
         return Err(PageError::Fallback("posts without the form"));
@@ -649,7 +882,7 @@ pub(crate) async fn dialog<S: WebState>(
         .cloned()
         .collect();
     let typed = request.str("rust.add").unwrap_or_default().to_owned();
-    match named_revisions(state, &viewer, &revision, &typed).await? {
+    match named_revisions(state, &viewer, revision, &typed).await? {
         Ok(named) => {
             for phid in named {
                 if !selected.contains(&phid) {
@@ -1052,7 +1285,10 @@ pub(crate) async fn source<S: WebState>(
     let parameters: HashMap<String, String> = datasource::parameters(query.as_deref(), &body);
     match load(state, &viewer, (&key, &phid)).await {
         // `DiffusionCommitRelationshipSource`, which finds commits.
-        Ok((_, relationship)) if relationship == COMMITS => {
+        Ok((subject, relationship))
+            if relationship.target != PhidType::REVISION
+                || matches!(subject, Subject::Commit { .. }) =>
+        {
             return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
         }
         Ok(_) => {}
@@ -1163,14 +1399,34 @@ mod tests {
     }
 
     #[test]
-    fn relationships_are_those_of_revisions() {
-        assert_eq!(relationship("revision.has-parent").unwrap(), PARENTS);
-        assert_eq!(relationship("revision.has-child").unwrap(), CHILDREN);
-        assert_eq!(relationship("revision.has-commit").unwrap(), COMMITS);
-        assert!(matches!(
-            relationship("task.has-parent"),
-            Err(PageError::NotFound)
-        ));
+    fn relationships_are_those_of_revisions_and_commits() {
+        let revision = PhidType::REVISION;
+        assert_eq!(
+            relationship("revision.has-parent", revision).unwrap(),
+            PARENTS
+        );
+        assert_eq!(
+            relationship("revision.has-child", revision).unwrap(),
+            CHILDREN
+        );
+        assert_eq!(
+            relationship("revision.has-commit", revision).unwrap(),
+            COMMITS
+        );
+        assert_eq!(
+            relationship("commit.has-revision", PhidType::COMMIT).unwrap(),
+            COMMIT_REVISIONS
+        );
+        for (key, subject) in [
+            ("task.has-parent", revision),
+            ("commit.has-revision", revision),
+            ("revision.has-parent", PhidType::COMMIT),
+        ] {
+            assert!(matches!(
+                relationship(key, subject),
+                Err(PageError::NotFound)
+            ));
+        }
     }
 
     #[test]

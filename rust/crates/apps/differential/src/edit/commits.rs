@@ -70,6 +70,35 @@ pub(super) async fn load(
     Ok(linked)
 }
 
+/// The commits with these PHIDs the viewer can see, in the order of
+/// `DiffusionCommitQuery` (newest ID first), as `PhabricatorObjectQuery`
+/// loads the objects of the inverse edits.
+pub(super) async fn load_phids(
+    request: &ApiRequest<'_>,
+    phids: &[String],
+) -> Result<Vec<Linked>, MethodError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let context = &request.context;
+    let wanted: Vec<Phid> = phids.iter().map(|phid| Phid::new(phid.as_str())).collect();
+    let found = commit::load_visible_by_phids(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        &wanted,
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    let mut linked = Vec::new();
+    for commit in found.into_values() {
+        linked.push(plan(&context.database, &commit).await?);
+    }
+    linked.sort_by_key(|commit| std::cmp::Reverse(commit.id));
+    Ok(linked)
+}
+
 /// The commit with PHID `phid`, if the viewer can see it.
 pub(super) async fn load_phid(
     request: &ApiRequest<'_>,

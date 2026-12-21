@@ -1,8 +1,13 @@
 //! `parents.add`, `.remove` and `.set`, and the same for `children`: the
 //! "depends on" edges from the revision (5) or to it (6), with the inverse
 //! edit of each revision they link. A new revision gets parents only.
+//!
+//! The relationship dialog's related commits (`revision.has-commit`, edge
+//! 31, never from Conduit) take the same path, with the inverse edit of
+//! each commit (`PhabricatorAuditEditor`) and no cycle.
 
 use phab_conduit::{ApiRequest, MethodError};
+use phab_db::edges;
 use serde_json::Value;
 
 use super::Link;
@@ -43,6 +48,27 @@ pub(super) async fn plan(
     // A new revision's parents need nothing.
     if !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
+    }
+    if edge_type == edges::REVISION_HAS_COMMIT {
+        // Commits make no cycles (`shouldPreventCycles()`).
+        let mut phids = added.clone();
+        phids.extend(removed.iter().cloned());
+        let targets = super::commits::load_phids(request, &phids)
+            .await?
+            .into_iter()
+            .map(|commit| {
+                let is_added = added.contains(&commit.phid);
+                super::commit_target(commit, is_added)
+            })
+            .collect();
+        return Ok(Link {
+            edge_type,
+            phid: super::transaction_phid(),
+            removed,
+            added,
+            targets,
+            cycle: None,
+        });
     }
     let cycle = super::cycles::detect(
         database,
@@ -145,10 +171,13 @@ pub(super) fn parse(
              \"{key}\" on transaction of type \"{edge_type}\")."
         ))));
     }
-    if !phids
-        .iter()
-        .all(|phid| lists::is_phid_of(phid, &["PHID-DREV-", "PHID-USER-"]))
-    {
+    // The relationship dialog's commits are commits it loaded.
+    let types: &[&str] = if edge_type == edges::REVISION_HAS_COMMIT {
+        &["PHID-CMIT-"]
+    } else {
+        &["PHID-DREV-", "PHID-USER-"]
+    };
+    if !phids.iter().all(|phid| lists::is_phid_of(phid, types)) {
         return Err(MethodError::Unsupported("edges to other objects"));
     }
     Ok(Parsed::List(Wanted {
