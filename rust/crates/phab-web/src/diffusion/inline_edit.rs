@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use phab_app_differential::edit::{decode_attributes, encode_attributes};
 use phab_app_differential::{commit as differential_commit, storage};
@@ -64,8 +64,8 @@ use crate::changeset_inlines::{self, Context, PhpInt};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, internal};
 use crate::inline_edit::{
-    CONTEXT_CACHE_VERSION, ContentState, LEGACY_SOURCE, OBJECT_HAS_DRAFT, database_error,
-    int_param, newest_draft, next_done_state,
+    AnswerSetup, CONTEXT_CACHE_VERSION, ContentState, LEGACY_SOURCE, OBJECT_HAS_DRAFT, Renderer,
+    answer, answer_setup, database_error, int_param, newest_draft, next_done_state,
 };
 use crate::login::request::LoginRequest;
 use crate::phui::comment::{RemarkupInput, remarkup_input};
@@ -545,74 +545,6 @@ fn php_bool(request: &LoginRequest, name: &str) -> Option<bool> {
     request.str(name).map(|_| request.bool(name))
 }
 
-/// What the answers need: the viewer's metadata block, the storage
-/// engines' chunk threshold and the "Monospaced Textareas" setting.
-struct AnswerSetup {
-    block: i64,
-    chunk_threshold: Option<i64>,
-    monospaced: bool,
-}
-
-/// Checks what PHP's answer depends on before anything is written.
-async fn answer_setup<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    request: &LoginRequest,
-) -> Result<AnswerSetup, PageError> {
-    let block =
-        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
-    // The language and the postprocessor of the answer's resources.
-    crate::hovercard::viewer_time_zone(state, viewer).await?;
-    let database = state.database();
-    let user = phab_app_settings::preferences::load(database, &viewer.user.phid)
-        .await
-        .map_err(internal)?;
-    let global = phab_app_settings::preferences::load_global(database)
-        .await
-        .map_err(internal)?;
-    let monospaced = match crate::hovercard::setting(&user, global.as_ref(), "monospaced-textareas")
-    {
-        None => false,
-        Some(Value::String(value)) => value == "enabled",
-        Some(_) => return Err(PageError::Fallback("unusual textarea settings")),
-    };
-    let chunk_threshold = phab_app_files::storage::Engines::from_config(state.config())
-        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
-        .chunk_threshold();
-    crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
-    Ok(AnswerSetup {
-        block,
-        chunk_threshold,
-        monospaced,
-    })
-}
-
-/// An `AphrontAjaxResponse` of `payload` with the resources the views
-/// required.
-fn answer<S: WebState>(
-    state: &S,
-    headers: &HeaderMap,
-    resources: &Resources,
-    payload: Value,
-) -> Result<Response, PageError> {
-    let map =
-        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
-    let answer = resources
-        .ajax_answer(&map, state.config(), "default", payload)
-        .ok_or(PageError::Fallback("resources Rust can't find"))?;
-    let body = format!(
-        "for (;;);{}",
-        phab_conduit::json::encode(&Value::Object(answer))
-    );
-    let mut response = crate::datasource::ajax_response(state, headers, body);
-    // PHP's markup, which the parity scripts compare.
-    response.headers_mut().insert(
-        HeaderName::from_static("x-phab-style"),
-        HeaderValue::from_static("phabricator"),
-    );
-    Ok(response)
-}
-
 /// `buildEmptyResponse()`.
 fn empty_answer<S: WebState>(state: &S, headers: &HeaderMap) -> Result<Response, PageError> {
     answer(
@@ -621,24 +553,6 @@ fn empty_answer<S: WebState>(state: &S, headers: &HeaderMap) -> Result<Response,
         &Resources::new(0),
         json!({"inline": [], "view": null}),
     )
-}
-
-/// The renderer of the changeset the editor is in
-/// (`getHTMLRendererByKey()`): unified (`1up`) or side by side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Renderer {
-    OneUp,
-    TwoUp,
-}
-
-impl Renderer {
-    fn of(key: Option<&str>) -> Self {
-        if key == Some("1up") {
-            Self::OneUp
-        } else {
-            Self::TwoUp
-        }
-    }
 }
 
 /// `getRowScaffoldForInline()` of a view without a cell ID, hideable
@@ -1161,6 +1075,7 @@ async fn save<S: WebState>(
         names: HashMap::from([(actor.clone(), viewer.user.user_name.clone())]),
         markup,
         suggestions: HashMap::new(),
+        side_unknown: false,
     };
     let row = match renderer {
         Renderer::OneUp => changeset_inlines::render_one_up_scaffold(

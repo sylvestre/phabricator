@@ -1300,6 +1300,7 @@ async fn inline_comments<S: WebState>(
         names,
         markup,
         suggestions,
+        side_unknown: false,
     };
     Ok((shown, context))
 }

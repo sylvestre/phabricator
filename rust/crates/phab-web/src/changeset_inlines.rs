@@ -170,7 +170,7 @@ fn simplify_context(lines: &[String], is_head: bool) -> Vec<String> {
 /// comment: only changesets of one hunk from the files' first lines have a
 /// context. Lines before the first, which PHP's `array_slice()` would
 /// count from the end, go to PHP.
-fn inline_context(
+pub(crate) fn inline_context(
     changeset: &phab_diff::Changeset,
     is_new_file: bool,
     line: i64,
@@ -907,6 +907,9 @@ pub(crate) struct Context {
     pub(crate) markup: HashMap<String, String>,
     /// The diffs of the comments' suggestions, by comment PHID.
     pub(crate) suggestions: HashMap<String, Suggestion>,
+    /// Whether the side is unknown (`getBool('on_right')` of a request
+    /// without it: `null` in the metadata).
+    pub(crate) side_unknown: bool,
 }
 
 /// What `newSuggestionView()` renders: the changeset of the context's
@@ -1432,6 +1435,9 @@ fn render_detail(
 ) -> Result<String, PageError> {
     resources.require("phui-inline-comment-view-css");
     let mut metadata = inline.metadata(on_right);
+    if context.side_unknown {
+        metadata.insert("on_right".to_owned(), Value::Null);
+    }
     let mut classes = vec!["differential-inline-comment", "inline-comment-element"];
     let ghost = match &inline.ghost {
         Some(ghost) => {
