@@ -422,3 +422,81 @@ mod tests {
         assert!(edited_key(Some("name=x")).is_err());
     }
 }
+
+/// The parameters of a `GET` of an engine's default page, as
+/// `buildSavedQueryFromRequest()` reads them through its search fields
+/// (`AphrontRequest`'s `getStr()`, `getStrList()`, `getBool()`, of the
+/// last value of a repeated key). Parameters which PHP would read as
+/// arrays (`name[]`), which aren't UTF-8 or which hold carriage returns
+/// (which `getStr()` rewrites) are left to PHP; the engine leaves to PHP
+/// what it doesn't run.
+pub(crate) struct RequestQuery {
+    values: Vec<(String, String)>,
+}
+
+impl RequestQuery {
+    pub(crate) fn parse(query: Option<&str>) -> Result<Self, PageError> {
+        let mut values: Vec<(String, String)> = Vec::new();
+        for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+            if key.contains('\u{fffd}') || value.contains('\u{fffd}') {
+                return Err(PageError::Fallback("parameters which aren't UTF-8"));
+            }
+            if key.contains('[') || key.is_empty() || key.starts_with("__") {
+                return Err(PageError::Fallback("search parameters Rust doesn't read"));
+            }
+            if value.contains('\r') {
+                return Err(PageError::Fallback("values with carriage returns"));
+            }
+            match values.iter_mut().find(|(name, _)| *name == key) {
+                Some((_, last)) => *last = value.into_owned(),
+                None => values.push((key.into_owned(), value.into_owned())),
+            }
+        }
+        Ok(Self { values })
+    }
+
+    /// The value of the first of `keys` (a field's key, then its aliases)
+    /// the request has (`getExists()`).
+    fn value(&self, keys: &[&str]) -> Option<&str> {
+        keys.iter().find_map(|wanted| {
+            self.values
+                .iter()
+                .find(|(key, _)| key == wanted)
+                .map(|(_, value)| value.as_str())
+        })
+    }
+
+    /// A text, date, order or select field (`getStr()`): the default
+    /// (`default`) when the request lacks it.
+    pub(crate) fn text(&self, keys: &[&str], default: Value) -> Value {
+        self.value(keys)
+            .map_or(default, |value| Value::String(value.to_owned()))
+    }
+
+    /// A string list, ID or PHID field (`getStrList()`): the items between
+    /// commas and whitespace, `[]` by default.
+    pub(crate) fn list(&self, keys: &[&str]) -> Value {
+        Value::Array(
+            self.value(keys)
+                .map(|value| {
+                    value
+                        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                        .filter(|item| !item.is_empty())
+                        .map(|item| Value::String(item.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    }
+
+    /// A three-state field: `null` for an empty or missing value, else
+    /// `getBool()` (`"true"`, `"false"`, then PHP's cast).
+    pub(crate) fn three_state(&self, keys: &[&str]) -> Value {
+        match self.value(keys) {
+            None | Some("") => Value::Null,
+            Some("true") => Value::Bool(true),
+            Some("false" | "0") => Value::Bool(false),
+            Some(_) => Value::Bool(true),
+        }
+    }
+}

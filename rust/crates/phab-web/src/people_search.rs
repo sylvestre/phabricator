@@ -282,10 +282,6 @@ pub(crate) async fn items<S: WebState>(
 
 /// [`items()`] of the page the pager's `cursor` names, and the answer of
 /// `user.search`, whose cursors name the next and previous pages.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, then `renderResultList()`, in PHP's order"
-)]
 async fn items_paged<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -293,7 +289,6 @@ async fn items_paged<S: WebState>(
     key: &str,
     cursor: Option<search_page::PageCursor>,
 ) -> Result<(Vec<ObjectItem>, Value), PageError> {
-    let is_admin = viewer.user.is_admin;
     let is_approval = key == "approval";
     let mut constraints = Map::new();
     if key == "active" || is_approval {
@@ -305,6 +300,23 @@ async fn items_paged<S: WebState>(
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
     params.insert("limit".to_owned(), json!(crate::search_form::PAGE_SIZE));
+    items_with(state, viewer, chrome, (params, is_approval), cursor).await
+}
+
+/// [`items_paged()`] of `user.search`'s parameters (without a cursor);
+/// `is_approval` says whether the list is the approval queue's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `renderResultList()`, in PHP's order"
+)]
+async fn items_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    chrome: &crate::phui::page::Chrome,
+    (mut params, is_approval): (Map<String, Value>, bool),
+    cursor: Option<search_page::PageCursor>,
+) -> Result<(Vec<ObjectItem>, Value), PageError> {
+    let is_admin = viewer.user.is_admin;
     search_page::PageCursor::insert_param(cursor, &mut params);
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let result = phab_app_people::search::UserSearch
@@ -423,6 +435,20 @@ pub(crate) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
+    if key.is_none() && search_page::has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows
+        // it; what Rust leaves to PHP is checked before writing.
+        engine.check_saved(state, viewer, None).await?;
+        search_page::request_cursor(path, query)?;
+        if engine.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let saved = save_from_get(state, viewer, query).await?;
+        return render_saved(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    if let Some(saved) = key.filter(|key| engine.builtin(Some(key)).is_none()) {
+        return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = engine.check(state, viewer, key, None).await?;
@@ -444,17 +470,7 @@ pub(crate) async fn render<S: WebState>(
         title,
         controls: controls(key, is_admin),
         // `buildApplicationCrumbs()` of `PhabricatorPeopleListController`.
-        crumb_actions: if is_admin {
-            vec![CrumbAction {
-                name: "Create New User".to_owned(),
-                href: "/people/create/".to_owned(),
-                icon: Some("fa-plus-square".to_owned()),
-                workflow: false,
-                disabled: false,
-            }]
-        } else {
-            Vec::new()
-        },
+        crumb_actions: crumb_actions(is_admin),
         table: false,
         new_user: false,
         application_menu: None,
@@ -471,4 +487,252 @@ pub(crate) async fn render<S: WebState>(
     search_page::render_errors(
         state, viewer, headers, path, engine, &frame, resources, query, errors,
     )
+}
+
+/// `GET /people/` with parameters: PHP builds the query from them
+/// (`buildSavedQueryFromRequest()`, every field of the engine, in its
+/// order), saves it (`saveQuery()`) and shows its results. Saves the query
+/// Rust runs like PHP and returns its key; a fulltext query, IDs, PHIDs
+/// and dates are PHP's, before anything is written.
+async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: Option<&str>,
+) -> Result<String, PageError> {
+    let request = crate::search_form::RequestQuery::parse(query)?;
+    let mut parameters = Map::new();
+    parameters.insert("usernames".to_owned(), request.list(&["usernames", "username"]));
+    parameters.insert(
+        "nameLike".to_owned(),
+        request.text(&["nameLike"], Value::String(String::new())),
+    );
+    for (key, _, _) in THREE_STATES {
+        let keys: &[&str] = if key == "isBot" {
+            &["isBot", "isSystemAgent"]
+        } else {
+            &[key]
+        };
+        parameters.insert(key.to_owned(), request.three_state(keys));
+    }
+    if viewer.user.is_admin {
+        parameters.insert("mfa".to_owned(), request.three_state(&["mfa"]));
+    }
+    parameters.insert("createdStart".to_owned(), request.text(&["createdStart"], Value::Null));
+    parameters.insert("createdEnd".to_owned(), request.text(&["createdEnd"], Value::Null));
+    parameters.insert(
+        "query".to_owned(),
+        request.text(&["query"], Value::String(String::new())),
+    );
+    parameters.insert("ids".to_owned(), request.list(&["ids"]));
+    parameters.insert("phids".to_owned(), request.list(&["phids"]));
+    parameters.insert("order".to_owned(), request.text(&["order"], Value::Null));
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    saved_params(&saved, viewer.user.is_admin)?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE.class,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
+/// `user.search`'s constraints and order of a saved query, as
+/// `buildQueryFromParameters()` reads its parameters; what Rust doesn't
+/// run (a fulltext query, IDs, PHIDs, dates, orders but the builtin ones,
+/// "Has MFA" for others than administrators, PHP's constraint exception)
+/// is PHP's.
+fn saved_params(
+    saved: &crate::search_form::SavedQuery,
+    is_admin: bool,
+) -> Result<Map<String, Value>, PageError> {
+    let mut known = vec!["usernames", "nameLike", "mfa", "order", "query", "ids", "phids"];
+    known.extend(["createdStart", "createdEnd"]);
+    known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
+    saved.only(&known)?;
+    if !saved.text("query")?.is_empty()
+        || !saved.list("ids")?.is_empty()
+        || !saved.list("phids")?.is_empty()
+        || !saved.text("createdStart")?.is_empty()
+        || !saved.text("createdEnd")?.is_empty()
+    {
+        return Err(PageError::Fallback("saved query parameters not ported"));
+    }
+    let mut constraints = Map::new();
+    let usernames = saved.list("usernames")?;
+    if !usernames.is_empty() {
+        constraints.insert("usernames".to_owned(), json!(usernames));
+    }
+    let name_like = saved.text("nameLike")?;
+    if !name_like.is_empty() {
+        constraints.insert("nameLike".to_owned(), json!(name_like));
+    }
+    for (key, _, _) in THREE_STATES {
+        if let Some(value) = saved.three_state(key)? {
+            constraints.insert(key.to_owned(), json!(value));
+        }
+    }
+    if let Some(value) = saved.three_state("mfa")? {
+        if !is_admin {
+            return Err(PageError::Fallback("the MFA constraint for other viewers"));
+        }
+        constraints.insert("mfa".to_owned(), json!(value));
+    }
+    let mut params = Map::new();
+    params.insert("constraints".to_owned(), Value::Object(constraints));
+    match saved.order()?.as_deref() {
+        None | Some("") => {}
+        Some(order @ ("newest" | "oldest")) => {
+            params.insert("order".to_owned(), json!(order));
+        }
+        Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+    }
+    params.insert("limit".to_owned(), json!(saved.page_size()));
+    Ok(params)
+}
+
+/// The controls of the search form filled with a saved query's values,
+/// with "Save Query".
+fn saved_controls(
+    saved: &crate::search_form::SavedQuery,
+    is_admin: bool,
+) -> Result<Vec<Control>, PageError> {
+    let mut controls = controls("", is_admin);
+    for control in &mut controls {
+        match control {
+            Control::Text { name, value, .. } => {
+                *value = match name.as_str() {
+                    "usernames" => Some(saved.list("usernames")?.join(", ")),
+                    // `null` renders no value.
+                    "createdStart" | "createdEnd" => match saved.parameters.get(name.as_str()) {
+                        Some(Value::String(text)) => Some(text.clone()),
+                        _ => None,
+                    },
+                    other => Some(saved.text(other)?),
+                };
+            }
+            Control::Select { name, value, .. } if name == "order" => {
+                *value = saved.order()?;
+            }
+            Control::Select { name, value, .. } => {
+                *value = Some(match saved.three_state(name)? {
+                    None => String::new(),
+                    Some(true) => "true".to_owned(),
+                    Some(false) => "false".to_owned(),
+                });
+            }
+            _ => {}
+        }
+    }
+    if let Some(last) = controls.last_mut() {
+        *last = Control::SubmitButton {
+            value: "Search".to_owned(),
+            button: Box::new(crate::phui::views::Button {
+                text: Some("Save Query".to_owned()),
+                icon: Some(crate::phui::views::Icon::new("fa-bookmark")),
+                color: Some("grey"),
+                ..crate::phui::views::Button::link(format!("/search/edit/key/{}/", saved.key))
+            }),
+        };
+    }
+    Ok(controls)
+}
+
+/// `/people/query/<key>/` of a query somebody saved without naming it,
+/// which PHP shows as an "Advanced Search" with its form open, or the
+/// default page of a query built from the request (`from_request`), whose
+/// parameters stay in the pager's links.
+async fn render_saved<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let is_admin = viewer.user.is_admin;
+    let engine = engine(is_admin);
+    let (cursor, base) = if from_request {
+        search_page::request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
+    engine.check_saved(state, viewer, Some(key)).await?;
+    if engine.has_pinned_queries(state, viewer).await? {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let params = saved_params(&saved, is_admin)?;
+    let errors =
+        search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
+            .await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let (items, result) = if errors.is_empty() {
+        items_with(state, viewer, &frame.chrome, (params, false), cursor).await?
+    } else {
+        (Vec::new(), Value::Null)
+    };
+    let pager = search_page::Pager::from_conduit(&base, cursor, &result);
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
+    let controls = saved_controls(&saved, is_admin)?;
+    let resources = Resources::new(0);
+    let query = search_page::Query {
+        result_actions: Vec::new(),
+        key: "advanced",
+        title: "Advanced Search",
+        controls,
+        crumb_actions: crumb_actions(is_admin),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No accounts found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        engine,
+        &frame,
+        resources,
+        query,
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            from_request,
+            query_errors: errors,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+/// `buildApplicationCrumbs()` of `PhabricatorPeopleListController`.
+fn crumb_actions(is_admin: bool) -> Vec<CrumbAction> {
+    if is_admin {
+        vec![CrumbAction {
+            name: "Create New User".to_owned(),
+            href: "/people/create/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: false,
+            disabled: false,
+        }]
+    } else {
+        Vec::new()
+    }
 }

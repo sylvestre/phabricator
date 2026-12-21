@@ -766,6 +766,48 @@ pub(crate) struct Saved {
     pub(crate) query_errors: Vec<String>,
 }
 
+/// The pager's cursor of a default page with query data, and the URI its
+/// links alter: the request's, without `after` and `before`, as
+/// `PhutilURI` writes it back (plain parameters only).
+pub(crate) fn request_cursor(
+    path: &str,
+    query: Option<&str>,
+) -> Result<(Option<PageCursor>, String), PageError> {
+    let plain = |text: &str| {
+        text.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    };
+    let mut cursors = Vec::new();
+    let mut others = Vec::new();
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
+        match pair.split_once('=') {
+            Some(("after" | "before", _)) => cursors.push(pair),
+            Some((name, value)) if plain(name) && plain(value) => others.push(pair),
+            _ => others.push(""),
+        }
+    }
+    let (cursor, _) = PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
+    let base = if others.iter().all(|pair| !pair.is_empty()) {
+        format!("{path}?{}", others.join("&"))
+    } else {
+        // Links Rust can't write like `PhutilURI`: only without a pager.
+        String::new()
+    };
+    Ok((cursor, base))
+}
+
+/// Whether a `GET` of the default page has query data
+/// (`getPassthroughRequestData()` but the pager's and NUX's exempt keys).
+pub(crate) fn has_query_data(query: Option<&str>) -> bool {
+    form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
+        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
+    })
+}
+
 /// The message of `PhabricatorInvalidQueryCursorException` for a cursor
 /// which names no object the query `class` loads.
 pub(crate) fn invalid_cursor_message(cursor: PageCursor, class: &str) -> String {

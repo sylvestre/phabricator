@@ -626,11 +626,11 @@ pub(crate) async fn render<S: WebState>(
     {
         return render_saved(state, viewer, headers, path, saved, query).await;
     }
-    if key.is_none() && has_query_data(query) {
+    if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows it;
         // what Rust leaves to PHP is checked before writing.
         ENGINE.check_saved(state, viewer, None).await?;
-        request_cursor(path, query)?;
+        search_page::request_cursor(path, query)?;
         if ENGINE.has_pinned_queries(state, viewer).await? {
             return Err(PageError::Fallback("saved search queries"));
         }
@@ -747,48 +747,6 @@ fn create_diff() -> CrumbAction {
     }
 }
 
-/// The pager's cursor of a default page with query data, and the URI its
-/// links alter: the request's, without `after` and `before`, as
-/// `PhutilURI` writes it back (plain parameters only).
-fn request_cursor(
-    path: &str,
-    query: Option<&str>,
-) -> Result<(Option<search_page::PageCursor>, String), PageError> {
-    let plain = |text: &str| {
-        text.bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-    };
-    let mut cursors = Vec::new();
-    let mut others = Vec::new();
-    for pair in query
-        .unwrap_or_default()
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-    {
-        match pair.split_once('=') {
-            Some(("after" | "before", _)) => cursors.push(pair),
-            Some((name, value)) if plain(name) && plain(value) => others.push(pair),
-            _ => others.push(""),
-        }
-    }
-    let (cursor, _) = search_page::PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
-    let base = if others.iter().all(|pair| !pair.is_empty()) {
-        format!("{path}?{}", others.join("&"))
-    } else {
-        // Links Rust can't write like `PhutilURI`: only without a pager.
-        String::new()
-    };
-    Ok((cursor, base))
-}
-
-/// Whether a `GET` of the default page has query data
-/// (`getPassthroughRequestData()` but the pager's and NUX's exempt keys).
-fn has_query_data(query: Option<&str>) -> bool {
-    form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
-        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
-    })
-}
-
 /// `/differential/query/<key>/` of a query somebody saved without naming
 /// it, which PHP shows as an "Advanced Search" with its form open.
 async fn render_saved<S: WebState>(
@@ -814,7 +772,7 @@ async fn render_saved_of<S: WebState>(
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
     let (cursor, base) = if from_request {
-        request_cursor(path, query)?
+        search_page::request_cursor(path, query)?
     } else {
         search_page::PageCursor::parse_on(path, Some(key), query)?
     };
