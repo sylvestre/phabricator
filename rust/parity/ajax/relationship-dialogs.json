@@ -1,0 +1,8 @@
+[
+ {"name": "the parent revisions dialog of D1, from its curtain", "path": "/search/rel/revision.has-parent/{D1}/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}},
+ {"name": "the child revisions dialog of D1, from its curtain", "path": "/search/rel/revision.has-child/{D1}/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}},
+ {"name": "the parent revisions dialog of D2, which has a parent", "path": "/search/rel/revision.has-parent/{D2}/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "3"}},
+ {"name": "the child revisions dialog of D9131", "path": "/search/rel/revision.has-child/{D9131}/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}},
+ {"name": "the commits dialog of D1 (its source finds commits)", "path": "/search/rel/revision.has-commit/{D1}/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}},
+ {"name": "the parent revisions dialog of a revision which doesn't exist", "path": "/search/rel/revision.has-parent/PHID-DREV-doesnotexist0000000/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}}
+]

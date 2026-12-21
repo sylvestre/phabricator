@@ -346,6 +346,17 @@ pub(crate) async fn payload<S: WebState>(
     answer(state, request, &resources, payload)
 }
 
+/// `AphrontDialogResponse` of a dialog Rust rendered itself (`html`,
+/// standalone) to a workflow request, with the resources it required.
+pub(crate) fn dialog_html<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    resources: &Resources,
+    html: &str,
+) -> Result<Response, PageError> {
+    answer(state, request, resources, json!({ "dialog": html }))
+}
+
 /// An `AphrontAjaxResponse` of `payload` with the resources the views
 /// required.
 fn answer<S: WebState>(

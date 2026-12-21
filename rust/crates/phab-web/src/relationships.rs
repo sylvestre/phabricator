@@ -760,11 +760,27 @@ pub(crate) async fn dialog<S: WebState>(
             &viewer,
             &headers,
             (only_revision()?, relationship, &key),
-            uri.query(),
+            (uri.query(), None),
         )
         .await;
     }
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    // The dialog a revision's curtain opens (`JX.Workflow` posts the link
+    // without `__form__`, which isn't `isFormPost()`): the dialog alone.
+    if style == Style::Phabricator
+        && request.is_post()
+        && !request.exists("__form__")
+        && crate::workflow::is_workflow(&request)
+    {
+        return dialog_phabricator(
+            state,
+            &viewer,
+            request.headers(),
+            (only_revision()?, relationship, &key),
+            (uri.query(), Some(&request)),
+        )
+        .await;
+    }
     if request.is_post() && request.exists("__form__") {
         // The dialog's form, which `JX.Workflow` posts with Ajax from
         // PHP's pages: answered in JSON.
@@ -966,7 +982,7 @@ async fn dialog_phabricator<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     (revision, relationship, key): (&Revision, Relationship, &str),
-    query: Option<&str>,
+    (query, workflow): (Option<&str>, Option<&LoginRequest>),
 ) -> Result<Response, PageError> {
     use crate::phui::page::{self, Chrome};
     use crate::phui::views::{Crumb, Header};
@@ -986,8 +1002,18 @@ async fn dialog_phabricator<S: WebState>(
     )
     .await?;
     let selected = selector_handles(state, viewer, &current).await?;
-    let chrome = Chrome::load(state, viewer, headers).await?;
-    let mut resources = Resources::new(0);
+    // A workflow request's answer is the dialog alone, its resources in
+    // the request's block.
+    let (chrome, mut resources) = match workflow {
+        Some(request) => (
+            None,
+            crate::workflow::dialog_resources(state, viewer, request).await?,
+        ),
+        None => (
+            Some(Chrome::load(state, viewer, headers).await?),
+            Resources::new(0),
+        ),
+    };
     let escape = crate::diff_html::escape;
 
     // `buildDialog()`: the nodes, the search form and the boxes.
@@ -1170,12 +1196,23 @@ async fn dialog_phabricator<S: WebState>(
         Attrs::new()
             .with(
                 "class",
-                "aphront-dialog-view phabricator-object-selector-dialog",
+                // `willSendResponse()` makes a workflow request's dialog
+                // standalone (`setIsStandalone()`).
+                if workflow.is_some() {
+                    "aphront-dialog-view phabricator-object-selector-dialog \
+                     aphront-dialog-view-standalone"
+                } else {
+                    "aphront-dialog-view phabricator-object-selector-dialog"
+                },
             )
             .with("sigil", "jx-dialog")
             .with("role", "dialog"),
         Some(&content),
     );
+    let Some(chrome) = chrome else {
+        let request = workflow.ok_or(PageError::Fallback("a workflow request"))?;
+        return crate::workflow::dialog_html(state, request, &resources, &dialog);
+    };
     let crumbs = crate::phui::views::crumbs(
         &mut resources,
         &[],
