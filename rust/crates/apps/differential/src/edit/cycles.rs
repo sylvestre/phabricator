@@ -26,10 +26,22 @@ const DEPENDS_ON: i64 = edges::REVISION_DEPENDS_ON_REVISION;
 /// long.
 const BUDGET: usize = 100_000;
 
-/// The cycle PHP finds once the edges of `edge_type` (5, the parents, or 6,
-/// the children) from `revision` to `added` are written and those to
-/// `removed` deleted, as PHIDs: the path, then the node it came back to.
-/// `None` when the edit adds no edge or makes no cycle.
+/// An edit of the related revisions of `edge_type` (5, the parents, or 6,
+/// the children): the PHIDs it adds edges to, in order, and those it
+/// removes edges to.
+pub struct Change<'a> {
+    /// 5 or 6.
+    pub edge_type: i64,
+    /// The PHIDs edges are added to, in the order of the edit.
+    pub added: &'a [String],
+    /// The PHIDs edges are removed from.
+    pub removed: &'a [String],
+}
+
+/// The cycle PHP finds once the edges of `edge_type` from `revision` to
+/// `added` are written and those to `removed` deleted, as PHIDs: the path,
+/// then the node it came back to. `None` when the edit adds no edge or
+/// makes no cycle.
 pub async fn detect(
     database: &Database,
     revision: &str,
@@ -37,30 +49,56 @@ pub async fn detect(
     added: &[String],
     removed: &[String],
 ) -> Result<Option<Vec<String>>, MethodError> {
-    if added.is_empty() {
+    let change = Change {
+        edge_type,
+        added,
+        removed,
+    };
+    detect_after(database, revision, &[change]).await
+}
+
+/// [`detect()`] for the last of `changes`, the others written before it
+/// by the edit's earlier edge editors (in the same second: their edges
+/// come after the last one's in each list).
+pub async fn detect_after(
+    database: &Database,
+    revision: &str,
+    changes: &[Change<'_>],
+) -> Result<Option<Vec<String>>, MethodError> {
+    let Some(last) = changes.last() else {
+        return Ok(None);
+    };
+    if last.added.is_empty() {
         return Ok(None);
     }
-    let parents = edge_type == DEPENDS_ON;
     // The new "depends on" edges by source, newest first, and the deleted ones.
     let mut new: HashMap<String, Vec<String>> = HashMap::new();
     let mut deleted: HashSet<(String, String)> = HashSet::new();
-    for phid in added {
-        let (src, dst) = if parents {
-            (revision.to_owned(), phid.clone())
-        } else {
-            (phid.clone(), revision.to_owned())
+    for change in changes {
+        let parents = change.edge_type == DEPENDS_ON;
+        let edge = |phid: &String| {
+            if parents {
+                (revision.to_owned(), phid.clone())
+            } else {
+                (phid.clone(), revision.to_owned())
+            }
         };
-        new.entry(src).or_default().insert(0, dst);
-    }
-    for phid in removed {
-        deleted.insert(if parents {
-            (revision.to_owned(), phid.clone())
-        } else {
-            (phid.clone(), revision.to_owned())
-        });
+        for phid in change.added {
+            let (src, dst) = edge(phid);
+            deleted.remove(&(src.clone(), dst.clone()));
+            new.entry(src).or_default().insert(0, dst);
+        }
+        for phid in change.removed {
+            let (src, dst) = edge(phid);
+            if let Some(list) = new.get_mut(&src) {
+                list.retain(|known| *known != dst);
+            }
+            deleted.insert((src, dst));
+        }
     }
     // `ipull($this->addEdges, 'src')`: each edge, then its inverse.
-    let sources: Vec<String> = added
+    let sources: Vec<String> = last
+        .added
         .iter()
         .flat_map(|phid| [revision.to_owned(), phid.clone()])
         .collect();

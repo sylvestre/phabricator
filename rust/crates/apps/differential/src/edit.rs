@@ -475,6 +475,9 @@ struct Wanted {
     projects: Option<lists::Wanted>,
     /// Parent or child revisions added, removed or set, with the edge type.
     stack: Option<(i64, lists::Wanted)>,
+    /// The edge editor's exception for a parent or child which isn't a
+    /// PHID (`checkEdgeList()`).
+    stack_refused: Option<MethodError>,
     /// The `inline` transactions.
     inlines: Vec<inlines::Wanted>,
     /// How many inline comments come before the comment, for the order of
@@ -654,6 +657,15 @@ fn wanted(
             return Err(MethodError::Unsupported("empty transaction lists"));
         }
         wanted.nothing = true;
+    }
+    // The edge editor refuses a value which isn't a PHID after the
+    // validation (which a new revision needs), before the capability checks:
+    // Rust answers it when the edge is the only transaction.
+    if let Some(error) = wanted.stack_refused.take() {
+        if is_new || wanted.order != [Action::Stack] || *source != Source::Conduit {
+            return Err(MethodError::Unsupported("edge lists PHP refuses"));
+        }
+        return Err(error);
     }
     wanted.from_web = matches!(source, Source::Web { .. } | Source::EditForm);
     // The comment form's inline state follows its actions.
@@ -885,7 +897,7 @@ fn wanted_field(
         return Ok(());
     }
     let Some(field) = custom_fields::Field::of_conduit_key(kind) else {
-        return wanted_list(wanted, kind, value);
+        return wanted_list(wanted, (kind, value), typing);
     };
     if wanted.order.contains(&Action::Custom(field)) {
         return Err(MethodError::Unsupported("transactions not ported"));
@@ -899,7 +911,11 @@ fn wanted_field(
 
 /// A list transaction (`reviewers.add`, `parents.set`, ...): one of each
 /// list is ported.
-fn wanted_list(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), MethodError> {
+fn wanted_list(
+    wanted: &mut Wanted,
+    (kind, value): (&str, &Value),
+    typing: Option<bool>,
+) -> Result<(), MethodError> {
     let unsupported = || MethodError::Unsupported("transactions not ported");
     let Some((list, "add" | "remove" | "set")) = kind.split_once('.') else {
         return Err(unsupported());
@@ -924,7 +940,17 @@ fn wanted_list(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), Met
             } else {
                 edges::REVISION_DEPENDED_ON_BY_REVISION
             };
-            wanted.stack = Some((edge_type, lists::parse(kind, value, &["PHID-DREV-"])?));
+            let list = match stack::parse(kind, value, edge_type, typing)? {
+                stack::Parsed::List(list) => list,
+                stack::Parsed::NotPhids(error) => {
+                    wanted.stack_refused = Some(error);
+                    lists::Wanted {
+                        operation: lists::Operation::of(kind),
+                        phids: Vec::new(),
+                    }
+                }
+            };
+            wanted.stack = Some((edge_type, list));
             wanted.order.push(Action::Stack);
         }
         _ => return Err(unsupported()),
@@ -3312,18 +3338,18 @@ async fn plan_links(
     // Parents or children the revision has already have no effect: the
     // editor drops them as it continues on no effect. combineTransactions()
     // merges the dependencies into the parents (both edges of type 5).
-    let (stack, dependency) = match &wanted.stack {
+    let stack = match &wanted.stack {
         Some((edge_type, edit)) => {
             let parents = *edge_type == edges::REVISION_DEPENDS_ON_REVISION;
-            if !parents && !named.is_empty() {
-                return Err(MethodError::Unsupported("children and dependencies"));
-            }
             let merged: &[String] = if parents { &unmentionable } else { &[] };
             let planned = stack::plan(request, revision, *edge_type, (edit, merged)).await;
-            let stack = drop_no_effect((request, wanted.continues), revision, planned).await?;
-            (stack, None)
+            drop_no_effect((request, wanted.continues), revision, planned).await?
         }
-        None => (None, dependencies::plan(request, revision, named).await?),
+        None => None,
+    };
+    let dependency = match &wanted.stack {
+        Some((edges::REVISION_DEPENDS_ON_REVISION, _)) => None,
+        _ => dependencies::plan(request, revision, named, stack.as_ref()).await?,
     };
     let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);

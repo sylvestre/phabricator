@@ -6,6 +6,7 @@ use phab_conduit::{ApiRequest, MethodError};
 use phab_db::edges;
 
 use super::Link;
+use super::cycles::Change;
 use crate::storage::Revision;
 
 /// `(int)trim($monogram, 'dD')`.
@@ -45,22 +46,35 @@ pub(super) async fn named(
     super::other_revisions(request, &revision.phid, ids).await
 }
 
-/// The dependencies on `found` the edit adds, when it edits no parents.
-/// PHP refuses cycles once it wrote the edges: the link carries the
-/// exception.
+/// The dependencies on `found` the edit adds, when it edits no parents:
+/// after the children it edits (`children`, written by an earlier edge
+/// editor). PHP refuses cycles once it wrote the edges: the link carries
+/// the exception.
 pub(super) async fn plan(
     request: &ApiRequest<'_>,
     revision: &Revision,
     found: Vec<Revision>,
+    children: Option<&Link>,
 ) -> Result<Option<Link>, MethodError> {
     let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
     let mut link = super::plan_link(request, &revision.phid, edge_type, found).await?;
     if let Some(link) = &mut link {
+        let mut changes: Vec<Change<'_>> = children
+            .iter()
+            .map(|children| Change {
+                edge_type: children.edge_type,
+                added: &children.added,
+                removed: &children.removed,
+            })
+            .collect();
+        changes.push(Change {
+            edge_type,
+            added: &link.added,
+            removed: &[],
+        });
         let database = &request.context.database;
-        let phid = revision.phid.as_str();
-        link.cycle = super::cycles::detect(database, phid, edge_type, &link.added, &[])
-            .await?
-            .map(|cycle| super::cycles::message(&cycle));
+        let cycle = super::cycles::detect_after(database, revision.phid.as_str(), &changes).await?;
+        link.cycle = cycle.map(|cycle| super::cycles::message(&cycle));
     }
     Ok(link)
 }

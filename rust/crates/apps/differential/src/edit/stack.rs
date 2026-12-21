@@ -3,6 +3,7 @@
 //! edit of each revision they link. A new revision gets parents only.
 
 use phab_conduit::{ApiRequest, MethodError};
+use serde_json::Value;
 
 use super::Link;
 use super::lists::{self, Operation, Wanted};
@@ -68,4 +69,80 @@ pub(super) async fn plan(
         targets,
         cycle,
     })
+}
+
+/// What the edit engine reads of a `parents` or `children` value
+/// (`ConduitPHIDListParameterType`, then `checkEdgeList()`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Parsed {
+    /// A list of revision or user PHIDs.
+    List(Wanted),
+    /// A list with a string which isn't a PHID: the edge editor refuses its
+    /// first once the transactions are validated, before the capability
+    /// checks, with this exception.
+    NotPhids(MethodError),
+}
+
+/// The value of a `parents` or `children` transaction of type `kind`.
+/// Values the parameter type refuses get its exception in strictly typed
+/// Conduit calls (`typing`), and are left to PHP otherwise.
+pub(super) fn parse(
+    kind: &str,
+    value: &Value,
+    edge_type: i64,
+    typing: Option<bool>,
+) -> Result<Parsed, MethodError> {
+    let unsupported = || MethodError::Unsupported("list values other than PHIDs");
+    let strict = typing == Some(true);
+    let refused = |key: &str, message: &str| {
+        phab_conduit::pager::core_error(format!(
+            "Exception when processing transaction of type \"{kind}\": Error while reading \
+             \"{key}\": {message}"
+        ))
+    };
+    let items = match value {
+        Value::Array(items) => items,
+        Value::Object(map) if strict && !map.is_empty() => {
+            return Err(refused("value", "Expected a list, but value is an object."));
+        }
+        Value::String(_) | Value::Number(_) | Value::Bool(_) if strict => {
+            return Err(refused("value", "Expected a list, but value is not a list."));
+        }
+        _ => return Err(unsupported()),
+    };
+    let mut phids = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item.as_str() {
+            Some(text) => phids.push(text.to_owned()),
+            None if strict => {
+                return Err(refused(
+                    &format!("value[{index}]"),
+                    "Expected string, got something else.",
+                ));
+            }
+            None => return Err(unsupported()),
+        }
+    }
+    // `phid_get_type()`: `PHID-`, four characters other than `-`, `-`.
+    let is_phid = |text: &str| {
+        text.strip_prefix("PHID-").is_some_and(|rest| {
+            rest.len() > 4 && rest.as_bytes()[4] == b'-' && !rest.as_bytes()[..4].contains(&b'-')
+        })
+    };
+    if let Some(key) = phids.iter().find(|phid| !is_phid(phid)) {
+        return Ok(Parsed::NotPhids(phab_conduit::pager::core_error(format!(
+            "Edge transactions must have destination PHIDs as in edge lists (found key \
+             \"{key}\" on transaction of type \"{edge_type}\")."
+        ))));
+    }
+    if !phids
+        .iter()
+        .all(|phid| lists::is_phid_of(phid, &["PHID-DREV-", "PHID-USER-"]))
+    {
+        return Err(MethodError::Unsupported("edges to other objects"));
+    }
+    Ok(Parsed::List(Wanted {
+        operation: Operation::of(kind),
+        phids,
+    }))
 }
