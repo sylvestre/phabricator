@@ -191,7 +191,7 @@ pub(crate) async fn edit<S: WebState>(
                 name_error: shown.name,
                 uri_error: shown.uri,
                 status_error: shown.status,
-                ..modern_page(state, &viewer, &request.uri, &hook, Vec::new())
+                ..modern_page(state, &viewer, &request.uri, &hook, &[])
             };
             return Ok(crate::style::unwritten(Page(page).into_response()));
         }
@@ -713,7 +713,7 @@ async fn form_page<S: WebState>(
         }
         return render_phabricator(state, viewer, request.headers(), hook, &tags).await;
     }
-    Ok(Page(modern_page(state, viewer, uri, hook, tags)).into_response())
+    Ok(Page(modern_page(state, viewer, uri, hook, &tags)).into_response())
 }
 
 /// The modern form of `hook`, with its values.
@@ -722,7 +722,7 @@ fn modern_page<S: WebState>(
     viewer: &WebUser,
     uri: &Uri,
     hook: &Webhook,
-    tags: Vec<Phid>,
+    tags: &[Phid],
 ) -> EditPage {
     EditPage {
         shell: Shell::for_user(state.config(), viewer, "Edit Webhook", current(uri)),

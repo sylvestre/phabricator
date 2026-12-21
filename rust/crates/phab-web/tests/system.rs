@@ -1216,14 +1216,7 @@ async fn spaces_are_created(test_db: &TestDatabase) {
     for (fields, reason) in refused {
         let response = post_as(test_db, "root", "/spaces/create/", fields, None).await;
         if *reason == MODERN_REFUSAL {
-            // PHP's refusal on the modern form, nothing written.
-            assert_eq!(response.status(), StatusCode::OK, "{fields:?}");
-            let page = text(response).await;
-            assert!(
-                page.contains("<ul class=\"errors\" role=\"alert\">"),
-                "{page}"
-            );
-            assert!(page.contains("<h1>Create Space</h1>"), "{page}");
+            modern_refusal(response, "<h1>Create Space</h1>").await;
             continue;
         }
         assert_eq!(fallback_reason(&response), *reason, "{fields:?}");
@@ -1233,6 +1226,17 @@ async fn spaces_are_created(test_db: &TestDatabase) {
 /// The cases of the space forms which show the modern form again with
 /// PHP's errors.
 const MODERN_REFUSAL: &str = "the modern form's errors";
+
+/// The modern form again with PHP's errors, nothing written.
+async fn modern_refusal(response: Response, title: &str) {
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{page}"
+    );
+    assert!(page.contains(title), "{page}");
+}
 
 /// One set of databases for every page: creating them is what makes
 /// these tests slow.

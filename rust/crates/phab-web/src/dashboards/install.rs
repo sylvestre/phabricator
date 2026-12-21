@@ -191,13 +191,13 @@ const WORKFLOWS: [(&str, &str, &str, &str); 4] = [
 /// the dashboard on (and the item's user, for a personal item).
 enum Outcome {
     /// PHP's dialog, and the same dialog in the modern style.
-    Dialog(Box<(Dialog, Modern)>),
+    Dialog(Dialog, Box<Modern>),
     Install(Engine, Option<Phid>),
 }
 
 impl Outcome {
     fn dialog(dialog: Dialog, modern: Modern) -> Self {
-        Self::Dialog(Box::new((dialog, modern)))
+        Self::Dialog(dialog, Box::new(modern))
     }
 }
 
@@ -726,8 +726,7 @@ pub(super) async fn install<S: WebState>(
         }
     };
     let (engine, custom) = match outcome {
-        Outcome::Dialog(dialogs) => {
-            let (dialog, modern) = *dialogs;
+        Outcome::Dialog(dialog, modern) => {
             return dialogs::answer(state, viewer, &request, &dialog, || {
                 modern.render(state, viewer, &request, &dashboard)
             })
