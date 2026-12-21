@@ -622,6 +622,47 @@ async fn accepts_and_updates_the_status() {
     test_db.drop_databases().await;
 }
 
+/// Someone who isn't a reviewer becomes one by accepting
+/// (`applyReviewerEffect()` always affects the actor).
+#[tokio::test]
+async fn accepting_makes_the_actor_a_reviewer() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_differential`.differential_reviewer \
+             WHERE reviewerPHID = 'PHID-USER-bob'",
+        )
+        .await;
+
+    let Response::Envelope(Envelope {
+        error_code: None, ..
+    }) = edit(
+        &context,
+        json!({"objectIdentifier": "D1", "transactions": [{"type": "accept", "value": true}]}),
+    )
+    .await
+    else {
+        panic!("expected an answer");
+    };
+    assert_eq!(
+        review_state(&test_db).await,
+        (
+            "accepted".to_owned(),
+            vec![
+                ("PHID-USER-carol".to_owned(), "resigned - - {}".to_owned()),
+                (
+                    "PHID-USER-bob".to_owned(),
+                    "accepted PHID-DIFF-1 PHID-USER-bob {\"sticky\":null}".to_owned()
+                ),
+            ]
+        )
+    );
+
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn comments_fix_a_stale_status() {
     let Some((test_db, context)) = setup().await else {

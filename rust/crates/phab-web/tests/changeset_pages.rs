@@ -476,6 +476,9 @@ async fn the_attach_form_redirects_to_the_revision_edit_form() {
         ("revisionID=1", "/differential/revision/attach/8/to/1/"),
         ("revisionID=", "/differential/revision/attach/8/to/"),
         ("", "/differential/revision/attach/8/to/"),
+        // `(int)` of the value.
+        ("revisionID=1x", "/differential/revision/attach/8/to/1/"),
+        ("revisionID=x1", "/differential/revision/attach/8/to/"),
     ] {
         let request = post(
             "/differential/diff/8/",
@@ -501,7 +504,7 @@ async fn the_attach_form_redirects_to_the_revision_edit_form() {
             "invalid CSRF tokens",
         ),
         (
-            format!("__form__=1&__csrf__={token}&revisionID=1x"),
+            format!("__form__=1&__csrf__={token}&revisionID=1e3"),
             "unusual revision IDs",
         ),
     ] {

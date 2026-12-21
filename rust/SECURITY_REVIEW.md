@@ -526,6 +526,17 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Panneaux d'application** : 404 après les mêmes contrôles ; rien d'autre n'est lu.
 - **Image de dépôt** : seul le retour à l'image par défaut est écrit, après le 404, les contrôles de vue et de modification du dépôt et le CSRF ; les fichiers ne sont jamais lus par Rust (tout autre choix va à PHP).
 
+**Ajouts du 21 décembre, revues et Herald** (branche `wip/review-herald` ; `rust/crates/apps/differential/src/{edit.rs,edit/ai_change.rs}`, `rust/crates/phab-web/src/{web_edit,mute,subscriptions,policy_edit,diff_page,flags}.rs`, `herald/{create,rule_edit}.rs`) :
+
+- **Revue par quelqu'un qui n'est pas relecteur** : accepter ou demander des changements ajoute l'acteur comme relecteur (une ligne `differential_reviewer`), comme `applyReviewerEffect()` ; démissionner sans être relecteur demande une autorité sur un relecteur (projet dont l'acteur est membre), sinon le refus de PHP. Les contrôles existants restent avant : révision visible, refus de `validateAction()` (révision fermée, brouillon, auteur), CSRF pour le web. Aucune capacité d'édition n'est demandée, comme PHP (les revues s'appliquent sans `CAN_EDIT`).
+- **Approbation d'un changement IA refusée** (case non cochée, diff périmé) : le dialogue « Validation Errors » de PHP, dessiné avant toute écriture ; les messages ne citent que l'identifiant du diff en attente, que le lecteur voit déjà sur la page. Une approbation que le lecteur ne peut pas faire (changement déjà approuvé, bot, révision fermée) est ignorée, comme le formulaire de PHP.
+- **Dialogues du formulaire de commentaire en JSON** (requêtes de workflow) : après le contrôle CSRF de workflow ; les champs cachés renvoient seulement ce que le lecteur a posté (`passthrough_parameters()`), comme PHP.
+- **Commentaire sur une révision inexistante** : 404 de PHP avant le contrôle CSRF, comme le moteur d'édition (qui charge l'objet d'abord) ; une révision existante mais invisible reste à PHP.
+- **Mise en sourdine** : une révision inexistante donne le « 400 Bad Request » de PHP ; une révision invisible l'exception de politique de PHP (« Restricted Differential Revision », la politique de vue opaque), qui ne révèle que ce que PHP révèle. Rien n'est écrit.
+- **Politiques personnalisées** : la règle de la phase lunaire est enregistrée telle que postée (comme PHP) ; une règle d'un autre type d'objet donne l'exception de PHP, sans écriture, après le contrôle CSRF.
+- **Règles Herald** : les actions de drapeau (`flag`, `unflag`) sont enregistrées avec la valeur postée, comme PHP, y compris sur une règle globale (où PHP ne les applique pas) ; le moteur Herald de Rust ne les applique pas (les éditions des révisions concernées vont à PHP comme avant). Le choix du type de règle posté redirige sans contrôle CSRF, comme PHP (rien n'est écrit) ; le formulaire d'objet posté vérifie le CSRF avant de redessiner ses erreurs, et tout nom d'objet qui pourrait exister va à PHP (requête d'objets, politique d'édition).
+- **Diff : identifiant de révision** : `(int)` de PHP sur les chiffres en tête ; le résultat ne sert qu'à l'URI de redirection (aucune lecture ni écriture).
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.

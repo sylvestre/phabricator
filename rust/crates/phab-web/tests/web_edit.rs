@@ -996,6 +996,10 @@ async fn muting_writes_the_muted_by_edge() {
 
     let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "muting other objects");
+    // A revision which doesn't exist: PHP's 400, nothing written.
+    let response = post(&test_db, "/subscriptions/mute/PHID-DREV-nope/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(text(response).await, "400 Bad Request");
     let workflow = [
         ("__form__", "1"),
         ("__csrf__", token.as_str()),
