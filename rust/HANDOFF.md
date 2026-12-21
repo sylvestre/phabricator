@@ -74,7 +74,7 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 
 ### Fallbacks real users hit (`wip/fallback-audit`, 2026-12-21)
 
-The corpora don't show what real users hit: `rust/FALLBACK_AUDIT.md` lists every fallback site (3,330 at `20261221.4`, by area, family, class and frequency, from `rust/scripts/fallback-sites.py`) and ranks the common ones. `page-compare.py --viewer-pages common` probes them. `wip/fallback-audit` ported the first two: saved and reordered queries (Differential pages, list pages, the header's scope menu) and the cursor pagers of the revision, people and file lists. Next: the pagers of the other lists (S each), query strings PHP saves a query from (M), logged-out viewers (L).
+The corpora don't show what real users hit: `rust/FALLBACK_AUDIT.md` lists every fallback site (3,330 at `20261221.4`, by area, family, class and frequency, from `rust/scripts/fallback-sites.py`) and ranks the common ones. `page-compare.py --viewer-pages common` probes them. `wip/fallback-audit` ported the first two: saved and reordered queries (Differential pages, list pages, the header's scope menu) and the cursor pagers of the revision, people and file lists. Next: the pagers of the other lists (S each), query strings PHP saves a query from (M), logged-out viewers (L). `wip/common-fallbacks` then ported the pagers of the other lists, parameters on named queries' and object pages, `/D…?__ajax__` and `?large=`, Diffusion's history offsets and the default Differential query with parameters (which saves its query as PHP does); `COMMON_PAGES` is 56 / 20 / 0.
 
 ### What is left to PHP, by class (`wip/sweep`, 2026-12-21)
 
