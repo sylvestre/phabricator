@@ -881,7 +881,8 @@ pub(crate) struct NewChanges {
 }
 
 /// The `id` of a query string of `id` and `vs` parameters, each at most
-/// once and a plain positive integer; other query strings are PHP's.
+/// once and a plain positive integer, and `large`; other query strings
+/// are PHP's.
 fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
     let Some(query) = query else {
         return Ok(None);
@@ -892,6 +893,17 @@ fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
         let Some((key, value)) = pair.split_once('=') else {
             return Err(PageError::Fallback("a query string"));
         };
+        // `large`: the expanded large diff, which only changes a large
+        // diff's page (left to PHP) but for the request URI the download
+        // link keeps.
+        if key == "large"
+            && !seen.contains(&key)
+            && !value.is_empty()
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            seen.push(key);
+            continue;
+        }
         if !matches!(key, "id" | "vs")
             || seen.contains(&key)
             || value.is_empty()
@@ -923,19 +935,34 @@ pub(crate) async fn render<S: WebState>(
     (query, versus): (Option<&str>, Option<i64>),
     new_changes: Option<NewChanges>,
 ) -> Result<Response, PageError> {
+    // `__ajax__` on a GET of the page (not Quicksand's) draws the same
+    // page; the request URI the download link keeps holds it.
+    let raw_query = query;
+    let without_ajax = query.map(|query| {
+        query
+            .split('&')
+            .filter(|pair| pair.split('=').next() != Some("__ajax__"))
+            .collect::<Vec<_>>()
+            .join("&")
+    });
+    let query = if without_ajax.as_deref() == query {
+        query
+    } else {
+        without_ajax.as_deref()
+    };
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
     // `?id=`: the diff shown (`getNewDiffID()`), and `?vs=`, the diff it is
-    // compared with (`getOldDiffID()`, which the caller checked: `versus`);
-    // other parameters (`download`, `large`...) are PHP's.
+    // compared with (`getOldDiffID()`, which the caller checked: `versus`),
+    // and `large`; other parameters (`download`...) are PHP's.
     let query = query.filter(|query| !query.is_empty());
-    if query.is_some() && new_changes.is_some() {
+    if raw_query.is_some_and(|query| !query.is_empty()) && new_changes.is_some() {
         return Err(PageError::Fallback("a query string"));
     }
     let requested = diff_parameters(query)?;
     // `buildCurtain()`: the request's URI with `download=true`.
-    let download_uri = match (query, new_changes.is_some()) {
+    let download_uri = match (raw_query.filter(|query| !query.is_empty()), new_changes.is_some()) {
         (_, true) => format!("/D{}/new/?download=true", revision.id),
         (Some(query), false) => format!("/D{}?{query}&download=true", revision.id),
         (None, false) => format!("/D{}?download=true", revision.id),
@@ -2631,7 +2658,7 @@ mod tests {
             Some(Some("34".to_owned()))
         );
         assert_eq!(diff_parameters(Some("vs=12")).ok(), Some(None));
-        for query in ["id=012", "vs=1&vs=2", "id=", "large=true", "id=1&", "vs=-1"] {
+        for query in ["id=012", "vs=1&vs=2", "id=", "large=a&large=b", "id=1&", "vs=-1"] {
             assert!(diff_parameters(Some(query)).is_err(), "{query}");
         }
     }

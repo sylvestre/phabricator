@@ -84,7 +84,7 @@ pub(crate) async fn render<S: WebState>(
     let cursor = search_page::PageCursor::parse_key(query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let unread = key == "unread";
-    let (shown, loaded, (next, previous)) =
+    let (shown, loaded, ((next, previous), head)) =
         notification_panel::load_paged(state, viewer, unread, (cursor, PAGE_SIZE)).await?;
     let pager = search_page::Pager::from_cursor(
         path,
@@ -141,11 +141,9 @@ pub(crate) async fn render<S: WebState>(
         ..Button::link("/notification/clear/")
     };
     button.view.workflow = true;
-    if let Some((story, _)) = shown.first() {
-        button.href = Some(format!(
-            "/notification/clear/?chronoKey={}",
-            story.row.chronological_key
-        ));
+    // `head($notifications)`: the oldest one before a cursor.
+    if let Some(head) = head.filter(|_| !shown.is_empty()) {
+        button.href = Some(format!("/notification/clear/?chronoKey={head}"));
     } else {
         rendered = div("phabricator-notification no-notifications", no_data);
         button.disabled = true;

@@ -151,6 +151,7 @@ pub(crate) async fn render<S: WebState>(
             keys: None,
             references: None,
             after: None,
+            before: None,
             limit: FEED_LIMIT,
             pager: true,
         },

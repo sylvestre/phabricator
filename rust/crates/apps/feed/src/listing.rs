@@ -124,6 +124,7 @@ impl Source<'_> {
                         unread,
                         after,
                         order,
+                        newer_than: None,
                         limit: ROUND_ROWS,
                     },
                 )

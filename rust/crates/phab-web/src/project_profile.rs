@@ -670,6 +670,7 @@ pub(crate) async fn profile<S: WebState>(
             keys: None,
             references: Some(std::slice::from_ref(&project.phid)),
             after: None,
+            before: None,
             limit: 50,
             pager: false,
         },

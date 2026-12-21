@@ -12,7 +12,8 @@
 //! ([`compare()`]).
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: more than a page of commits, symbolic commits (the header's
+//! leaves it: query strings but `?offset=` (whose pager is
+//! `PHUIPagerView`'s), symbolic commits (the header's
 //! tag), commits
 //! Diffusion hasn't imported or which are still importing, and authors
 //! who aren't users.
@@ -231,8 +232,9 @@ enum Graph {
     None,
 }
 
-/// `DiffusionCommitGraphView::render()` of a first and last page of
-/// `changes` (`setIsHead()`, `setIsTail()`) whose items are `items`: the
+/// `DiffusionCommitGraphView::render()` of a page of `changes`, the
+/// first and last ones or not (`setIsHead()`, `setIsTail()`), whose items
+/// are `items`: the
 /// graph of `result`'s parents (see [`Graph`]), then each commit's list,
 /// with the day's header on the first commit of each day.
 fn graph_table(
@@ -240,7 +242,7 @@ fn graph_table(
     chrome: &Chrome,
     result: &Value,
     (changes, items): (&[(String, Option<i64>)], Vec<ObjectItem>),
-    graph_kind: Graph,
+    (graph_kind, is_head, is_tail): (Graph, bool, bool),
 ) -> Result<String, PageError> {
     let mut epochs = Vec::new();
     for (_, epoch) in changes {
@@ -255,7 +257,7 @@ fn graph_table(
     }
     let mut graph = Vec::new();
     if !parents.is_empty() {
-        let (rows, count) = super::graph::render(&parents, true, true);
+        let (rows, count) = super::graph::render(&parents, is_head, is_tail);
         for row in rows {
             graph.push(javelin_tag(
                 resources,
@@ -366,7 +368,13 @@ pub(super) async fn compare<S: WebState>(
         )
     } else {
         let shown = (changes.as_slice(), items);
-        graph_table(&mut resources, &chrome, &result, shown, Graph::Filtered)?
+        graph_table(
+            &mut resources,
+            &chrome,
+            &result,
+            shown,
+            (Graph::Filtered, true, true),
+        )?
     };
     let actions = vec![
         crate::phui::views::Action {
@@ -428,7 +436,13 @@ pub(super) async fn render<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check(&context, query)?;
+    // `PHUIPagerView::readFromRequest()`: `?offset=`, the only parameter
+    // the page reads.
+    let offset = super::offset(query)?;
+    if offset > i64::from(i32::MAX) {
+        return Err(PageError::Fallback("a huge offset"));
+    }
+    phabricator::check(&context, None)?;
     if context.commit.is_some() {
         return Err(PageError::Fallback("the history of a symbolic commit"));
     }
@@ -438,15 +452,16 @@ pub(super) async fn render<S: WebState>(
             json!({
                 "commit": context.commit().await?,
                 "path": context.path,
-                "offset": 0,
+                "offset": offset,
                 "limit": PAGE_SIZE + 1,
             }),
         )
         .await?;
-    let changes = path_changes(result.get("pathChanges").unwrap_or(&Value::Null));
-    if changes.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
-        return Err(PageError::Fallback("more than a page of commits"));
-    }
+    let mut changes = path_changes(result.get("pathChanges").unwrap_or(&Value::Null));
+    // `sliceResults()`.
+    let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let has_more = changes.len() > page_size;
+    changes.truncate(page_size);
     if changes.is_empty() {
         return Err(PageError::Fallback("a history without commits"));
     }
@@ -473,16 +488,40 @@ pub(super) async fn render<S: WebState>(
         &chrome,
         &result,
         (&changes, items),
-        graph_kind,
+        (graph_kind, offset == 0, !has_more),
     )?;
-    // The pager of a single page, in its box.
+    // The pager, in its box.
     resources.require("phui-box-css");
     let pager = {
         resources.require("phui-pager-css");
+        // The request's URI, with `offset` replaced.
+        let path = context.current.split('?').next().unwrap_or_default();
+        let links = crate::system::fulltext::pager_links(
+            path,
+            usize::try_from(offset).unwrap_or_default(),
+            page_size,
+            has_more,
+        );
+        let mut buttons = String::new();
+        for (label, href, current) in links {
+            // Without an icon, `iconFirst` is unset: "icon-last"; the
+            // link's class is empty but for the current page.
+            buttons.push_str(
+                &crate::phui::views::Button {
+                    text: Some(label),
+                    color: Some("grey"),
+                    icon_last: true,
+                    ..crate::phui::views::Button::link(href)
+                }
+                .class("mml")
+                .class(if current { "current" } else { "" })
+                .render(&mut resources),
+            );
+        }
         phutil_tag(
             "div",
             &Attrs::new().with("class", "phui-pager-view"),
-            Some(""),
+            Some(&buttons),
         )
     };
     footer.push_str(

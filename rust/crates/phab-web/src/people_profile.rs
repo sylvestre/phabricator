@@ -508,6 +508,7 @@ pub(crate) async fn render<S: WebState>(
             keys: None,
             references: Some(std::slice::from_ref(&user.phid)),
             after: None,
+            before: None,
             limit: ACTIVITY_LIMIT,
             pager: false,
         },

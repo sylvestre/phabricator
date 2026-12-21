@@ -403,6 +403,7 @@ async fn load_notifications<S: WebState>(
             unread: false,
             after: None,
             order: Order::Newest,
+            newer_than: None,
             limit: ROWS,
         },
     )
@@ -462,6 +463,8 @@ struct Notifications<'a, S> {
     viewer: &'a WebUser,
     unread: bool,
     loaded: std::sync::Mutex<Vec<VisibleStory>>,
+    /// The rounds of a query before a cursor.
+    rounds: std::sync::atomic::AtomicUsize,
 }
 
 /// A notification row, whether the viewer viewed it, and its story once
@@ -541,25 +544,35 @@ impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S>
         limit: Option<usize>,
     ) -> Result<Vec<Self::Row>, phab_conduit::MethodError> {
         // The cursor (`withKeys()`): the viewer's notification of the key.
-        let (after, order, limit) = match ids {
-            Some([key]) => (key.checked_add(1), Order::Newest, Some(1)),
+        // Backwards, `loadPage()` still orders by `chronologicalKey DESC`:
+        // the newest rows past the cursor, once (another round would load
+        // them again).
+        let backward = ids.is_none() && direction == phab_conduit::pager::Direction::Backward;
+        if backward
+            && self
+                .rounds
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                > 0
+        {
+            return Err(phab_conduit::MethodError::Unsupported(
+                "notifications before a cursor past one round",
+            ));
+        }
+        let (after, newer_than, limit) = match ids {
+            Some([key]) => (key.checked_add(1), None, Some(1)),
             Some(_) => return Err(phab_conduit::MethodError::Unsupported("several cursors")),
-            None => (
-                after,
-                match direction {
-                    phab_conduit::pager::Direction::Forward => Order::Newest,
-                    phab_conduit::pager::Direction::Backward => Order::Oldest,
-                },
-                limit,
-            ),
+            None if backward => (None, after, limit),
+            None => (after, None, limit),
         };
         let rows = story::load_notification_page(
             self.state.database(),
             NotificationPage {
                 user: &self.viewer.user.phid,
-                unread: self.unread,
+                // The cursor's query has no `withUnread()`.
+                unread: self.unread && ids.is_none(),
                 after,
-                order,
+                order: Order::Newest,
+                newer_than,
                 limit: limit.unwrap_or(usize::MAX >> 1),
             },
         )
@@ -588,9 +601,10 @@ impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S>
 
 /// The viewer's notifications (the unread ones only when `unread`) on the
 /// page the pager's `cursor` names (`/notification/`'s list), `size` at a
-/// time: the shown ones with whether they are unread, every story PHP
-/// loads, and the chronological keys of the pager's next and previous
-/// links. A cursor which isn't one of the viewer's notifications is left
+/// time: the shown ones (newest first) with whether they are unread,
+/// every story PHP loads, the chronological keys of the pager's next and
+/// previous links, and the key of the page's first result (the oldest one
+/// before a cursor). A cursor which isn't one of the viewer's notifications is left
 /// to PHP.
 pub(crate) async fn load_paged<S: WebState>(
     state: &S,
@@ -601,7 +615,7 @@ pub(crate) async fn load_paged<S: WebState>(
     (
         Vec<(VisibleStory, bool)>,
         Vec<VisibleStory>,
-        (Option<u64>, Option<u64>),
+        ((Option<u64>, Option<u64>), Option<u64>),
     ),
     PageError,
 > {
@@ -610,6 +624,7 @@ pub(crate) async fn load_paged<S: WebState>(
         viewer,
         unread,
         loaded: std::sync::Mutex::default(),
+        rounds: std::sync::atomic::AtomicUsize::new(0),
     };
     let paging = crate::search_page::PageCursor::paging(cursor, size);
     let (start, direction) = paging.start();
@@ -621,21 +636,26 @@ pub(crate) async fn load_paged<S: WebState>(
             }
             other => crate::harbormaster::method_error(other),
         })?;
+    // `didLoadResults()` reverses the rows of a query before a cursor:
+    // oldest first, as `loadPage()` loaded them newest first.
     let paged = paging.pager().slice(found);
     let keys = (
         paged.next.as_ref().map(|row| row.0.chronological_key),
         paged.previous.as_ref().map(|row| row.0.chronological_key),
     );
-    let shown = paged
+    let head = paged.items.first().map(|row| row.0.chronological_key);
+    let mut shown: Vec<(VisibleStory, bool)> = paged
         .items
         .into_iter()
         .filter_map(|(_, viewed, story)| Some((story?, !viewed)))
         .collect();
+    // `PhabricatorNotificationBuilder`: newest first (`krsort()`).
+    shown.sort_by_key(|(story, _)| std::cmp::Reverse(story.row.chronological_key));
     let loaded = query
         .loaded
         .into_inner()
         .map_err(|_| PageError::Fallback("a poisoned lock"))?;
-    Ok((shown, loaded, keys))
+    Ok((shown, loaded, (keys, head)))
 }
 
 /// `GET|POST /notification/panel/`.
