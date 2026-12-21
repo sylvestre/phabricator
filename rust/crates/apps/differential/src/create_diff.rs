@@ -374,10 +374,11 @@ async fn lookup_repository(
     let uuid_of = |id: i64| {
         let sql = format!("SELECT phid, uuid FROM {table} WHERE id = ?");
         async move {
-            let (phid, uuid): (Vec<u8>, Option<String>) = phab_db::sqlx::query_as(&sql)
+            let (phid, uuid): (Vec<u8>, Option<Vec<u8>>) = phab_db::sqlx::query_as(&sql)
                 .bind(id)
                 .fetch_one(database.pool())
                 .await?;
+            let uuid = uuid.map(|uuid| String::from_utf8_lossy(&uuid).into_owned());
             Ok::<_, MethodError>((String::from_utf8_lossy(&phid).into_owned(), uuid))
         }
     };
@@ -386,7 +387,7 @@ async fn lookup_repository(
         .as_deref()
         .filter(|uuid| php::is_truthy_str(uuid))
     {
-        let sql = format!("SELECT id FROM {table} WHERE uuid = ?");
+        let sql = format!("SELECT CAST(id AS SIGNED) FROM {table} WHERE uuid = ?");
         let ids: Vec<i64> = phab_db::sqlx::query_scalar(&sql)
             .bind(uuid)
             .fetch_all(database.pool())
@@ -418,7 +419,7 @@ async fn lookup_repository(
         .replace('%', "\\%")
         .replace('_', "\\_");
     let sql = format!(
-        "SELECT DISTINCT repositoryID FROM {} WHERE commitIdentifier LIKE ? AND \
+        "SELECT DISTINCT CAST(repositoryID AS SIGNED) FROM {} WHERE commitIdentifier LIKE ? AND \
          LENGTH(commitIdentifier) = 40",
         database.table("repository", "repository_commit")
     );

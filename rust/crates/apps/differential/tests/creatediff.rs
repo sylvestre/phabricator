@@ -439,6 +439,49 @@ async fn creates_diffs_like_php() {
         .await,
         ["- -"]
     );
+    // The base revision's commit, in one repository the viewer sees: its
+    // PHID and UUID; in a repository bob can't see, nothing.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-1', 'abcdef0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'S1', 1035, NULL), \
+             (2, 2, 'PHID-CMIT-2', 'fedcba0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'S2', 1035, NULL)",
+        )
+        .await;
+    for (base, expected) in [
+        ("abcdef0", "PHID-REPO-open uuid-open"),
+        ("abcdef0123456789abcdef0123456789abcdef01", "PHID-REPO-open uuid-open"),
+        ("fedcba0123456789abcdef0123456789abcdef01", "- -"),
+        ("abcdef", "- -"),
+    ] {
+        let mut params = create_params(&json!([change("x", "+x\n")]));
+        params["repositoryPHID"] = json!(null);
+        params["sourceControlBaseRevision"] = json!(base);
+        let response = call(&context, "differential.creatediff", params).await;
+        assert!(
+            matches!(
+                response,
+                Response::Envelope(Envelope {
+                    error_code: None,
+                    ..
+                })
+            ),
+            "{base}: {response:?}"
+        );
+        assert_eq!(
+            lines(
+                &test_db,
+                "SELECT CONCAT_WS(' ', IFNULL(repositoryPHID, '-'), IFNULL(repositoryUUID, '-')) \
+                   AS line FROM `{ns}_differential`.differential_diff ORDER BY id DESC LIMIT 1"
+            )
+            .await,
+            [expected],
+            "{base}"
+        );
+    }
     // A change missing keys: PHP's warning, the first key it reads.
     let mut params = create_params(&json!([{"hunks": []}]));
     params["sourcePath"] = json!("/");
@@ -465,9 +508,9 @@ async fn creates_diffs_like_php() {
     );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
-        7
+        11
     );
-    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 4);
+    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 8);
 }
 
 /// Mozilla's `properties` (Bug 2074873): saved with the diff, as given
