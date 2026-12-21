@@ -45,6 +45,12 @@ FAMILIES = [
      r"(?<!\.\.)$|custom field|differential\.fields|\.fields", "n", "rare", "-"),
     ("PHP fails", r"php's warning|php fails|unhandled|exception|php's error|a 500", "b",
      "rare", "-"),
+    # The edges of the pagers ported on 2026-12-21 (`wip/common-fallbacks`):
+    # cursors PHP's query refuses or which aren't in the list Rust pages,
+    # lists too long to page in memory.
+    ("pager edges", r"invalid cursor|cursor outside|unusual cursor|several cursors|cursors? on a"
+     r" bucketed|past one round|more than ten pages|cursors the viewer|pager links rust"
+     r"|archived spaces on paged", "c", "rare", "S"),
     ("saved queries", r"saved (search |revision |notification |)quer|named quer|pinned"
      r"|reordered", "c", "common", "M"),
     ("query strings", r"query string|query parameter|^parameters|with parameters"

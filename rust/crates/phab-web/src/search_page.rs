@@ -446,6 +446,9 @@ impl PageCursor {
                 Err(PageError::Fallback("a search query"))
             };
         };
+        if !matches!(key.as_str(), "after" | "before") {
+            return Err(PageError::Fallback("a search query"));
+        }
         if value.is_empty()
             || value.starts_with('0')
             || value.len() > digits
