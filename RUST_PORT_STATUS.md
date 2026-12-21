@@ -7475,3 +7475,16 @@ parity-all, `fab64` for page-compare):
   failed. Tests which asserted the old fallbacks now assert the writes.
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings` and `test-nginx-routing.sh` (0 failures) are clean.
+
+## 2026-12-21: common fallbacks (branch `wip/common-fallbacks`)
+
+The next families of `rust/FALLBACK_AUDIT.md`'s ranking (long timelines moved to `wip/timelines-images`).
+
+- **Cursor pagers of the other lists**: projects, Herald rules and transcripts (`?before=`), notifications (both ways, `?before=` as `PhabricatorNotificationQuery` really pages: newest rows past the cursor), the feed's `?before=`, commits, repositories, buildables, builds, dashboards and panels; their first page past 100 items too. `search_page::page_list()` pages lists Rust loads whole around their cursor; the others go through `phab_conduit::pager`. Build plans, bucketed queries, spaces and cursors outside a list stay PHP's.
+- **Parameters a named query's page ignores**, kept in the pager's links (`PageCursor::parse_on()`).
+- **The default Differential query with parameters** (`GET /differential/?authors=…`): Rust saves the same `search_savedquery` row (6 parameter sets Rust served, compared row for row after deleting PHP's or Rust's row, on fab70 and fab71) and shows it.
+- **Ajax variants**: `/D…?__ajax__` and `?large=`. "Show Older" without view data is class (b).
+- **Object pages with parameters**: `/p/…`, `/project/profile/…`, `/H…`, `/F…`; Diffusion's history `?offset=` (`PHUIPagerView`).
+- **Checks** on a fresh fab71 from `cebu-20261216.sql` (after merging `rust-port` 359eddd2e2): alice 850 / 10 / 4 and admin 906 / 22 / 4 (D9115's 4), as before; `COMMON_PAGES` (76 pages, 25 added) 56 same / 20 PHP's (9 Rust 421s, listed in FALLBACK_AUDIT.md) / 0 DIFFERENT, from 15 / 36 / 0. On a seeded copy (120 rules, 120 dashboards, 424 notifications for alice, `R2`'s commits imported): 29 first, cursor and offset pages, all the same.
+- Fallback sites: 3,356 → 3,369 (common 230 → 225; broad guards replaced by narrow ones, see FALLBACK_AUDIT.md).
+- Tests of the touched crates with MySQL (phab-web, project, diffusion, harbormaster, herald, feed): 895 passed, 0 failed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean; `test-nginx-routing.sh`: 0 failures.

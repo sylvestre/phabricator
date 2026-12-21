@@ -224,9 +224,12 @@ async fn show_buildables<S: WebState>(
     let after = cursor(query.as_deref())?;
     require_builtin_default(state.as_ref(), &viewer, "HarbormasterBuildableSearchEngine").await?;
     let scope = Scope::new(state.as_ref(), &viewer);
-    let page = harbormaster::buildables_page(&scope.request(), PAGE_SIZE, after)
-        .await
-        .map_err(method_error)?;
+    let page = harbormaster::buildables_page(
+        &scope.request(),
+        &harbormaster::paging_after(PAGE_SIZE, after).map_err(method_error)?,
+    )
+    .await
+    .map_err(method_error)?;
 
     let mut displays = Vec::new();
     let mut phids = Vec::new();
@@ -340,8 +343,7 @@ async fn show_plans<S: WebState>(
     let page = harbormaster::plans_page(
         &scope.request(),
         (key == "active").then_some(&active[..]),
-        PAGE_SIZE,
-        after,
+        &harbormaster::paging_after(PAGE_SIZE, after).map_err(method_error)?,
     )
     .await
     .map_err(method_error)?;
@@ -449,8 +451,7 @@ async fn show_builds<S: WebState>(
         &scope.request(),
         (!statuses.is_empty()).then_some(&statuses[..]),
         (key == "initiated").then_some(&initiators[..]),
-        PAGE_SIZE,
-        after,
+        &harbormaster::paging_after(PAGE_SIZE, after).map_err(method_error)?,
     )
     .await
     .map_err(method_error)?;

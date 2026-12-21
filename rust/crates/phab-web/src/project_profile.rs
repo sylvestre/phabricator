@@ -596,12 +596,8 @@ pub(crate) async fn profile<S: WebState>(
     id: i64,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    if let Some(reason) = page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("query parameters"));
-    }
+    // The controller reads no parameter.
+    page::ignored_parameters(query, "query parameters")?;
     let menu = ProjectMenu::load(state, viewer, id, "project.profile").await?;
     let project = menu.project();
     let database = state.database();
@@ -670,6 +666,7 @@ pub(crate) async fn profile<S: WebState>(
             keys: None,
             references: Some(std::slice::from_ref(&project.phid)),
             after: None,
+            before: None,
             limit: 50,
             pager: false,
         },

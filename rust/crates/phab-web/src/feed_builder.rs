@@ -168,6 +168,9 @@ pub(crate) struct Query<'a> {
     pub(crate) keys: Option<&'a [u64]>,
     /// Only stories older than this chronological key (`?after=`).
     pub(crate) after: Option<u64>,
+    /// Only stories newer than this chronological key (`?before=`, the
+    /// closest ones), when `after` is `None`.
+    pub(crate) before: Option<u64>,
     /// How many stories the page shows.
     pub(crate) limit: usize,
     /// Whether a pager pages the results, which loads one more story to
@@ -199,7 +202,8 @@ async fn query<S: WebState>(
     let mut loaded = Vec::new();
     let mut visible = Vec::new();
     let mut objects = Vec::new();
-    let mut after = query.after;
+    let backward = query.after.is_none() && query.before.is_some();
+    let mut after = query.after.or(query.before);
     let mut seen = 0;
     loop {
         let raw = (need - visible.len()).min(MAX_RAW_ROWS);
@@ -207,7 +211,11 @@ async fn query<S: WebState>(
             database,
             Page {
                 after,
-                order: Order::Newest,
+                order: if backward {
+                    Order::Oldest
+                } else {
+                    Order::Newest
+                },
                 limit: Some(raw),
                 column: Column::ChronologicalKey,
                 references: query.references,
@@ -239,7 +247,10 @@ async fn query<S: WebState>(
             .map(|story| (true, story))
             .chain(stories.hidden.into_iter().map(|story| (false, story)))
             .collect();
-        round.sort_by_key(|(_, story)| std::cmp::Reverse(story.row.chronological_key));
+        round.sort_by_key(|(_, story)| story.row.chronological_key);
+        if !backward {
+            round.reverse();
+        }
         for (shown, story) in round {
             if shown && visible.len() < need {
                 visible.push(story.clone());
@@ -252,6 +263,9 @@ async fn query<S: WebState>(
         if seen >= need * 10 {
             return Err(PageError::Fallback("an overheated feed query"));
         }
+    }
+    if backward {
+        visible.reverse();
     }
     Ok(Loaded {
         stories: loaded,
@@ -526,12 +540,16 @@ pub(crate) async fn load<S: WebState>(
         objects,
     } = query(state, viewer, &feed_query).await?;
     let has_more = visible.len() > feed_query.limit;
+    if has_more && feed_query.after.is_none() && feed_query.before.is_some() {
+        // `sliceResults()` keeps the stories closest to a `before` cursor.
+        visible.drain(..visible.len() - feed_query.limit);
+    }
     visible.truncate(feed_query.limit);
 
     // The cursor of a next page: PHP loads its story first, with a query
     // of its own (`newInternalCursorFromExternalCursor()`), which renders
     // its comments.
-    let cursor = match feed_query.after {
+    let cursor = match feed_query.after.or(feed_query.before) {
         Some(key) => cursor_story(state, viewer, key).await?,
         None => None,
     };

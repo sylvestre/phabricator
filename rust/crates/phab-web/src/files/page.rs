@@ -868,12 +868,8 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
     selection: Selection<'_>,
 ) -> Result<Response, PageError> {
-    if let Some(reason) = page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("query parameters"));
-    }
+    // The controller reads no parameter.
+    page::ignored_parameters(query, "query parameters")?;
     viewer.require_application(state, APPLICATION).await?;
     let database = state.database();
     let config = state.config();

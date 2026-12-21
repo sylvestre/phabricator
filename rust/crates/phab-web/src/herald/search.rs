@@ -3,15 +3,15 @@
 //! `HeraldRuleListView` lists them.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! any query string (the pager's next pages too), more than a page of
-//! rules, and authors whose handles [`crate::hovercard::load_handles`]
+//! any query string but the pager's cursor (`?after=`, `?before=`, read
+//! over the whole list), and authors whose handles [`crate::hovercard::load_handles`]
 //! doesn't load (disabled, unreachable or away users).
 
 use axum::http::HeaderMap;
 use axum::response::Response;
 use phab_core::Phid;
 
-use super::lists::load_rule_page;
+use super::lists::load_rule_list;
 use super::{adapter_name, rule_type_name};
 use crate::diff_html::escape;
 use crate::error::PageError;
@@ -257,12 +257,19 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
-    let page = load_rule_page(state, &scope, viewer, key, None).await?;
-    if page.next.is_some() {
-        return Err(PageError::Fallback("more than a page of rules"));
-    }
+    let mut page = load_rule_list(state, &scope, viewer, key).await?;
+    let sliced = search_page::page_list(
+        &std::mem::take(&mut page.rules),
+        |rule| rule.id,
+        cursor,
+        crate::search_form::PAGE_SIZE,
+    )?;
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |rule| rule.id);
+    page.rules = sliced.items;
     let authors: Vec<Phid> = page
         .rules
         .iter()
@@ -301,7 +308,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,
@@ -457,26 +464,21 @@ pub(crate) async fn render_transcripts<S: WebState>(
     if let Some(reason) = crate::phui::page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
-    let after = super::lists::cursor(query)?;
+    // `?after=` and `?before=`: the pager's pages.
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = TRANSCRIPT_ENGINE.check(state, viewer, key, None).await?;
     let scope = Scope::new(state, viewer);
-    if let Some(after) = after {
-        check_cursor(state, &scope, after).await?;
+    if let Some(cursor) = cursor {
+        let id =
+            i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))?;
+        check_cursor(state, &scope, id).await?;
     }
-    let page = super::lists::load_transcript_page(state, &scope, after).await?;
+    let (sliced, page) = super::lists::load_transcript_paged(state, &scope, cursor).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
 
     let resources = Resources::new(0);
     let items = transcript_items(&frame.chrome, &page)?;
-    // `AphrontCursorPagerView`: the first and previous pages after the
-    // first, the next one when there is more.
-    let pager = (after.is_some() || page.next.is_some()).then(|| search_page::Pager {
-        first: after.map(|_| path.to_owned()),
-        prev: after
-            .and_then(|_| page.rows.first())
-            .map(|row| format!("{path}?before={}", row.id)),
-        next: page.next.map(|next| format!("{path}?after={next}")),
-    });
+    let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |row| row.id);
     let query = search_page::Query {
         key,
         title,

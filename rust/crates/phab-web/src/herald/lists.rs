@@ -136,6 +136,25 @@ pub(super) async fn load_rule_page<S: WebState>(
     key: &str,
     after: Option<i64>,
 ) -> Result<RulePage, PageError> {
+    let mut page = load_rule_list(state, scope, viewer, key).await?;
+    let mut rules: Vec<RuleRow> = std::mem::take(&mut page.rules)
+        .into_iter()
+        .filter(|rule| after.is_none_or(|after| rule.id < after))
+        .collect();
+    page.next = (rules.len() > PAGE_SIZE).then(|| rules[PAGE_SIZE - 1].id);
+    rules.truncate(PAGE_SIZE);
+    page.rules = rules;
+    Ok(page)
+}
+
+/// Every rule of the builtin query `key` the viewer can see, newest
+/// first (`next` is `None`).
+pub(super) async fn load_rule_list<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    viewer: &WebUser,
+    key: &str,
+) -> Result<RulePage, PageError> {
     let database = state.database();
     let viewer_phid = [viewer.user.phid.clone()];
     let filter = match key {
@@ -150,11 +169,7 @@ pub(super) async fn load_rule_page<S: WebState>(
         },
         _ => RuleFilter::default(),
     };
-    let rules: Vec<RuleRow> = herald::load_rules(database, &filter)
-        .await?
-        .into_iter()
-        .filter(|rule| after.is_none_or(|after| rule.id < after))
-        .collect();
+    let rules: Vec<RuleRow> = herald::load_rules(database, &filter).await?;
     let rules = super::rule::visible_rules(state, scope, rules).await?;
 
     // `validateRuleAuthors()`: personal rules need an active author.
@@ -174,13 +189,10 @@ pub(super) async fn load_rule_page<S: WebState>(
         active_authors,
         next: None,
     };
-    let mut rules: Vec<RuleRow> = rules
+    page.rules = rules
         .into_iter()
         .filter(|rule| key != "active" || page.has_valid_author(rule))
         .collect();
-    page.next = (rules.len() > PAGE_SIZE).then(|| rules[PAGE_SIZE - 1].id);
-    rules.truncate(PAGE_SIZE);
-    page.rules = rules;
     Ok(page)
 }
 
@@ -362,6 +374,77 @@ pub(crate) async fn load_transcript_page<S: WebState>(
         handles,
         next,
     })
+}
+
+/// The page of transcripts the pager's `cursor` names: up to a page and
+/// one more of the transcripts about objects the viewer can see, after
+/// or before the cursor (the closest ones, newest first), cut as
+/// `AphrontCursorPagerView` cuts them.
+pub(crate) async fn load_transcript_paged<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    cursor: Option<crate::search_page::PageCursor>,
+) -> Result<
+    (
+        phab_conduit::pager::Paged<herald::TranscriptRow>,
+        TranscriptPage,
+    ),
+    PageError,
+> {
+    use crate::search_page::PageCursor;
+    let mut shown = Vec::new();
+    let mut handles = std::collections::HashMap::new();
+    let id = |cursor: PageCursor| {
+        i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an unusual cursor"))
+    };
+    let (mut bound, backward) = match cursor {
+        None => (None, false),
+        Some(after @ PageCursor::After(_)) => (Some(id(after)?), false),
+        Some(before @ PageCursor::Before(_)) => (Some(id(before)?), true),
+    };
+    loop {
+        let rows = if backward {
+            herald::transcripts_above(state.database(), bound.unwrap_or(0), PAGE_SIZE + 1).await?
+        } else {
+            herald::transcripts(state.database(), bound, PAGE_SIZE + 1).await?
+        };
+        let exhausted = rows.len() <= PAGE_SIZE;
+        bound = rows.last().map(|row| row.id);
+        if rows.iter().any(|row| row.object_phid.is_empty()) {
+            return Err(PageError::Fallback("a transcript without object"));
+        }
+        let objects: Vec<Phid> = rows
+            .iter()
+            .map(|row| Phid::new(row.object_phid.as_str()))
+            .collect();
+        let found = load_handles(state, scope, &objects).await?;
+        for row in rows {
+            let object = Phid::new(row.object_phid.as_str());
+            if found
+                .get(&object)
+                .is_some_and(|handle| handle.uri.is_some())
+            {
+                shown.push(row);
+            }
+        }
+        handles.extend(found);
+        if shown.len() > PAGE_SIZE || exhausted {
+            break;
+        }
+    }
+    shown.truncate(PAGE_SIZE + 1);
+    if backward {
+        shown.reverse();
+    }
+    let paged = crate::search_page::PageCursor::paging(cursor, PAGE_SIZE)
+        .pager()
+        .slice(shown);
+    let page = TranscriptPage {
+        rows: paged.items.clone(),
+        handles,
+        next: paged.next.as_ref().map(|row| row.id),
+    };
+    Ok((paged, page))
 }
 
 /// `GET /herald/transcript/` and `/herald/transcript/query/all/`.

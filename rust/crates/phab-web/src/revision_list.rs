@@ -626,6 +626,19 @@ pub(crate) async fn render<S: WebState>(
     {
         return render_saved(state, viewer, headers, path, saved, query).await;
     }
+    if key.is_none() && has_query_data(query) {
+        // PHP builds and saves a query from the parameters, then shows it;
+        // what Rust leaves to PHP is checked before writing.
+        ENGINE.check_saved(state, viewer, None).await?;
+        request_cursor(path, query)?;
+        if ENGINE.has_pinned_queries(state, viewer).await? {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        let saved =
+            crate::revision_queries::save_from_get(state, viewer, query.unwrap_or_default())
+                .await?;
+        return render_saved_of(state, viewer, headers, (path, &saved, true), query).await;
+    }
     if key == Some("advanced") {
         return render_advanced(state, viewer, headers, path, query).await;
     }
@@ -633,7 +646,7 @@ pub(crate) async fn render<S: WebState>(
         return render_manage(state, viewer, headers, query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let bucket = bucket(key);
     let mut pager = None;
@@ -654,7 +667,7 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(crate::harbormaster::method_error)?;
         pager = search_page::Pager::from_cursor(
-            path,
+            &base,
             cursor,
             page.next.as_ref().map(|revision| revision.id.to_string()),
             page.previous
@@ -708,6 +721,48 @@ fn create_diff() -> CrumbAction {
     }
 }
 
+/// The pager's cursor of a default page with query data, and the URI its
+/// links alter: the request's, without `after` and `before`, as
+/// `PhutilURI` writes it back (plain parameters only).
+fn request_cursor(
+    path: &str,
+    query: Option<&str>,
+) -> Result<(Option<search_page::PageCursor>, String), PageError> {
+    let plain = |text: &str| {
+        text.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    };
+    let mut cursors = Vec::new();
+    let mut others = Vec::new();
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
+        match pair.split_once('=') {
+            Some(("after" | "before", _)) => cursors.push(pair),
+            Some((name, value)) if plain(name) && plain(value) => others.push(pair),
+            _ => others.push(""),
+        }
+    }
+    let (cursor, _) = search_page::PageCursor::parse_on(path, None, Some(&cursors.join("&")))?;
+    let base = if others.iter().all(|pair| !pair.is_empty()) {
+        format!("{path}?{}", others.join("&"))
+    } else {
+        // Links Rust can't write like `PhutilURI`: only without a pager.
+        String::new()
+    };
+    Ok((cursor, base))
+}
+
+/// Whether a `GET` of the default page has query data
+/// (`getPassthroughRequestData()` but the pager's and NUX's exempt keys).
+fn has_query_data(query: Option<&str>) -> bool {
+    form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
+        !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
+    })
+}
+
 /// `/differential/query/<key>/` of a query somebody saved without naming
 /// it, which PHP shows as an "Advanced Search" with its form open.
 async fn render_saved<S: WebState>(
@@ -718,9 +773,25 @@ async fn render_saved<S: WebState>(
     key: &str,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    render_saved_of(state, viewer, headers, (path, key, false), query).await
+}
+
+/// [`render_saved()`], or the default page of a query built from the
+/// request (`from_request`), whose parameters stay in the pager's links.
+async fn render_saved_of<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, key, from_request): (&str, &str, bool),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = if from_request {
+        request_cursor(path, query)?
+    } else {
+        search_page::PageCursor::parse_on(path, Some(key), query)?
+    };
     ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = RevisionQuery::load(state, viewer, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
@@ -737,13 +808,16 @@ async fn render_saved<S: WebState>(
     .await
     .map_err(crate::harbormaster::method_error)?;
     let pager = search_page::Pager::from_cursor(
-        path,
+        &base,
         cursor,
         page.next.as_ref().map(|revision| revision.id.to_string()),
         page.previous
             .as_ref()
             .map(|revision| revision.id.to_string()),
     );
+    if pager.is_some() && base.is_empty() {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
     let revisions = page.items;
     let filled = saved_controls(state, viewer, &saved, true).await?;
     render_results(
@@ -756,6 +830,7 @@ async fn render_saved<S: WebState>(
             "Advanced Search",
             Saved {
                 key: Some(key.to_owned()),
+                from_request,
                 ..Saved::default()
             },
         ),

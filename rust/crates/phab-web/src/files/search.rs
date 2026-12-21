@@ -189,7 +189,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // `?after=` and `?before=`: the pager's pages.
-    let cursor = search_page::PageCursor::parse(query)?;
+    let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let (rows, result) = load(state, viewer, key, cursor).await?;
     let database = state.database();
@@ -249,7 +249,7 @@ pub(crate) async fn render<S: WebState>(
             ..ObjectItem::default()
         });
     }
-    let pager = Pager::from_conduit(path, cursor, &result);
+    let pager = Pager::from_conduit(&base, cursor, &result);
     let query = search_page::Query {
         key,
         title,
