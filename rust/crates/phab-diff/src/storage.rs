@@ -182,7 +182,7 @@ pub async fn load_changesets(
         .map(changeset_from_row)
         .collect::<Result<Vec<_>, _>>()?;
     let ids: Vec<i64> = changesets.iter().map(|changeset| changeset.id).collect();
-    for (changeset_id, hunk) in load_hunks(database, &ids).await? {
+    for (changeset_id, hunk) in load_hunks(database, &ids, None).await? {
         if let Some(changeset) = changesets
             .iter_mut()
             .find(|changeset| changeset.id == changeset_id)
@@ -198,6 +198,17 @@ pub async fn load_changesets(
 pub async fn load_changesets_by_id(
     database: &Database,
     ids: &[i64],
+) -> Result<Vec<Changeset>, StorageError> {
+    load_changesets_by_id_as(database, ids, None).await
+}
+
+/// [`load_changesets_by_id()`], the hunks read in the character encoding
+/// the viewer forced (`DifferentialHunk::forceEncoding()`), when `forced`
+/// is one.
+pub async fn load_changesets_by_id_as(
+    database: &Database,
+    ids: &[i64],
+    forced: Option<&str>,
 ) -> Result<Vec<Changeset>, StorageError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -216,7 +227,7 @@ pub async fn load_changesets_by_id(
         .iter()
         .map(changeset_from_row)
         .collect::<Result<Vec<_>, _>>()?;
-    for (changeset_id, hunk) in load_hunks(database, ids).await? {
+    for (changeset_id, hunk) in load_hunks(database, ids, forced).await? {
         if let Some(changeset) = changesets
             .iter_mut()
             .find(|changeset| changeset.id == changeset_id)
@@ -263,6 +274,7 @@ enum DataFormat {
 async fn load_hunks(
     database: &Database,
     changeset_ids: &[i64],
+    forced: Option<&str>,
 ) -> Result<Vec<(i64, Hunk)>, StorageError> {
     if changeset_ids.is_empty() {
         return Ok(Vec::new());
@@ -279,7 +291,7 @@ async fn load_hunks(
     let mut hunks = Vec::with_capacity(found.len());
     for row in &found {
         let id = rows::int(row, "id")?;
-        let changes = hunk_changes(database, row, id).await?;
+        let changes = hunk_changes(database, row, (id, forced)).await?;
         hunks.push((
             rows::int(row, "changesetID")?,
             Hunk {
@@ -295,11 +307,12 @@ async fn load_hunks(
 }
 
 /// `DifferentialHunk::getChanges()`: the stored data, read from a file if
-/// needed, inflated, then decoded.
+/// needed, inflated, then decoded in the forced encoding, or the stored
+/// one.
 async fn hunk_changes(
     database: &Database,
     row: &MySqlRow,
-    hunk: i64,
+    (hunk, forced): (i64, Option<&str>),
 ) -> Result<String, StorageError> {
     let data_type = rows::text(row, "dataType")?;
     let data_format = rows::text(row, "dataFormat")?;
@@ -321,7 +334,12 @@ async fn hunk_changes(
         DataFormat::Raw => data,
         DataFormat::Deflated => inflate(&data).ok_or(StorageError::Inflate { hunk })?,
     };
-    decode(raw, rows::opt_text(row, "dataEncoding")?, hunk)
+    // `nonempty($this->forcedEncoding, $this->getDataEncoding())`.
+    let encoding = match forced.filter(|forced| !forced.is_empty() && *forced != "0") {
+        Some(forced) => Some(forced.to_owned()),
+        None => rows::opt_text(row, "dataEncoding")?,
+    };
+    decode(raw, encoding, hunk)
 }
 
 /// `PhabricatorCaches::inflateData()`: raw DEFLATE, as `gzinflate()`.
@@ -339,10 +357,23 @@ fn decode(raw: Vec<u8>, encoding: Option<String>, hunk: i64) -> Result<String, S
     if raw.is_empty() {
         return Ok(String::new());
     }
+    if encoding.as_deref().is_some_and(is_latin1) {
+        // `mb_detect_encoding($string, array('latin1'))` takes any bytes,
+        // and `mb_convert_encoding()` maps each to its code point.
+        return Ok(raw.into_iter().map(char::from).collect());
+    }
     if encoding.as_deref() != Some("utf8") {
         return Err(StorageError::Encoding { hunk, encoding });
     }
     String::from_utf8(raw).map_err(|_| StorageError::Encoding { hunk, encoding })
+}
+
+/// Whether mbstring reads `encoding` as ISO-8859-1 (its name and aliases,
+/// whatever their case). Other encodings aren't ported.
+pub fn is_latin1(encoding: &str) -> bool {
+    ["latin1", "iso-8859-1", "iso8859-1"]
+        .iter()
+        .any(|name| encoding.eq_ignore_ascii_case(name))
 }
 
 /// `PhabricatorFile::loadFileData()` for files stored raw in MySQL blobs
@@ -400,6 +431,23 @@ mod tests {
         let deflated = encoder.finish().unwrap();
         assert_eq!(inflate(&deflated).unwrap(), b" a\n-b\n+c\n");
         assert_eq!(inflate(b"not deflate data"), None);
+    }
+
+    #[test]
+    fn latin1_maps_each_byte() {
+        assert_eq!(
+            decode(b"+caf\xe9\n".to_vec(), Some("latin1".to_owned()), 1).unwrap(),
+            "+caf\u{e9}\n"
+        );
+        // UTF-8 read as ISO-8859-1, as PHP shows it.
+        assert_eq!(
+            decode("+é\n".as_bytes().to_vec(), Some("ISO-8859-1".to_owned()), 1).unwrap(),
+            "+\u{c3}\u{a9}\n"
+        );
+        assert!(matches!(
+            decode(b"+x\n".to_vec(), Some("latin2".to_owned()), 1),
+            Err(StorageError::Encoding { .. })
+        ));
     }
 
     #[test]
