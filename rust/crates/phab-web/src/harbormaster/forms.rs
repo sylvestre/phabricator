@@ -1466,6 +1466,16 @@ pub(crate) async fn plan_run<S: WebState>(
 }
 
 /// `D123` (any case), as `DifferentialRevisionPHIDType` names revisions.
+/// The ID of a buildable's name (`/^B\d*[1-9]\d*$/i`, `(int)` of the
+/// digits), or `None`.
+fn buildable_name(name: &str) -> Option<i64> {
+    let digits = name.strip_prefix(['B', 'b'])?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) || !digits.bytes().any(|b| b != b'0') {
+        return None;
+    }
+    digits.trim_start_matches('0').parse().ok()
+}
+
 fn revision_name(name: &str) -> Option<i64> {
     let digits = name.strip_prefix(['D', 'd'])?;
     if digits.starts_with('0') || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -1517,6 +1527,27 @@ async fn named_buildable<S: WebState>(
     let unsupported = || PageError::Fallback("running plans manually on these objects");
     if name.starts_with(|c: char| c.is_ascii_whitespace()) {
         return Ok(None);
+    }
+    if name.len() > 1 && name.starts_with('@') {
+        // A user (`^@.+`), or nothing: neither is a buildable object.
+        return Ok(None);
+    }
+    if let Some(id) = buildable_name(name) {
+        // `B123`: a copy of the buildable, of its object and container
+        // (`getHarbormasterBuildablePHID()`); one the viewer can't see
+        // isn't found.
+        let scope = Scope::new(state, viewer);
+        let request = scope.request();
+        let found = harbormaster::buildable(&request, id)
+            .await
+            .map_err(method_error)?;
+        return match found {
+            Lookup::Visible(buildable) => {
+                let container = buildable.container_phid.ok_or_else(unsupported)?;
+                Ok(Some((buildable.object_phid.into_string(), container)))
+            }
+            Lookup::Missing | Lookup::Denied => Ok(None),
+        };
     }
     let revision = revision_name(name);
     let commit = commit_name(name);

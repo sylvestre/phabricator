@@ -225,7 +225,7 @@ pub(crate) async fn render<S: WebState>(
     {
         return Err(PageError::Fallback("project subtypes"));
     }
-    if crate::favorites::has_configured_forms(state).await? {
+    if crate::favorites::has_stored_forms(state).await? {
         return Err(PageError::Fallback("configured project forms"));
     }
     let form = &crate::favorites::QUICK_CREATE[0];

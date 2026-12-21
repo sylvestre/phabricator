@@ -449,10 +449,48 @@ async fn user_named<S: WebState>(state: &S, name: &str) -> Result<Option<String>
     }
 }
 
+/// `PhabricatorProjectQuery::withSlugs()` of the hashtags of a projects
+/// field: the PHIDs of the projects the viewer sees, newest first. Slugs
+/// PHP would normalize are left to PHP.
+async fn projects_with_slugs<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    slugs: &[String],
+) -> Result<Vec<String>, PageError> {
+    if slugs
+        .iter()
+        .any(|slug| !phab_app_project::web::slugs_are_normal(std::slice::from_ref(slug)))
+    {
+        return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+    }
+    let database = state.database();
+    let mut projects: Vec<phab_app_project::storage::Project> = Vec::new();
+    for (_, project) in phab_app_project::storage::load_by_slug(database, slugs).await? {
+        if !projects.iter().any(|known| known.phid == project.phid) {
+            projects.push(project);
+        }
+    }
+    let (mut visible, _) = phab_app_project::policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        projects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    visible.sort_by_key(|project| std::cmp::Reverse(project.id));
+    Ok(visible
+        .into_iter()
+        .map(|project| project.phid.as_str().to_owned())
+        .collect())
+}
+
 /// `readValueFromRequest()` of the tokenizer `index`: the list of its key,
 /// else of its first alias posted, as its field reads it.
 async fn read_list<S: WebState>(
     state: &S,
+    viewer: Option<&WebUser>,
     posted: &Posted,
     index: usize,
 ) -> Result<Vec<String>, PageError> {
@@ -470,14 +508,24 @@ async fn read_list<S: WebState>(
     match reads {
         Reads::List => Ok(list),
         Reads::Projects => {
-            if list
-                .iter()
-                .all(|item| is_type(item, PhidType::PROJECT) || is_php_function_token(item))
-            {
-                Ok(list)
-            } else {
-                Err(PageError::Fallback("search tokens Rust doesn't evaluate"))
+            let (mut phids, slugs): (Vec<String>, Vec<String>) = list
+                .into_iter()
+                .partition(|item| is_type(item, PhidType::PROJECT) || is_php_function_token(item));
+            if slugs.is_empty() {
+                return Ok(phids);
             }
+            let viewer = viewer.ok_or(PageError::Fallback("search tokens Rust doesn't evaluate"))?;
+            phids.extend(projects_with_slugs(state, viewer, &slugs).await?);
+            // `array_unique()`, which keeps the keys: a repeated value
+            // leaves a hole, which the saved query would keep.
+            let mut unique: Vec<String> = Vec::new();
+            for phid in phids {
+                if unique.contains(&phid) {
+                    return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
+                }
+                unique.push(phid);
+            }
+            Ok(unique)
         }
         Reads::Users { projects } => {
             let (mut phids, names): (Vec<String>, Vec<String>) =
@@ -526,13 +574,14 @@ async fn read_list<S: WebState>(
 /// doesn't read like PHP.
 async fn parameters_from_form<S: WebState>(
     state: &S,
+    viewer: Option<&WebUser>,
     uri: &Uri,
     body: &[u8],
 ) -> Result<Map<String, Value>, PageError> {
     let posted = read_form(uri, body)?;
     let mut lists = Vec::new();
     for index in 0..TOKENIZERS.len() {
-        lists.push(read_list(state, &posted, index).await?);
+        lists.push(read_list(state, viewer, &posted, index).await?);
     }
     Ok(parameters(&posted, &lists))
 }
@@ -570,7 +619,7 @@ fn parameters(posted: &Posted, lists: &[Vec<String>]) -> Map<String, Value> {
 /// saves it (`buildSavedQueryFromRequest()` of a request without
 /// parameters).
 pub(crate) async fn save_empty_query<S: WebState>(state: &S) -> Result<String, PageError> {
-    let parameters = parameters_from_form(state, &Uri::default(), b"").await?;
+    let parameters = parameters_from_form(state, None, &Uri::default(), b"").await?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE_CLASS,
@@ -694,7 +743,7 @@ pub(crate) async fn post<S: WebState>(
         if form.str("query").is_some_and(|query| !query.is_empty()) {
             return Err(PageError::Fallback("requests which aren't form posts"));
         }
-        let parameters = parameters_from_form(state, &uri, &body).await?;
+        let parameters = parameters_from_form(state, Some(&viewer), &uri, &body).await?;
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
@@ -729,7 +778,7 @@ pub(crate) async fn post<S: WebState>(
             disabled: false,
         })
     })?;
-    let parameters = parameters_from_form(state, &uri, &body).await?;
+    let parameters = parameters_from_form(state, Some(&viewer), &uri, &body).await?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
