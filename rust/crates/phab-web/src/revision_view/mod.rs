@@ -107,6 +107,28 @@ pub(crate) struct DiffRow {
 
 /// The diffs of a revision, oldest first (`DifferentialDiffQuery` then
 /// `array_reverse()`).
+/// Whether a transaction or comment of the revision has a view policy
+/// other than "public".
+async fn has_rows_not_public<S: WebState>(
+    state: &S,
+    revision_phid: &str,
+) -> Result<bool, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE objectPHID = ? AND viewPolicy != 'public' \
+         UNION ALL SELECT 1 FROM {} WHERE revisionPHID = ? AND viewPolicy != 'public' LIMIT 1",
+        database.table("differential", "differential_transaction"),
+        database.table("differential", "differential_transaction_comment"),
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(revision_phid)
+        .bind(revision_phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?;
+    Ok(found.is_some())
+}
+
 async fn load_diffs<S: WebState>(state: &S, revision: i64) -> Result<Vec<DiffRow>, PageError> {
     let database = state.database();
     let sql = format!(
@@ -993,6 +1015,13 @@ pub(crate) async fn render<S: WebState>(
     };
     // A logged-out visitor of a public install.
     let logged_out = viewer.is_anonymous();
+    // The timeline accepts rows whose view policy is "public" or "users"
+    // without a policy check: right for users, but PHP's filter hides the
+    // "users" ones from a logged-out visitor. PHP writes "public" for
+    // these rows; a visitor of a revision with any other row is PHP's.
+    if logged_out && has_rows_not_public(state, revision.phid.as_str()).await? {
+        return Err(PageError::Fallback("logged out"));
+    }
     // `CAN_EDIT`: the edit actions, and the comment actions which need it.
     // Every user passes "public" and "users"; a logged-out visitor passes
     // neither (the edit capability doesn't allow "public").

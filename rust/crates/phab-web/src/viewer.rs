@@ -77,7 +77,8 @@ pub async fn anonymous_session<S: WebState>(mut request: Request, next: Next) ->
     };
     let config = state.config();
     if !config.allow_public()
-        || cookie(request.headers(), SESSION_COOKIE).is_some_and(|token| !token.is_empty())
+        || crate::cookies::request_cookie(request.headers(), SESSION_COOKIE)
+            .is_some_and(|token| !token.is_empty())
     {
         return next.run(request).await;
     }
@@ -169,10 +170,12 @@ impl WebUser {
         }
         // A cookie which loads no session (stale, or an anonymous one) is
         // the visitor's token; without one, the token the answer sets.
+        // `getCookie()`: the value decoded, a deleted cookie missing.
         let token = if let Some(token) =
-            cookie(&parts.headers, SESSION_COOKIE).filter(|token| !token.is_empty())
+            crate::cookies::request_cookie(&parts.headers, SESSION_COOKIE)
+                .filter(|token| !token.is_empty())
         {
-            token.to_owned()
+            token
         } else {
             let pending = parts
                 .extensions
@@ -412,9 +415,10 @@ impl WebUser {
         state: &S,
         headers: &HeaderMap,
     ) -> Result<Self, PageError> {
-        let token = cookie(headers, SESSION_COOKIE)
+        let token = crate::cookies::request_cookie(headers, SESSION_COOKIE)
             .filter(|token| !token.is_empty())
             .ok_or(PageError::Fallback("logged out"))?;
+        let token = token.as_str();
         let config = state.config();
         let now = state.now();
         let writes = if config.is_read_only() {

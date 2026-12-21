@@ -742,3 +742,10 @@ La comparaison avec PHP montre que Rust fait la même chose que PHP, pas que ce 
 - [ ] Les changements de politique écrits par Rust (espaces, webhooks, formulaires d'edit engine) acceptent une politique personnalisée existante sans vérifier que le lecteur peut la voir, comme PHP : acceptable ?
 - [ ] Les liens à usage unique et `/emailverify/` acceptent un `GET` qui affiche le nom de l'utilisateur ou l'adresse à quiconque a le lien (comme PHP) : acceptable ?
 - [ ] Attacher un fichier à une révision (rideau « Referenced Files ») ne demande aucune capacité d'édition, comme PHP : quiconque voit la révision et le fichier rend le fichier visible à tous les lecteurs de la révision. Garde-t-on ce comportement (dans PHP aussi) ?
+
+## Ajouts du 21 décembre, relecture des visiteurs anonymes
+
+An independent read-only review of the logged-out visitors merge (`1cd95c8793`) found nothing that lets a visitor see or do more through Rust than PHP allows. Two points were fixed:
+
+- **`phsid` was read raw.** `viewer.rs` read the session cookie without `getCookie()`'s decoding, so the anonymous cookie `A%2F…` was taken for a user token (a session lookup finding nothing) and the visitor's CSRF secret was HMAC(`A%2F…`) where PHP uses HMAC(`A/…`); `phsid=deleted` was a token. It failed closed (PHP rejected those tokens; anonymous posts never reach Rust). The three session cookie reads now use `cookies::request_cookie` (decoded, `deleted` missing).
+- **Rows with a `users` view policy.** The revision timeline accepts transactions and comments whose `viewPolicy` is `public` or `users` without a policy check, right for users; PHP's filter hides `users` rows from a visitor. PHP writes `public` for these rows, so this was reachable only with legacy or hand-edited rows; a visitor of a revision with any transaction or comment not `public` is now PHP's (`has_rows_not_public`).
