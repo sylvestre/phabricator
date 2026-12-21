@@ -24,6 +24,8 @@ pub(crate) struct DialogField {
     /// PHP's short message of the field's error, and a hint below it.
     pub(crate) error: Option<String>,
     pub(crate) hint: Option<String>,
+    /// A textarea instead of a text input (lists, one item per line).
+    pub(crate) multiline: bool,
 }
 
 impl DialogField {
@@ -36,7 +38,29 @@ impl DialogField {
             options: Vec::new(),
             error: None,
             hint: None,
+            multiline: false,
         }
+    }
+
+    /// A textarea.
+    pub(crate) fn textarea(label: &str, name: &str, value: String) -> Self {
+        Self {
+            multiline: true,
+            ..Self::text(label, name, value)
+        }
+    }
+
+    /// The field marked with PHP's short message of its error
+    /// ("Required", "Invalid").
+    pub(crate) fn with_error(mut self, error: Option<String>) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// A hint below the field.
+    pub(crate) fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
     }
 
     /// A select of `options`, `value` selected.

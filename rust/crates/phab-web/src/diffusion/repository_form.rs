@@ -62,6 +62,7 @@ use serde_json::{Map, Value, json};
 use super::APPLICATION;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, ModernDialog};
 use crate::phui::Resources;
 use crate::phui::form::Control;
 use crate::phui::page::{self, Chrome};
@@ -127,6 +128,17 @@ const STAGING_INSTRUCTIONS: &str = "<p>To make it easier to run integration test
      class=\"remarkup-important\"><span class=\"remarkup-note-word\">IMPORTANT:</span> This \
      feature is new, experimental, and not supported. Use it at your own risk.</div>";
 
+/// [`TRACK_ONLY_WARNING`] as text, for the modern style.
+const TRACK_ONLY_WARNING_TEXT: &str = "WARNING: The \"Track Only\" feature is deprecated. Use \
+     \"Fetch Refs\" and \"Permanent Refs\" instead. This feature will be removed in a future \
+     version of this software.";
+
+/// [`STAGING_INSTRUCTIONS`] as text, for the modern style.
+const STAGING_INSTRUCTIONS_TEXT: &str = "To make it easier to run integration tests and builds \
+     on code under review, you can configure a Staging Area. When arc creates a diff, it will \
+     push a copy of the changes to the configured staging area with a corresponding tag. \
+     IMPORTANT: This feature is new, experimental, and not supported. Use it at your own risk.";
+
 /// The string list fields of the Branches page, in order.
 const REF_LISTS: [(&str, &str); 3] = [
     ("fetchRefs", "Fetch Refs"),
@@ -148,6 +160,14 @@ pub(crate) struct EditPage {
     description: String,
     tags: Vec<String>,
     cancel: String,
+    /// PHP's validation errors of a refused post, and the short messages
+    /// of the fields (`repo:name`, `repo:callsign`, `repo:slug`,
+    /// `repo:description`).
+    errors: Vec<String>,
+    name_error: Option<&'static str>,
+    callsign_error: Option<&'static str>,
+    short_name_error: Option<&'static str>,
+    description_error: Option<&'static str>,
 }
 
 /// The repository `id`, which the viewer must see and edit
@@ -284,42 +304,32 @@ async fn respond<S: WebState>(
     // The page's panel, as the engine's pages saw it before the edit.
     let panel = format!("{}manage/{}/", repository.uri(), page.panel());
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    let modern = Modern {
+        state,
+        viewer,
+        uri: &uri,
+        repository: &repository,
+        page,
+        panel: &panel,
+    };
     if !request.is_post() {
-        if page != FormPage::Basics && style != Style::Phabricator {
-            return Err(PageError::Fallback(
-                "the repository form's other pages in the modern style",
-            ));
+        if style != Style::Phabricator {
+            return modern.render(current, None);
         }
-        if style == Style::Phabricator {
-            return render(
-                state,
-                viewer,
-                &headers,
-                (&repository, &uri, &panel, page),
-                (current, None),
-            )
-            .await;
-        }
-        let title = format!("Edit Repository: {}", repository.name);
-        let current_uri = uri.path_and_query().map_or("/", |path| path.as_str());
-        return Ok(Page(EditPage {
-            shell: Shell::for_user(state.config(), viewer, &title, current_uri),
-            title,
-            action: uri.path().to_owned(),
-            name: repository.name.clone(),
-            callsign: repository.callsign.clone().unwrap_or_default(),
-            short_name: repository.slug.clone().unwrap_or_default(),
-            description: description(&repository)?,
-            tags: current,
-            cancel: panel,
-        })
-        .into_response());
+        return render(
+            state,
+            viewer,
+            &headers,
+            (&repository, &uri, &panel, page),
+            (current, None),
+        )
+        .await;
     }
     web_edit::check_form_post(state, viewer, &request)?;
     if !request.bool("editEngine") {
         // PHP shows the form again, as a get does.
         if style != Style::Phabricator {
-            return Err(PageError::Fallback("posts which aren't edit form posts"));
+            return modern.render(current, None);
         }
         return render(
             state,
@@ -337,10 +347,9 @@ async fn respond<S: WebState>(
         let errors = page_errors(&repository, page, &values)?;
         if !errors.is_empty() {
             if style != Style::Phabricator {
-                return Err(PageError::Fallback(
-                    "the validation errors of the repository form's other pages in the \
-                     modern style",
-                ));
+                // The posted values and the errors; nothing is written.
+                let response = modern.render(current, Some(Refused::Page(values, errors)))?;
+                return Ok(crate::style::unwritten(response));
             }
             // PHP's page again, with the posted values and its errors;
             // nothing is written.
@@ -368,9 +377,6 @@ async fn respond<S: WebState>(
     if name_missing {
         // The editor leaves empty names to PHP: PHP's form again with its
         // error, when it is the only one.
-        if style != Style::Phabricator {
-            return Err(PageError::Fallback("empty names on edits"));
-        }
         let others = phab_app_diffusion::repository_edit::form_errors_without_name(&api)
             .await
             .map_err(project_edit::method_error)?;
@@ -391,20 +397,22 @@ async fn respond<S: WebState>(
                 message: "Repositories must have a name.".to_owned(),
             }],
         };
-        let response = render(
-            state,
-            viewer,
-            &headers,
-            (&repository, &uri, &panel, page),
-            (current, Some(posted)),
-        )
-        .await?;
+        let response = if style == Style::Phabricator {
+            render(
+                state,
+                viewer,
+                &headers,
+                (&repository, &uri, &panel, page),
+                (current, Some(posted)),
+            )
+            .await?
+        } else {
+            modern.render(current, Some(Refused::Basics(posted)))?
+        };
         return Ok(crate::style::unwritten(response));
     }
     match phab_app_diffusion::repository_edit::apply_form(&api, WEB_SOURCE).await {
-        Err(MethodError::Conduit { .. })
-            if page == FormPage::Basics && style == Style::Phabricator =>
-        {
+        Err(MethodError::Conduit { .. }) if page == FormPage::Basics => {
             // PHP's form again, with the posted values and its errors
             // (`setValidationException()`); nothing is written.
             let errors = phab_app_diffusion::repository_edit::form_errors(&api)
@@ -421,6 +429,10 @@ async fn respond<S: WebState>(
                 description: field("description"),
                 errors,
             };
+            if style != Style::Phabricator {
+                let response = modern.render(current, Some(Refused::Basics(posted)))?;
+                return Ok(crate::style::unwritten(response));
+            }
             return render(
                 state,
                 viewer,
@@ -845,6 +857,163 @@ fn page_controls(
         }
     }
     Ok(controls)
+}
+
+/// What a refused post shows again in the modern style.
+enum Refused {
+    Basics(Posted),
+    Page(Vec<PostedField>, Vec<FieldError>),
+}
+
+/// The form in the modern style: the Basics page's template, or the other
+/// pages' fields in a [`ModernDialog`]. The same values and errors as
+/// PHP's page, only the markup differs.
+struct Modern<'a, S> {
+    state: &'a S,
+    viewer: &'a WebUser,
+    uri: &'a Uri,
+    repository: &'a Repository,
+    page: FormPage,
+    panel: &'a str,
+}
+
+impl<S: WebState> Modern<'_, S> {
+    fn render(&self, current: Vec<String>, refused: Option<Refused>) -> Result<Response, PageError> {
+        let repository = self.repository;
+        let title = format!("Edit Repository: {}", repository.name);
+        if self.page != FormPage::Basics {
+            let (values, errors) = match refused {
+                Some(Refused::Page(values, errors)) => (Some(values), errors),
+                _ => (None, Vec::new()),
+            };
+            let fields = modern_page_fields(repository, self.page, (values.as_deref(), &errors))?;
+            let mut dialog =
+                ModernDialog::new(self.state, self.viewer, self.uri, title, self.panel.to_owned())
+                    .action(self.uri.path())
+                    .errors(errors.into_iter().map(|error| error.message).collect())
+                    .hidden(vec![("editEngine".to_owned(), "true".to_owned())])
+                    .submit("Save Changes");
+            for field in fields {
+                dialog = dialog.field(field);
+            }
+            return Ok(dialog.response());
+        }
+        let posted = match refused {
+            Some(Refused::Basics(posted)) => Some(posted),
+            _ => None,
+        };
+        let (name, callsign, short_name, text, errors) = match posted {
+            Some(posted) => (
+                posted.name,
+                posted.callsign,
+                posted.short_name,
+                posted.description,
+                posted.errors,
+            ),
+            None => (
+                repository.name.clone(),
+                repository.callsign.clone().unwrap_or_default(),
+                repository.slug.clone().unwrap_or_default(),
+                description(repository)?,
+                Vec::new(),
+            ),
+        };
+        let short = |kind: &str| {
+            errors
+                .iter()
+                .find(|error| error.kind == kind)
+                .map(|error| error.short)
+        };
+        let current_uri = self.uri.path_and_query().map_or("/", |path| path.as_str());
+        Ok(Page(EditPage {
+            shell: Shell::for_user(self.state.config(), self.viewer, &title, current_uri),
+            title,
+            action: self.uri.path().to_owned(),
+            name,
+            callsign,
+            short_name,
+            description: text,
+            tags: current,
+            cancel: self.panel.to_owned(),
+            name_error: short("repo:name"),
+            callsign_error: short("repo:callsign"),
+            short_name_error: short("repo:slug"),
+            description_error: short("repo:description"),
+            errors: errors.into_iter().map(|error| error.message).collect(),
+        })
+        .into_response())
+    }
+}
+
+/// The modern fields of a page other than Basics, as [`page_controls()`]
+/// has them: the repository's values or those posted, each marked with
+/// the short message of its first error. The instructions are text.
+fn modern_page_fields(
+    repository: &Repository,
+    page: FormPage,
+    (values, errors): (Option<&[PostedField]>, &[FieldError]),
+) -> Result<Vec<DialogField>, PageError> {
+    let posted = |name: &str| {
+        values.and_then(|values| {
+            values
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.clone())
+        })
+    };
+    let short = |kind: &str| {
+        errors
+            .iter()
+            .find(|error| error.kind == kind)
+            .map(|error| error.short.to_owned())
+    };
+    let text = |label: &str, name: &str, (key, kind): (&str, &str)| {
+        let value = match posted(name) {
+            Some(PostedValue::Text(text)) => text,
+            Some(PostedValue::List(_)) => return Err(PageError::Fallback("unusual posts")),
+            None => detail_text(repository, key)?.unwrap_or_default(),
+        };
+        Ok(DialogField::text(label, name, value).with_error(short(kind)))
+    };
+    let mut fields = Vec::new();
+    match page {
+        FormPage::Basics => {}
+        FormPage::Limits => {
+            let key = ("limit.copy", "limit.copy");
+            fields.push(text("Clone/Fetch Timeout", "copyTimeLimit", key)?);
+        }
+        FormPage::Encoding => {
+            fields.push(text("Text Encoding", "encoding", ("encoding", "repo:encoding"))?);
+        }
+        FormPage::Staging => {
+            let key = ("staging-uri", "repo:staging-uri");
+            fields.push(text("Staging Area URI", "stagingAreaURI", key)?.with_hint(STAGING_INSTRUCTIONS_TEXT));
+        }
+        FormPage::Branches => {
+            let key = ("default-branch", "repo:default-branch");
+            fields.push(text("Default Branch", "defaultBranch", key)?);
+            for (name, label) in REF_LISTS {
+                let value = match posted(name) {
+                    Some(PostedValue::List(rules)) => rules.join("\n"),
+                    Some(PostedValue::Text(_)) => {
+                        return Err(PageError::Fallback("unusual posts"));
+                    }
+                    None => rules_text(repository, name)?,
+                };
+                let kind = match name {
+                    "fetchRefs" => "fetch-refs",
+                    "permanentRefs" => "repo:autoclose-only",
+                    _ => "repo:track-only",
+                };
+                let mut field = DialogField::textarea(label, name, value).with_error(short(kind));
+                if name == "trackOnly" {
+                    field = field.with_hint(TRACK_ONLY_WARNING_TEXT);
+                }
+                fields.push(field);
+            }
+        }
+    }
+    Ok(fields)
 }
 
 /// The values of the Basics page PHP refused, and its errors.

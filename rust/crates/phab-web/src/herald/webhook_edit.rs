@@ -91,7 +91,12 @@ pub(crate) struct EditPage {
     /// The fields the form keeps: the policies and the tags.
     view_policy: String,
     edit_policy: String,
-    tags: Vec<Phid>,
+    tags: Vec<String>,
+    /// The errors of a refused post, and the fields' short messages.
+    errors: Vec<String>,
+    name_error: Option<&'static str>,
+    uri_error: Option<&'static str>,
+    status_error: Option<&'static str>,
 }
 
 /// `GET|POST /herald/webhook/edit/<id>/`.
@@ -132,11 +137,15 @@ pub(crate) async fn edit<S: WebState>(
     if !request.bool("editEngine") {
         // Not the form's post: PHP shows the form again, from the webhook
         // (`isFormPost()` raises on an invalid CSRF token first).
-        if !phabricator || uri.query().is_some() {
+        if phabricator && uri.query().is_some() {
             return Err(PageError::Fallback("posts which aren't the edit form's"));
         }
         if request.exists("__form__") {
             web_edit::check_form_post(state, &viewer, &request)?;
+        }
+        if !phabricator {
+            let response = form_page(state, &viewer, &request, &hook, tags).await?;
+            return Ok(crate::style::unwritten(response));
         }
         let response = render_phabricator(state, &viewer, request.headers(), &hook, &tags).await?;
         return Ok(crate::style::unwritten(response));
@@ -165,7 +174,26 @@ pub(crate) async fn edit<S: WebState>(
         // `PhabricatorApplicationTransactionValidationException`: the form
         // again with the posted values, nothing written.
         if !phabricator {
-            return Err(PageError::Fallback("the form's errors in the modern style"));
+            let page = EditPage {
+                name: name.unwrap_or_default(),
+                webhook_uri: webhook_uri.unwrap_or_default(),
+                status: status.unwrap_or_default(),
+                view_policy: request
+                    .str("policy.view")
+                    .unwrap_or(&hook.view_policy)
+                    .to_owned(),
+                edit_policy: request
+                    .str("policy.edit")
+                    .unwrap_or(&hook.edit_policy)
+                    .to_owned(),
+                tags: crate::revision_edit::list(&request, "projectPHIDs"),
+                errors: shown.errors,
+                name_error: shown.name,
+                uri_error: shown.uri,
+                status_error: shown.status,
+                ..modern_page(state, &viewer, &request.uri, &hook, Vec::new())
+            };
+            return Ok(crate::style::unwritten(Page(page).into_response()));
         }
         let posted = |key: &str| {
             (
@@ -685,7 +713,18 @@ async fn form_page<S: WebState>(
         }
         return render_phabricator(state, viewer, request.headers(), hook, &tags).await;
     }
-    Ok(Page(EditPage {
+    Ok(Page(modern_page(state, viewer, uri, hook, tags)).into_response())
+}
+
+/// The modern form of `hook`, with its values.
+fn modern_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    hook: &Webhook,
+    tags: Vec<Phid>,
+) -> EditPage {
+    EditPage {
         shell: Shell::for_user(state.config(), viewer, "Edit Webhook", current(uri)),
         id: hook.id,
         hook_name: hook.name.clone(),
@@ -695,9 +734,12 @@ async fn form_page<S: WebState>(
         statuses: &STATUSES,
         view_policy: hook.view_policy.clone(),
         edit_policy: hook.edit_policy.clone(),
-        tags,
-    })
-    .into_response())
+        tags: tags.iter().map(ToString::to_string).collect(),
+        errors: Vec::new(),
+        name_error: None,
+        uri_error: None,
+        status_error: None,
+    }
 }
 
 /// `GET /herald/webhook/edit/<id>/` in the Phabricator style:

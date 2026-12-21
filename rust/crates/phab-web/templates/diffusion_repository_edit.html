@@ -3,6 +3,7 @@
 <header class="settings-header">
   <h1>{{ title }}</h1>
 </header>
+{%- include "form_errors.html" %}
 <form class="settings-form" method="post" action="{{ action }}">
   {%- if let Some(token) = shell.csrf_token %}<input type="hidden" name="__csrf__" value="{{ token }}">{% endif %}
   <input type="hidden" name="__form__" value="1">
@@ -12,19 +13,19 @@
   <input type="hidden" name="projectPHIDs.initial[]" value="{{ tag }}">
   {%- endfor %}
   <div class="settings-field">
-    <label for="repository-name">Name</label>
+    <label for="repository-name">Name{% if let Some(error) = name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="repository-name" name="name" value="{{ name }}" required>
   </div>
   <div class="settings-field">
-    <label for="repository-callsign">Callsign</label>
+    <label for="repository-callsign">Callsign{% if let Some(error) = callsign_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="repository-callsign" name="callsign" value="{{ callsign }}">
   </div>
   <div class="settings-field">
-    <label for="repository-short-name">Short Name</label>
+    <label for="repository-short-name">Short Name{% if let Some(error) = short_name_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <input type="text" id="repository-short-name" name="shortName" value="{{ short_name }}">
   </div>
   <div class="settings-field">
-    <label for="repository-description">Description</label>
+    <label for="repository-description">Description{% if let Some(error) = description_error %} <span class="error">{{ error }}</span>{% endif %}</label>
     <textarea id="repository-description" name="description" rows="6">{{ description }}</textarea>
   </div>
   <button type="submit">Save Changes</button>
