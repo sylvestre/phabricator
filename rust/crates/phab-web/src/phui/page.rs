@@ -527,14 +527,13 @@ impl Chrome {
         // the value (`newValueForUsers()`), as Rust does, and caches it.
         let profile_image =
             match phab_app_people::profile_image::cached_uri(database, config, user).await? {
-                Some(uri) => uri,
+                Some(uri) => Some(uri),
                 None if !phab_app_people::profile_image::has_cache_row(database, user).await? => {
-                    crate::profile_images::uri(database, config, user)
-                        .await?
-                        .ok_or(PageError::Fallback("profile images PHP must cache"))?
+                    crate::profile_images::uri(database, config, user).await?
                 }
-                None => return Err(PageError::Fallback("profile images PHP must cache")),
-            };
+                None => None,
+            }
+            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let notifications =
             if crate::harbormaster::can_use(state, viewer, "PhabricatorNotificationsApplication")
                 .await?

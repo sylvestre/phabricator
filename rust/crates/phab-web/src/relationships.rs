@@ -1006,11 +1006,11 @@ async fn dialog_phabricator<S: WebState>(
     // the request's block.
     let (chrome, mut resources) = match workflow {
         Some(request) => (
-            None,
+            Err(request),
             crate::workflow::dialog_resources(state, viewer, request).await?,
         ),
         None => (
-            Some(Chrome::load(state, viewer, headers).await?),
+            Ok(Chrome::load(state, viewer, headers).await?),
             Resources::new(0),
         ),
     };
@@ -1209,9 +1209,9 @@ async fn dialog_phabricator<S: WebState>(
             .with("role", "dialog"),
         Some(&content),
     );
-    let Some(chrome) = chrome else {
-        let request = workflow.ok_or(PageError::Fallback("a workflow request"))?;
-        return crate::workflow::dialog_html(state, request, &resources, &dialog);
+    let chrome = match chrome {
+        Ok(chrome) => chrome,
+        Err(request) => return crate::workflow::dialog_html(state, request, &resources, &dialog),
     };
     let crumbs = crate::phui::views::crumbs(
         &mut resources,
