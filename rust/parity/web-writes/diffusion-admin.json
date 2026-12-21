@@ -8,7 +8,7 @@
   {"name": "web: admin activates R2 from a workflow (left to PHP)", "path": "/diffusion/2/edit/activate/", "fields": {"__ajax__": "true", "__wflow__": "true"}},
   {"name": "web: admin activates R2 with a bad CSRF token (left to PHP)", "path": "/diffusion/2/edit/activate/", "fields": {"__csrf__": "nope"}},
   {"name": "web: admin activates the new R3, which has only the builtin URIs hosting left", "path": "/diffusion/FAB/edit/activate/", "fields": {}},
-  {"name": "web: admin activates the Mercurial rVCT (left to PHP)", "path": "/source/vct/edit/activate/", "fields": {}},
+  {"name": "web: admin activates the Mercurial rVCT", "path": "/source/vct/edit/activate/", "fields": {}},
   {"name": "web: admin disables the URI U900 of R2", "path": "/diffusion/2/uri/disable/900/", "sql": ["DELETE FROM phabricator_repository.repository_uri WHERE id = 900", "INSERT INTO phabricator_repository.repository_uri (id, phid, repositoryPHID, uri, builtinProtocol, builtinIdentifier, ioType, displayType, isDisabled, dateCreated, dateModified, credentialPHID) VALUES (900, 'PHID-RURI-parity000900', 'PHID-REPO-paritygit000000', 'https://github.com/mozilla/parity.git', NULL, NULL, 'observe', 'default', 0, 1, 1, NULL)"], "fields": {}},
   {"name": "web: admin enables the URI U900 of R2", "path": "/diffusion/2/uri/disable/900/", "sql": ["DELETE FROM phabricator_repository.repository_uri WHERE id = 900", "INSERT INTO phabricator_repository.repository_uri (id, phid, repositoryPHID, uri, builtinProtocol, builtinIdentifier, ioType, displayType, isDisabled, dateCreated, dateModified, credentialPHID) VALUES (900, 'PHID-RURI-parity000900', 'PHID-REPO-paritygit000000', 'https://github.com/mozilla/parity.git', NULL, NULL, 'mirror', 'always', 1, 1, 1, NULL)"], "fields": {}},
   {"name": "web: admin disables a URI R2 doesn't have (404)", "path": "/diffusion/2/uri/disable/1/", "fields": {}},
@@ -29,7 +29,7 @@
   {"name": "web: admin creates an empty URI of R2 (the form again, PHP's error)", "path": "/diffusion/2/uri/edit/", "fields": {"editEngine": "true", "uri": "", "io": "default", "display": "default"}},
   {"name": "web: admin creates a URI of R2 with an unknown display type (the form again)", "path": "/diffusion/2/uri/edit/", "fields": {"editEngine": "true", "uri": "https://example.com/x.git", "io": "default", "display": "sometimes"}},
   {"name": "web: admin creates a URI of rFAB through its short name", "path": "/source/fabrique-contract/uri/edit/", "fields": {"editEngine": "true", "uri": "ssh://git@example.com/fab.git", "io": "none", "display": "always"}},
-  {"name": "web: admin creates a URI of the Mercurial rVCT (left to PHP)", "path": "/source/vct/uri/edit/", "fields": {"editEngine": "true", "uri": "https://hg.example.com/vct", "io": "default", "display": "default"}},
+  {"name": "web: admin creates a URI of the Mercurial rVCT", "path": "/source/vct/uri/edit/", "fields": {"editEngine": "true", "uri": "https://hg.example.com/vct", "io": "default", "display": "default"}},
   {"name": "web: admin disables the publishing of R2 from a workflow", "path": "/diffusion/2/edit/publish/", "fields": {"__ajax__": "true", "__wflow__": "true"}},
   {"name": "web: admin schedules an update of R2 from a workflow", "path": "/diffusion/2/edit/update/", "fields": {"__ajax__": "true", "__wflow__": "true"}}
 ]
