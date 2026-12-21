@@ -83,7 +83,7 @@ async fn engine<S: WebState>(
 
 /// Whether the viewer may edit the forms of `engine`: its application's
 /// `CAN_EDIT`.
-async fn can_edit<S: WebState>(
+pub(super) async fn can_edit<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,

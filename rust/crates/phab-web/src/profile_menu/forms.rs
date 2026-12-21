@@ -18,10 +18,13 @@
 //!
 //! Form items (`editengine`) show their form, and PHP's errors for a form
 //! left empty or whose engine this install lacks ("Unknown Object (????)"
-//! tokens); the forms of real engines are PHP's.
+//! tokens); they save forms of the configurable engines (the revision,
+//! event, form, file and project forms the viewer sees). Tokens of real
+//! forms, and forms of the other engines, are PHP's.
 //!
 //! Left to PHP (`421`, before writing): other item types (user profile
-//! items), form items naming forms of real engines, the form's dialog, Quicksand
+//! items), form items naming forms of engines which aren't configurable, the
+//! form of an item naming a real form (its token), the form's dialog, Quicksand
 //! requests, posts
 //! without a valid CSRF token or which aren't edit form posts, forms with
 //! parameters, read-only installs, installs with configured menu item
@@ -58,7 +61,7 @@ use crate::state::WebState;
 use crate::style::Style;
 use crate::system::catalog;
 use crate::viewer::WebUser;
-use crate::{harbormaster, project_edit, workflow};
+use crate::{edit_engines, harbormaster, project_edit, workflow};
 
 /// `PhabricatorProfileMenuEditEngine::ENGINECONST`.
 const ENGINE_KEY: &str = "search.profilemenu";
@@ -335,7 +338,7 @@ async fn field_tokens<S: WebState>(
         Kind::Dashboard => "PHID-DSHB-",
         Kind::Project => "PHID-PROJ-",
         Kind::Application => "PHID-APPS-",
-        Kind::Form => return form_tokens(values),
+        Kind::Form => return form_tokens(state, viewer, values).await,
         Kind::Text | Kind::Icon | Kind::Select => return Ok(Vec::new()),
     };
     if values
@@ -463,32 +466,44 @@ const EDIT_ENGINE_KEYS: [&str; 34] = [
 
 /// Whether the full form key `value` names a form the viewer sees
 /// (`PhabricatorEditEngineConfigurationQuery` with the key's engine and
-/// identifier). Only keys of engines this install doesn't have are judged
-/// (none of their forms exist, so the query finds nothing); the forms of
-/// real engines (builtin, stored, of applications the viewer may not
-/// see) are PHP's. A key without `/` is PHP's warning
-/// (`splitFullKey()`'s missing form key), and PHIDs and functions render
-/// as other tokens.
-fn has_form(value: &str) -> Result<bool, PageError> {
-    let Some((engine_key, _)) = value.split_once('/') else {
+/// identifier). Keys of engines this install doesn't have name no form;
+/// the forms of the configurable engines are loaded as PHP's query loads
+/// them (builtin and stored forms, the applications installed for the
+/// viewer, the forms' view policies: [`edit_engines::viewer_sees_form()`]).
+/// The forms of other real engines are PHP's. A key without `/` is PHP's
+/// warning (`splitFullKey()`'s missing form key), and PHIDs and functions
+/// render as other tokens.
+async fn has_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    value: &str,
+) -> Result<bool, PageError> {
+    let Some((engine_key, identifier)) = value.split_once('/') else {
         return Err(PageError::Fallback("form keys without a form"));
     };
     if value.starts_with("PHID-") || value.contains('(') {
         return Err(PageError::Fallback("tokens Rust can't describe"));
     }
-    if EDIT_ENGINE_KEYS.contains(&engine_key) {
-        return Err(PageError::Fallback("forms of edit engines"));
+    if !EDIT_ENGINE_KEYS.contains(&engine_key) {
+        return Ok(false);
     }
-    Ok(false)
+    edit_engines::viewer_sees_form(state, viewer, engine_key, identifier)
+        .await?
+        .ok_or(PageError::Fallback("forms of edit engines"))
 }
 
 /// The tokens of form keys (`PhabricatorEditEngineDatasource`): a key no
 /// form has is rendered from its handle, "Unknown Object (????)" without
 /// an icon (`renderTokens()`, once `renderSpecialTokens()` found no form).
-fn form_tokens(values: &[String]) -> Result<Vec<Token>, PageError> {
+/// The tokens of real forms are PHP's.
+async fn form_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    values: &[String],
+) -> Result<Vec<Token>, PageError> {
     let mut tokens = Vec::new();
     for value in values {
-        if has_form(value)? {
+        if has_form(state, viewer, value).await? {
             return Err(PageError::Fallback("tokens of forms"));
         }
         tokens.push(Token {
@@ -585,7 +600,7 @@ async fn can_see<S: WebState>(
                 .copied()
                 .unwrap_or(false)
         }
-        Kind::Form => has_form(phid)?,
+        Kind::Form => has_form(state, viewer, phid).await?,
         Kind::Text | Kind::Icon | Kind::Select => true,
     })
 }
@@ -625,10 +640,9 @@ async fn validate<S: WebState>(
         let Value::String(text) = new else {
             continue;
         };
-        // Form items are only judged when no form has their key: the
-        // forms of real engines, even unchanged, are PHP's to save.
+        // Form keys PHP's query can't read are PHP's, even unchanged.
         if field.kind == Kind::Form && !text.is_empty() {
-            has_form(text)?;
+            has_form(state, viewer, text).await?;
         }
         if !php::is_truthy_str(text) || new == current {
             continue;
