@@ -13,9 +13,10 @@
 //! Left to PHP (`421`, before writing): forms with parameters and the
 //! other edit actions, workflow (Ajax)
 //! requests, invalid CSRF tokens, posts which aren't edit form posts,
-//! assignees named by username (PHP resolves them) or several assignees,
+//! assignees named by a username no user has or several assignees,
 //! names in other encodings, and assignees who are not users (PHP's
-//! validation error). An edit without effect is saved all the same.
+//! validation error). An edit without effect is saved all the same. A
+//! username is resolved to its user, as PHP's parameter type does.
 //!
 //! The Rust form offers the current assignee, "Explicitly Unassigned" and
 //! none as choices, and a `rust.add.manuallySetUserPHID` input: a post with
@@ -102,6 +103,39 @@ fn posted_assignee(request: &LoginRequest) -> Result<Option<String>, PageError> 
         [value] if value == UNASSIGNED || value.starts_with("PHID-") => Ok(Some(value.clone())),
         [_] => Err(PageError::Fallback("assignees named by username")),
         _ => Err(PageError::Fallback("several assignees")),
+    }
+}
+
+/// [`posted_assignee()`], a username resolved to its user's PHID as
+/// `PhabricatorUserPHIDResolver` does (ASCII names, case ignored); a name
+/// no user has stays the name, which PHP refuses (left to PHP).
+async fn resolved_assignee<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+) -> Result<Option<String>, PageError> {
+    let values = revision_edit::list(request, FIELD);
+    let [name] = values.as_slice() else {
+        return posted_assignee(request);
+    };
+    if name == UNASSIGNED || name.starts_with("PHID-") {
+        return posted_assignee(request);
+    }
+    if !name.is_ascii() {
+        return Err(PageError::Fallback("assignees named by username"));
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT phid FROM {} WHERE LOWER(userName) = ?",
+        database.table("user", "user")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(name.to_ascii_lowercase())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    match row {
+        Some(row) => Ok(Some(rows::text(&row, "phid")?)),
+        None => Err(PageError::Fallback("assignees named by usernames no user has")),
     }
 }
 
@@ -299,7 +333,7 @@ pub(crate) async fn edit<S: WebState>(
         .await?;
         return Ok(Page(page).into_response());
     }
-    let assignee = posted_assignee(&request)?;
+    let assignee = resolved_assignee(state, &request).await?;
     if let Some(phid) = assignee.as_deref().filter(|phid| {
         *phid != UNASSIGNED && Some(*phid) != current.as_deref().filter(|old| !old.is_empty())
     }) && !identity_edit::is_user(state.database(), phid).await?
@@ -397,7 +431,7 @@ pub(crate) async fn create<S: WebState>(
             return Ok(Page(page).into_response());
         }
     }
-    let assignee = posted_assignee(&request)?;
+    let assignee = resolved_assignee(state, &request).await?;
     if let Some(phid) = assignee.as_deref().filter(|phid| *phid != UNASSIGNED)
         && !identity_edit::is_user(state.database(), phid).await?
     {
