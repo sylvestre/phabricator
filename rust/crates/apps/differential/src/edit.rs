@@ -454,8 +454,11 @@ struct Wanted {
     author_actions: Vec<AuthorAction>,
     /// "Close Revision".
     close: bool,
-    /// "Commandeer Revision".
+    /// "Commandeer Revision", or the author transaction.
     commandeer: bool,
+    /// The author transaction's new author ("Foist Upon", the edit form's
+    /// author), which commandeering's code plans: `commandeer` is set too.
+    new_author: Option<String>,
     /// The buildable whose status Harbormaster publishes, and the status.
     buildable: Option<(String, Option<String>)>,
     /// The stored custom fields set.
@@ -488,6 +491,9 @@ struct Wanted {
     /// The comment form's empty comment, which it only sends when nothing
     /// else is published.
     empty_comment: bool,
+    /// Whether that comment is whitespace, which the form posts even when
+    /// something else is published.
+    blank_comment: bool,
     /// The edit form's empty comment field (`update.comment`): a comment
     /// transaction without effect, which PHP drops, but only after it
     /// implied the actor's subscription (`applyImplicitCC()`).
@@ -617,6 +623,14 @@ fn wanted(
                     wanted.empty_comment = true;
                     continue;
                 }
+                // A comment of whitespace alone: the comment form posts it
+                // whatever else is published, so it is only the empty
+                // comment's case when nothing else is.
+                if drafts && transactions.len() == 1 && is_empty_comment(text) {
+                    wanted.empty_comment = true;
+                    wanted.blank_comment = true;
+                    continue;
+                }
                 if *source == Source::EditForm && !is_new && text.is_empty() {
                     wanted.form_comment = true;
                     continue;
@@ -650,6 +664,15 @@ fn wanted(
                 }
                 wanted.texts.push((field, text.clone()));
                 wanted.order.push(Action::Text(field));
+            }
+            // `differential.revision.author`: a user's PHID, once, without
+            // commandeering; other values are left to PHP.
+            (Some("author"), Some(Value::String(phid)))
+                if !wanted.commandeer && lists::is_phid_of(phid, &["PHID-USER-"]) =>
+            {
+                wanted.commandeer = true;
+                wanted.new_author = Some(phid.clone());
+                wanted.order.push(Action::Commandeer);
             }
             (Some("update"), Some(value)) if wanted.update.is_none() => {
                 wanted.update = Some(update::parse(value)?);
@@ -1910,6 +1933,9 @@ struct Actions {
 struct Commandeer {
     phid: String,
     old_author: String,
+    /// The author transaction's new author; `None` for commandeering, whose
+    /// new author is the actor.
+    new_author: Option<String>,
     swap: Option<reviewers::Planned>,
 }
 
@@ -3586,7 +3612,7 @@ async fn plan_remarkup(
 /// old texts of the fields the edit sets. Unchanged texts are dropped
 /// from `wanted`, when their remarkup would have no effect either (PHP
 /// expands the remarkup of every text before it drops those without
-/// effect); an existing revision gets one text with effect.
+/// effect).
 async fn load_target(
     request: &ApiRequest<'_>,
     wanted: &mut Wanted,
@@ -3627,9 +3653,6 @@ async fn load_target(
     wanted
         .order
         .retain(|action| !matches!(action, Action::Text(field) if unchanged.contains(field)));
-    if !is_new && wanted.texts.len() > 1 {
-        return Err(MethodError::Unsupported("transactions not ported"));
-    }
     Ok((revision, facts, old_texts))
 }
 
@@ -3660,17 +3683,28 @@ type ActorClose = (String, PropertyEdits);
 async fn check_commandeer(
     request: &ApiRequest<'_>,
     revision: &Revision,
-    actor: &str,
+    (actor, new_author): (&str, Option<&str>),
 ) -> Result<String, MethodError> {
     let old_author = revision
         .author_phid
         .as_ref()
         .map(|author| author.as_str().to_owned())
         .ok_or(MethodError::Unsupported("revisions without an author"))?;
-    // Abandoned revisions may be commandeered (PHI985).
-    let closed = revision.is_closed() && revision.status != "abandoned";
-    if closed || old_author == actor {
-        return Err(MethodError::Unsupported("commandeering PHP refuses"));
+    if let Some(new_author) = new_author {
+        // The author transaction's `validateTransactions()`: the same
+        // author has no effect, and the new one must be a user.
+        if new_author == old_author {
+            return Err(MethodError::Unsupported("author changes without effect"));
+        }
+        if !lists::all_valid(request, &[new_author]).await? {
+            return Err(MethodError::Unsupported("authors PHP refuses"));
+        }
+    } else {
+        // Abandoned revisions may be commandeered (PHI985).
+        let closed = revision.is_closed() && revision.status != "abandoned";
+        if closed || old_author == actor {
+            return Err(MethodError::Unsupported("commandeering PHP refuses"));
+        }
     }
     if !can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
@@ -3687,19 +3721,21 @@ async fn check_commandeer(
 fn plan_commandeer(
     (revision, facts): (&mut Revision, &mut Facts),
     before: &reviewers::Map,
-    (actor, old_author): (&str, String),
+    (actor, old_author, new_author): (&str, String, Option<String>),
 ) -> Commandeer {
-    let swap = reviewers::swapped(before, actor, &old_author).map(|new| {
+    let author = new_author.as_deref().unwrap_or(actor);
+    let swap = reviewers::swapped(before, author, &old_author).map(|new| {
         let planned = reviewers::apply(revision, &mut facts.reviewers, before.clone(), new);
         facts
             .inserted_reviewers
             .extend(planned.inserted.iter().cloned());
         planned
     });
-    revision.author_phid = Some(Phid::new(actor));
+    revision.author_phid = Some(Phid::new(author));
     Commandeer {
         phid: transaction_phid(),
         old_author,
+        new_author,
         swap,
     }
 }
@@ -3753,7 +3789,7 @@ async fn plan_review_actions(
         check_close(request, revision, actor).await?;
     }
     let mut old_author = if wanted.commandeer {
-        Some(check_commandeer(request, revision, actor).await?)
+        Some(check_commandeer(request, revision, (actor, wanted.new_author.as_deref())).await?)
     } else {
         None
     };
@@ -3835,7 +3871,7 @@ async fn plan_review_actions(
                     commandeer = Some(plan_commandeer(
                         (revision, facts),
                         &before,
-                        (actor, old_author),
+                        (actor, old_author, wanted.new_author.clone()),
                     ));
                 }
             }
@@ -4431,6 +4467,11 @@ async fn plan_inlines(
     } else {
         inlines::plan(request, revision, &wanted.inlines, actor).await?
     };
+    if wanted.blank_comment
+        && (!planned.planned.is_empty() || inline_state::has_pending(request, revision, actor).await?)
+    {
+        return Err(MethodError::Unsupported("empty comments with inline comments"));
+    }
     if wanted.empty_comment && planned.planned.is_empty() {
         if inline_state::has_pending(request, revision, actor).await? {
             // Inline comments with pending states make an inline state
@@ -4962,13 +5003,17 @@ async fn write_commandeer(
     let Some(commandeer) = &plan.actions.commandeer else {
         return Ok(());
     };
+    let (kind, new_author) = match &commandeer.new_author {
+        Some(author) => ("differential.revision.author", author),
+        None => ("differential.revision.commandeer", &plan.actor),
+    };
     let (old, new) = (
         php::json_encode(&json!(commandeer.old_author)),
-        php::json_encode(&json!(plan.actor)),
+        php::json_encode(&json!(new_author)),
     );
     let row = (
         commandeer.phid.as_str(),
-        "differential.revision.commandeer",
+        kind,
         &*old,
         &*new,
         metadata,
