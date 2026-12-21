@@ -44,7 +44,7 @@ pub(super) async fn plan(
     let ids: Vec<i64> = names.iter().filter_map(|name| revision_id(name)).collect();
     // Every name is a commit identifier too.
     let commits = super::commits::load(request, &names).await?;
-    let revisions = super::other_revisions(request, revision, ids).await?;
+    let revisions = super::other_revisions(request, &revision.phid, ids).await?;
     let database = &request.context.database;
     let phids: Vec<Phid> = commits
         .iter()

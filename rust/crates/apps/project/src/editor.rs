@@ -26,6 +26,7 @@
 //! translation (hashtags) or which PHP drops (empty names on edits).
 
 use phab_app_herald::engine::{self, HeraldError, Subject};
+use phab_conduit::remarkup::{MentionOrigin, ObjectMentions};
 use phab_conduit::{ApiRequest, MethodError, edit};
 use phab_core::{Phid, PhidType, hash, php, random};
 use phab_db::editor::{self as db_editor, CONDUIT_SOURCE, TransactionRow};
@@ -136,8 +137,12 @@ pub enum Change {
     /// `core:join-policy`, which PHP doesn't validate.
     JoinPolicy(String),
     /// The description (`PhabricatorProjectDescriptionField`, a
-    /// `core:customfield` transaction), without remarkup effects.
+    /// `core:customfield` transaction), without files to attach.
     Description(String),
+    /// The mention edges the description adds (a `core:edge` transaction
+    /// of `PhabricatorObjectMentionsObjectEdgeType`), which the editor
+    /// plans itself (`expandRemarkupBlockTransactions()`).
+    Mentions(Vec<String>),
 }
 
 impl Change {
@@ -147,6 +152,7 @@ impl Change {
             Self::Members(..) => Some((edges::PROJECT_HAS_MEMBER, Some(edges::MEMBER_OF_PROJECT))),
             Self::Watchers(..) => Some((OBJECT_HAS_WATCHER, Some(WATCHER_HAS_OBJECT))),
             Self::Silenced(..) => Some((SILENCED, None)),
+            Self::Mentions(..) => Some((edges::OBJECT_MENTIONS_OBJECT, None)),
             _ => None,
         }
     }
@@ -225,6 +231,8 @@ struct Plan {
     source: Source,
     state: State,
     transactions: Vec<Planned>,
+    /// The description's mention edges, with their inverse edits.
+    mentions: Option<Box<dyn ObjectMentions>>,
     group_id: String,
     transcript: engine::TranscriptRow,
     herald_header: String,
@@ -755,6 +763,8 @@ fn plan_transaction(
                 Some((removed, added)),
             )
         }
+        // Its edges are written by the mentions' planner.
+        Change::Mentions(phids) => ("core:edge", json!([]), json!(phids), None),
     };
     let effect = match (&change, &edge) {
         (Change::Create, _) => true,
@@ -1072,16 +1082,30 @@ async fn plan(
         .map(|phid| phid.as_str().to_owned())
         .ok_or_else(|| unsupported("edits by the omnipotent user"))?;
     check_environment(request).await?;
-    // The description's mentions, references and files would add edges,
-    // subscribers and attachments (`expandRemarkupBlockTransactions()`).
+    // Projects aren't subscribable: mentioned users have no effect.
+    // Referenced revisions and commits get mention edges, planned below;
+    // embedded files would be attached (`newFileTransaction()`).
     if changes.iter().any(|change| {
         matches!(change, Change::Description(text)
-            if !phab_conduit::remarkup::is_inert(&context.config, text))
+            if phab_conduit::remarkup::attaches_files(&context.config, text))
     }) {
-        return Err(unsupported(
-            "descriptions with mentions, references or files",
-        ));
+        return Err(unsupported("descriptions with files"));
     }
+    if changes
+        .iter()
+        .any(|change| matches!(change, Change::Mentions(_)))
+    {
+        return Err(unsupported("transactions not ported"));
+    }
+    // The remarkup changes are expanded before the transactions without
+    // effect are dropped.
+    let descriptions: Vec<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Description(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
 
     // At most one transaction of each type: PHP merges or repeats them.
     // Colors and icons are repeated: each transaction's old value is the
@@ -1134,6 +1158,14 @@ async fn plan(
     if let Some(project) = &target.project {
         check_capabilities(request, project, &capabilities).await?;
     }
+    let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
+    let origin = (state.phid.as_str(), actor.as_str(), source.content_source());
+    let mentions = phab_conduit::remarkup::plan_mentions(request, origin, &texts).await?;
+    if let Some(mentions) = &mentions {
+        let change = Change::Mentions(mentions.phids());
+        let (planned, _) = plan_transaction(change, &state, (&slugs, &lists), is_new);
+        transactions.push(planned);
+    }
 
     // applyInternalEffects().
     for planned in &transactions {
@@ -1165,6 +1197,7 @@ async fn plan(
         source,
         state,
         transactions,
+        mentions,
         group_id: random::random_characters(32),
         transcript,
         herald_header,
@@ -1747,6 +1780,10 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
         }
     }
 
+    if let Some(mentions) = &plan.mentions {
+        mentions.write_edges(request, project, connection).await?;
+    }
+
     // applyFinalEffects().
     if materialize {
         rematerialize(connection, database, project).await?;
@@ -1769,6 +1806,21 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
     };
     worker::schedule_task(connection, database, task, now).await?;
     transaction.commit().await?;
+    // didCommitTransactions(): the inverse edits of the mentions, whose
+    // publish tasks follow the project's.
+    if let Some(mentions) = &plan.mentions {
+        let mut connection = database.pool().acquire().await?;
+        let origin = MentionOrigin {
+            object: project,
+            actor: &plan.actor,
+            content_source: plan.source.content_source(),
+            group_id: &plan.group_id,
+        };
+        mentions
+            .write_inverse_edits(request, origin, &mut connection)
+            .await?;
+        mentions.queue_publishing(request, &mut connection).await?;
+    }
     Ok(id)
 }
 

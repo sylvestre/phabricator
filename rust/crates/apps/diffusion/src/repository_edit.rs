@@ -21,6 +21,7 @@
 //! the web forms.
 
 use phab_app_differential::repository;
+use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
@@ -606,10 +607,11 @@ async fn plan(
                 )
             }
             Change::Description(description) => {
-                if !phab_conduit::remarkup::is_inert(&request.context.config, &description) {
-                    return Err(unsupported(
-                        "descriptions with mentions, references or files",
-                    ));
+                // Repositories aren't subscribable: mentioned users have
+                // no effect. Referenced revisions and commits get mention
+                // edges (`RepositoryEdit::run()`); files would be attached.
+                if phab_conduit::remarkup::attaches_files(&request.context.config, &description) {
+                    return Err(unsupported("descriptions with files"));
                 }
                 let old = row.details.get("description").cloned();
                 edited
@@ -747,6 +749,15 @@ impl RepositoryEdit {
         let actor = edit::actor(request)?;
         let row = load(request, identifier).await?;
         let changes = changes(request, &raw)?;
+        // The remarkup changes are expanded before transactions without
+        // effect are dropped: an unchanged description mentions too.
+        let descriptions: Vec<String> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::Description(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
         let (transactions, edited, errors) = plan(request, &row, changes).await?;
         match errors.as_slice() {
             [] => {}
@@ -757,6 +768,19 @@ impl RepositoryEdit {
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
+        let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
+        let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
+        if let Some(mentions) = &mentions {
+            let mut planned = Planned::new(
+                PhidType::REPOSITORY,
+                "core:edge",
+                (json!([]), json!(mentions.phids())),
+            );
+            planned
+                .metadata
+                .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+            transactions.push(planned);
+        }
         if form {
             for planned in &mut transactions {
                 if planned.kind == "repo:description" {
@@ -796,9 +820,14 @@ impl RepositoryEdit {
         publication
             .write_transactions(&mut transaction, &table, now)
             .await?;
+        if let Some(mentions) = &mentions {
+            mentions
+                .write_edges(request, &row.phid, &mut transaction)
+                .await?;
+        }
         transaction.commit().await?;
-        // applyFinalEffects(), in PHP's transaction too; then the publish
-        // task.
+        // applyFinalEffects(), in PHP's transaction too; then the inverse
+        // edits of the mentions, the publish task and the sub-editors'.
         write_status_message(
             database,
             row.id,
@@ -808,7 +837,21 @@ impl RepositoryEdit {
         )
         .await?;
         let mut connection = database.pool().acquire().await?;
+        if let Some(mentions) = &mentions {
+            let origin = Origin {
+                object: &row.phid,
+                actor: &publication.actor,
+                content_source: source,
+                group_id: &publication.group_id,
+            };
+            mentions
+                .write_inverse_edits(request, origin, &mut connection)
+                .await?;
+        }
         publication.schedule(&mut connection, database, now).await?;
+        if let Some(mentions) = &mentions {
+            mentions.queue_publishing(request, &mut connection).await?;
+        }
         Ok(publication.response(row.id))
     }
 }

@@ -785,9 +785,9 @@ async fn changes<S: WebState>(
     let stored = storage::load_stored_description(database, &project.phid).await?;
     let description = match submitted.description {
         same if same == stored => None,
-        // Remarkup with mentions, references or files has effects the
-        // editor doesn't port, and an emptied description is null.
-        Some(text) if !text.contains('\r') && remarkup::is_inert(state.config(), &text) => {
+        // Remarkup which embeds files has effects the editor doesn't port
+        // (mentions are the editor's), and an emptied description is null.
+        Some(text) if !text.contains('\r') && !remarkup::attaches_files(state.config(), &text) => {
             Some(Change::Description(text))
         }
         _ => return Err(PageError::Fallback("description changes")),

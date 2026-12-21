@@ -46,7 +46,7 @@ pub(super) async fn plan(
         phids: Some(phids),
         ..Constraints::default()
     };
-    let found = super::visible_revisions(request, revision, constraints).await?;
+    let found = super::visible_revisions(request, &revision.phid, constraints).await?;
     let visible = |phid: &String| {
         phid == revision.phid.as_str() || found.iter().any(|found| found.phid.as_str() == phid)
     };

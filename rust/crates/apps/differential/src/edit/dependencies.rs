@@ -75,7 +75,7 @@ pub(super) async fn plan(
     if ids.is_empty() {
         return Ok((None, Vec::new()));
     }
-    let found = super::other_revisions(request, revision, ids).await?;
+    let found = super::other_revisions(request, &revision.phid, ids).await?;
     let named: Vec<String> = found
         .iter()
         .map(|found| found.phid.as_str().to_owned())
@@ -85,7 +85,7 @@ pub(super) async fn plan(
         cycles |= depends(request, &target.phid, &revision.phid).await?;
     }
     let edge_type = edges::REVISION_DEPENDS_ON_REVISION;
-    let mut link = super::plan_link(request, revision, edge_type, found).await?;
+    let mut link = super::plan_link(request, &revision.phid, edge_type, found).await?;
     if cycles {
         let database = &request.context.database;
         let mut parents = super::destinations(database, &revision.phid, edge_type).await?;

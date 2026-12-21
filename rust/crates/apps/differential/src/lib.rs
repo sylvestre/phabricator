@@ -36,6 +36,9 @@ pub use storage::{Comment, Repositories, Revision, Transaction};
 
 /// Registers the Differential methods.
 pub fn register(registry: &mut phab_conduit::Registry) {
+    // The mentions of revisions and commits in the texts of applications
+    // Differential depends on.
+    phab_conduit::remarkup::set_mention_planner(Box::new(edit::mentions::Planner));
     registry.register(search::RevisionSearch);
     registry.register(diff_search::DiffSearch);
     registry.register(changeset_search::ChangesetSearch);

@@ -74,6 +74,7 @@ mod herald_fields;
 mod inline_state;
 mod inlines;
 mod lists;
+pub mod mentions;
 mod merge_checks;
 mod monograms;
 pub mod mute;
@@ -1449,7 +1450,7 @@ impl Target {
 /// The revisions with these IDs the viewer can see, but `revision`.
 async fn other_revisions(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    source: &Phid,
     ids: Vec<i64>,
 ) -> Result<Vec<Revision>, MethodError> {
     if ids.is_empty() {
@@ -1459,14 +1460,14 @@ async fn other_revisions(
         ids: Some(ids),
         ..Constraints::default()
     };
-    visible_revisions(request, revision, constraints).await
+    visible_revisions(request, source, constraints).await
 }
 
 /// The revisions matching `constraints` the viewer can see, but
 /// `revision`, in the order of `DifferentialRevisionQuery`.
 async fn visible_revisions(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    source: &Phid,
     constraints: Constraints,
 ) -> Result<Vec<Revision>, MethodError> {
     let query = Revisions {
@@ -1483,7 +1484,7 @@ async fn visible_revisions(
     )
     .await?
     .into_iter()
-    .filter(|found| found.phid != revision.phid)
+    .filter(|found| found.phid != *source)
     .collect())
 }
 
@@ -1492,12 +1493,12 @@ async fn visible_revisions(
 /// PHP's ported editor does are left to PHP.
 async fn plan_link(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    source: &Phid,
     edge_type: i64,
     targets: Vec<Revision>,
 ) -> Result<Option<Link>, MethodError> {
     let database = &request.context.database;
-    let old = destinations(database, &revision.phid, edge_type).await?;
+    let old = destinations(database, source, edge_type).await?;
     let mut planned = Vec::new();
     for target in targets {
         if old.iter().any(|phid| phid == target.phid.as_str()) {
@@ -1558,7 +1559,7 @@ async fn plan_target(
 /// reference, revisions first.
 async fn plan_object_mention(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    source: &Phid,
     texts: &[&str],
     unmentionable: &[String],
 ) -> Result<Option<Link>, MethodError> {
@@ -1592,20 +1593,20 @@ async fn plan_object_mention(
         }
     }
     // Objects don't mention themselves.
-    let mut found = other_revisions(request, revision, ids).await?;
+    let mut found = other_revisions(request, source, ids).await?;
     found.retain(|found| !unmentionable.iter().any(|phid| phid == found.phid.as_str()));
     let mut commits = commits::load(request, &hashes).await?;
     commits.retain(|commit| !unmentionable.contains(&commit.phid));
     if commits.is_empty() {
-        return plan_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, found).await;
+        return plan_link(request, source, edges::OBJECT_MENTIONS_OBJECT, found).await;
     }
     if found.is_empty() {
-        return commit_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, commits).await;
+        return commit_link(request, source, edges::OBJECT_MENTIONS_OBJECT, commits).await;
     }
     // Both: the remarkup rules report their objects in the engine's order,
     // Differential's revisions before Diffusion's commits.
-    let revisions = plan_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, found).await?;
-    let commits = commit_link(request, revision, edges::OBJECT_MENTIONS_OBJECT, commits).await?;
+    let revisions = plan_link(request, source, edges::OBJECT_MENTIONS_OBJECT, found).await?;
+    let commits = commit_link(request, source, edges::OBJECT_MENTIONS_OBJECT, commits).await?;
     let targets = revisions
         .into_iter()
         .chain(commits)
@@ -1618,11 +1619,11 @@ async fn plan_object_mention(
 /// exist already.
 async fn commit_link(
     request: &ApiRequest<'_>,
-    revision: &Revision,
+    source: &Phid,
     edge_type: i64,
     commits: Vec<commits::Linked>,
 ) -> Result<Option<Link>, MethodError> {
-    let old = destinations(&request.context.database, &revision.phid, edge_type).await?;
+    let old = destinations(&request.context.database, source, edge_type).await?;
     let targets = commits
         .into_iter()
         .filter(|commit| !old.contains(&commit.phid))
@@ -3289,7 +3290,7 @@ async fn plan_links(
     let (revert, reverted) = reverts::plan(request, revision, &corpus).await?;
     unmentionable.extend(reverted);
     let mention =
-        plan_object_mention(request, revision, &new_texts(wanted), &unmentionable).await?;
+        plan_object_mention(request, &revision.phid, &new_texts(wanted), &unmentionable).await?;
     Ok(stack
         .into_iter()
         .chain(dependency)

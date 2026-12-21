@@ -306,7 +306,7 @@ pub(super) async fn plan_link(
     let Some(linked) = commits::load_phid(request, &commit.phid).await? else {
         return Err(MethodError::Unsupported("commits which don't load"));
     };
-    super::commit_link(request, revision, edges::REVISION_HAS_COMMIT, vec![linked]).await
+    super::commit_link(request, &revision.phid, edges::REVISION_HAS_COMMIT, vec![linked]).await
 }
 
 /// The transaction of a warning or of the "has commit" edge.

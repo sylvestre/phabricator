@@ -23,6 +23,7 @@
 //! exceptions), and panels archived or activated again (PHP raises its
 //! no-effect exception).
 
+use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType, php};
@@ -239,6 +240,48 @@ fn remarkup_metadata(planned: &mut Planned) {
     planned
         .metadata
         .insert("remarkup.control".to_owned(), json!([]));
+}
+
+/// The mention edges of the texts of an edit of `object`, as
+/// `expandRemarkupBlockTransactions()` adds them after the edit's own
+/// transactions, with their `core:edge` transaction.
+async fn plan_mentions(
+    request: &ApiRequest<'_>,
+    (object, phid_type): (&str, PhidType),
+    (actor, source): (&str, &'static str),
+    texts: &[&str],
+) -> Result<Option<(Mentions, Planned)>, MethodError> {
+    let Some(mentions) = Mentions::plan(request, (object, actor, source), texts).await? else {
+        return Ok(None);
+    };
+    let mut planned = Planned::new(phid_type, "core:edge", (json!([]), json!(mentions.phids())));
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+    Ok(Some((mentions, planned)))
+}
+
+/// The inverse edits of `mentions` once the edit is committed, then the
+/// sub-editors' publish tasks, which follow the object's.
+async fn write_mentions(
+    request: &ApiRequest<'_>,
+    mentions: Option<&Mentions>,
+    publication: &Publication,
+) -> Result<(), MethodError> {
+    let Some(mentions) = mentions else {
+        return Ok(());
+    };
+    let mut connection = request.context.database.pool().acquire().await?;
+    let origin = Origin {
+        object: &publication.object,
+        actor: &publication.actor,
+        content_source: publication.content_source,
+        group_id: &publication.group_id,
+    };
+    mentions
+        .write_inverse_edits(request, origin, &mut connection)
+        .await?;
+    mentions.queue_publishing(request, &mut connection).await
 }
 
 /// Whether `text` is remarkup without references: PHP's editor records
@@ -639,9 +682,6 @@ fn plan(
                 ColumnValue::Text(name),
             )];
             if let Some(text) = text {
-                if !is_plain_remarkup(&text) {
-                    return Err(unsupported("texts with references"));
-                }
                 let old = raw_map(&object.serialized)?
                     .get("text")
                     .cloned()
@@ -706,9 +746,6 @@ fn plan(
             one(planned, kind.serialized, value)
         }
         Change::PanelText(text) if kind.phid_type == PANEL => {
-            if !is_plain_remarkup(&text) {
-                return Err(unsupported("texts with references"));
-            }
             let old = raw_map(&object.serialized)?
                 .get("text")
                 .cloned()
@@ -1032,8 +1069,8 @@ pub async fn create(
             let mut transactions = vec![create(PANEL), named(PANEL, "dashpanel:name")];
             let properties = match panel_type {
                 NewPanelType::Text(text) => {
-                    if !is_plain_remarkup(text) {
-                        return Err(unsupported("texts with references"));
+                    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
+                        return Err(unsupported("texts with files"));
                     }
                     let mut xaction = Planned::new(PANEL, "text.text", (Value::Null, json!(text)));
                     remarkup_metadata(&mut xaction);
@@ -1083,6 +1120,25 @@ pub async fn create(
         }
     };
 
+    let mut transactions = transactions;
+    let texts: Vec<&str> = match &new {
+        NewObject::Panel {
+            panel_type: NewPanelType::Text(text),
+            ..
+        } => vec![text.as_str()],
+        _ => Vec::new(),
+    };
+    let mentions = plan_mentions(
+        request,
+        (phid.as_str(), kind.phid_type),
+        (&actor, source),
+        &texts,
+    )
+    .await?
+    .map(|(mentions, planned)| {
+        transactions.push(planned);
+        mentions
+    });
     let mut publication = Publication::new(
         database,
         actor.clone(),
@@ -1099,10 +1155,16 @@ pub async fn create(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if let Some(mentions) = &mentions {
+        mentions
+            .write_edges(request, phid.as_str(), &mut transaction)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
+    write_mentions(request, mentions.as_ref(), &publication).await?;
     Ok((id, phid))
 }
 
@@ -1271,6 +1333,24 @@ async fn write(
     // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
     // continue on no effect: PHP raises its exception.
     let continues = !matches!(change, Change::PanelArchived(_));
+    // The text's remarkup changes, expanded before the transactions
+    // without effect are dropped.
+    let text = match &change {
+        Change::Panel {
+            text: Some(text), ..
+        }
+        | Change::PanelText(text)
+            if kind.phid_type == PANEL =>
+        {
+            Some(text.clone())
+        }
+        _ => None,
+    };
+    if let Some(text) = &text
+        && phab_conduit::remarkup::attaches_files(&request.context.config, text)
+    {
+        return Err(unsupported("texts with files"));
+    }
     let planned: Vec<_> = plan(kind, &object, change)?
         .into_iter()
         .filter(|(planned, ..)| !identical(&planned.old, &planned.new))
@@ -1289,6 +1369,19 @@ async fn write(
         sets.push((column, value));
         transactions.push(planned);
     }
+    let texts: Vec<&str> = text.as_deref().into_iter().collect();
+    let object_phid = object.phid.as_str().to_owned();
+    let mentions = plan_mentions(
+        request,
+        (&object_phid, kind.phid_type),
+        (&actor, source),
+        &texts,
+    )
+    .await?
+    .map(|(mentions, planned)| {
+        transactions.push(planned);
+        mentions
+    });
     let mut publication = Publication::new(
         database,
         actor,
@@ -1339,10 +1432,16 @@ async fn write(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if let Some(mentions) = &mentions {
+        mentions
+            .write_edges(request, &object_phid, &mut transaction)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
+    write_mentions(request, mentions.as_ref(), &publication).await?;
     Ok(publication.response(object.id))
 }
 
