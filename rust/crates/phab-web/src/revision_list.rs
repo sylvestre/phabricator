@@ -60,23 +60,15 @@ const ENGINE: Engine = Engine {
 };
 
 /// `buildApplicationMenu()` of Differential's pages: the revision
-/// search engine's navigation, or a fallback when the viewer saved or
-/// pinned queries, which it lists.
+/// search engine's navigation, with the queries the viewer saved or
+/// reordered (`addNavigationItems()`; pinned queries change only the
+/// default one).
 pub(crate) async fn application_menu<S: WebState>(
     state: &S,
     viewer: &WebUser,
 ) -> Result<Vec<ListItem>, PageError> {
-    if phab_app_harbormaster::web::has_named_queries(
-        state.database(),
-        &viewer.user.phid,
-        ENGINE.class,
-    )
-    .await?
-        || ENGINE.has_pinned_queries(state, viewer).await?
-    {
-        return Err(PageError::Fallback("saved search queries"));
-    }
-    Ok(ENGINE.navigation(None))
+    let named = search_page::load_named_queries(state, viewer).await?;
+    Ok(ENGINE.named_navigation(&named, None))
 }
 
 /// The bucket of a builtin query.
@@ -640,21 +632,34 @@ pub(crate) async fn render<S: WebState>(
     if key == Some("edit") {
         return render_manage(state, viewer, headers, query).await;
     }
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
     let bucket = bucket(key);
+    let mut pager = None;
     let results = if let Some(bucket) = bucket {
+        if cursor.is_some() {
+            // A bucketed query shows every result (`getPageSize()`).
+            return Err(PageError::Fallback("a cursor on a bucketed query"));
+        }
         Results::Groups(queue::bucket_groups(state, viewer, bucket).await?)
     } else {
         let scope = crate::harbormaster::Scope::new(state, viewer);
         let author = (key == "authored").then_some(&viewer.user.phid);
-        let (revisions, next) =
-            phab_app_differential::search::list_page(&scope.request(), author, 100, None)
-                .await
-                .map_err(crate::harbormaster::method_error)?;
-        if next.is_some() {
-            return Err(PageError::Fallback("more than a page of revisions"));
-        }
-        Results::List(revisions)
+        let page = phab_app_differential::search::list_paged(
+            &scope.request(),
+            author,
+            &search_page::PageCursor::paging(cursor, 100),
+        )
+        .await
+        .map_err(crate::harbormaster::method_error)?;
+        pager = search_page::Pager::from_cursor(
+            path,
+            cursor,
+            page.next.as_ref().map(|revision| revision.id),
+            page.previous.as_ref().map(|revision| revision.id),
+        );
+        Results::List(page.items)
     };
     if matches!(&results, Results::List(revisions) if revisions.is_empty())
         && path == "/differential/"
@@ -668,7 +673,7 @@ pub(crate) async fn render<S: WebState>(
         headers,
         (path, key, title, Saved::default()),
         controls,
-        results,
+        (results, pager),
     )
     .await
 }
@@ -711,25 +716,31 @@ async fn render_saved<S: WebState>(
     key: &str,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    // The checks of the builtin queries, but the key's.
-    ENGINE.check(state, viewer, None, query).await?;
+    // The checks of the builtin queries, but the key's, and the pager's
+    // pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    ENGINE.check(state, viewer, None, None).await?;
     let saved = RevisionQuery::load(state, viewer, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let constraints = saved.constraints(
         &viewer.user.phid,
         state.config().truthy("differential.close-on-accept"),
     );
-    let (revisions, next) = phab_app_differential::search::saved_query_page(
+    let page = phab_app_differential::search::saved_query_paged(
         &scope.request(),
         constraints,
         saved.order.as_deref(),
-        (100, None),
+        &search_page::PageCursor::paging(cursor, 100),
     )
     .await
     .map_err(crate::harbormaster::method_error)?;
-    if next.is_some() {
-        return Err(PageError::Fallback("more than a page of revisions"));
-    }
+    let pager = search_page::Pager::from_cursor(
+        path,
+        cursor,
+        page.next.as_ref().map(|revision| revision.id),
+        page.previous.as_ref().map(|revision| revision.id),
+    );
+    let revisions = page.items;
     let filled = saved_controls(state, viewer, &saved, true).await?;
     render_results(
         state,
@@ -745,7 +756,7 @@ async fn render_saved<S: WebState>(
             },
         ),
         filled,
-        Results::List(revisions),
+        (Results::List(revisions), pager),
     )
     .await
 }
@@ -872,7 +883,7 @@ async fn render_advanced<S: WebState>(
             },
         ),
         controls,
-        Results::List(Vec::new()),
+        (Results::List(Vec::new()), None),
     )
     .await
 }
@@ -903,7 +914,7 @@ pub(crate) async fn render_advanced_saved<S: WebState>(
             },
         ),
         controls,
-        Results::List(Vec::new()),
+        (Results::List(Vec::new()), None),
     )
     .await
 }
@@ -915,7 +926,7 @@ async fn render_results<S: WebState>(
     headers: &HeaderMap,
     (path, key, title, saved): (&str, &'static str, &'static str, Saved),
     controls: Vec<Control>,
-    results: Results,
+    (results, pager): (Results, Option<search_page::Pager>),
 ) -> Result<Response, PageError> {
     let all: Vec<Revision> = match &results {
         Results::Groups(groups) => groups
@@ -976,7 +987,7 @@ async fn render_results<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: children,
     };
     search_page::render_saved(

@@ -777,6 +777,48 @@ PHABRICATOR_PAGES = [
      + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES + AUTH_PAGES
      + UNPORTED_ROUTE_PAGES + LAST_MISC_PAGES)
 
+# The GET variants of common pages real users hit which Rust handed to PHP
+# when the fallback audit started (`rust/FALLBACK_AUDIT.md`, 2026-12-21):
+# the pagers of the lists (`?after=`, `?before=`), parameters a builtin
+# query ignores, the default query with parameters (PHP saves a query
+# from them: a GET which writes, left to PHP), and the Ajax endpoints the
+# pages call (hovercards, typeaheads, the notification menu, older
+# timeline events), as alice: `--viewer-pages common <alice's phsid>`.
+COMMON_PAGES = [
+    "/differential/query/all/?after=9131", "/differential/query/all/?before=9131",
+    "/differential/query/authored/?after=1", "/differential/query/all/?order=updated",
+    "/differential/query/active/?x=1", "/differential/?order=updated",
+    "/differential/?authors=alice",
+    "/feed/?after=7714659684026051861", "/feed/query/all/?after=7714659684026051861",
+    "/herald/transcript/?after=624", "/herald/transcript/query/all/?after=624",
+    "/herald/query/all/?after=20", "/file/?after=98", "/file/query/all/?after=98",
+    "/people/?after=42", "/people/query/all/?after=42", "/people/query/active/?after=42",
+    "/project/query/all/?after=20", "/project/query/active/?order=name",
+    "/notification/?after=13", "/notification/query/all/?after=13",
+    "/diffusion/commit/query/all/?after=3", "/diffusion/query/all/?after=1",
+    "/harbormaster/query/all/?after=1", "/dashboard/query/all/?after=1",
+    "/conduit/log/?after=20000", "/conduit/log/query/all/?after=20000",
+    "/herald/transcript/?before=624",
+    "/D1?__ajax__=true", "/D1?large=true", "/D2?id=2",
+    "/search/hovercard/?phids[]=PHID-DREV-edjtusnk22iepdwjfktk&__ajax__=true",
+    "/search/hovercard/?phids[]=PHID-USER-smtgbo5evsea6efnaz7m&__ajax__=true",
+    "/search/hovercard/?phids[]=PHID-PROJ-fw4ppopw3mj73juscyek&__ajax__=true",
+    "/search/hovercard/?phids[0]=PHID-DREV-edjtusnk22iepdwjfktk"
+    "&phids[1]=PHID-USER-smtgbo5evsea6efnaz7m&__ajax__=true",
+    "/typeahead/class/PhabricatorSearchDatasource/?q=D1&raw=D1&__ajax__=true",
+    "/typeahead/class/PhabricatorSearchDatasource/?q=alice&raw=alice&__ajax__=true",
+    "/typeahead/class/DifferentialReviewerDatasource/?q=al&raw=al&__ajax__=true",
+    "/typeahead/class/PhabricatorProjectDatasource/?q=bu&raw=bu&__ajax__=true",
+    "/typeahead/class/PhabricatorPeopleDatasource/?q=bo&raw=bo&__ajax__=true",
+    "/typeahead/class/PhabricatorMetaMTAMailableDatasource/?q=a&raw=a&__ajax__=true",
+    "/notification/panel/?__ajax__=true",
+    "/transactions/showolder/PHID-DREV-edjtusnk22iepdwjfktk/?__ajax__=true",
+    "/differential/changeset/?ref=1&__ajax__=true",
+    "/p/alice/?x=1", "/project/view/1/?x=1", "/H3?x=1", "/F1?x=1",
+    "/diffusion/2/browse/master/?x=1", "/diffusion/2/history/master/?offset=1",
+    "/diffusion/2/history/master/?offset=100",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -840,6 +882,8 @@ VIEWER_PAGES = {
     "mayankleoboy1": REVISION_PAGES + OTHER_REVISION_PAGES,
     "gsvelto": REVISION_PAGES + OTHER_REVISION_PAGES,
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
+    # Not a viewer: the common GET variants, as alice.
+    "common": COMMON_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
@@ -881,7 +925,9 @@ COOKIE_DATE = re.compile(r"expires=[^;]+")
 
 
 def fetch_phabricator(path, phsid, rust):
-    """The page and whether Rust drew it, in the default style."""
+    """The page and whether Rust drew it, in the default style: `True`, or
+    the reason of Rust's `X-Phab-Fallback`, or `None` (nginx didn't ask Rust,
+    or Rust gave no reason)."""
     headers = ["-b", f"phsid={phsid}" + ("; phab_ui=rust" if rust else "")]
     if not rust:
         headers += ["-H", "X-Phab-Skip-Rust: 1"]
@@ -890,6 +936,10 @@ def fetch_phabricator(path, phsid, rust):
         capture_output=True)
     status, head, body = split_response(done.stdout)
     served = "x-phab-style: phabricator" in head.lower()
+    if not served:
+        reason = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
+                       if line.lower().startswith("x-phab-fallback:")), None)
+        served = reason
     body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
     if status.startswith("3"):
         # A redirect's body is empty: compare where it goes.
@@ -908,8 +958,10 @@ def compare_phabricator(phsid, pages):
     for path in pages:
         php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
         rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
-        if not served:
+        if served is None:
             verdict = "(PHP serves it)"
+        elif isinstance(served, str):
+            verdict = f"(PHP serves it: {served})"
         elif php == rust and php_status == rust_status:
             verdict = "same"
         else:

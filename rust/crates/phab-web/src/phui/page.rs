@@ -110,6 +110,8 @@ pub(crate) struct Chrome {
     ignore_offset: Value,
     hisec: bool,
     search_scope: String,
+    /// `loadEnabledNamedQueries()` of the fulltext engine: keys and names.
+    scope_queries: Vec<(String, String)>,
     monospaced: Option<String>,
     title_glyphs: bool,
     zone: jiff::tz::TimeZone,
@@ -471,18 +473,13 @@ impl Chrome {
             Some(Value::String(scope)) => scope,
             Some(_) => return Err(PageError::Fallback("unusual search scopes")),
         };
-        if search_scope != "all" && search_scope != "application" {
-            return Err(PageError::Fallback("saved global search scopes"));
-        }
-        if phab_app_harbormaster::web::has_named_queries(
-            database,
-            &user.phid,
+        // The fulltext queries the viewer saved or reordered, which the
+        // scope menu lists.
+        let scope_queries = crate::search_page::enabled_queries(
             "PhabricatorSearchApplicationSearchEngine",
-        )
-        .await?
-        {
-            return Err(PageError::Fallback("saved global searches"));
-        }
+            crate::search_engines::FULLTEXT,
+            &crate::search_page::load_named_queries(state, viewer).await?,
+        );
         // `getHead()`: `!empty()` of the setting, through
         // `filterMonospacedCSSRule()`.
         let monospaced = match setting("monospaced") {
@@ -576,6 +573,7 @@ impl Chrome {
             ignore_offset,
             hisec,
             search_scope,
+            scope_queries,
             monospaced,
             title_glyphs,
             zone,
@@ -679,6 +677,10 @@ impl Chrome {
             ignore_offset: Value::Null,
             hisec: false,
             search_scope: "all".to_owned(),
+            scope_queries: crate::search_engines::FULLTEXT
+                .iter()
+                .map(|(key, name)| ((*key).to_owned(), (*name).to_owned()))
+                .collect(),
             monospaced: None,
             title_glyphs: true,
             zone,
@@ -1185,26 +1187,35 @@ impl Chrome {
     }
 
     /// `getGlobalSearchScopeItems()`.
-    fn search_scope_items(application: &Application) -> Value {
+    fn search_scope_items(&self, application: &Application) -> Value {
         let icon = if application.searchable {
             application.icon
         } else {
             DEFAULT_APPLICATION_ICON
         };
-        json!([
-            {"name": "Search"},
-            {"icon": "fa-globe", "name": "All Documents", "value": "all"},
-            {"icon": icon, "name": "Current Application", "value": "application"},
-            {"name": "Saved Queries"},
-            {"icon": "fa-certificate", "name": "Open Documents", "value": "open"},
-            {"name": "More Options"},
-            {"icon": "fa-search-plus", "name": "Advanced Search", "href": "/search/query/advanced/"},
-            {
+        let mut items = vec![
+            json!({"name": "Search"}),
+            json!({"icon": "fa-globe", "name": "All Documents", "value": "all"}),
+            json!({"icon": icon, "name": "Current Application", "value": "application"}),
+            json!({"name": "Saved Queries"}),
+        ];
+        // The builtin "All" query is the default setting.
+        items.extend(
+            self.scope_queries
+                .iter()
+                .filter(|(key, _)| key != "all")
+                .map(|(key, name)| json!({"icon": "fa-certificate", "name": name, "value": key})),
+        );
+        items.extend([
+            json!({"name": "More Options"}),
+            json!({"icon": "fa-search-plus", "name": "Advanced Search", "href": "/search/query/advanced/"}),
+            json!({
                 "icon": "fa-book",
                 "name": "User Guide: Search",
                 "href": "https://secure.phabricator.com/diviner/find/?name=Search%20User%20Guide&type=article&jump=1"
-            },
-        ])
+            }),
+        ]);
+        Value::Array(items)
     }
 
     /// `PhabricatorMainMenuSearchView::render()`.
@@ -1273,7 +1284,7 @@ impl Chrome {
             Some("Search"),
         );
         // `buildModeSelector()`.
-        let items = Self::search_scope_items(application);
+        let items = self.search_scope_items(application);
         let current_icon = items
             .as_array()
             .into_iter()
