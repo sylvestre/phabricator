@@ -7385,3 +7385,58 @@ Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`; `fab61` for
   forms to PHP's form.
 - `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings` and `test-nginx-routing.sh` (0 failures) are clean.
+
+## 2026-12-21: the last portable scenarios (branch `wip/last-seven`)
+
+The last 7 web-write scenarios of `rust/HANDOFF.md`'s class (c), measured on a fresh copy built
+from `rust-port` (`fbf903b341`), 22 corpora (the 4 with the scenarios and those whose code paths
+they share).
+
+Now Rust's:
+
+- Form menu items naming a configurable engine's form (`menu-item-forms`, the revision form):
+  the forms load as `PhabricatorEditEngineConfigurationQuery` loads them (builtin and stored
+  forms, the engine's application installed for the viewer, the forms' view policies,
+  `edit_engines::viewer_sees_form()`), then the item is saved. The tokens of real forms stay
+  PHP's.
+- New revisions from a diff on the web form (`differential-diffs`,
+  `POST /differential/revision/attach/<diff>/to/`, `revision_edit::attach_new()`): the default
+  create form (`loadDefaultCreateConfiguration()`; forms with defaults, a field order or locks
+  other than on the policies stay PHP's), the diff, title and texts, both policies, then the
+  custom fields. The revision editor now writes policy transactions on creation (old value
+  `null`, as for new objects) and marks the form's defaults with `core.default`: the update, the
+  policies the form hides or locks (which keep the new revision's), and the empty uplift request.
+  Conduit's creations with policies are Rust's too.
+- Diff uploads which aren't UTF-8 (`differential-diffs`): PHP stores the bytes (no
+  `dataEncoding`) and reads them in `mb_detect_encoding()`'s guess among JIS, EUC-JP, Shift JIS
+  and ISO-8859-1. Rust takes the bytes no Japanese encoding allows and without C1 bytes
+  (`phab_diff::build::reads_as_latin1()`): parsed and hashed as ISO-8859-1 text, stored as the
+  bytes. Other bytes and paths beyond ASCII stay PHP's.
+- Changeset view state (`changeset-view-state-alice`, 3): the encoding the viewer picks
+  (`?encoding=`: hunks read in that encoding, PHP's cache skipped, `characterEncoding` in the
+  state, the renderer's conversion message), and the view state of comparisons (hiding, and a
+  language to highlight with), keyed by the comparison's path without diff or changeset IDs, on
+  the left diff's container. The standalone page with an encoding and comparisons in a forced
+  encoding stay PHP's.
+- A lightbox comment (`file-lightbox`): PHP's editor refuses it on this install. The comment
+  mentions bob; the actor can't edit the file, so the subscription asks for the "interact"
+  capability, which files don't support, and PHP raises an exception before writing. Rust draws
+  that dialog, after the hovercards of the comment's three renderings (`Unhandled::metadata`),
+  when the token is valid and every mentioned user is active and sees the file. Comments PHP
+  saves stay PHP's (the file editor's comments and the timeline of a file with comments).
+
+Left to PHP: nothing of class (c). Classes (a) and (b) are unchanged (30 + 6 web writes).
+
+Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`; `fab62` and `fab63` for
+parity-all, `fab64` for page-compare):
+
+- the 22 corpora: writes 135 / 0 / 0 -> 135 / 0 / 0; web writes 272 / 8 / 0 -> 279 / 1 / 0 (the
+  one left is the class (b) separator scenario).
+- parity-all, all corpora: writes 1122 / 0 / 0; web writes 1885 / 36 / 0 (1921 scenarios),
+  verdicts == scenarios, 0 DIFFERENT. The 36 are classes (a) and (b).
+- page-compare `--style phabricator`: alice 850 / 10 / 4, admin (`--viewer-pages admin`) 906 / 22 / 4,
+  unchanged; the 4 DIFFERENT are D9115's.
+- Tests with MySQL of `phab-diff`, `phab-app-differential` and `phab-web`: 1056 passed, 0
+  failed. Tests which asserted the old fallbacks now assert the writes.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings` and `test-nginx-routing.sh` (0 failures) are clean.

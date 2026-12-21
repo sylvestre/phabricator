@@ -75,6 +75,8 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
 
 `wip/diff-editors` (2026-12-21) then took 4 writes and 13 web writes of class (c): its full run on a fresh copy gives writes 1122 / 0 / 0 and web writes 1840 / 76 / 0.
 
+`wip/last-seven` (2026-12-21) took the last 7 web writes of class (c): its full run on a fresh copy gives writes 1122 / 0 / 0 and web writes 1885 / 36 / 0 (1921 scenarios), the 36 being classes (a) and (b).
+
 At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `wip/sweep` ports 6 writes and 26 web writes (RUST_PORT_STATUS.md's 2026-12-21 section). Merged in from `rust-port`, `wip/revision-stacks` took the 2 stack writes, and `wip/commits-hg` took commit relationships, the 2 Mercurial scenarios and the manual plan run on D1. `wip/commits-hg` also added 9 web-write scenarios that it leaves to PHP. After the merge, the full run leaves 4 writes and 89 web writes to PHP (writes 1118 / 4 / 0, web writes 1827 / 89 / 0). "Done" means only classes (a) and (b) are left.
 
 | Class | Writes | Web writes | Scenarios |
