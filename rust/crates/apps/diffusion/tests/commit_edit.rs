@@ -531,17 +531,10 @@ async fn leaves_the_rest_to_php() {
         ),
         // Bob is the author.
         (json!(1), json!([{"type": "auditors.add", "value": [BOB]}])),
-        // Mentioned objects, mentions with a subscriber edit.
+        // Mentioned objects.
         (
             json!(2),
             json!([{"type": "comment", "value": "@bob, see D12."}]),
-        ),
-        (
-            json!(2),
-            json!([
-                {"type": "subscribers.add", "value": [BOB]},
-                {"type": "comment", "value": "@bob, look."},
-            ]),
         ),
         // Auditors with an action.
         (

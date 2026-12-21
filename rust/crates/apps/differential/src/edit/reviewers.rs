@@ -404,7 +404,10 @@ mod tests {
         let old_phids = map(&[("PHID-USER-bob", "added"), ("PHID-USER-carol", "accepted")]);
         assert_eq!(
             new_value(&old_phids, &wanted),
-            map(&[("PHID-USER-carol", "accepted"), ("PHID-USER-bob", "blocking")])
+            map(&[
+                ("PHID-USER-carol", "accepted"),
+                ("PHID-USER-bob", "blocking")
+            ])
         );
         let _ = old;
     }

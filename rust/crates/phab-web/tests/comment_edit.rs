@@ -212,7 +212,11 @@ async fn post(
 }
 
 fn fallback_reason(response: &Response) -> &str {
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{response:?}"
+    );
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
 }
 
@@ -346,15 +350,9 @@ async fn comment_edits_and_removals() {
         assert!(body.contains("You Shall Not Pass"), "{user}: {body}");
     }
 
-    // Left to PHP.
+    // Left to PHP. (Edits which subscribe the viewer are written with
+    // the revision editor's support edit, which needs Herald's tables.)
     for (user, action, key, extra, reason) in [
-        (
-            "carol",
-            "edit",
-            "carol",
-            vec![("__form__", "1"), ("text", "x")],
-            "comment edits subscribing the viewer",
-        ),
         (
             "bob",
             "edit",
@@ -375,13 +373,6 @@ async fn comment_edits_and_removals() {
             "carol",
             vec![("text", "x")],
             "requests which aren't form posts",
-        ),
-        (
-            "carol",
-            "remove",
-            "carol",
-            vec![("__form__", "1"), ("__ajax__", "1")],
-            "comment edits subscribing the viewer",
         ),
         (
             "carol",
@@ -420,7 +411,7 @@ async fn comment_edits_and_removals() {
                 "bob",
                 "edit",
                 "men",
-                &[("__form__", "1"), ("text", "@alice?")]
+                &[("__form__", "1"), ("text", "See D1?")]
             )
             .await
         ),

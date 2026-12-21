@@ -2038,7 +2038,13 @@ mod tests {
             reviewers(json!(["b", "b"]), Value::Null),
             Ok(vec![json!({"type": "reviewers.set", "value": ["b"]})])
         );
-        assert!(reviewers(json!(["blocking(a)"]), json!(["a"])).is_err());
+        assert_eq!(
+            reviewers(json!(["blocking(a)"]), json!(["a"])),
+            Ok(vec![json!({
+                "type": "reviewers.edit",
+                "value": {"+": ["blocking(a)"], "-": ["a"]},
+            })])
+        );
         assert!(reviewers(json!(["a"]), json!(["a"])).is_err());
         assert!(reviewers(json!("a"), json!([])).is_err());
     }

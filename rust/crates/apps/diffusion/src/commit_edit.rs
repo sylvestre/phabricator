@@ -669,7 +669,9 @@ fn new_list(
         }
     }
     if let Some(set) = set {
-        set.iter().for_each(|phid| put(phid));
+        for phid in set {
+            put(phid);
+        }
     }
     for phid in mentions {
         put(phid);
@@ -980,6 +982,10 @@ async fn plan_comment(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the changes in PHP's order, with the support subscriptions around them"
+)]
 async fn plan(
     request: &ApiRequest<'_>,
     target: &Target,

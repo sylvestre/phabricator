@@ -945,8 +945,7 @@ fn wanted_list(
     typing: Option<bool>,
 ) -> Result<(), MethodError> {
     let unsupported = || MethodError::Unsupported("transactions not ported");
-    let Some((list, operation @ ("add" | "remove" | "set" | "edit"))) = kind.split_once('.')
-    else {
+    let Some((list, operation @ ("add" | "remove" | "set" | "edit"))) = kind.split_once('.') else {
         return Err(unsupported());
     };
     // `.edit` is no Conduit type: only the web's reviewers say it.
@@ -4238,6 +4237,10 @@ fn invalid_type(request: &ApiRequest<'_>) -> Option<MethodError> {
 }
 
 /// Plans the `wanted` transactions.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the editor's steps in PHP's order, from validation to publication"
+)]
 async fn plan_wanted(
     request: &ApiRequest<'_>,
     finder: Option<FileFinder>,
@@ -4996,13 +4999,7 @@ async fn write_commandeer(
         php::json_encode(&json!(commandeer.old_author)),
         php::json_encode(&json!(new_author)),
     );
-    let row = (
-        commandeer.phid.as_str(),
-        kind,
-        &*old,
-        &*new,
-        metadata,
-    );
+    let row = (commandeer.phid.as_str(), kind, &*old, &*new, metadata);
     insert_transaction(request, plan, connection, row).await?;
     if let Some(swap) = &commandeer.swap {
         let (old, new) = (reviewers::encode(&swap.old), reviewers::encode(&swap.new));

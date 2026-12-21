@@ -1291,13 +1291,16 @@ mod tests {
             list_change("reviewers", &lists(&["PHID-USER-a"], &[]), &current),
             Ok(None)
         );
-        assert!(
+        assert_eq!(
             list_change(
                 "reviewers",
                 &lists(&["blocking(PHID-USER-a)"], &["PHID-USER-a"]),
                 &current
-            )
-            .is_err()
+            ),
+            Ok(Some(json!({
+                "type": "reviewers.edit",
+                "value": {"+": ["blocking(PHID-USER-a)"], "-": ["PHID-USER-a"]},
+            })))
         );
     }
 

@@ -294,10 +294,7 @@ async fn save_op<S: WebState>(
         viewer: actor.clone(),
         owner: revision.author_phid.clone(),
         can_mark_done: false,
-        names: std::collections::HashMap::from([(
-            actor.clone(),
-            viewer.user.user_name.clone(),
-        )]),
+        names: std::collections::HashMap::from([(actor.clone(), viewer.user.user_name.clone())]),
         markup,
         suggestions: std::collections::HashMap::new(),
         side_unknown: request.str("on_right").is_none(),

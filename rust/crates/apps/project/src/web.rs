@@ -427,7 +427,9 @@ pub async fn apply_file_change(
     else {
         return Ok(None);
     };
-    apply(request, project, vec![Change::Files(edit)]).await.map(Some)
+    apply(request, project, vec![Change::Files(edit)])
+        .await
+        .map(Some)
 }
 
 /// Applies `changes` to `project` as the web interface does, with a web
