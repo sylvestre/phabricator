@@ -7193,3 +7193,66 @@ this branch after the merge):
   - `cargo +nightly fmt --check`;
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
   - `test-nginx-routing.sh` (0 failures).
+
+## 2026-12-21: remaining Differential and file editors (branch `wip/diff-editors`)
+
+The portable Differential and file scenarios of `rust/HANDOFF.md`'s class (c): 4 writes and
+19 web writes left to PHP in 17 corpora, measured on a fresh copy built from `rust-port`
+(`f9deaf7cb0`).
+
+Now Rust's:
+
+- Revision editor (`rust/crates/apps/differential/src/edit.rs`):
+  - "Request Review" for an AI change and its approval in one edit (`ai-change`): the approval
+    is checked against the revision before the edit, then copies the approver into the request;
+  - several texts in one edit of an existing revision (arc's `differential.updaterevision` with
+    every field, `legacy-alice`);
+  - `differential.revision.author` (the edit form's author and "Foist Upon"), with the reviewer
+    swap of "Commandeer"; the same author and PHIDs which aren't users stay PHP's;
+  - reviewer lists which both add and remove (`reviewers.edit`, `{"+":…,"-":…}`, the web
+    tokenizers' value): removed first, then added with the statuses kept (`lists`);
+  - comments of whitespace from the forms, saved as PHP saves them;
+  - the support edit of a comment edit (`plan_comment_support()`): the implicit CC and the
+    mentioned users' subscriptions, with the web content source.
+- Comment edits and removals (`phab-web/src/comment_edit.rs`): edits mentioning users, edits
+  which subscribe the viewer, administrators removing another user's comment, and PHP's 400 for
+  a removed comment.
+- The comment form (`web_edit.rs`): comments on drafts, "Foist Upon" (dropped unless the viewer
+  is the author, as PHP's form drops it), configured revision forms when the post has no action.
+- The edit form (`revision_edit.rs`): author changes; reviewers added and removed together.
+- Commit editor (`apps/diffusion/src/commit_edit.rs`): mentions with subscriber edits, merged in
+  PHP's order (`combineTransactions()`, `getPHIDList()`).
+- Inline editor (`inline_edit.rs`): `save`, with PHP's view of the comment
+  (`PHUIDiffInlineCommentDetailView` in its scaffold) and `canSuggestEdit` from the context PHP
+  builds (its cache isn't written). The answer helpers are shared with Diffusion's editor.
+- The diff page posted without `__form__`: PHP shows the page, so does Rust (Phabricator style).
+- Files: a file attached to a project is visible to those who see the project (Conduit and web
+  editors); the curtain's attach and detach posts on projects go through the project editor
+  (`core:file` alone).
+
+Left to PHP (HANDOFF.md class (c)):
+
+- `differential-diffs`, a diff which isn't UTF-8: PHP parses and stores bytes (hunks without
+  `dataEncoding`, `hash.effect` of the bytes); Rust's parser and storage work on UTF-8 text.
+- `differential-diffs`, a new revision from a diff on the web: the Rust editor creates
+  revisions for Conduit but writes no policy transactions on creation, and the form marks its
+  default values (`core.default`).
+- `file-lightbox`, a comment: the file editor's comments and the timeline of a file with
+  comments.
+- `changeset-view-state-alice` (3): the renderer's view state (encodings, comparisons).
+
+Verification (fresh copies of `/tmp/parity-dumps/cebu-20261216.sql`; `fab61` for parity-all,
+`fab62` for page-compare):
+
+- the 17 corpora: writes 107 / 4 / 0 -> 111 / 0 / 0; web writes 156 / 19 / 0 -> 169 / 6 / 0.
+- parity-all, all corpora: writes 1122 / 0 / 0, web writes 1840 / 76 / 0 (1916 scenarios),
+  verdicts == scenarios, 0 DIFFERENT (`rust-port`'s last full run: 1118 / 4 / 0 and
+  1827 / 89 / 0).
+- page-compare `--style phabricator`: alice 842 / 10 / 4, admin (`--viewer-pages admin`) 898 / 22 / 4,
+  unchanged; the 4 DIFFERENT are D9115's.
+- Tests with MySQL of `phab-app-differential`, `phab-app-diffusion`, `phab-app-files`,
+  `phab-app-project`, `phab-conduit` and `phab-web`: 1125 passed, 0 failed. Tests which asserted
+  the old fallbacks now assert the writes. The modern revision page still hands drafts' comment
+  forms to PHP's form.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings` and `test-nginx-routing.sh` (0 failures) are clean.
