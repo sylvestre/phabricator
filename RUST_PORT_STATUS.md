@@ -6749,3 +6749,14 @@ revision-edit, spaces, spaces-create(-alice), submit-cookie-alice, file-attachme
   38 / 2 → 40 / 0, previews 23 / 1 → 24 / 0, spaces 19 / 2 → 20 / 1, submit-cookie-alice
   9 / 1 → 10 / 0, file-attachments (new, 12) 0 / 12 → 11 / 1, file-attachments-alice (new, 4)
   1 / 3 → 4 / 0; the others unchanged. Verdicts == scenarios everywhere.
+  (Final run: fresh `fab65`, `wip/file-attach` at abaa00f629.)
+- page-compare `--style phabricator` on a fresh copy, admin and alice: the curtain attach,
+  detach and list pages of D1, `/spaces/create/`, `/spaces/edit/1/`, `/project/edit/1/`,
+  `/dashboard/panel/edit/?panelType=text`, `/diffusion/edit/2/`, `/D1`, `/D7`, `/p/alice/`,
+  `/people/`, `/feed/`, `/`: all `same` (admin's curtain pages are PHP's, as on `rust-port`:
+  admin's menu picture has a stale cache row), and `/p/dave/`, `/p/zybo/`, `/p/pmenzel/`,
+  `/people/`, `/D7`, `/D50`, `/feed/` with stale rows for other users: `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-conduit`,
+  `phab-app-project`, `phab-app-diffusion`, `phab-app-differential`, `phab-app-dashboard`,
+  `phab-app-files`, `phab-app-people` and `phab-web`: 1150 passed, 0 failed.
