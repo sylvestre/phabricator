@@ -7,6 +7,9 @@
 //! (which Rust doesn't write: it is a cache). Users whose avatar PHP must
 //! compose (`PhabricatorFilesComposeAvatarBuiltinFile::updateUser()`), and
 //! pictures whose file is gone (PHP's default image), are `None`.
+//!
+//! Not for the viewer's own picture in the page's menu, which PHP reads from
+//! a stale cache row as it is (see `phui::page`).
 
 use phab_auth::User;
 use phab_core::{Config, Phid};

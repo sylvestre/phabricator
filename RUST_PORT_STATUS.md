@@ -6692,3 +6692,57 @@ Verification:
 - The shared tmpfs test MySQL (`phab-rust-test-mysql-tmp`, 13307) crashed during this branch's
   test run (InnoDB abort after "table is full"). The tests ran on a separate tmpfs server
   started for this branch on 13318 instead.
+
+## 2026-12-21: files in object texts and editors (branch `wip/file-attach`)
+
+The `core:file` transaction PHP's editors add in `expandSupportTransactions()`
+(`newFileTransaction()`), and the attachments it writes, now come from Rust for the texts it
+already writes:
+
+- **Shared planner** (`phab_conduit::files`): the files a text embeds (`{F…}`, quoted ones
+  skipped) that the actor can see (the files app registers its finder,
+  `phab_app_files::search::embedded_files`), `attachedFilePHIDs` of the remarkup metadata
+  upgrading only referenced files to `attach`, then `newFileTransactionInternalValues()` against
+  the object's `file_attachment` rows (a file it has already adds nothing; the transaction
+  without effect is dropped), the metadata (`attach.implicit`, then `core.create` and
+  `core.groupID`), and `applyFileTransaction()`'s insert and delete. As in PHP, remarkup old
+  values are generated after the expansion, so every text counts as new.
+- **Wired into** `project.edit` and the project form (the description custom field; an
+  unchanged description which embeds files still references them), `diffusion.repository.edit`
+  and the repository form (Basics; `description_metadata` with `attachedFilePHIDs` is kept as
+  `remarkup.control`), `dashboard.panel.edit` and the panel forms (new text panels too), the
+  space forms (edit and create), and the revision editor (new revisions, comments whose
+  metadata lists dropped files, summaries and test plans of revisions which already have some
+  of the files). The transaction follows the mention edge; the attachments are written after
+  the edges, in the edit's database transaction.
+- **Curtain dialogs**: the confirmed posts of `/file/ui/curtain/attach/<object>/<file>/` and
+  `/file/ui/detach/<object>/<file>/` on revisions go through the revision editor
+  (`apply_file_change()`: explicit `core:file`, web content source, continue on no effect),
+  then PHP's redirects (the revision; the file). Other objects stay PHP's.
+- **`file.upload` with a `name` which isn't a string** (int, float, bool): the data is stored as
+  PHP's engine stores it (nothing when a file with its content hash exists), then PHP's type
+  error, as `PhutilTypeSpec::checkMap()` fails after the write.
+- **Profile images PHP must cache** (`phab-web/src/profile_images.rs`): when `user_cache`
+  holds no valid entry, the URI `newValueForUsers()` computes for users whose picture is a file
+  (custom, or the default avatar of version `v1`): its best URI, the file loaded as the
+  omnipotent viewer. Rust doesn't write the cache. Avatars PHP must compose stay PHP's.
+
+Left to PHP: attaching through other objects' editors (projects, repositories... from the
+curtain), files visible only through objects of other applications ("files attached to other
+objects"), lightbox comments (the file editor), and "one-off markup PHP hasn't cached": the arc
+handshake page, which shows a Conduit certificate token (one-time tokens stay PHP's by rule).
+
+Parity on fresh copies (same / left to PHP / DIFFERENT), 30 corpora (`writes/` comments,
+conduit2, fields, files, markup, mentions, mozphab, projects, references, text-fields,
+file-attachments; `web-writes/` comments, conduit-tokens(-alice), dashboard-create, dashboards,
+diffusion-repository-form, fallbacks, file-lightbox, files, previews(-alice), projects-alice,
+revision-edit, spaces, spaces-create(-alice), submit-cookie-alice, file-attachments(-alice)):
+
+- Before (fresh `fab60`, `rust-port` at be940449fd) → after (fresh copy, this branch):
+  `writes/` 251 / 23 / 0 (274 scenarios) → 265 / 9 / 0: conduit2 70 / 6 → 71 / 5, files
+  38 / 1 → 39 / 0, mozphab 23 / 3 → 24 / 2, projects 67 / 2 → 68 / 1, file-attachments (new,
+  14) 3 / 11 → 13 / 1. `web-writes/` 255 / 44 / 0 (299) → 277 / 22 / 0: dashboard-create
+  29 / 4 → 30 / 3, diffusion-repository-form 23 / 2 → 24 / 1, fallbacks 10 / 5 → 11 / 4, files
+  38 / 2 → 40 / 0, previews 23 / 1 → 24 / 0, spaces 19 / 2 → 20 / 1, submit-cookie-alice
+  9 / 1 → 10 / 0, file-attachments (new, 12) 0 / 12 → 11 / 1, file-attachments-alice (new, 4)
+  1 / 3 → 4 / 0; the others unchanged. Verdicts == scenarios everywhere.

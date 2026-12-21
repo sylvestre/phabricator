@@ -522,7 +522,11 @@ impl Chrome {
         let offset = i64::from(zone.to_offset(now).seconds());
         let time_zone_offset = -(offset / 60);
 
-        let profile_image = crate::profile_images::uri(database, config, user)
+        // The viewer's own picture: PHP reads its cache row without checking
+        // its version when the session's copy is stale (`requireCacheData()`
+        // then `PhabricatorUserCache::readCaches()`), unless the request
+        // rewrote it first; only a valid row is certain.
+        let profile_image = phab_app_people::profile_image::cached_uri(database, config, user)
             .await?
             .ok_or(PageError::Fallback("profile images PHP must cache"))?;
         let notifications =
