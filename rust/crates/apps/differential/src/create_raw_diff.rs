@@ -43,9 +43,17 @@ pub struct CreateRawDiff;
 
 /// The method with the bytes of a diff which isn't UTF-8 (the web form's
 /// upload, which PHP parses and stores as bytes), its other parameters
-/// in `request`. The bytes are read as ISO-8859-1, parsed, then stored
-/// and hashed as the bytes; paths which aren't ASCII are left to PHP.
+/// in `request`. Bytes PHP reads as ISO-8859-1
+/// ([`phab_diff::build::reads_as_latin1()`]) are parsed and hashed as
+/// that text, then stored as the bytes, without an encoding; others,
+/// and paths which aren't ASCII, are left to PHP.
 pub async fn create_from_bytes(request: &ApiRequest<'_>, raw: &[u8]) -> Result<Value, MethodError> {
+    if !phab_diff::build::reads_as_latin1(raw) {
+        diff_editor::actor_phid(request)?;
+        return Err(MethodError::Unsupported(
+            "diffs which aren't UTF-8 which PHP may read as Japanese",
+        ));
+    }
     let text = phab_diff::build::latin1_text(raw);
     create(request, &text, true).await
 }
@@ -95,8 +103,7 @@ async fn create(
         Err(ParseError::Unsupported(what)) => return Err(MethodError::Unsupported(what)),
         Err(ParseError::Failed(message)) => return Err(exception(message)),
     };
-    let (mut changesets, line_count) =
-        diff_editor::build_changesets(request, &changes).await?;
+    let (changesets, line_count) = diff_editor::build_changesets(request, &changes).await?;
     if bytes {
         let ascii = |path: &str| path.is_ascii();
         if !changesets.iter().all(|changeset| {
@@ -108,7 +115,6 @@ async fn create(
                 "diffs which aren't UTF-8 with paths beyond ASCII",
             ));
         }
-        phab_diff::build::rehash_latin1(&mut changesets);
     }
     let size: usize = changesets
         .iter()

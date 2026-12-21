@@ -1295,6 +1295,7 @@ pub(crate) async fn subtype<S: WebState>(
                     ),
                     controller: controller(engine),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }

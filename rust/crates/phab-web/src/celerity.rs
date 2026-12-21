@@ -554,6 +554,11 @@ impl Resources {
     }
 
     /// `addMetadata()`: the ID of the `data-meta` attribute.
+    /// The metadata added so far, in order.
+    pub(crate) fn metadata(&self) -> &[Value] {
+        &self.metadata
+    }
+
     pub(crate) fn add_metadata(&mut self, metadata: Value) -> String {
         let id = self.metadata.len();
         self.metadata.push(metadata);

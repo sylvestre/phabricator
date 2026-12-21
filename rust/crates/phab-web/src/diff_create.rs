@@ -563,6 +563,7 @@ async fn create_diff<S: WebState>(
                         "/differential/",
                     ),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }

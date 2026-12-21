@@ -465,9 +465,9 @@ pub(crate) async fn create<S: WebState>(
     let result = edit::apply(&request, Some(files), source)
         .await
         .map_err(editor_error)?;
-    result["object"]["id"]
-        .as_i64()
-        .ok_or_else(|| PageError::Internal(Box::new(std::io::Error::other("a revision without ID"))))
+    result["object"]["id"].as_i64().ok_or_else(|| {
+        PageError::Internal(Box::new(std::io::Error::other("a revision without ID")))
+    })
 }
 
 /// The audit editor's edit of the related revisions of `commit` (the

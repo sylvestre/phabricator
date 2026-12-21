@@ -928,7 +928,8 @@ async fn discard<S: WebState>(
     let (key_changeset, key_diff, is_comparison) = if vs == 0 {
         (changeset, diff, false)
     } else {
-        let (left, left_diff, right) = comparison_sides(state, viewer, (changeset, diff), vs).await?;
+        let (left, left_diff, right) =
+            comparison_sides(state, viewer, (changeset, diff), vs).await?;
         // `getFilename()` of the comparison.
         let named = right.map_or(left, |(right, _)| right);
         (named, left_diff, true)
@@ -1176,8 +1177,13 @@ async fn ajax<S: WebState>(
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
     let block = ajax_block(state, viewer, request)?;
-    let (view_state, pending) =
-        changed_view_state(state, viewer, &container, (ViewKey::of(&changeset), changes)).await?;
+    let (view_state, pending) = changed_view_state(
+        state,
+        viewer,
+        &container,
+        (ViewKey::of(&changeset), changes),
+    )
+    .await?;
     // `forceEncoding()` of the hunks: read again in the encoding forced.
     let changeset = match view_state.encoding.as_deref() {
         Some(encoding) if !encoding.is_empty() && encoding != "0" => {
@@ -1200,7 +1206,10 @@ async fn ajax<S: WebState>(
         (revision.as_ref(), &changeset),
         (lint_inlines(&changeset, &results, 0)?, is_top_level),
         // `$character_encoding !== null`: even an empty one.
-        (view_state.highlight.as_deref(), view_state.encoding.is_some()),
+        (
+            view_state.highlight.as_deref(),
+            view_state.encoding.is_some(),
+        ),
         &mut resources,
     )
     .await?;
@@ -1741,7 +1750,11 @@ async fn comparison_ajax<S: WebState>(
     // The comparison changeset's view state, with the request's changes,
     // saved once the answer is ready; the language the viewer picked
     // highlights the comparison.
-    let filename = right.as_ref().map_or(&left, |(right, _)| right).filename.clone();
+    let filename = right
+        .as_ref()
+        .map_or(&left, |(right, _)| right)
+        .filename
+        .clone();
     let (view_state, pending) = changed_view_state(
         state,
         viewer,
@@ -1789,7 +1802,10 @@ async fn comparison_ajax<S: WebState>(
     let (comparison, cache, highlights) = spawn_comparison(
         state,
         (&left, right.as_ref().map(|(right, _)| right)),
-        (is_top_level && !has_comments, view_state.highlight.as_deref()),
+        (
+            is_top_level && !has_comments,
+            view_state.highlight.as_deref(),
+        ),
     )
     .await?;
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
@@ -1872,7 +1888,11 @@ mod tests {
             ..ViewStateChanges::default()
         };
         let mut stored = json!([]);
-        assert!(changes.apply(&mut stored, ViewKey::of(&first), 100).unwrap());
+        assert!(
+            changes
+                .apply(&mut stored, ViewKey::of(&first), 100)
+                .unwrap()
+        );
         // `PhabricatorHash::digestForIndex('dom/base/Element.cpp')`.
         assert_eq!(
             phab_core::php::json_encode(&stored),
@@ -1884,11 +1904,19 @@ mod tests {
         assert_eq!(state.renderer.as_deref(), Some("1up"));
         assert!(state.is_hidden);
         // The same values again change nothing.
-        assert!(!changes.apply(&mut stored, ViewKey::of(&first), 200).unwrap());
+        assert!(
+            !changes
+                .apply(&mut stored, ViewKey::of(&first), 200)
+                .unwrap()
+        );
         // A later diff's changeset of the same path adds its own entry,
         // and the hidden state of the older diff no longer hides it.
         let later = changeset(5, 3, "dom/base/Element.cpp");
-        assert!(!read_view_state(&stored, ViewKey::of(&later)).unwrap().is_hidden);
+        assert!(
+            !read_view_state(&stored, ViewKey::of(&later))
+                .unwrap()
+                .is_hidden
+        );
         let show = ViewStateChanges {
             hidden: Some(0),
             ..ViewStateChanges::default()
@@ -1906,7 +1934,10 @@ mod tests {
         let mut other = json!({"engine": "default"});
         assert!(show.apply(&mut other, ViewKey::of(&first), 300).unwrap());
         assert_eq!(other["engine"], "default");
-        assert!(show.apply(&mut json!("text"), ViewKey::of(&first), 300).is_err());
+        assert!(
+            show.apply(&mut json!("text"), ViewKey::of(&first), 300)
+                .is_err()
+        );
     }
 
     #[test]

@@ -1204,7 +1204,9 @@ async fn create_form_policies<S: WebState>(
 ) -> Result<[bool; 2], PageError> {
     let form = crate::edit_engines::default_create_form(state, viewer, ENGINE_KEY)
         .await?
-        .ok_or(PageError::Fallback("installs without a revision create form"))?;
+        .ok_or(PageError::Fallback(
+            "installs without a revision create form",
+        ))?;
     let mut fixed = [false; 2];
     let Value::Object(properties) = &form.properties else {
         // `[]`: a form without properties.

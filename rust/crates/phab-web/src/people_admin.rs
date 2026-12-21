@@ -804,6 +804,7 @@ async fn rename_user<S: WebState>(
                         "/people/",
                     ),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }
@@ -1538,6 +1539,7 @@ pub(crate) async fn picture<S: WebState>(
                     message: "Call to a member function isTransformableImage() on null".to_owned(),
                     controller: profile_controller(&user.user_name),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }

@@ -68,6 +68,10 @@ pub struct Unhandled {
     /// The node IDs (`celerity_generate_unique_node_id()`) the controller
     /// made before it raised the exception, which the page's IDs follow.
     pub(crate) node_ids: usize,
+    /// The metadata (`data-meta`) the controller added before it raised
+    /// the exception (the hovercards of texts it rendered), which the
+    /// dialog's follow. Only workflow requests draw them.
+    pub(crate) metadata: Vec<serde_json::Value>,
 }
 
 impl Unhandled {
@@ -79,6 +83,7 @@ impl Unhandled {
             message: format!("#1048: Column '{column}' cannot be null"),
             controller,
             node_ids: 0,
+            metadata: Vec::new(),
         }))
     }
 }
@@ -114,6 +119,7 @@ pub(crate) async fn missing_picture_file<S: WebState>(
         message: "Call to a member function isTransformableImage() on null".to_owned(),
         controller: controller(),
         node_ids: 0,
+        metadata: Vec::new(),
     }))))
 }
 
@@ -786,7 +792,7 @@ async fn draw_for<S: WebState>(
                 exception.class,
                 &exception.message,
             ),
-            exception.node_ids,
+            (exception.node_ids, &exception.metadata),
         )
         .await;
     }
@@ -889,7 +895,7 @@ async fn invalid_csrf<S: WebState>(
         viewer,
         kind,
         (controller, "AphrontMalformedRequestException", &message),
-        0,
+        (0, &[]),
     )
     .await
 }
@@ -908,8 +914,13 @@ async fn exception_page<S: WebState>(
     viewer: &WebUser,
     kind: RequestKind,
     (controller, class, message): (Option<&Controller>, &str, &str),
-    node_ids: usize,
+    (node_ids, metadata): (usize, &[serde_json::Value]),
 ) -> Result<Response, PageError> {
+    if !metadata.is_empty() && kind != (RequestKind::Ajax { workflow: true }) {
+        return Err(PageError::Fallback(
+            "unhandled exceptions after hovercards, outside workflows",
+        ));
+    }
     if state.config().truthy("phabricator.developer-mode") {
         return Err(PageError::Fallback(
             "unhandled exceptions in developer mode (their stack trace)",
@@ -948,6 +959,13 @@ async fn exception_page<S: WebState>(
         }
         for name in required {
             resources.require(name);
+        }
+        if !metadata.is_empty() {
+            resources.require("phui-tag-view-css");
+            resources.init_behavior("phui-hovercards");
+        }
+        for entry in metadata {
+            resources.add_metadata(entry.clone());
         }
         let dialog = Dialog {
             cancel_uri: "/".to_owned(),
