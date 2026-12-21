@@ -1080,8 +1080,8 @@ fn one_time_login(
 /// The welcome mail's form, in PHP's markup: the instructions, the
 /// custom message's remarkup control; in the modern style, a
 /// [`crate::modern_dialog::ModernDialog`] with the same texts and field.
-/// A configured default message (whose instructions link to it) goes to
-/// PHP.
+/// A configured default message changes the last instruction, which links
+/// to it.
 async fn welcome_form<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1089,11 +1089,35 @@ async fn welcome_form<S: WebState>(
     recipient: &WelcomeRecipient,
     profile_uri: String,
 ) -> Result<Response, PageError> {
-    let default_message =
-        phab_auth::user::load_message_text(state.database(), WELCOME_MAIL_MESSAGE).await?;
-    if default_message.is_some_and(|text| !text.is_empty()) {
-        return Err(PageError::Fallback("a default welcome message"));
-    }
+    // A configured default message: the last instruction links to it.
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, messageText FROM {} WHERE messageKey = ?",
+        database.table("auth", "auth_message")
+    );
+    let default_message = phab_db::sqlx::query(&sql)
+        .bind(WELCOME_MAIL_MESSAGE)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .map(|row| -> Result<(i64, String), phab_db::DbError> {
+            Ok((
+                phab_db::rows::int(&row, "id")?,
+                phab_db::rows::text(&row, "messageText")?,
+            ))
+        })
+        .transpose()?
+        .filter(|(_, text)| !text.is_empty());
+    let message_instructions = match &default_message {
+        Some((id, _)) => format!(
+            "The email will identify you as the sender. You may optionally replace the [[ \
+             /auth/message/{id}/ | default custom mail body ]] with different text by providing \
+             a message below."
+        ),
+        None => "The email will identify you as the sender. You may optionally include \
+                 additional text in the mail body by specifying it below."
+            .to_owned(),
+    };
     if !workflow::is_workflow(request)
         && Style::from_headers(request.headers()) != Style::Phabricator
     {
@@ -1118,10 +1142,13 @@ async fn welcome_form<S: WebState>(
              credentials. Sending a copy of this email can be useful if the original was lost \
              or never sent.",
         )
-        .paragraph(
+        .paragraph(if default_message.is_some() {
+            "The email will identify you as the sender. You may optionally replace the default \
+             custom mail body with different text by providing a message below."
+        } else {
             "The email will identify you as the sender. You may optionally include additional \
-             text in the mail body by specifying it below.",
-        )
+             text in the mail body by specifying it below."
+        })
         .field(crate::modern_dialog::DialogField::textarea(
             "Custom Message",
             "message",
@@ -1147,8 +1174,7 @@ async fn welcome_form<S: WebState>(
              This link bypasses authentication requirements and allows them to log in without \
              credentials. Sending a copy of this email can be useful if the original was lost \
              or never sent.",
-            "The email will identify you as the sender. You may optionally include additional \
-             text in the mail body by specifying it below.",
+            &message_instructions,
         ],
     )
     .await?;

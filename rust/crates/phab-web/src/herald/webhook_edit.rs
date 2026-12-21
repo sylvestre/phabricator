@@ -291,9 +291,9 @@ const CAN_CREATE_WEBHOOKS: (&str, &str) = ("herald.webhooks", "admin");
 /// stays enabled, and the posted policies (old values null for a new
 /// object, so a missing one has no effect), each marked `core.create`
 /// (and `core.default` for a policy the form started with). Viewers who
-/// may not create webhooks (PHP's policy exception), the form (gets),
-/// its validation errors, tags, policies which exclude the viewer and
-/// workflow requests are left to PHP.
+/// may not create webhooks (PHP's policy exception), the form (gets), its
+/// validation errors in the modern style (the Phabricator style shows the
+/// form again), tags and workflow requests are left to PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "the creation's checks, validation and writes, in PHP's order"
@@ -364,7 +364,37 @@ pub(crate) async fn create<S: WebState>(
     let posted = (policy("policy.view"), policy("policy.edit"));
     let shown = validate(state, &viewer, (&name, &webhook_uri, &status), posted).await?;
     if !shown.errors.is_empty() {
-        return Err(PageError::Fallback("the creation form's errors"));
+        // The creation form again, in the Phabricator style.
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("the creation form's errors"));
+        }
+        let new_hook = Webhook {
+            id: 0,
+            phid: Phid::new(""),
+            name: String::new(),
+            webhook_uri: String::new(),
+            view_policy: default_view.to_owned(),
+            edit_policy: default_edit.clone(),
+            status: "enabled".to_owned(),
+            hmac_key: String::new(),
+        };
+        let posted_list = |key: &str| {
+            (
+                crate::revision_edit::list(&request, key),
+                crate::revision_edit::list(&request, &format!("{key}.initial")),
+            )
+        };
+        let response = render_with_errors(
+            state,
+            &viewer,
+            request.headers(),
+            &new_hook,
+            (name, webhook_uri, status),
+            posted_list("projectPHIDs"),
+            shown,
+        )
+        .await?;
+        return Ok(crate::style::unwritten(response));
     }
     let (Some(name), Some(webhook_uri), Some(status)) = (name, webhook_uri, status) else {
         return Err(PageError::Fallback("a form post without one of its fields"));
@@ -577,6 +607,8 @@ async fn render_with_errors<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::edit_page::{self, EditPage, with_error};
 
+    // A new webhook (no ID) is the creation form's.
+    let is_new = hook.id == 0;
     let stored = [hook.view_policy.as_str(), hook.edit_policy.as_str()];
     let posted = [
         shown.policies[0].0.as_deref().unwrap_or(stored[0]),
@@ -588,7 +620,11 @@ async fn render_with_errors<S: WebState>(
         Policies::load_submitted(state, viewer, (&stored, &posted), &[]).await?
     };
     let id = hook.id;
-    let edit_uri = format!("/policy/edit/object/{}/", hook.phid);
+    let edit_uri = if is_new {
+        format!("/policy/edit/type/{WEBHOOK}/")
+    } else {
+        format!("/policy/edit/object/{}/", hook.phid)
+    };
     let mut controls = vec![
         with_error(
             Control::EditText {
@@ -652,18 +688,42 @@ async fn render_with_errors<S: WebState>(
         limit: None,
         initial: tags_initial,
     });
+    let (title, crumbs, action, submit, cancel_uri) = if is_new {
+        let mut crumbs = edit_crumbs(id);
+        crumbs.truncate(2);
+        crumbs.push(Crumb {
+            name: "Create Webhook".to_owned(),
+            href: None,
+            icon: None,
+        });
+        (
+            "Create Webhook".to_owned(),
+            crumbs,
+            "/herald/webhook/edit/".to_owned(),
+            "Create Webhook",
+            "/herald/webhook/".to_owned(),
+        )
+    } else {
+        (
+            format!("Edit Webhook: {}", hook.name),
+            edit_crumbs(id),
+            format!("/herald/webhook/edit/{id}/"),
+            "Save Changes",
+            format!("/herald/webhook/view/{id}/"),
+        )
+    };
     controls.push(Control::SubmitCancel {
-        value: "Save Changes".to_owned(),
-        cancel_uri: format!("/herald/webhook/view/{id}/"),
+        value: submit.to_owned(),
+        cancel_uri,
     });
     let edit = EditPage {
-        title: format!("Edit Webhook: {}", hook.name),
+        title,
         application: &HERALD,
         required: &[],
-        crumbs: edit_crumbs(id),
+        crumbs,
         application_menu: ENGINE.navigation(None),
         configure: None,
-        action: format!("/herald/webhook/edit/{id}/"),
+        action,
         hidden: Vec::new(),
         controls,
         errors: shown.errors,
