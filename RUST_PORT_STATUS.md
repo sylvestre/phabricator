@@ -7100,3 +7100,27 @@ names left to PHP); renamed: the D1 run and the nonexistent picture file (now Ru
 `relationships.json`'s nonexistent commit. `diffusion-admin.json` (another branch's corpus) has
 two scenarios whose names still say "left to PHP" and which Rust now answers the same: the
 Mercurial rVCT's activation and the creation of one of its URIs.
+
+Verification:
+
+- Before (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, `rust-port` at
+  d102069eaa): `writes/diffusion` 30 / 1 / 0; `web-writes/` differential-diffs 30 / 2,
+  diffusion-admin 29 / 4, diffusion-picture 5 / 3, diffusion-picture-alice 2 / 0,
+  diffusion-repository-form 24 / 1, diffusion-repository-form-alice 2 / 0,
+  diffusion-repository-form-pages 41 / 0, diffusion-repository-form-pages-alice 2 / 0,
+  harbormaster-forms 22 / 1, relationships 18 / 1: 175 / 12 / 0 (187).
+- After (fresh copy `fab61`, this branch at 1553615ac1; later commits change documents only),
+  19 corpora (those above, the new ones and the revision editor's `writes/` stack, stack-alice,
+  mozphab, reverts, mentions, references): writes 129 / 1 / 0 (130 scenarios), web-writes
+  233 / 16 / 0 (249), verdicts == scenarios. The corpora measured before: 180 / 7 / 0 on their
+  187 old scenarios (diffusion-admin 31 / 2, diffusion-picture 6 / 2, harbormaster-forms
+  23 / 0, relationships 19 / 0), harbormaster-forms 31 / 2 with its 10 new runs;
+  relationships-commits-alice 21 / 0 / 0, diffusion-hg 24 / 7 / 0.
+- page-compare `--style phabricator` (fresh `fab62`): alice 842 / 10 / 4, admin 898 / 22 / 4
+  (D9115's 4; one page more in each list than at `fabrique-20261221.2`, as many left to PHP,
+  `/D5` same for both).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential`,
+  `phab-app-diffusion`, `phab-app-harbormaster` and `phab-web` with a tmpfs MySQL: 1050 passed,
+  0 failed (updated: hidden and nonexistent revisions in the relationship dialog are Rust's; new:
+  the Mercurial URI normalization).
