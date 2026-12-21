@@ -7277,3 +7277,4 @@ Checks:
   - a slug that isn't normal;
   - the adapter menu;
   - a preamble mentioning a user.
+- page-compare `--style phabricator` on a fresh `fab72`: alice 842 / 10 / 4 and admin 898 / 22 / 4. These match the previous numbers; the 4 DIFFERENT are D9115's known emoji pages.
