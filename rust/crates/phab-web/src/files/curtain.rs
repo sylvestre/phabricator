@@ -18,11 +18,12 @@
 //! crumb); the list too, in the Phabricator style.
 //!
 //! The final posts which attach or detach apply the `core:file`
-//! transaction with the revision editor, for revisions.
+//! transaction with the revision editor, for revisions, and the project
+//! editor, for projects.
 //!
 //! Left to PHP (`421`): the list's workflow requests, objects of types
 //! Rust doesn't load, and the final posts on objects other than
-//! revisions.
+//! revisions and projects.
 
 use std::sync::Arc;
 
@@ -289,7 +290,7 @@ const MODE_DETACH: &str = "detach";
 /// (`setContinueOnNoEffect(true)`), then the dialog redirects to
 /// `redirect`. Attaching lets anyone who can see the object see the file;
 /// the viewer sees both (`load_context()`), and the transaction needs no
-/// capability. Only revisions' editor is ported.
+/// capability. Only revisions' and projects' editors are ported.
 async fn apply_change<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -297,15 +298,31 @@ async fn apply_change<S: WebState>(
     (context, (object, file)): (&Context, (&Phid, &Phid)),
     (mode, redirect): (&str, &str),
 ) -> Result<Response, PageError> {
-    if object.phid_type() != PhidType::REVISION {
-        return Err(PageError::Fallback(if mode == MODE_DETACH {
-            "detaching files through the object's editor"
-        } else {
-            "attaching files through the object's editor"
-        }));
+    let unported = PageError::Fallback(if mode == MODE_DETACH {
+        "detaching files through the object's editor"
+    } else {
+        "attaching files through the object's editor"
+    });
+    if !matches!(object.phid_type(), PhidType::REVISION | PhidType::PROJECT) {
+        return Err(unported);
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    if object.phid_type() == PhidType::PROJECT {
+        let project =
+            phab_app_project::storage::load_by_phid(state.database(), std::slice::from_ref(object))
+                .await?
+                .pop()
+                .ok_or(PageError::NotFound)?;
+        let api_context = crate::web_edit::context(state);
+        let api = crate::web_edit::request(state, &api_context, viewer, serde_json::Map::new());
+        // Without effect, PHP continues on no effect: left to it.
+        phab_app_project::web::apply_file_change(&api, project, (file.as_str(), mode))
+            .await
+            .map_err(crate::project_edit::method_error)?
+            .ok_or(PageError::Fallback("attachments without effect"))?;
+        return crate::project_edit_page::redirect(state, viewer, request, redirect).await;
     }
     // The handle's URI is the revision's monogram (`/D1`).
     let monogram = context

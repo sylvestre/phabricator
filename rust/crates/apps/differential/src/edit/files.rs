@@ -52,19 +52,10 @@ pub(super) async fn plan_explicit(
     revision_phid: &str,
     (file, mode): (&str, &str),
 ) -> Result<Option<Planned>, MethodError> {
-    let existing = shared::attachments(&request.context.database, revision_phid).await?;
-    let wanted = [(file.to_owned(), mode.to_owned())];
-    let (old, new) = shared::internal_values(&existing, &wanted);
-    if old.is_empty() && new.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(Planned {
+    let edit = shared::plan_explicit(request, revision_phid, (file, mode)).await?;
+    Ok(edit.map(|edit| Planned {
         phid: super::transaction_phid(),
-        edit: FileEdit {
-            old,
-            new,
-            implicit: false,
-        },
+        edit,
     }))
 }
 

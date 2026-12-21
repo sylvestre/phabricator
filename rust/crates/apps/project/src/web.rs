@@ -413,6 +413,23 @@ pub async fn has_configured_forms(request: &ApiRequest<'_>) -> Result<bool, Meth
     }
 }
 
+/// The curtain's attach or detach dialog's `core:file` transaction of
+/// `file` in `mode` on `project`, with a web content source: `None` when
+/// it has no effect (nothing is written then; PHP continues on no
+/// effect, and Rust only writes edits with an effect).
+pub async fn apply_file_change(
+    request: &ApiRequest<'_>,
+    project: Project,
+    (file, mode): (&str, &str),
+) -> Result<Option<Vec<String>>, MethodError> {
+    let Some(edit) =
+        phab_conduit::files::plan_explicit(request, project.phid.as_str(), (file, mode)).await?
+    else {
+        return Ok(None);
+    };
+    apply(request, project, vec![Change::Files(edit)]).await.map(Some)
+}
+
 /// Applies `changes` to `project` as the web interface does, with a web
 /// content source. What is not ported is [`MethodError::Unsupported`],
 /// before anything is written; the editor's validation errors, which PHP

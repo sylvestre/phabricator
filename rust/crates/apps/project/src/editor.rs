@@ -1074,9 +1074,11 @@ fn remarkup_texts(changes: &[Change]) -> Result<Vec<String>, MethodError> {
     for change in changes {
         match change {
             Change::Description(text) => texts.push(text.clone()),
-            Change::Mentions(_) | Change::Files(_) => {
-                return Err(unsupported("transactions not ported"));
-            }
+            Change::Mentions(_) => return Err(unsupported("transactions not ported")),
+            // The curtain's attach and detach dialogs' explicit transaction,
+            // alone.
+            Change::Files(edit) if !edit.implicit && changes.len() == 1 => {}
+            Change::Files(_) => return Err(unsupported("transactions not ported")),
             _ => {}
         }
     }
@@ -1162,6 +1164,8 @@ async fn plan(
                 // See PHI1024: watching needs no capability, and members
                 // only silence themselves.
                 (Change::Watchers(..) | Change::Silenced(..), _) => None,
+                // `TYPE_FILE` needs no capability.
+                (Change::Files(_), _) => None,
                 (_, Some((removed, added))) => {
                     member_capability(&actor, (removed, added), extra.is_membership_locked)
                 }
