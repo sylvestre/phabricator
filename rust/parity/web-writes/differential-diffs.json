@@ -154,7 +154,7 @@
   }
  },
  {
-  "name": "web: upload a diff which isn't UTF-8 (left to PHP)",
+  "name": "web: upload a diff which isn't UTF-8",
   "path": "/differential/diff/create/",
   "fields": {
    "diff": "",
@@ -363,7 +363,7 @@
   }
  },
  {
-  "name": "web: create a revision from diff 90001 (left to PHP)",
+  "name": "web: create a revision from diff 90001",
   "path": "/differential/revision/attach/90001/to/",
   "sql": [
    "INSERT INTO phabricator_differential.differential_diff (id, phid, revisionID, authorPHID, repositoryPHID, sourceControlSystem, sourceControlPath, lintStatus, unitStatus, lineCount, dateCreated, dateModified, viewPolicy, creationMethod) SELECT 90001, 'PHID-DIFF-paritydiffattach01', NULL, phid, 'PHID-REPO-paritygit000000', 'git', '/', 4, 4, 2, 1, 1, 'users', 'web' FROM phabricator_user.user WHERE userName = 'alice'",

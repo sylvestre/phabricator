@@ -804,6 +804,7 @@ async fn rename_user<S: WebState>(
                         "/people/",
                     ),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }
@@ -1532,14 +1533,11 @@ pub(crate) async fn picture<S: WebState>(
         // A file which doesn't exist: PHP calls `isTransformableImage()`
         // on the null its query gives.
         Some(phid) if !phid.is_empty() && !file_exists(state, phid).await? => {
-            return Err(PageError::Unhandled(Box::new(
-                crate::error_pages::Unhandled {
-                    class: "Error",
-                    message: "Call to a member function isTransformableImage() on null".to_owned(),
-                    controller: profile_controller(&user.user_name),
-                    node_ids: 0,
-                },
-            )));
+            return Err(crate::error_pages::Unhandled::raised(
+                "Error",
+                "Call to a member function isTransformableImage() on null",
+                profile_controller(&user.user_name),
+            ));
         }
         _ => return Err(PageError::Fallback("profile pictures (image transforms)")),
     }

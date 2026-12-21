@@ -1,6 +1,6 @@
 [
  {
-  "name": "a comment from the lightbox (left to PHP)",
+  "name": "a comment from the lightbox mentioning bob, which PHP's editor refuses",
   "path": "/file/thread/PHID-FILE-jsi3frqefk6lf4a73g3e/",
   "fields": {
    "__ajax__": "true",

@@ -355,6 +355,7 @@ fn check_rules(
                         controller: crate::system::policy::controller(),
                         // The dialog's root ID, made first.
                         node_ids: 1,
+                        metadata: Vec::new(),
                     },
                 )));
             }
@@ -372,6 +373,7 @@ fn check_rules(
                     message: format!("Invalid rule class '{class}'!"),
                     controller: crate::system::policy::controller(),
                     node_ids: 1,
+                    metadata: Vec::new(),
                 },
             )));
         }

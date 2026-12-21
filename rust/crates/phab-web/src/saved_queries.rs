@@ -707,6 +707,7 @@ async fn disable_builtin<S: WebState>(
                     ),
                     controller: crate::saved_query_pages::controller(),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }
@@ -942,6 +943,7 @@ fn too_long_key() -> PageError {
         message: "#1406: Data too long for column 'queryKey' at row 1".to_owned(),
         controller: crate::saved_query_pages::controller(),
         node_ids: 0,
+        metadata: Vec::new(),
     }))
 }
 

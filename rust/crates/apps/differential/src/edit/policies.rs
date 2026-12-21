@@ -66,6 +66,12 @@ pub(super) struct Planned {
     /// Whether the policy takes the capability away from the actor, which
     /// PHP refuses: only planned when the editor reports it.
     pub(super) excludes: bool,
+    /// Whether the transaction creates the revision: its old value is
+    /// null (`getTransactionOldValue()` of a new object).
+    pub(super) creates: bool,
+    /// Whether the edit form's field kept the value it started with
+    /// (`setIsDefaultTransaction()`, `core.default`).
+    pub(super) is_default: bool,
 }
 
 /// The policy of a transaction, as PHP reads a Conduit value.
@@ -195,6 +201,12 @@ pub(super) async fn plan(
         // PHP raises a policy exception.
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
+    // A new revision: its policies are set from null, the author (the
+    // actor) keeps every capability (`hasAutomaticCapability()`), and the
+    // edit form marks the policies its hidden or unchanged fields keep.
+    if revision.id == 0 {
+        return plan_creation(request, wanted, revision).await;
+    }
     let mut planned = Vec::new();
     for (kind, new) in &wanted.policies {
         let old = match kind {
@@ -224,6 +236,8 @@ pub(super) async fn plan(
                 old: old.clone(),
                 new: new.clone(),
                 excludes: true,
+                creates: false,
+                is_default: false,
             });
             continue;
         }
@@ -272,6 +286,44 @@ pub(super) async fn plan(
             old: old.clone(),
             new: new.clone(),
             excludes: !keeps,
+            creates: false,
+            is_default: false,
+        });
+    }
+    for edit in &planned {
+        match edit.kind {
+            Kind::View => revision.view_policy.clone_from(&edit.new),
+            Kind::Edit => revision.edit_policy.clone_from(&edit.new),
+        }
+    }
+    Ok(planned)
+}
+
+/// The policy transactions of a new revision. Policies which don't exist
+/// are left to PHP; a new revision has no files to scramble.
+async fn plan_creation(
+    request: &ApiRequest<'_>,
+    wanted: &Wanted,
+    revision: &mut Revision,
+) -> Result<Vec<Planned>, MethodError> {
+    let mut planned = Vec::new();
+    for (kind, new) in &wanted.policies {
+        if !check_known(request, new).await? {
+            return Err(MethodError::Unsupported("policies which don't exist"));
+        }
+        // `initializeNewRevision()`'s policy is the field's first value.
+        let initial = match kind {
+            Kind::View => &revision.view_policy,
+            Kind::Edit => &revision.edit_policy,
+        };
+        planned.push(Planned {
+            kind: *kind,
+            phid: super::transaction_phid(),
+            old: String::new(),
+            new: new.clone(),
+            excludes: false,
+            creates: true,
+            is_default: wanted.from_web && initial == new,
         });
     }
     for edit in &planned {
@@ -290,17 +342,26 @@ pub(super) async fn write(
     kind: Kind,
     connection: &mut phab_db::sqlx::MySqlConnection,
 ) -> Result<(), MethodError> {
-    let metadata = super::group_metadata(plan, serde_json::json!({}));
     for edit in plan
         .actions
         .policies
         .iter()
         .filter(|edit| edit.kind == kind)
     {
-        let (old, new) = (
-            php::json_encode(&Value::String(edit.old.clone())),
-            php::json_encode(&Value::String(edit.new.clone())),
+        let metadata = super::group_metadata(
+            plan,
+            if edit.is_default {
+                serde_json::json!({"core.default": true})
+            } else {
+                serde_json::json!({})
+            },
         );
+        let old = if edit.creates {
+            "null".to_owned()
+        } else {
+            php::json_encode(&Value::String(edit.old.clone()))
+        };
+        let new = php::json_encode(&Value::String(edit.new.clone()));
         let row = (
             edit.phid.as_str(),
             kind.transaction_type(),

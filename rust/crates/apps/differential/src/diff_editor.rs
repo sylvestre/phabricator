@@ -64,6 +64,9 @@ pub(crate) struct PlannedDiff {
     pub(crate) fields: DiffFields,
     pub(crate) view_policy: Option<String>,
     pub(crate) properties: Vec<(String, String)>,
+    /// Whether the hunks' texts stand for bytes read as ISO-8859-1 (a
+    /// diff which isn't UTF-8), which are stored as the bytes.
+    pub(crate) bytes: bool,
 }
 
 /// The acting user of a call which writes. In shadow mode and on read-only
@@ -343,6 +346,8 @@ pub(crate) struct ChangesetRow<'a> {
     old_properties: String,
     new_properties: String,
     away_paths: String,
+    /// Whether the hunks' texts stand for bytes ([`PlannedDiff::bytes`]).
+    bytes: bool,
 }
 
 impl<'a> ChangesetRow<'a> {
@@ -353,6 +358,7 @@ impl<'a> ChangesetRow<'a> {
             old_properties: encode(&changeset.old_properties)?,
             new_properties: encode(&changeset.new_properties)?,
             away_paths: encode(&changeset.away_paths)?,
+            bytes: false,
         })
     }
 
@@ -390,16 +396,22 @@ impl<'a> ChangesetRow<'a> {
         .await?
         .last_insert_id();
         for hunk in &changeset.hunks {
-            // `setChanges()`: UTF-8 text, deflated when that saves half.
-            let raw = hunk.changes.as_bytes();
-            let (format, data) = match phab_diff::deflate::maybe_deflate(raw) {
+            // `setChanges()`: the text, deflated when that saves half, its
+            // encoding `utf8` when it is UTF-8 (`detectEncodingForStorage()`).
+            let raw = if self.bytes {
+                phab_diff::build::latin1_bytes(&hunk.changes)
+            } else {
+                hunk.changes.as_bytes().to_vec()
+            };
+            let encoding = std::str::from_utf8(&raw).is_ok().then_some("utf8");
+            let (format, data) = match phab_diff::deflate::maybe_deflate(&raw) {
                 Some(deflated) => ("gzde", deflated),
-                None => ("byte", raw.to_vec()),
+                None => ("byte", raw),
             };
             phab_db::sqlx::query(&format!(
                 "INSERT INTO {} (changesetID, oldOffset, oldLen, newOffset, newLen, dataType, \
                  dataEncoding, dataFormat, data, dateCreated, dateModified) VALUES \
-                 (?, ?, ?, ?, ?, 'text', 'utf8', ?, ?, ?, ?)",
+                 (?, ?, ?, ?, ?, 'text', ?, ?, ?, ?, ?)",
                 database.table("differential", "differential_hunk")
             ))
             .bind(changeset_id)
@@ -407,6 +419,7 @@ impl<'a> ChangesetRow<'a> {
             .bind(hunk.old_len)
             .bind(hunk.new_offset)
             .bind(hunk.new_len)
+            .bind(encoding)
             .bind(format)
             .bind(data)
             .bind(now)
@@ -532,7 +545,12 @@ pub(crate) async fn save(
     let changesets = planned
         .changesets
         .iter()
-        .map(ChangesetRow::new)
+        .map(|changeset| {
+            ChangesetRow::new(changeset).map(|row| ChangesetRow {
+                bytes: planned.bytes,
+                ..row
+            })
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let database = &request.context.database;
     let diff_phid = Phid::generate(PhidType::DIFF, None).into_string();

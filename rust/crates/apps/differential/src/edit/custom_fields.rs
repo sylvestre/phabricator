@@ -68,6 +68,9 @@ pub(super) struct Planned {
     field: Field,
     old: Option<String>,
     new: String,
+    /// Whether the edit form's field kept the value it starts with on a
+    /// new revision (`core.default`): the uplift request's empty list.
+    is_default: bool,
 }
 
 impl Planned {
@@ -212,7 +215,7 @@ pub(super) async fn plan(
     request: &ApiRequest<'_>,
     revision: &Revision,
     wanted: &Wanted,
-    actor: &str,
+    (actor, from_web): (&str, bool),
 ) -> Result<Option<Planned>, MethodError> {
     if wanted.field == Field::BugId {
         validate_bug_id(request, &wanted.value, actor).await?;
@@ -224,11 +227,15 @@ pub(super) async fn plan(
     if !super::can_edit(request, revision).await? {
         return Err(MethodError::Unsupported("edits the actor may not make"));
     }
+    // The bug ID's field starts null, which the form's string never is.
+    let is_default =
+        from_web && revision.id == 0 && wanted.field == Field::Uplift && wanted.value == "[]";
     Ok(Some(Planned {
         phid: super::transaction_phid(),
         field: wanted.field,
         old,
         new: wanted.value.clone(),
+        is_default,
     }))
 }
 
@@ -240,7 +247,14 @@ pub(super) async fn write(
     planned: &Planned,
     connection: &mut phab_db::sqlx::MySqlConnection,
 ) -> Result<(), MethodError> {
-    let metadata = super::group_metadata(plan, json!({"customfield:key": planned.field.key()}));
+    let metadata = super::group_metadata(
+        plan,
+        if planned.is_default {
+            json!({"customfield:key": planned.field.key(), "core.default": true})
+        } else {
+            json!({"customfield:key": planned.field.key()})
+        },
+    );
     let (old, new) = (
         php::json_encode(&json!(planned.old)),
         php::json_encode(&json!(planned.new)),

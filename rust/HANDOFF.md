@@ -80,6 +80,8 @@ The corpora don't show what real users hit: `rust/FALLBACK_AUDIT.md` lists every
 
 `wip/diff-editors` (2026-12-21) then took 4 writes and 13 web writes of class (c): its full run on a fresh copy gives writes 1122 / 0 / 0 and web writes 1840 / 76 / 0.
 
+`wip/last-seven` (2026-12-21) took the last 7 web writes of class (c): its full run on a fresh copy gives writes 1122 / 0 / 0 and web writes 1885 / 36 / 0 (1921 scenarios), the 36 being classes (a) and (b).
+
 At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `wip/sweep` ports 6 writes and 26 web writes (RUST_PORT_STATUS.md's 2026-12-21 section). Merged in from `rust-port`, `wip/revision-stacks` took the 2 stack writes, and `wip/commits-hg` took commit relationships, the 2 Mercurial scenarios and the manual plan run on D1. `wip/commits-hg` also added 9 web-write scenarios that it leaves to PHP. After the merge, the full run leaves 4 writes and 89 web writes to PHP (writes 1118 / 4 / 0, web writes 1827 / 89 / 0). "Done" means only classes (a) and (b) are left.
 
 | Class | Writes | Web writes | Scenarios |
@@ -87,7 +89,7 @@ At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `
 | (a) PHP by rule | 0 | 30 | `login-bmo` 7, `login-once` 4, `login-pages` 4, `login-finish` 2, `emailverify-alice` 2, `conduit-tokens(-alice)` 6 (arc handshake, certificate page, bad CSRF without a controller), `settings-alice` 2 (another user's tokens, token termination), `auth-actions(-alice)` 2 (unlinking another user's external account), `people-create` 1 (the welcome mail writes a one-time login token) |
 | (b) PHP fails or can't be reproduced | 0 | 6 | `diffusion-picture` "without a choice" and "without `__form__`", `people-admin` "picture form without a choice": the form builds the builtin images with PHP's image library, and two PHP runs already differ; `menu-item-forms` "without the form key's separator" (added by `wip/last-misc`): PHP's warning, a 500; `diffusion-hg` `manage/` and `manage/basics/` (since `wip/last-misc`): Basics shows whether PHP's webserver finds `hg`, and Rust's host (the `phab-rust` image) has none, so Rust can't tell; with `hg` on Rust's host they are Rust's (the "Raw Error" section and the new repository notice are drawn, checked on rFAB's Basics) |
 | ~~Added by `wip/commits-hg`, left by it~~ | 0 | 0 | `diffusion-hg`: rVCT's URI page and `manage/history/` are Rust's since `wip/last-misc`; `manage/` and `manage/basics/` moved to (b) |
-| (c) portable | 0 | 7 | below (`wip/tail-misc` ported 25 of the 47; `wip/last-misc` 3, and added 1; `wip/diff-editors` 4 writes and 13 web writes) |
+| (c) portable | 0 | 0 | below (`wip/tail-misc` ported 25 of the 47; `wip/last-misc` 3, and added 1; `wip/diff-editors` 4 writes and 13 web writes; `wip/last-seven` the last 7) |
 
 (c), with sizes S (< 1 h), M (half a day) and L (a day or more):
 
@@ -106,16 +108,16 @@ At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `
 | ~~`people-admin`~~ | a blurb mentioning D1 | remarkup references of the blurb (the people editor has the others) | M (Rust since `wip/tail-misc`) |
 | ~~`differential-comment-edits-alice`~~ | a comment edit mentioning someone; editing a removed comment | the comment editor's remarkup effects; PHP's error for removed comments | M (Rust since `wip/diff-editors`) |
 | ~~`fallbacks`~~ | blank comment dialog, comments on drafts, a configured revision form, "foist upon" | the comment form's remaining paths | M (Rust since `wip/diff-editors`) |
-| `file-lightbox` | a lightbox comment | the file editor's comments, and the timeline of a file with comments, which Rust doesn't draw | M |
+| ~~`file-lightbox`~~ | a lightbox comment | PHP's editor refuses it on this install: the mention of bob asks for the "interact" capability files lack, an unhandled exception before any write; Rust draws that dialog (with the hovercards of the comment's renderings). Comments PHP saves would need the file editor's comments and the timeline of a file with comments | M (Rust since `wip/last-seven`) |
 | ~~`herald-transactions`~~ | remove another user's comment on D1 | the comment removal editor | M (Rust since `wip/diff-editors`) |
 | ~~`lists`~~ | make a reviewer blocking (adds and removes) | list edits that both add and remove | M (Rust since `wip/diff-editors`) |
 | ~~`revision-edit`~~ | edit everything with the edit form; change the author | the transactions the form editor doesn't write yet | M (Rust since `wip/diff-editors`) |
-| `differential-diffs` | a diff that isn't UTF-8 | PHP parses and stores the bytes (hunks without `dataEncoding`, `hash.effect` of the bytes); Rust's diff parser and storage work on UTF-8 text | M |
-| `differential-diffs` | a new revision from a diff (`/differential/revision/attach/<diff>/to/`) | the Rust editor creates revisions (Conduit) but writes no policy transactions on creation, and the form marks its default values (`core.default` on the update and the policies) | M |
+| ~~`differential-diffs`~~ | a diff that isn't UTF-8 | PHP stores the bytes (hunks without `dataEncoding`) and reads them in `mb_detect_encoding()`'s guess; Rust takes the bytes it can prove PHP reads as ISO-8859-1 | M (Rust since `wip/last-seven`) |
+| ~~`differential-diffs`~~ | a new revision from a diff (`/differential/revision/attach/<diff>/to/`) | the editor's policy transactions on creation, and the form's default values (`core.default` on the update, the hidden policies and the uplift field) | M (Rust since `wip/last-seven`) |
 | ~~`differential-inline-editor-alice`~~ | save an inline edit | the inline editor's remaining operation | M (Rust since `wip/diff-editors`) |
 | ~~`diffusion-admin`~~ | a URI PhutilURI reads differently (two validation errors at once and tags on R2: Rust since `wip/tail-misc`) | PhutilURI parsing of markup in URIs: `parse_url()` keeps paths as written | M (Rust since `wip/last-misc`) |
-| `changeset-view-state-alice` | another encoding, hiding a comparison, highlighting a comparison | the changeset renderer's view state | L |
-| `menu-item-forms` | ~~a form item of an engine this install lacks~~ (Rust since `wip/last-misc`, with the form and a form left empty); a form item of the revision form (added by `wip/last-misc`) | the forms of real engines: `PhabricatorEditEngineConfigurationQuery` (builtin and stored forms, the engine's application installed for the viewer, the forms' view policies), their tokens (`PhabricatorEditEngineDatasource`), then the item's save and its menu entry | M |
+| ~~`changeset-view-state-alice`~~ | another encoding, hiding a comparison, highlighting a comparison | the changeset renderer's view state | L (Rust since `wip/last-seven`) |
+| ~~`menu-item-forms`~~ | ~~a form item of an engine this install lacks~~ (Rust since `wip/last-misc`, with the form and a form left empty); a form item of the revision form (added by `wip/last-misc`; Rust since `wip/last-seven`, the forms' tokens stay PHP's) | the forms of real engines: `PhabricatorEditEngineConfigurationQuery` (builtin and stored forms, the engine's application installed for the viewer, the forms' view policies), their tokens (`PhabricatorEditEngineDatasource`), then the item's save and its menu entry | M |
 | ~~writes: `ai-change`, `commit-edit`, `legacy-alice`, `file-attachments`~~ | request and approve in one edit; mentions with subscriber edits; `differential.updaterevision` with all of arc's fields; files attached to other objects | editor paths Rust lacks; each is a separate transaction family | M each (Rust since `wip/diff-editors`) |
 
 The "Left:" list above is out of date for the ports of `wip/sweep`: webhooks' creation errors, the policy dialog, spaces' and projects' null policies, picture files that don't exist, saved queries' exception pages and unnamed queries, and the encoding chooser are now Rust's.

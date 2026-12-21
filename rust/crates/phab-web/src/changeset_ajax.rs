@@ -1592,6 +1592,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) notebook: Option<&'a Notebook>,
     /// The language the viewer picked.
     pub(crate) highlight: Option<&'a str>,
+    /// The character encoding the viewer forced (`getCharacterEncoding()`).
+    pub(crate) character_encoding: Option<&'a str>,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1851,6 +1853,7 @@ pub(crate) fn render_suggestion(
         coverage: None,
         notebook: None,
         highlight: None,
+        character_encoding: None,
     };
     render_in_mode(&rendering, meta, true)
 }
@@ -1978,7 +1981,10 @@ fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, Page
         json!(if rendering.one_up { "1up" } else { "2up" }),
     );
     state.insert("highlight".to_owned(), json!(rendering.highlight));
-    state.insert("characterEncoding".to_owned(), Value::Null);
+    state.insert(
+        "characterEncoding".to_owned(),
+        json!(rendering.character_encoding),
+    );
     state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
     state.insert(
         "responseDocumentEngineKey".to_owned(),

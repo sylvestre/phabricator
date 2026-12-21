@@ -197,6 +197,7 @@ fn exception_of(class: &'static str, message: String) -> PageError {
             "/diffusion/",
         ),
         node_ids: 0,
+        metadata: Vec::new(),
     }))
 }
 

@@ -233,6 +233,72 @@ pub fn rebuild<S: std::hash::BuildHasher>(
     detect_copied_code(changesets, &kept)
 }
 
+/// The bytes a text decoded as ISO-8859-1 ([`latin1_text()`]) stands
+/// for: each character's code point, which is below 256.
+pub fn latin1_bytes(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|character| u8::try_from(u32::from(character)).unwrap_or(b'?'))
+        .collect()
+}
+
+/// `bytes` as a text whose characters are the bytes (ISO-8859-1), which
+/// the parsers read as PHP reads bytes: the diff syntax is ASCII.
+pub fn latin1_text(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
+/// Whether PHP reads `bytes`, which aren't UTF-8, as ISO-8859-1: the
+/// texts of hunks without an encoding (`getUTF8StringFromStorage()`)
+/// are converted from `mb_detect_encoding()`'s guess among JIS, EUC-JP,
+/// Shift JIS and ISO-8859-1. Only bytes which can't be any of the
+/// Japanese encodings (with the bytes they allow at least, which is
+/// wider than what mbstring maps) and have no C1 control byte are
+/// claimed: ISO-8859-1 is then the only candidate without errors.
+pub fn reads_as_latin1(bytes: &[u8]) -> bool {
+    // JIS is 7-bit: any byte above ASCII rules it out.
+    !bytes.is_ascii()
+        && !bytes.iter().any(|byte| (0x80..0xa0).contains(byte))
+        && !could_be_euc_jp(bytes)
+        && !could_be_shift_jis(bytes)
+}
+
+/// Whether `bytes` follow EUC-JP's byte structure.
+fn could_be_euc_jp(bytes: &[u8]) -> bool {
+    let high = |byte: Option<&u8>| byte.is_some_and(|byte| (0xa1..=0xfe).contains(byte));
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        index += match byte {
+            0x00..=0x7f => 1,
+            0x8e if bytes
+                .get(index + 1)
+                .is_some_and(|byte| (0xa1..=0xdf).contains(byte)) =>
+            {
+                2
+            }
+            0x8f if high(bytes.get(index + 1)) && high(bytes.get(index + 2)) => 3,
+            0xa1..=0xfe if high(bytes.get(index + 1)) => 2,
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// Whether `bytes` follow Shift JIS's byte structure, its odd single
+/// bytes allowed.
+fn could_be_shift_jis(bytes: &[u8]) -> bool {
+    let trail =
+        |byte: Option<&u8>| byte.is_some_and(|byte| matches!(byte, 0x40..=0x7E | 0x80..=0xFC));
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        index += match byte {
+            0x81..=0x9f | 0xe0..=0xfc if trail(bytes.get(index + 1)) => 2,
+            0x81..=0x9f | 0xe0..=0xfc => return false,
+            _ => 1,
+        };
+    }
+    true
+}
+
 /// A line of `getStructuredOldFile()` or `getStructuredNewFile()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StructuredLine {
@@ -509,6 +575,17 @@ mod tests {
         let (mut changesets, _) = changesets(&parse_diff(diff).unwrap()).unwrap();
         rebuild(&mut changesets, &[], &HashMap::new()).unwrap();
         changesets
+    }
+
+    #[test]
+    fn only_bytes_no_japanese_encoding_allows_read_as_latin1() {
+        assert!(reads_as_latin1(b" # Parity\n-old line\n+caf\xe9\n"));
+        assert!(!reads_as_latin1(b"ascii\n"));
+        // Valid EUC-JP and Shift_JIS pairs.
+        assert!(!reads_as_latin1(b"\xe9\xe9\n"));
+        assert!(!reads_as_latin1(b"\xe9\x41\n"));
+        // A C1 control byte.
+        assert!(!reads_as_latin1(b"\x85\n"));
     }
 
     #[test]

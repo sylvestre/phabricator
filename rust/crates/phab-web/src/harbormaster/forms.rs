@@ -415,6 +415,7 @@ async fn edit_plan<S: WebState>(
                 message,
                 controller: super::plan::plan_controller(),
                 node_ids: 0,
+                metadata: Vec::new(),
             })),
             error => method_error(error),
         })
