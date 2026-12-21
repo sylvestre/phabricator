@@ -36,6 +36,10 @@ async fn setup() -> Option<(TestDatabase, Context)> {
         "worker",
         "project",
         "herald",
+        "differential",
+        "repository",
+        "audit",
+        "harbormaster",
     ])
     .await?;
     test_db.execute(&SEED.replace("TOKEN", TOKEN)).await;
@@ -197,13 +201,13 @@ async fn renames_panels_and_portals() {
     );
     saves_edits_without_effect(&test_db, &context).await;
 
-    // Left to PHP: a panel alice can't edit, texts with references,
+    // Left to PHP: a panel alice can't edit, texts with files,
     // monograms and malformed PHIDs.
     for (method, params) in [
         ("dashboard.panel.edit", rename(json!(2), json!("X"))),
         (
             "dashboard.panel.edit",
-            json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "@bob"}]}),
+            json!({"objectIdentifier": 1, "transactions": [{"type": "text", "value": "{F1}"}]}),
         ),
         ("portal.edit", rename(json!("PHID-X-1"), json!("Start"))),
         ("portal.edit", rename(json!("K1"), json!("Start"))),
@@ -288,6 +292,138 @@ async fn edits_the_text_of_text_panels() {
         )
         .await,
         [r#"PHID-DSHP-1 | text.text | "a\/b" | "Hello" | {"core.groupID":"G"}"#]
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn mentions_revisions_in_panel_texts() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // D1 alice sees, D2 she doesn't; panel 3 is a query panel.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (1, 'Open', 'PHID-DREV-1', 'needs-review', '', '', 'PHID-USER-bob', 1, 1, '{}', \
+               'k', 'users', 'users', NULL, '{}', 'PHID-DIFF-1'), \
+             (2, 'Hidden', 'PHID-DREV-2', 'needs-review', '', '', 'PHID-USER-bob', 1, 1, '{}', \
+               'k', 'admin', 'admin', NULL, '{}', 'PHID-DIFF-2'); \
+             INSERT INTO `{ns}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES (3, 'PHID-DSHP-3', 'Query', 'query', 'users', 'users', 0, \
+               '{\"class\":\"DifferentialRevisionSearchEngine\",\"key\":\"all\"}', 1, 1, \
+               'PHID-USER-alice')",
+        )
+        .await;
+    let text = |id: i64, value: &str| json!({"objectIdentifier": id, "transactions": [{"type": "text", "value": value}]});
+    // Mentioned users have no effect on panels; D1 gets a mention edge,
+    // D2, which alice can't see, none.
+    let response = call(
+        &context,
+        "dashboard.panel.edit",
+        text(1, "Ask @bob about D1 and D2."),
+    )
+    .await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    let metadata = |sql: &str| {
+        format!(
+            "SELECT CONCAT_WS(' | ', objectPHID, transactionType, oldValue, newValue, \
+               contentSource, REPLACE(metadata, SUBSTRING(metadata, \
+                 LOCATE('\"core.groupID\":\"', metadata) + 16, 32), 'G')) AS value {sql}"
+        )
+    };
+    assert_eq!(
+        rows(
+            &test_db,
+            &metadata("FROM `{ns}_dashboard`.dashboard_paneltransaction ORDER BY id"),
+        )
+        .await,
+        [
+            r#"PHID-DSHP-1 | text.text | "a\/b" | "Ask @bob about D1 and D2." | {"source":"conduit","params":[]} | {"core.groupID":"G"}"#,
+            r#"PHID-DSHP-1 | core:edge | [] | ["PHID-DREV-1"] | {"source":"conduit","params":[]} | {"edge:type":52,"core.groupID":"G"}"#,
+        ]
+    );
+    // The inverse edit: D1's transaction, in the panel's group.
+    assert_eq!(
+        rows(
+            &test_db,
+            &metadata("FROM `{ns}_differential`.differential_transaction ORDER BY id"),
+        )
+        .await,
+        [
+            r#"PHID-DREV-1 | core:edge | [] | ["PHID-DSHP-1"] | {"source":"conduit","params":[]} | {"edge:type":51,"core.groupID":"G"}"#
+        ]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', src, type, dst, seq) AS value FROM `{ns}_dashboard`.edge \
+             UNION ALL SELECT CONCAT_WS(' ', src, type, dst, seq) AS value \
+             FROM `{ns}_differential`.edge",
+        )
+        .await,
+        ["PHID-DSHP-1 52 PHID-DREV-1 0", "PHID-DREV-1 51 PHID-DSHP-1 0"]
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(dateModified AS CHAR) AS value \
+             FROM `{ns}_differential`.differential_revision ORDER BY id",
+        )
+        .await,
+        [NOW.to_string(), "1".to_owned()]
+    );
+    // The panel's publish task, then D1's.
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT objectPHID AS value FROM `{ns}_worker`.worker_activetask ORDER BY id",
+        )
+        .await,
+        ["PHID-DSHP-1", "PHID-DREV-1"]
+    );
+    // Mentioned again: the edge exists, no new transaction.
+    call(&context, "dashboard.panel.edit", text(1, "D1 again.")).await;
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS value \
+             FROM `{ns}_differential`.differential_transaction",
+        )
+        .await,
+        ["1"]
+    );
+    // Files are left to PHP; a query panel has no text field.
+    assert!(matches!(
+        call(&context, "dashboard.panel.edit", text(1, "{F1}")).await,
+        Response::Fallback(_)
+    ));
+    let response = call(&context, "dashboard.panel.edit", text(3, "Hello")).await;
+    assert!(
+        matches!(
+            &response,
+            Response::Envelope(Envelope {
+                error_code: Some(code),
+                error_info: Some(info),
+                ..
+            }) if code == "ERR-CONDUIT-CORE" && info == "Transaction with key \"0\" has invalid \
+               type \"text\". This type is not recognized. Valid types are: name, class, key, \
+               limit, view, edit."
+        ),
+        "{response:?}"
     );
 
     test_db.drop_databases().await;

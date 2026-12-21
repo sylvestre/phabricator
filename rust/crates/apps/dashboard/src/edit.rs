@@ -16,9 +16,13 @@
 //! matters. An edit with none left is still saved and published, but for
 //! archiving panels, whose controller doesn't continue on no effect.
 //!
-//! Ported edit types: `name`, and a text panel's `text` without
-//! references. Left to PHP: creating panels and portals, the other types
-//! (policies, projects, the fields of other panel types), panels
+//! Ported edit types: `name`, and a text panel's `text` (the revisions
+//! and commits it references get mention edges, `mentions`; panels aren't
+//! subscribable, so mentioned users have no effect); the web forms also
+//! change the tags of dashboards and portals. A query panel's `text` gets
+//! PHP's type error. Left to PHP: creating panels and portals through
+//! Conduit, the other types (policies, projects, the fields of other panel
+//! types), texts which embed files, panels
 //! and portals the viewer can't see or edit (PHP raises policy
 //! exceptions), and panels archived or activated again (PHP raises its
 //! no-effect exception).
@@ -389,25 +393,6 @@ async fn write_mentions(
         .write_inverse_edits(request, origin, &mut connection)
         .await?;
     mentions.queue_publishing(request, &mut connection).await
-}
-
-/// Whether `text` is remarkup without references: PHP's editor records
-/// the objects and users a text mentions and the files it embeds (edges,
-/// attachments), which Rust doesn't, so texts which might have any (an
-/// `@`, `{`, `#`, `/`, or a letter followed by a digit, as monograms
-/// are) are left to PHP.
-pub fn is_plain_remarkup(text: &str) -> bool {
-    let mut previous: Option<char> = None;
-    for character in text.chars() {
-        if matches!(character, '@' | '{' | '#' | '/') {
-            return false;
-        }
-        if character.is_ascii_digit() && previous.is_some_and(char::is_alphabetic) {
-            return false;
-        }
-        previous = Some(character);
-    }
-    true
 }
 
 /// What differs between panels, portals and dashboards.
