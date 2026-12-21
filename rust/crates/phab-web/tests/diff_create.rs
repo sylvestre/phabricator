@@ -651,6 +651,60 @@ async fn revisions_are_updated_with_a_diff_as_php_form_does() {
 }
 
 #[tokio::test]
+async fn revisions_are_created_from_a_diff_as_php_form_does() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let response = post(
+        &test_db,
+        "/differential/revision/attach/101/to/",
+        &attach_fields(&[
+            ("author[0]", "<none>"),
+            ("update.comment", "<none>"),
+            ("title", "From the web"),
+            ("summary", ""),
+        ]),
+    )
+    .await;
+    let location = location(&response);
+    let id: i64 = location
+        .strip_prefix("http://phabricator.test/D")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_else(|| panic!("{location}"));
+    // The create form's fields: the diff and the unchanged policies are
+    // its defaults, the empty summary has no effect.
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', t.transactionType, t.oldValue, t.newValue,                    IF(t.metadata LIKE '%\"core.default\":true%', 'default', '-')) AS line                  FROM `{{ns}}_differential`.differential_transaction t                  JOIN `{{ns}}_differential`.differential_revision r ON r.phid = t.objectPHID                  WHERE r.id = {id} ORDER BY t.id"
+            )
+        )
+        .await,
+        vec![
+            "core:create null null -".to_owned(),
+            r#"differential:update null "PHID-DIFF-new" default"#.to_owned(),
+            r#"differential.revision.title "" "From the web" -"#.to_owned(),
+            r#"differential.revision.testplan "" "Ran it." -"#.to_owned(),
+            r#"core:view-policy null "users" default"#.to_owned(),
+            r#"core:edit-policy null "users" default"#.to_owned(),
+            r#"core:customfield null "" -"#.to_owned(),
+            r#"core:customfield "null" "[]" default"#.to_owned(),
+        ]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', status, viewPolicy, editPolicy, authorPHID,                    activeDiffPHID) AS line FROM `{{ns}}_differential`.differential_revision                  WHERE id = {id}"
+            )
+        )
+        .await,
+        vec!["draft users users PHID-USER-bob PHID-DIFF-new"]
+    );
+}
+
+#[tokio::test]
 async fn an_empty_comment_subscribes_who_updates_someone_elses_revision() {
     let Some(test_db) = setup().await else {
         return;
@@ -726,10 +780,21 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
             &[],
             POLICY_EXCEPTION,
         ),
+        // The author's field isn't the create form's.
         (
             "/differential/revision/attach/101/to/",
             &[],
-            "new revisions from a diff",
+            "new revisions with lists",
+        ),
+        (
+            "/differential/revision/attach/101/to/",
+            &[("author[0]", "<none>"), ("update[]", "PHID-DIFF-2")],
+            "new revisions with another diff",
+        ),
+        (
+            "/differential/revision/attach/101/to/",
+            &[("author[0]", "<none>"), ("title", "")],
+            "new revisions without a title",
         ),
         (
             "/differential/revision/attach/101/to/1/edit/",

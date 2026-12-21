@@ -314,7 +314,7 @@
   ]
  },
  {
-  "name": "web: changeset view state: compare a changeset highlighted as JavaScript with its old file (left to PHP)",
+  "name": "web: changeset view state: compare a changeset highlighted as JavaScript with its old file",
   "path": "/differential/changeset/",
   "fields": {
    "__ajax__": "true",
@@ -331,7 +331,7 @@
   ]
  },
  {
-  "name": "web: changeset view state: pick another encoding (left to PHP)",
+  "name": "web: changeset view state: pick another encoding",
   "path": "/differential/changeset/",
   "fields": {
    "__ajax__": "true",
@@ -346,7 +346,7 @@
   ]
  },
  {
-  "name": "web: changeset view state: hide a comparison (left to PHP)",
+  "name": "web: changeset view state: hide a comparison",
   "path": "/differential/changeset/",
   "fields": {
    "__ajax__": "true",

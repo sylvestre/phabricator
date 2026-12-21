@@ -444,6 +444,60 @@ pub(crate) async fn load_forms_with<S: WebState>(
     Ok(forms)
 }
 
+/// `PhabricatorEditEngineConfigurationQuery` with one engine key and one
+/// identifier, as the viewer: whether a form of the engine `engine_key`
+/// whose ID or builtin key is `identifier` is visible (the query's
+/// application and the engine's installed for the viewer, the forms' view
+/// policies, which the application's editors pass). `None` for engines
+/// which aren't configurable here, whose builtin forms Rust doesn't list.
+pub(crate) async fn viewer_sees_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine_key: &str,
+    identifier: &str,
+) -> Result<Option<bool>, PageError> {
+    let Some(engine) = ENGINES.iter().find(|engine| engine.key == engine_key) else {
+        return Ok(None);
+    };
+    // `getQueryApplicationClass()`, then `PhabricatorEditEngineQuery`'s
+    // `willFilterPage()`.
+    if !harbormaster::can_use(state, viewer, APPLICATION).await?
+        || !harbormaster::can_use(state, viewer, engine.application).await?
+    {
+        return Ok(Some(false));
+    }
+    let can_edit = forms::can_edit(state, viewer, engine).await?;
+    let forms = load_forms(state, viewer, engine, can_edit).await?;
+    // `loadPage()`'s identifier filter: the builtin key, or the ID.
+    Ok(Some(forms.iter().any(|form| {
+        form.builtin_key.as_deref() == Some(identifier)
+            || form.id.is_some_and(|id| id.to_string() == identifier)
+    })))
+}
+
+/// `loadDefaultCreateConfiguration()` of the engine `engine_key`: the
+/// first enabled default create form by `getCreateSortKey()`, among those
+/// the viewer sees (`None` when none is). Engines which aren't
+/// configurable here go to PHP.
+pub(crate) async fn default_create_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine_key: &str,
+) -> Result<Option<Form>, PageError> {
+    let engine = ENGINES
+        .iter()
+        .find(|engine| engine.key == engine_key)
+        .ok_or(PageError::Fallback("forms of edit engines"))?;
+    let can_edit = forms::can_edit(state, viewer, engine).await?;
+    let forms = load_forms(state, viewer, engine, can_edit).await?;
+    // `msort()` keeps the query's order between equal keys: `min_by_key()`
+    // gives the first.
+    Ok(forms
+        .into_iter()
+        .filter(|form| form.is_default && !form.is_disabled)
+        .min_by_key(|form| form.sort_key(form.create_order)))
+}
+
 /// The builtin queries of the forms of an engine.
 const FORM_QUERIES: [(&str, &str); 3] = [
     ("all", "All Forms"),

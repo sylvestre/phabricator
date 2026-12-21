@@ -1818,6 +1818,7 @@ fn unhandled(class: &'static str, message: String) -> PageError {
             "/dashboard/",
         ),
         node_ids: 0,
+        metadata: Vec::new(),
     }))
 }
 

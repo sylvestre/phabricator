@@ -83,7 +83,7 @@ async fn engine<S: WebState>(
 
 /// Whether the viewer may edit the forms of `engine`: its application's
 /// `CAN_EDIT`.
-async fn can_edit<S: WebState>(
+pub(super) async fn can_edit<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,
@@ -1295,6 +1295,7 @@ pub(crate) async fn subtype<S: WebState>(
                     ),
                     controller: controller(engine),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }

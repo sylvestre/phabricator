@@ -94,6 +94,7 @@ pub(crate) async fn picture<S: WebState>(
                         "/diffusion/",
                     ),
                     node_ids: 0,
+                    metadata: Vec::new(),
                 },
             )));
         }

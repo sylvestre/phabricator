@@ -832,10 +832,14 @@ async fn view_state_changes_are_saved_like_php() {
         let test_db = &test_db;
         async move { fallback_reason(&get(test_db, &path).await) }
     };
-    // Requests which change the view state: the renderer and hiding are
-    // saved as PHP saves them, then rendered; highlighting isn't.
+    // Requests which change the view state: the renderer, hiding and the
+    // encoding are saved as PHP saves them, then rendered.
     let path = format!("{}&encoding=latin1", ajax_path("101", None));
-    assert_eq!(reason(path).await, "view state changes Rust doesn't render");
+    let (_, answer) = ajax_answer(&test_db, &path).await;
+    assert_eq!(answer["payload"]["characterEncoding"], json!("latin1"));
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
     let path = format!("{}&renderer=1up", ajax_path("101", None));
     let (changeset, answer) = ajax_answer(&test_db, &path).await;
     assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
