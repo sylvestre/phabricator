@@ -917,7 +917,10 @@ async fn dispatch<S: WebState>(
             body: request.body.clone(),
         };
         return match (page, id) {
-            ("view", Some(id)) => uris::view(&*state, &viewer, context, id).await,
+            ("view", Some(id)) => {
+                let phabricator = (request.style == Style::Phabricator).then_some(&request.headers);
+                uris::view(&*state, &viewer, context, id, phabricator).await
+            }
             ("disable", Some(id)) => edit::disable_uri(&*state, &viewer, context, (id, post)).await,
             ("edit", Some(id)) => edit::edit_uri(&*state, &viewer, context, (id, post)).await,
             ("edit", None) if action == "uri" => {
