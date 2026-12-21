@@ -7278,3 +7278,47 @@ Checks:
   - the adapter menu;
   - a preamble mentioning a user.
 - page-compare `--style phabricator` on a fresh `fab72`: alice 842 / 10 / 4 and admin 898 / 22 / 4. These match the previous numbers; the 4 DIFFERENT are D9115's known emoji pages.
+
+## 2026-12-21: saved query editor, form menu items and the last Mercurial pages (branch `wip/last-misc`)
+
+This branch ports the class (c) scenarios of HANDOFF.md that `wip/tail-misc` left outside Differential's editors, and the four `diffusion-hg` pages `wip/commits-hg` left. Branched from `rust-port` at 239237cf3b.
+
+What Rust now answers:
+
+- **Differential's "Saved Queries" page** (`/differential/query/edit/`, `search_page.rs`'s `manage()`, `revision_list.rs`'s `render_manage()`), in the Phabricator style:
+  - the "Edit Queries..." nav item, the personal list and the global list of builtins, with the administrators' "Disable", "Make Default" and "Builtin" actions and grips (`search-reorder-queries`);
+  - on a `GET` and on a post: `processEditRequest()` reads nothing of the post and doesn't check its CSRF token, so neither does Rust.
+  - Viewers with named or pinned queries of the engine, query strings, workflow requests and the modern style 421.
+- **Form menu items** (`editengine`, `profile_menu/forms.rs` and `form_page.rs`): the form with its `PhabricatorEditEngineDatasource` tokenizer, and PHP's errors for a form left empty ("You must choose a form.") or a form of an engine this install lacks (the "Unknown Object (????)" token and "is not a valid form which you have permission to see."). The 34 engines of this install are listed (`EDIT_ENGINE_KEYS`, from `getAllEditEngines()`).
+- **Repository URIs with markup in their path** (`remote_uri.rs`): paths are read as `parse_url()` reads them (printable ASCII but `?`, `#` and `%`), so `https://example.com/<b>&amp;"x".git` is valid, as in PHP.
+- **Diffusion management in the Phabricator style** (`diffusion/manage.rs`):
+  - Basics of a new repository (the `PHUIInfoView` notice) and with a raw update error (the "Raw Error" section of `PHUIPropertyListView`, escaped then `nl2br`; `property_list_with_sections()`);
+  - History with transactions: the timeline of `core:create` and `repo:activate` (the transactions table gained `repository_transaction` and `repository_uritransaction`; Herald's visibility and grouping are shared, `visible_transactions()` and `group_shown()`).
+- **A repository URI's page in the Phabricator style** (`diffusion/uris.rs`'s `view_phabricator()`): the header and its Active/Disabled tag, the details (URI, I/O, display), the curtain (Edit URI, Disable/Enable URI, "Referenced Files") and the timeline of creations.
+
+What stays with PHP, and why:
+
+- `diffusion-hg` `manage/` and `manage/basics/` of rVCT: Basics says whether the webserver finds `hg` ("Missing Binary"), and the `phab-rust` image has no `hg` where PHP's has, so Rust falls back (`a binary this host lacks`). With `hg` on Rust's host they would be Rust's: the same panel (notice, raw error) is drawn byte for byte on rFAB, a Git repository. Adding Mercurial to the Rust image is a deployment decision. Moved to class (b).
+- `menu-item-forms` "a form item of the revision form" (new scenario): forms of real engines go through `PhabricatorEditEngineConfigurationQuery` (builtin and stored forms, the application installed for the viewer, view policies) and then the item's save; not ported (M). Rust never writes a form item.
+- `menu-item-forms` "a form key without separator" (new scenario): PHP answers 500 with a warning; class (b).
+- Repository and URI transactions other than creation and activation, and Saved Queries pages of viewers with saved or pinned queries, 421.
+
+Measures. Before is a fresh copy `fab70` at 239237cf3b. After is a fresh copy `fab70` at this branch's final code. Each corpus shows same / left to PHP / DIFFERENT.
+
+| Corpus | Before | After |
+|---|---|---|
+| differential-saved-queries-alice | 19 / 1 / 0 | 21 / 0 / 0 (1 new scenario: the post with an invalid CSRF token) |
+| diffusion-admin | 32 / 1 / 0 | 33 / 0 / 0 |
+| diffusion-hg | 27 / 4 / 0 | 29 / 2 / 0 |
+| menu-item-forms | 26 / 1 / 0 | 29 / 2 / 0 (4 new scenarios) |
+| **Total of these** | **104 / 7 / 0** | **112 / 4 / 0** |
+
+The after run covered 29 related corpora (`herald*`, `saved-quer*`, `diffusion*`, `menu*`, `differential-saved*`): web-writes 529 / 7 / 0, verdicts equal scenarios. The other three left to PHP are `diffusion-picture`'s two class (b) scenarios and `herald-transactions`' comment removal (the comment editor, `wip/diff-editors`' area).
+
+page-compare `--style phabricator` on a second fresh copy (`fab71`) with eight new pages (`LAST_MISC_PAGES`: the Saved Queries page, R2's two URIs, the history of rVCT, rFAB and R2, rFAB's Basics): alice 850 / 10 / 4 and admin 906 / 22 / 4 (was 842 / 10 / 4 and 898 / 22 / 4; the 4 DIFFERENT are D9115's known emoji pages).
+
+Checks:
+
+- `cargo +nightly fmt --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` are clean.
+- `test-nginx-routing.sh` reports 0 failures.
+- Tests of `phab-web`, `phab-app-diffusion` and `phab-app-harbormaster` pass with a MySQL container. Updated: the form item tests (`dashboard_edit.rs`), the query editor's fallback and a new Saved Queries test (`saved_queries.rs`), the URI parser and form key unit tests.
