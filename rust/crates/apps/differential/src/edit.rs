@@ -534,6 +534,12 @@ struct Wanted {
     /// The explicit `core:file` transaction of the curtain's attach and
     /// detach dialogs: a file and its mode. It needs no capability.
     file_change: Option<(String, String)>,
+    /// The old and new texts of a comment edited or removed
+    /// (`PhabricatorApplicationTransactionCommentEditor`), whose support
+    /// transactions alone are applied (`getExpandedSupportTransactions()`):
+    /// the implicit CC of the comment and the subscription of the users it
+    /// mentions anew.
+    support_comment: Option<(String, String)>,
 }
 
 /// A value of the `transactions` parameter which PHP reads or refuses in
@@ -1372,23 +1378,34 @@ async fn plan_subscription(
     let database = &context.database;
     // shouldImplyCC(): only comments, inline ones too, subscribe their
     // author.
-    let commented =
-        wanted.comment.is_some() || wanted.form_comment || !wanted.inline_texts.is_empty();
+    let commented = wanted.comment.is_some()
+        || wanted.form_comment
+        || !wanted.inline_texts.is_empty()
+        || wanted.support_comment.is_some();
     let implicit = commented && implies_subscription(database, revision, facts, actor).await?;
     // Only new mentions count: text a field had mentioned no one anew.
     let mut mentioned: Vec<(String, bool, bool, bool)> = Vec::new();
-    for text in new_texts(wanted) {
+    let support = wanted.support_comment.as_ref();
+    for text in new_texts(wanted)
+        .into_iter()
+        .chain(support.map(|(_, new)| new.as_str()))
+    {
         for user in mentioned_users(request, text).await? {
             if !mentioned.iter().any(|known| known.0 == user.0) {
                 mentioned.push(user);
             }
         }
     }
-    for (_, old) in old_texts {
+    for old in old_texts
+        .iter()
+        .map(|(_, old)| old)
+        .chain(support.map(|(old, _)| old))
+    {
         let before = mentioned_users(request, old).await?;
         mentioned.retain(|user| !before.iter().any(|known| known.0 == user.0));
     }
-    facts.mentioned = if mentioned.is_empty() {
+    // The support edit's own expansion finds no remarkup: no mention stamp.
+    facts.mentioned = if mentioned.is_empty() || support.is_some() {
         json!([])
     } else {
         // array_diff() keeps the PHID keys.
@@ -4210,6 +4227,9 @@ async fn plan_wanted(
         &actor,
     )
     .await?;
+    if wanted.support_comment.is_some() && subscription.is_none() {
+        return Err(MethodError::Unsupported(NO_SUPPORT));
+    }
     let by = (actor.as_str(), commit.is_some());
     let (reviews, (author_actions, void), commandeer, close, reviewer_edit, update_void) =
         plan_review_actions(request, &wanted, (&mut revision, &mut facts), by).await?;
@@ -5708,6 +5728,71 @@ pub async fn apply_file_change(
     let mut plan = plan_wanted(request, None, editor, (wanted, false)).await?;
     write(request, &mut plan).await?;
     Ok(result(&plan))
+}
+
+/// What [`plan_comment_support()`] reports when a comment edit has no
+/// support transaction.
+const NO_SUPPORT: &str = "comment edits without support transactions";
+
+/// The support transactions of a comment edit, planned
+/// ([`plan_comment_support()`]) and not written yet.
+pub struct CommentSupport(Plan);
+
+/// The edit `PhabricatorApplicationTransactionCommentEditor::applyEdit()`
+/// makes after saving a new version of a comment of the revision of the
+/// request's `objectIdentifier`, from `old` to `new`: the revision
+/// editor's support transactions (`getExpandedSupportTransactions()`),
+/// the actor's implicit CC and the subscription of the users the new text
+/// mentions and the old one didn't, applied by a web editor which
+/// continues on no effect. `None` when there is none, as PHP then applies
+/// nothing. Texts with other remarkup effects (references, files) are
+/// [`MethodError::Unsupported`]. Nothing is written.
+///
+/// # Errors
+///
+/// What isn't ported, before anything is written.
+pub async fn plan_comment_support(
+    request: &ApiRequest<'_>,
+    (old, new): (&str, &str),
+) -> Result<Option<CommentSupport>, MethodError> {
+    if !mentions_only_users(&request.context.config, new) {
+        return Err(MethodError::Unsupported("comments with remarkup effects"));
+    }
+    let editor = Editor::of_request(Source::EditForm, false);
+    let wanted = Wanted {
+        support_comment: Some((old.to_owned(), new.to_owned())),
+        from_web: true,
+        ..Wanted::default()
+    };
+    match plan_wanted(request, None, editor, (wanted, false)).await {
+        Ok(plan) => Ok(Some(CommentSupport(plan))),
+        Err(MethodError::Unsupported(NO_SUPPORT)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes the support transactions [`plan_comment_support()`] planned.
+///
+/// # Errors
+///
+/// Database errors.
+pub async fn write_comment_support(
+    request: &ApiRequest<'_>,
+    support: CommentSupport,
+) -> Result<(), MethodError> {
+    let mut plan = support.0;
+    write(request, &mut plan).await
+}
+
+/// Whether the only remarkup effect of `text` is mentioning users: no
+/// object reference, file, dependency or revert.
+pub fn mentions_only_users(config: &phab_core::Config, text: &str) -> bool {
+    let engine = phab_remarkup::phabricator::engine(crate::markup::engine_config(config));
+    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
+    prepared.object_references().is_empty()
+        && prepared.file_attach_intent_ids().is_empty()
+        && dependencies::depends_on(text).is_empty()
+        && monograms::REVERTS.parse(text).is_empty()
 }
 
 /// [`apply()`] for the comment form, which also publishes the actor's

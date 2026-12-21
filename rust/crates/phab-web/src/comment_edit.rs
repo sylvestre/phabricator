@@ -8,15 +8,20 @@
 //! requests, answered with the dialog and, once saved, an empty
 //! `AphrontAjaxResponse` ([`crate::workflow`]).
 //!
+//! A removed comment gets PHP's `Aphront400Response`, before the form's
+//! checks. Administrators may remove anyone's comment. When the edit
+//! implies a subscription (the viewer's implicit CC, the users the new
+//! text mentions), the revision editor then applies those support
+//! transactions (`getExpandedSupportTransactions()`), with Herald, mail and
+//! feed ([`phab_app_differential::edit::plan_comment_support()`], planned
+//! before anything is written).
+//!
 //! Left to PHP, before anything is written (421, replayed with the body):
-//! multi-factor prompts (removals by
-//! users with a factor, edits of comments signed with MFA), comments of
-//! transactions other than `core:comment`, comments the viewer didn't write
-//! (administrators removing them; others get PHP's policy exception when
-//! a user's edit policy excludes them), removed or emptied comments, texts with
-//! remarkup effects and edits which would subscribe the viewer: both would
-//! make the editor apply support transactions (`getExpandedSupportTransactions()`),
-//! with Herald, mail and feed.
+//! multi-factor prompts (removals by users with a factor, edits of comments
+//! signed with MFA), comments of transactions other than `core:comment`,
+//! other users' comments whose edit policy isn't a user, emptied comments,
+//! and texts with remarkup effects other than mentions of users
+//! (references, files).
 
 use std::sync::Arc;
 
@@ -24,10 +29,10 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
-use phab_app_differential::edit::{decode_attributes, encode_attributes, is_inert_text};
-use phab_app_differential::storage::{Revision, Transaction};
+use phab_app_differential::edit::{decode_attributes, encode_attributes};
+use phab_app_differential::storage::Transaction;
 use phab_core::{Phid, PhidType, php};
-use phab_db::{edges, rows};
+use phab_db::rows;
 
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
@@ -38,11 +43,6 @@ use crate::{transactions, web_edit};
 /// `PhabricatorWebContentSource`.
 const WEB_SOURCE: &str = r#"{"source":"web","params":[]}"#;
 
-/// `PhabricatorObjectHasSubscriberEdgeType`.
-const HAS_SUBSCRIBER: i64 = 21;
-/// `PhabricatorObjectHasUnsubscriberEdgeType`.
-const HAS_UNSUBSCRIBER: i64 = 23;
-
 /// `isDeleted` of a comment emptied by an edit, and of a removed one.
 const EMPTIED: i64 = 1;
 const REMOVED: i64 = 2;
@@ -51,46 +51,24 @@ fn database_error(error: phab_db::sqlx::Error) -> PageError {
     PageError::from(phab_db::DbError::from(error))
 }
 
-/// `applyImplicitCC()` would subscribe the viewer: they are a user who is
-/// neither subscribed automatically (the author, the reviewers) nor
-/// subscribed or unsubscribed explicitly, and not a bot.
-async fn would_subscribe<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    revision: &Revision,
-) -> Result<bool, PageError> {
-    let actor = &viewer.user.phid;
-    if viewer.user.is_system_agent || revision.subject().implicit_subscribers.contains(actor) {
-        return Ok(false);
-    }
-    let found = edges::load_destination_phids(
-        state.database(),
-        std::slice::from_ref(&revision.phid),
-        &[HAS_SUBSCRIBER, HAS_UNSUBSCRIBER],
-        Some(std::slice::from_ref(actor)),
-    )
-    .await?;
-    Ok(found.is_empty())
-}
-
 /// The checks of `validateEdit()` and `applyMFAChecks()` Rust makes, and
 /// those which leave the edit to PHP.
 async fn check<S: WebState>(
     state: &S,
     viewer: &WebUser,
     transaction: &Transaction,
-    revision: &Revision,
-    (text, is_removal): (&str, bool),
+    is_removal: bool,
 ) -> Result<(), PageError> {
     if transaction.transaction_type != "core:comment" {
         return Err(PageError::Fallback("comments of other transactions"));
     }
     // CAN_EDIT: the transaction's author. Administrators may remove
-    // anyone's comments, with the support transactions of the editor.
-    if transaction.author_phid != viewer.user.phid {
+    // anyone's comments (`validateEdit()`).
+    let admin_removal = is_removal && viewer.user.is_admin;
+    if transaction.author_phid != viewer.user.phid && !admin_removal {
         let refused = transaction.edit_policy.starts_with("PHID-USER-")
             && transaction.edit_policy != viewer.user.phid.as_str();
-        if !refused || (is_removal && viewer.user.is_admin) {
+        if !refused {
             return Err(PageError::Fallback("comments of other users"));
         }
         // `requireCapability()`, with the special rule of transactions.
@@ -117,12 +95,6 @@ async fn check<S: WebState>(
         && phab_auth::user::is_enrolled_in_multi_factor(state.database(), &viewer.user.phid).await?
     {
         return Err(PageError::Fallback("a multi-factor prompt"));
-    }
-    if !is_inert_text(state.config(), text) {
-        return Err(PageError::Fallback("comments with remarkup effects"));
-    }
-    if would_subscribe(state, viewer, revision).await? {
-        return Err(PageError::Fallback("comment edits subscribing the viewer"));
     }
     Ok(())
 }
@@ -203,6 +175,18 @@ async fn post_edit<S: WebState>(
     removal: bool,
 ) -> Result<Response, PageError> {
     let workflow = crate::workflow::is_workflow(&request);
+    // PHP loads the transaction first, and refuses to edit a removed
+    // comment (`Aphront400Response`) before the form's checks.
+    let (transaction, revision) = transactions::load(state, viewer, phid).await?;
+    if !removal && transactions::comment_is_removed(state, &transaction).await? {
+        if workflow {
+            crate::workflow::resources(state, viewer, &request).await?;
+        }
+        return Ok(crate::style::unwritten(crate::flags::bad_request(
+            state,
+            request.headers(),
+        )));
+    }
     if workflow {
         if !request.exists("__form__") {
             // PHP's timelines open the dialog with a post.
@@ -222,10 +206,8 @@ async fn post_edit<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    let (transaction, revision) = transactions::load(state, viewer, phid).await?;
-    // A removed comment (or one emptied by an edit) goes to PHP, which
-    // refuses removed ones.
-    transactions::current_comment(state, viewer, &transaction).await?;
+    // A comment emptied by an edit goes to PHP.
+    let old = transactions::current_comment(state, viewer, &transaction).await?;
     let (text, is_deleted) = if removal {
         (String::new(), REMOVED)
     } else {
@@ -233,8 +215,25 @@ async fn post_edit<S: WebState>(
         let is_deleted = if text.is_empty() { EMPTIED } else { 0 };
         (text, is_deleted)
     };
-    check(state, viewer, &transaction, &revision, (&text, removal)).await?;
+    check(state, viewer, &transaction, removal).await?;
+    // The support transactions, planned before anything is written.
+    let api_context = web_edit::context(state);
+    let mut params = serde_json::Map::new();
+    params.insert(
+        "objectIdentifier".to_owned(),
+        serde_json::json!(format!("D{}", revision.id)),
+    );
+    params.insert("transactions".to_owned(), serde_json::json!([]));
+    let api = web_edit::request(state, &api_context, viewer, params);
+    let support = phab_app_differential::edit::plan_comment_support(&api, (&old.content, &text))
+        .await
+        .map_err(web_edit::editor_error)?;
     apply(state, viewer, &transaction, (&text, is_deleted)).await?;
+    if let Some(support) = support {
+        phab_app_differential::edit::write_comment_support(&api, support)
+            .await
+            .map_err(web_edit::editor_error)?;
+    }
     if workflow {
         // `AphrontAjaxResponse` of `array()`: the timeline reloads.
         return crate::workflow::payload(state, viewer, &request, serde_json::json!([])).await;

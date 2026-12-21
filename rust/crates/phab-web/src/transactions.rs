@@ -703,6 +703,27 @@ pub(crate) async fn history<S: WebState>(
     .into_response())
 }
 
+/// Whether the transaction's current comment is removed (`getIsRemoved()`:
+/// `isDeleted` is 2; an emptied comment's 1 isn't).
+pub(crate) async fn comment_is_removed<S: WebState>(
+    state: &S,
+    transaction: &Transaction,
+) -> Result<bool, PageError> {
+    let Some(phid) = &transaction.comment_phid else {
+        return Ok(false);
+    };
+    let database = state.database();
+    let deleted: Option<i64> = phab_db::sqlx::query_scalar(&format!(
+        "SELECT CAST(isDeleted AS SIGNED) FROM {} WHERE phid = ?",
+        database.table("differential", "differential_transaction_comment")
+    ))
+    .bind(phid.as_str())
+    .fetch_optional(database.pool())
+    .await
+    .map_err(|error| PageError::from(phab_db::DbError::from(error)))?;
+    Ok(deleted == Some(2))
+}
+
 /// The comment of the transaction (`getComment()`), if the viewer can see
 /// it. A removed comment goes to PHP, which refuses it.
 pub(crate) async fn current_comment<S: WebState>(
