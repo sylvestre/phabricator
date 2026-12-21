@@ -831,6 +831,24 @@ pub(crate) async fn picture<S: WebState>(
         return Err(PageError::Fallback("the project picture form"));
     }
     if request.str("phid") != Some(PHID_VOID) {
+        let phid = request.str("phid").unwrap_or_default();
+        if project.parent_phid.is_none() {
+            // The query's builtin images, which PHP may write first.
+            crate::datasource::project_images(state, &viewer, std::slice::from_ref(&project))
+                .await?;
+            let crumb = format!("/project/profile/{id}/");
+            let missing = crate::error_pages::missing_picture_file(state, phid, || {
+                crate::error_pages::Controller::new(
+                    &project_edit_page::PROJECTS_DIALOG,
+                    "/project/",
+                )
+                .with_crumb(&project.name, Some(&crumb))
+            })
+            .await?;
+            if let Some(error) = missing {
+                return Err(error);
+            }
+        }
         return Err(PageError::Fallback("project pictures (image transforms)"));
     }
     // `needImages()`: the query creates the builtin image of the

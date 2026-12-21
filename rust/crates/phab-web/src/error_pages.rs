@@ -83,6 +83,40 @@ impl Unhandled {
     }
 }
 
+/// The `Error` of the picture forms (`isTransformableImage()` called on
+/// the null their file query returns) for a posted `phid` which names no
+/// file: `None` when it isn't truthy (PHP reads it otherwise) or a file
+/// has the PHID (whether the viewer sees it is left to PHP).
+pub(crate) async fn missing_picture_file<S: WebState>(
+    state: &S,
+    phid: &str,
+    controller: impl FnOnce() -> Controller,
+) -> Result<Option<PageError>, PageError> {
+    if !php::is_truthy_str(phid) {
+        return Ok(None);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("file", "file")
+    );
+    let exists = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some();
+    if exists {
+        return Ok(None);
+    }
+    Ok(Some(PageError::Unhandled(Box::new(Unhandled {
+        class: "Error",
+        message: "Call to a member function isTransformableImage() on null".to_owned(),
+        controller: controller(),
+        node_ids: 0,
+    }))))
+}
+
 /// A `PhabricatorPolicyException` raised by `rejectObject()`, with what
 /// its dialog shows, and the controller which raised it
 /// (`PhabricatorController::willSendResponse()` adds its crumbs).

@@ -7,8 +7,9 @@
 //! Left to PHP (`421`): the form (it loads the builtin images with
 //! `PhabricatorFile::loadBuiltin()`, which writes the files it lacks),
 //! uploads and every other picture (a thumbnail made with PHP's image
-//! library), files which don't exist or the viewer can't see (PHP's
-//! unhandled exception), workflow requests.
+//! library), files the viewer can't see (PHP's unhandled exception), and
+//! workflow requests. A file which doesn't exist is PHP's unhandled
+//! exception, drawn by Rust.
 
 use std::sync::Arc;
 
@@ -62,9 +63,14 @@ pub(crate) async fn picture<S: WebState>(
         ));
     }
     if request.str("phid") != Some(PHID_VOID) {
-        return Err(PageError::Fallback(
+        let phid = request.str("phid").unwrap_or_default();
+        let missing = crate::error_pages::missing_picture_file(state, phid, || {
+            crate::error_pages::Controller::new(&super::dialogs::DIFFUSION_DIALOG, "/diffusion/")
+        })
+        .await?;
+        return Err(missing.unwrap_or(PageError::Fallback(
             "repository pictures (image transforms)",
-        ));
+        )));
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
