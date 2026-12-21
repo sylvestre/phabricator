@@ -649,20 +649,15 @@ pub(crate) async fn plan_edit<S: WebState>(
         )
         .await;
     }
-    if !form.is_post() {
+    if !form.is_post() || !form.bool("editEngine") {
+        // The modern form, again for a post which isn't its own.
+        if form.is_post() {
+            web_edit::check_form_post(state, &viewer, &form)?;
+        }
         let name = plan.name.clone();
         let kept = (tags, subscribers);
-        return Ok(modern_plan_form(
-            state,
-            &viewer,
-            (&plan, &uri),
-            kept,
-            (name, Vec::new()),
-        ));
-    }
-    if !form.bool("editEngine") {
-        // PHP shows the form again.
-        return Err(PageError::Fallback("posts which aren't the edit form's"));
+        let response = modern_plan_form(state, &viewer, (&plan, &uri), kept, (name, Vec::new()));
+        return Ok(crate::style::unwritten(response));
     }
     web_edit::check_form_post(state, &viewer, &form)?;
     web_edit::check_kept_fields(
