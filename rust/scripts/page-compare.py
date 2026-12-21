@@ -46,9 +46,7 @@ PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 STACK = "http://phabricator.test"
 
 PAGES = [
-    "/", "/D1", "/D2", "/D3", "/D50", "/D7",
-    # D5 depends on D4, which alice can't see: a restricted row in its stack.
-    "/D5", "/differential/",
+    "/", "/D1", "/D2", "/D3", "/D50", "/D7", "/differential/",
     "/differential/diff/1/", "/p/alice/", "/p/bob/", "/people/",
     "/project/", "/project/view/1/", "/project/members/1/", "/tag/build_reviewers/",
     "/feed/", "/notification/", "/H3", "/H9", "/herald/", "/herald/transcript/",
@@ -120,11 +118,12 @@ REVISION_PAGES = [
 ]
 
 # Older diffs of some of them (`?id=`), and the development revisions in a
-# Git repository or warning that no one reviews them.
+# Git repository or warning that no one reviews them; D5 depends on D4,
+# which alice can't see (a restricted row in its stack).
 OTHER_REVISION_PAGES = [
     "/D9112?id=9114", "/D9115?id=9119", "/D9115?id=9120", "/D9117?id=9125",
     "/D9126?id=9143", "/D9127?id=9146", "/D9127?id=9149",
-    "/D50", "/D52", "/D53", "/D52?vs=940", "/D9102", "/D9103", "/D9111",
+    "/D50", "/D52", "/D53", "/D52?vs=940", "/D9102", "/D9103", "/D9111", "/D5",
 ]
 
 

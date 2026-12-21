@@ -6945,3 +6945,22 @@ dependencies, parents with dependencies, children with dependencies, closed and 
 revisions, users, monograms, numbers, strings and objects), `writes/stack-alice.json` (5:
 revisions alice can't see as parents, children and dependencies, and a cycle through one),
 `web-writes/relationships.json` (4 cycles); the mozphab scenario renamed.
+
+Verification:
+
+- Before (fresh copy `fab60` of `/tmp/parity-dumps/cebu-20261216.sql`, `rust-port` at
+  f41fc4213b), the 13 corpora touched (`writes/` stack, stack-actions(-alice), stack-alice,
+  mozphab, mozphab-jj, several, text-fields, merge-checks, linked-buildables, reverts,
+  create-alice; `web-writes/relationships`): with the old scenarios writes 135 / 2 / 0 (137),
+  web-writes 14 / 1 / 0 (15); with the new ones writes 140 / 27 / 0 (167: stack 15 / 22,
+  stack-alice 1 / 4, mozphab 25 / 1), web-writes 14 / 5 / 0 (19).
+- After (fresh copy `fab62`, this branch at 77d149fb53; later commits change tests and
+  documents only): writes 167 / 0 / 0 (167 scenarios), web-writes 18 / 1 / 0 (19), verdicts ==
+  scenarios. The one left is "alice adds a commit to D53" (commit relationships).
+- page-compare `--style phabricator` (fresh `fab63`): alice 841 / 10 / 4, admin 897 / 22 / 4,
+  as at `fabrique-20261221.1` (D9115's 4); `/D5`, `/D4`, `/D1`, `/D2`, `/D7` for both: `same`
+  (alice's `/D5`, with D4's restricted row, was PHP's; it is added to the list).
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-app-differential` and
+  `phab-web` with a tmpfs MySQL: 899 passed, 0 failed (updated: longer cycles and hidden parents
+  are Rust's, the stack tab's restricted row, parents with dependencies).
