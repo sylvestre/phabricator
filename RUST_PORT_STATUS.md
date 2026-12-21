@@ -7488,3 +7488,60 @@ The next families of `rust/FALLBACK_AUDIT.md`'s ranking (long timelines moved to
 - **Checks** on a fresh fab71 from `cebu-20261216.sql` (after merging `rust-port` 359eddd2e2): alice 850 / 10 / 4 and admin 906 / 22 / 4 (D9115's 4), as before; `COMMON_PAGES` (76 pages, 25 added) 56 same / 20 PHP's (9 Rust 421s, listed in FALLBACK_AUDIT.md) / 0 DIFFERENT, from 15 / 36 / 0. On a seeded copy (120 rules, 120 dashboards, 424 notifications for alice, `R2`'s commits imported): 29 first, cursor and offset pages, all the same.
 - Fallback sites: 3,356 → 3,369 (common 230 → 225; broad guards replaced by narrow ones, see FALLBACK_AUDIT.md).
 - Tests of the touched crates with MySQL (phab-web, project, diffusion, harbormaster, herald, feed): 895 passed, 0 failed; `cargo +nightly fmt --check` and workspace clippy `-D warnings` clean; `test-nginx-routing.sh`: 0 failures.
+
+## 2026-12-21: long timelines, cached images and medium fallbacks (branch `wip/timelines-images`)
+
+Three families of `rust/FALLBACK_AUDIT.md`'s ranking: long timelines (#7), images PHP must
+cache (#8), and the medium-frequency workflow requests the other branch didn't take.
+
+- **Long timelines** (`AphrontCursorPagerView` of 100 transactions): the revision page
+  (`revision_view/timeline.rs`) loads the newest 100 transactions (`ORDER BY id DESC LIMIT 101`,
+  then in order) and draws "Show Older Changes" with PHP's "There are a very large number of
+  changes, so older changes are hidden." when older ones remain, or with "Changes from before
+  your most recent comment are hidden." when the viewer's comment hides events (that link's
+  cursor wins, as in `buildEvents()`). `/transactions/showolder/` answers the older pages the
+  same way, each with the link to the next. Herald rules (`herald/rule_page.rs::page_of()`):
+  the rule page and the older pages after a cursor, which must be a visible transaction of the
+  rule. Harbormaster's pages without a comment form (build plans, steps, and the dashboard
+  pages built on `PhuiTimeline`) show the newest page and the link; pages with a comment form
+  (files) stay PHP's past 100 (their quote target). Build plan renames are drawn in the plan's
+  timeline (`HarbormasterBuildPlanNameTransaction`). Left to PHP: `before` cursors (timelines
+  never link with them), older pages of objects other than revisions and rules, repository
+  history past 100 (its other transactions aren't drawn anyway), the modern style's timelines.
+- **Images PHP must cache** (`profile_images.rs`, `phui/page.rs`): a picture whose file is gone
+  is PHP's default image (`getDefaultProfileImageURI()`), and the viewer's own picture in the
+  menu, without a `user_cache` row, is the value PHP computes and caches (`requireCacheData()`
+  then `newValueForUsers()`). What stays PHP's, as it can't be done without writing: users
+  without a picture whose default avatar PHP composes (`PhabricatorFilesComposeAvatarBuiltinFile`
+  draws a PNG with GD and saves it as a new file and in the user's row), the viewer's picture
+  when its row is stale (PHP shows the stale value unless the request rewrote the row first,
+  which depends on what the page loaded), favicons (`PhabricatorFaviconRef` composes images and
+  caches them), and Conduit's `user.whoami` / `user.query` (their crate can't reach the file
+  storage; PHP computes and writes there too). The default image takes no postprocessor (that
+  of the viewer whose request fills PHP's cache; none in the default theme).
+- **Workflow requests** (medium): the revision curtain's "Edit Parent Revisions" and "Edit Child
+  Revisions" open their dialog with `JX.Workflow` (a post without `__form__`): Rust answers the
+  object selector dialog alone, standalone, in PHP's JSON (`relationships.rs`). The other medium
+  sites are Ajax variants (`wip/common-fallbacks`), workflow GETs of rare dialogs, or Conduit
+  order vectors which arc and moz-phab don't send.
+- **Scripts**: `seed-long-timelines.sh` (D2: alice's comment then 210 of admin's through Conduit;
+  H28: 230 renames, plan 1: 120 renames, in SQL), `page-compare.py --viewer-pages timelines`
+  (`TIMELINE_PAGES`), `parity/ajax/long-timelines.json` and `relationship-dialogs.json`,
+  `profile-image-check.sh` (deletes a picture's cache row before each page and asks Rust first:
+  `PAGE_COMPARE_RUST_FIRST=1`).
+- **Checks** on a fresh fab61 from `cebu-20261216.sql` (after merging `rust-port` 333e420e11):
+  alice 850 / 10 / 4 and admin 906 / 22 / 4 (D9115's 4), as before; `COMMON_PAGES` 56 / 20 / 0,
+  as before; `show-older.json` 167 / 6 / 0 (166 / 7 before: H1's page after a cursor);
+  `relationship-dialogs.json` 4 / 2 / 0 as alice and admin (before: all 6 left to PHP; the 2 left
+  are the commits dialog and a revision which doesn't exist). Then seeded: `TIMELINE_PAGES` 3 / 0
+  / 0 and `long-timelines.json` 6 / 1 / 0, as alice and as admin (before: D2 "more than a page of
+  transactions", H28 "a long timeline", plan 1's renames, and every older page past 100, all
+  PHP's; the 1 left is a cursor of another rule). `profile-image-check.sh`: 10 / 0 / 0 (before:
+  all 10 PHP's, "profile images PHP must cache").
+- Fallback sites: 3,369 at `rust-port` 333e420e11 and after (common 225 → 222; broad guards
+  replaced by narrow ones, see FALLBACK_AUDIT.md).
+- Tests of the touched crates with MySQL (phab-web, phab-app-people): 709 passed, 0 failed (the
+  styles test which asserted a rule's page after a cursor was PHP's now asserts Rust's page, and
+  a cursor which isn't the rule's stays PHP's). `cargo +nightly fmt --check`, workspace clippy
+  `-D warnings` and `test-nginx-routing.sh` (0 failures) are clean. No write path changed: no
+  write corpus touched.

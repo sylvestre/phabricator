@@ -4,9 +4,15 @@
 //! file (a custom one, or a default avatar of the current version):
 //! that file's best URI, loaded as the omnipotent viewer (the cache type's
 //! viewer), deleted or not. PHP then stores the entry in `user_cache`
-//! (which Rust doesn't write: it is a cache). Users whose avatar PHP must
-//! compose (`PhabricatorFilesComposeAvatarBuiltinFile::updateUser()`), and
-//! pictures whose file is gone (PHP's default image), are `None`.
+//! (which Rust doesn't write: it is a cache). A picture whose file is gone
+//! is PHP's default image (`getDefaultProfileImageURI()`, the Celerity
+//! resource `rsrc/image/avatar.png` on the CDN; PHP adds the postprocessor
+//! of the viewer whose request fills the cache, which Rust doesn't know
+//! here, and which is none for the default theme). Users whose avatar PHP
+//! must compose (`PhabricatorFilesComposeAvatarBuiltinFile::updateUser()`)
+//! are `None`: PHP draws a new image (GD) and saves it as a new file, and
+//! writes it to the user's row, which Rust can't reproduce without
+//! writing.
 //!
 //! Not for the viewer's own picture in the page's menu, which PHP reads from
 //! a stale cache row as it is (see `phui::page`).
@@ -35,13 +41,21 @@ pub(crate) async fn uri(
             None => return Ok(None),
         }
     };
-    Ok(
-        phab_app_files::load_by_phids(database, std::slice::from_ref(&phid))
-            .await?
-            .into_iter()
-            .next()
-            .map(|file| file.best_uri(config)),
-    )
+    match phab_app_files::load_by_phids(database, std::slice::from_ref(&phid))
+        .await?
+        .into_iter()
+        .next()
+    {
+        Some(file) => Ok(Some(file.best_uri(config))),
+        None => Ok(default_uri(config)),
+    }
+}
+
+/// `PhabricatorUser::getDefaultProfileImageURI()`, without a
+/// postprocessor.
+pub(crate) fn default_uri(config: &Config) -> Option<String> {
+    let uri = crate::celerity::load()?.uri_for_name("rsrc/image/avatar.png")?;
+    config.cdn_uri(&uri).ok()
 }
 
 /// The user's default avatar file, if it is of the current version.

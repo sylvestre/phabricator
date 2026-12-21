@@ -68,6 +68,23 @@ pub async fn cached_uri(
     Ok(None)
 }
 
+/// Whether `user_cache` holds a row of the profile image for `user`, valid
+/// or not (`PhabricatorUserCache::readCaches()` reads it without checking
+/// its version).
+pub async fn has_cache_row(database: &Database, user: &User) -> Result<bool, DbError> {
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE userPHID = ? AND cacheType = ? AND cacheIndex = ? LIMIT 1",
+        database.table("user", "user_cache")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(user.phid.as_str())
+        .bind(CACHE_TYPE)
+        .bind(hash::digest_for_index(CACHE_KEY.as_bytes()))
+        .fetch_optional(database.pool())
+        .await?
+        .is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use phab_core::Phid;

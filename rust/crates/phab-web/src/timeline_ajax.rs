@@ -5,11 +5,12 @@
 //! Ajax answer (`AphrontAjaxResponse`) byte for byte with PHP's.
 //!
 //! Ported: revisions, with the revision page's timeline
-//! (`revision_view::timeline`), and Herald rules, the whole timeline of
-//! the rule page (`herald::rule_older_events()`). Left to PHP (`421`):
+//! (`revision_view::timeline`), and Herald rules, with the rule page's
+//! (`herald::rule_older_events()`); each page holds 100 transactions and
+//! links to the next. Left to PHP (`421`):
 //! other objects,
 //! objects which don't load or the viewer can't see (PHP's 404), pages
-//! before a cursor (`before`) or of more than a page of transactions,
+//! before a cursor (`before`),
 //! requests without the quote target the pages send, view data unlike the
 //! revision page's, what the timeline leaves to PHP, and viewers whose
 //! resources PHP serves otherwise.
@@ -68,9 +69,6 @@ pub(crate) async fn show_older<S: WebState>(
         Some(_) => return Err(PageError::Fallback("unusual cursors")),
     };
     if is_rule {
-        if after.is_some() {
-            return Err(PageError::Fallback("pages of older transactions"));
-        }
         let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
         crate::hovercard::viewer_time_zone(state, &viewer).await?;
         let mut resources = crate::phui::Resources::new(block);
@@ -78,7 +76,14 @@ pub(crate) async fn show_older<S: WebState>(
             state,
             &viewer,
             &headers,
-            &Phid::new(&phid),
+            (
+                &Phid::new(&phid),
+                after,
+                (
+                    parameters.get("quoteTargetID").map(String::as_str),
+                    parameters.get("quoteRef").map(String::as_str),
+                ),
+            ),
             &mut resources,
         )
         .await

@@ -67,12 +67,81 @@ pub(crate) fn render(
     })
 }
 
+/// [`render()`] of a page of a longer timeline: `older`, when older
+/// transactions remain, is the link to the next page ([`older_href()`]).
+pub(crate) fn render_paged(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    (events, older): (&[Event], Option<&str>),
+    view_data: &Value,
+    terminate: bool,
+) -> String {
+    render_lazy_paged(resources, view_data, (terminate, older), |resources| {
+        events
+            .iter()
+            .map(|event| render_event(resources, chrome, event))
+            .collect()
+    })
+}
+
 /// [`render()`] of the events `events` renders, once the timeline has
 /// set up its behaviors.
 pub(crate) fn render_lazy(
     resources: &mut Resources,
     view_data: &Value,
     terminate: bool,
+    events: impl FnOnce(&mut Resources) -> Vec<String>,
+) -> String {
+    render_lazy_paged(resources, view_data, (terminate, None), events)
+}
+
+/// The pager's next page (`getNextPageURI()` of
+/// `/transactions/showolder/<phid>/`), with the quote target and
+/// reference the timeline has (`PHUITimelineView::buildEvents()`).
+pub(crate) fn older_href(object: &str, after: i64, quote: (Option<&str>, Option<&str>)) -> String {
+    let mut href = format!("/transactions/showolder/{object}/?after={after}");
+    for (key, value) in [("quoteTargetID", quote.0), ("quoteRef", quote.1)] {
+        if let Some(value) = value {
+            href.push('&');
+            href.push_str(key);
+            href.push('=');
+            href.push_str(&String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                value.as_bytes(),
+            )));
+        }
+    }
+    href
+}
+
+/// The "Show Older Changes" block of a page which doesn't hold the oldest
+/// transactions (`getHasMoreResults()`, the "limit" reason).
+fn older_block(resources: &mut Resources, href: &str) -> String {
+    let link = javelin_tag(
+        resources,
+        "a",
+        Attrs::new()
+            .with("href", href)
+            .with("mustcapture", true)
+            .with("sigil", "show-older-link"),
+        Some("Show Older Changes"),
+    );
+    javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("sigil", "show-older-block")
+            .with("class", "phui-timeline-older-transactions-are-hidden"),
+        Some(&format!(
+            "There are a very large number of changes, so older changes are hidden. {link}"
+        )),
+    )
+}
+
+/// [`render_lazy()`] with the link to older transactions.
+fn render_lazy_paged(
+    resources: &mut Resources,
+    view_data: &Value,
+    (terminate, older): (bool, Option<&str>),
     events: impl FnOnce(&mut Resources) -> Vec<String>,
 ) -> String {
     resources.init_behavior("phabricator-transaction-list");
@@ -90,6 +159,10 @@ pub(crate) fn render_lazy(
         Some("Event Timeline"),
     );
     body.push_str(&spacer);
+    if let Some(href) = older {
+        body.push_str(&older_block(resources, href));
+        body.push_str(&spacer);
+    }
     if !rendered.is_empty() {
         body.push_str(&rendered.join(&spacer));
         body.push_str(&spacer);
@@ -108,18 +181,31 @@ pub(crate) fn render_lazy(
 
 /// `buildEvents()` without spacers around the events nor an end marker,
 /// as `/transactions/showolder/` answers them: the events between
-/// spacers, or a lone spacer when there are none.
-pub(crate) fn render_older(resources: &mut Resources, chrome: &Chrome, events: &[Event]) -> String {
+/// spacers, or a lone spacer when there are none. A page which doesn't
+/// hold the oldest transactions has the "Show Older Changes" block first
+/// (`older`, from [`older_href()`]), then a spacer when events follow.
+pub(crate) fn render_older(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    (events, older): (&[Event], Option<&str>),
+) -> String {
     resources.require("phui-timeline-view-css");
     let spacer = div("phui-timeline-event-view phui-timeline-spacer", "");
     let rendered: Vec<String> = events
         .iter()
         .map(|event| render_event(resources, chrome, event))
         .collect();
+    let mut html = older
+        .map(|href| older_block(resources, href))
+        .unwrap_or_default();
     if rendered.is_empty() {
-        return spacer;
+        return if html.is_empty() { spacer } else { html };
     }
-    rendered.join(&spacer)
+    if !html.is_empty() {
+        html.push_str(&spacer);
+    }
+    html.push_str(&rendered.join(&spacer));
+    html
 }
 
 /// `PHUITimelineEventView::render()` of a minor event.
@@ -215,4 +301,38 @@ fn render_event(resources: &mut Resources, chrome: &Chrome, event: &Event) -> St
             &content,
         )),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_links_carry_the_quote_target() {
+        assert_eq!(
+            older_href("PHID-HRUL-x", 38, (None, None)),
+            "/transactions/showolder/PHID-HRUL-x/?after=38"
+        );
+        assert_eq!(
+            older_href("PHID-HRUL-x", 38, (Some("UQ0_9"), Some("H 28"))),
+            "/transactions/showolder/PHID-HRUL-x/?after=38&quoteTargetID=UQ0_9&quoteRef=H%2028"
+        );
+        // An empty target is kept, as `replaceQueryParam()` keeps it.
+        assert_eq!(
+            older_href("PHID-HRUL-x", 1, (Some(""), None)),
+            "/transactions/showolder/PHID-HRUL-x/?after=1&quoteTargetID="
+        );
+    }
+
+    #[test]
+    fn older_pages_start_with_the_link() {
+        let mut resources = Resources::new(0);
+        let html = render_lazy_paged(&mut resources, &json!([]), (true, Some("/x")), |_| {
+            vec!["<e/>".to_owned()]
+        });
+        let block = html.find("phui-timeline-older-transactions-are-hidden");
+        let event = html.find("<e/>");
+        assert!(block.is_some() && block < event);
+        assert!(html.contains("There are a very large number of changes"));
+    }
 }

@@ -1,0 +1,72 @@
+[
+ {
+  "name": "the second page of D2's long timeline (after alice's first page)",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1304&quoteTargetID=UQ0_2&quoteRef=D2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
+  }
+ },
+ {
+  "name": "the third page of D2's long timeline",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1204&quoteTargetID=UQ0_2&quoteRef=D2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
+  }
+ },
+ {
+  "name": "D2's long timeline before admin's latest comments",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1401&quoteTargetID=UQ0_2&quoteRef=D2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
+  }
+ },
+ {
+  "name": "the second page of H28's long timeline",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?after=138",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "the third page of H28's long timeline",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?after=38",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "the second page of H28's long timeline with a quote target",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?after=138&quoteTargetID=UQ0_9&quoteRef=H28",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "H28's timeline after a transaction of another rule",
+  "path": "/transactions/showolder/PHID-HRUL-qapcj3hh6pn5kdtrnj3g/?after=2",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ }
+]

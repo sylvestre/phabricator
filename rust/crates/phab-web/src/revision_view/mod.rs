@@ -560,8 +560,7 @@ impl Handles {
 /// transactions before `after`, drawn as the revision page's timeline
 /// draws them without hiding (`buildPHUITimelineView(false)`), for the
 /// sides the page's view data names (`DifferentialRevisionTimelineEngine`).
-/// View data unlike the revision page's for those diffs, and more than a
-/// page of older transactions, go to PHP.
+/// View data unlike the revision page's for those diffs go to PHP.
 pub(crate) async fn older_events<S: WebState>(
     state: &S,
     viewer: &WebUser,
