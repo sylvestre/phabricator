@@ -95,5 +95,6 @@
       "subtype": "default"
     },
     "csrf_header": true
-  }
+  },
+  {"name": "web: admin gives project form 901 the subtype Default (PHP's validation exception)", "path": "/transactions/editengine/projects.project/subtype/901/", "sql": ["DELETE FROM phabricator_search.search_editengineconfiguration WHERE id BETWEEN 901 AND 999 OR engineKey = 'projects.project'", "INSERT INTO phabricator_search.search_editengineconfiguration (id, phid, engineKey, builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, dateModified, isEdit, createOrder, editOrder, subtype) VALUES (901, 'PHID-FORM-parity000901', 'projects.project', NULL, 'Parity project form', 'users', '{}', 0, 0, 1, 1, 0, 0, 0, 'default')"], "fields": {"subtype": "Default"}}
 ]

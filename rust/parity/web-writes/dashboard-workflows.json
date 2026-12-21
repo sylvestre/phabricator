@@ -716,7 +716,7 @@
   "csrf_header": true
  },
  {
-  "name": "web: admin adds no panel to dashboard 911 (workflow, left to PHP: the dialog's error)",
+  "name": "web: admin adds no panel to dashboard 911 (workflow, the dialog's error)",
   "path": "/dashboard/adjust/add/",
   "sql": [
    "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (901, 902, 903)",

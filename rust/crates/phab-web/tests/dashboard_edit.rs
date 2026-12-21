@@ -1730,7 +1730,7 @@ async fn dashboards_and_panels_are_created_from_the_web() {
     for (fields, reason) in [
         (
             vec![("name", "Projects"), ("dashboardPHIDs[]", "PHID-DSHB-9")],
-            "dashboards which don't exist",
+            "PHP's unhandled exceptions",
         ),
         (
             vec![
@@ -1738,7 +1738,7 @@ async fn dashboards_and_panels_are_created_from_the_web() {
                 ("engine", "NoSuchSearchEngine"),
                 ("dashboardPHIDs[]", "PHID-DSHB-1"),
             ],
-            "unknown search engines",
+            "PHP's unhandled exceptions",
         ),
     ] {
         let response = post(&test_db, install, &fields).await;

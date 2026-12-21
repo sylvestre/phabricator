@@ -1931,7 +1931,7 @@ async fn repository_form_pages(fixture: &Fixture) {
             page
         );
     }
-    // What PHP answers: rules with regular expressions or integers, lists
+    // What PHP answers: regular expressions PHP doesn't compile, lists
     // posted as arrays with keys.
     for (path, fields, reason) in [
         (
@@ -1939,20 +1939,10 @@ async fn repository_form_pages(fixture: &Fixture) {
             vec![
                 ("defaultBranch", "main"),
                 ("fetchRefs", ""),
-                ("permanentRefs", "regexp(/^r/)"),
+                ("permanentRefs", "regexp(/(/)"),
                 ("trackOnly", ""),
             ],
             "ref rules with regular expressions",
-        ),
-        (
-            "/diffusion/edit/1/page/branches/",
-            vec![
-                ("defaultBranch", "main"),
-                ("fetchRefs", ""),
-                ("permanentRefs", "12"),
-                ("trackOnly", ""),
-            ],
-            "ref rules with functions or integers",
         ),
         (
             "/diffusion/edit/1/page/branches/",

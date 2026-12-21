@@ -517,7 +517,7 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
                 ("diff", RAW_DIFF),
                 ("differential:repository[]", "PHID-REPO-nope"),
             ],
-            "diffs PHP refuses",
+            "PHP's unhandled exceptions",
         ),
         (
             "/differential/revision/update/2/",
