@@ -6,14 +6,16 @@
 # transactions each) and shows "Show Older Changes": alice sees the newest
 # page ("There are a very large number of changes..."), admin the events
 # from his latest comments on ("Changes from before your most recent
-# comment are hidden.").
+# comment are hidden."). Herald rule H28 gets 230 renames (SQL, as PHP's
+# editor writes `herald:name` transactions), so its timeline is three
+# pages too.
 #
 #   source /tmp/parity-<prefix>/env.sh
 #   rust/scripts/seed-long-timelines.sh
 #
 # Run it once, on a fresh copy, after the other comparisons: it changes
-# D2's dates, so lists ordered by modification (and D2's own pages) differ from an unseeded
-# copy.
+# D2's dates, so lists ordered by modification (and the pages of D2 and
+# H28) differ from an unseeded copy.
 set -euo pipefail
 
 : "${PHAB_COMPARE_PROXY:?source the env.sh of the copy first}"
@@ -39,3 +41,28 @@ comment "$PARITY_ALICE_TOKEN" "Alice's comment before a long timeline."
 for i in $(seq 1 210); do comment "$PARITY_ADMIN_TOKEN" "Long timeline comment $i."; done
 count=$(docker exec "$PHAB_COMPARE_DB" mysql -uroot -ppassword -N -e "SELECT COUNT(*) FROM phabricator_differential.differential_transaction t JOIN phabricator_differential.differential_revision r ON r.phid = t.objectPHID WHERE r.id = 2" 2>/dev/null)
 echo "seed-long-timelines: D2 has $count transactions"
+
+# H28's renames, a thousand seconds apart (`groupDisplayTransactions()`
+# would join those of one author within two minutes).
+docker exec -i "$PHAB_COMPARE_DB" mysql -uroot -ppassword 2>/dev/null <<'SQL'
+INSERT INTO phabricator_herald.herald_ruletransaction
+  (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion,
+   transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified)
+SELECT CONCAT('PHID-XACT-HRUL-seedlong', LPAD(n, 7, '0')), r.authorPHID, r.phid, 'public',
+    r.authorPHID, NULL, 0, 'herald:name',
+    IF(n = 1, JSON_QUOTE(r.name), JSON_QUOTE(CONCAT('Renamed rule ', n - 1))),
+    JSON_QUOTE(CONCAT('Renamed rule ', n)), '{"source":"web","params":[]}', '[]',
+    1700000000 + n * 1000, 1700000000 + n * 1000
+  FROM phabricator_herald.herald_rule r
+  JOIN (SELECT a.i * 100 + b.i * 10 + c.i + 1 AS n
+          FROM (SELECT 0 i UNION SELECT 1 UNION SELECT 2) a,
+               (SELECT 0 i UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4
+                UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) b,
+               (SELECT 0 i UNION SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4
+                UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9) c) numbers
+    ON numbers.n <= 230
+ WHERE r.id = 28;
+UPDATE phabricator_herald.herald_rule SET name = 'Renamed rule 230' WHERE id = 28;
+SQL
+count=$(docker exec "$PHAB_COMPARE_DB" mysql -uroot -ppassword -N -e "SELECT COUNT(*) FROM phabricator_herald.herald_ruletransaction t JOIN phabricator_herald.herald_rule r ON r.phid = t.objectPHID WHERE r.id = 28" 2>/dev/null)
+echo "seed-long-timelines: H28 has $count transactions"

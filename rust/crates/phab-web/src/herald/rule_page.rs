@@ -338,18 +338,64 @@ fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
     groups
 }
 
-/// The rule's transactions the viewer can see, oldest first, with their
-/// titles, in display groups.
+/// A page of the rule's transactions the viewer can see, oldest first,
+/// with their titles, in display groups: the newest page before `after`
+/// (all of them without it), and the next page's cursor when older ones
+/// remain ([`page_of()`]).
 async fn load_timeline<'a, S: WebState>(
     state: &S,
     scope: &Scope,
     object: &Phid,
-    transactions: &'a [Transaction],
-) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
-    load_titled_timeline(state, scope, transactions, should_hide, |transaction| {
-        Ok(("fa-pencil", title(transaction, object)?))
-    })
+    (transactions, after): (&'a [Transaction], Option<i64>),
+) -> Result<(Vec<Vec<Shown<'a>>>, Option<i64>), PageError> {
+    let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
+    let visible = phab_app_differential::storage::visible_subjects(
+        state.database(),
+        state.config(),
+        &scope.viewer(),
+        &subjects,
+        state.now(),
+    )
     .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let visible: Vec<&Transaction> = transactions
+        .iter()
+        .zip(visible)
+        .filter_map(|(transaction, visible)| visible.then_some(transaction))
+        .collect();
+    // The pager loads its cursor as the viewer
+    // (`newInternalCursorFromExternalCursor()`): PHP fails when it
+    // doesn't load; the links' cursors are transactions of the rule.
+    if let Some(after) = after
+        && !visible.iter().any(|transaction| transaction.id == after)
+    {
+        return Err(PageError::Fallback("cursors of other transactions"));
+    }
+    let (page, next) = page_of(visible, after);
+    let groups = shown_groups(page, should_hide, |transaction| {
+        Ok(("fa-pencil", None, title(transaction, object)?))
+    })?;
+    Ok((groups, next))
+}
+
+/// `executeWithCursorPager()` of a timeline (`buildTransactionTimeline()`,
+/// `AphrontCursorPagerView` of 100): of the visible transactions, oldest
+/// first, the newest page of those before `after` (by ID), and when older
+/// ones remain, the next page's cursor, the page's oldest transaction.
+pub(crate) fn page_of(
+    visible: Vec<&Transaction>,
+    after: Option<i64>,
+) -> (Vec<&Transaction>, Option<i64>) {
+    let mut before: Vec<&Transaction> = visible
+        .into_iter()
+        .filter(|transaction| after.is_none_or(|after| transaction.id < after))
+        .collect();
+    if before.len() <= TRANSACTION_PAGE {
+        return (before, None);
+    }
+    let page = before.split_off(before.len() - TRANSACTION_PAGE);
+    let next = page.first().map(|transaction| transaction.id);
+    (page, next)
 }
 
 /// The transactions the viewer can see, oldest first, with the titles and
@@ -625,13 +671,14 @@ pub(crate) async fn edit_transaction<S: WebState>(
 }
 
 /// The events of a rule's timeline as `/transactions/showolder/` answers
-/// them (`buildEvents()` without spacers): the whole timeline, since more
-/// than a page goes to PHP.
+/// them (`buildEvents()` without spacers): the page before `after` (the
+/// newest without it), with the link to the next one, and the request's
+/// quote target and reference in it.
 pub(crate) async fn older_events<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    phid: &Phid,
+    (phid, after, quote): (&Phid, Option<i64>, (Option<&str>, Option<&str>)),
     resources: &mut Resources,
 ) -> Result<String, PageError> {
     let (scope, rule) = visible_rule(state, viewer, phid).await?;
@@ -641,7 +688,7 @@ pub(crate) async fn older_events<S: WebState>(
         &rule.phid,
     )
     .await?;
-    let groups = load_timeline(state, &scope, &rule.phid, &transactions).await?;
+    let (groups, next) = load_timeline(state, &scope, &rule.phid, (&transactions, after)).await?;
     let authors: Vec<Phid> = groups
         .iter()
         .flatten()
@@ -653,7 +700,12 @@ pub(crate) async fn older_events<S: WebState>(
     let author_images = author_images(state, &authors).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     let events = build_events(resources, &handles, &groups, &author_images)?;
-    Ok(timeline::render_older(resources, &chrome, &events))
+    let older = next.map(|next| timeline::older_href(rule.phid.as_str(), next, quote));
+    Ok(timeline::render_older(
+        resources,
+        &chrome,
+        (&events, older.as_deref()),
+    ))
 }
 
 /// `GET /H<id>` in the Phabricator style.
@@ -716,7 +768,7 @@ pub(crate) async fn render<S: WebState>(
         &rule.phid,
     )
     .await?;
-    let groups = load_timeline(state, &scope, &rule.phid, &transactions).await?;
+    let (groups, next) = load_timeline(state, &scope, &rule.phid, (&transactions, None)).await?;
     let mut phids = description_phids(&conditions, &actions);
     if is_personal {
         phids.push(rule.author_phid.clone());
@@ -782,10 +834,12 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     main.push_str(&description_box.render(&mut resources));
-    main.push_str(&timeline::render(
+    // The rule page has no comment form: no quote target.
+    let older = next.map(|next| timeline::older_href(rule.phid.as_str(), next, (None, None)));
+    main.push_str(&timeline::render_paged(
         &mut resources,
         &chrome,
-        &events,
+        (&events, older.as_deref()),
         &json!([]),
         true,
     ));
