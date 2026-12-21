@@ -11,15 +11,17 @@
 //! drops those without effect (`setContinueOnNoEffect()`); Rust sends the
 //! editor those which change the commit, in the order of PHP's fields, and
 //! none for an edit without effect, which the editor still saves and
-//! publishes.
+//! publishes. Auditors which the post both adds and removes make one
+//! `{"+": ..., "-": ...}` transaction, as `DiffusionCommitAuditorsTransaction`
+//! takes it (`auditors.edit`, which the editor accepts from the web only).
 //! The Rust form posts the same fields, so the replay of a post Rust leaves
 //! to PHP is PHP's own form post.
 //!
 //! Left to PHP (`421`, before writing): commits of other version control
 //! systems, workflow (Ajax) requests, invalid CSRF tokens, posts which
 //! aren't edit form posts, form parameters, the comment form
-//! (`comment/`) and the other edit actions, changes to a list which both
-//! add and remove, and every edit the editor leaves to PHP (packages, projects with watchers,
+//! (`comment/`) and the other edit actions, changes to the tags or the
+//! subscribers which both add and remove, and every edit the editor leaves to PHP (packages, projects with watchers,
 //! the errors PHP shows on the form...).
 //!
 //! As on the revision form, the Rust form lists the tokens as checkboxes
@@ -489,7 +491,17 @@ mod tests {
             transactions(&current, &current).unwrap(),
             vec![json!({"type": "subscribers.set", "value": ["PHID-USER-b"]})]
         );
+        // Auditors added and removed: the web's own `+`/`-` transaction.
         let both = lists([(&["PHID-USER-c"], &["PHID-USER-a"]), (&[], &[]), (&[], &[])]);
-        assert!(transactions(&current, &both).is_err());
+        assert_eq!(
+            transactions(&current, &both).unwrap(),
+            vec![json!({
+                "type": "auditors.edit",
+                "value": {"+": ["PHID-USER-c"], "-": ["PHID-USER-a"]},
+            })]
+        );
+        // Tags and subscribers which add and remove stay PHP's.
+        let tags = lists([(&[], &[]), (&["PHID-PROJ-c"], &["PHID-PROJ-a"]), (&[], &[])]);
+        assert!(transactions(&current, &tags).is_err());
     }
 }

@@ -375,7 +375,10 @@ async fn mentions_revisions_in_panel_texts() {
              FROM `{ns}_differential`.edge",
         )
         .await,
-        ["PHID-DSHP-1 52 PHID-DREV-1 0", "PHID-DREV-1 51 PHID-DSHP-1 0"]
+        [
+            "PHID-DSHP-1 52 PHID-DREV-1 0",
+            "PHID-DREV-1 51 PHID-DSHP-1 0"
+        ]
     );
     assert_eq!(
         rows(

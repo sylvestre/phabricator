@@ -177,11 +177,13 @@ async fn check_tags(request: &ApiRequest<'_>, tags: &[String]) -> Result<(), Met
 /// The tags of `object`, in the order of their edges.
 async fn current_tags(request: &ApiRequest<'_>, object: &str) -> Result<Vec<String>, MethodError> {
     let database = &request.context.database;
-    Ok(phab_db::edges::load_edges(database, &[Phid::new(object)], &[TAG_EDGE.0], None)
-        .await?
-        .into_iter()
-        .map(|edge| edge.dst.as_str().to_owned())
-        .collect())
+    Ok(
+        phab_db::edges::load_edges(database, &[Phid::new(object)], &[TAG_EDGE.0], None)
+            .await?
+            .into_iter()
+            .map(|edge| edge.dst.as_str().to_owned())
+            .collect(),
+    )
 }
 
 /// The `core:edge` transaction of a tag change, last of the edit form's
@@ -1224,7 +1226,12 @@ pub async fn create(
         NewObject::Panel { .. } => TagChange::default(),
     };
     let tagged = plan_tags(request, (None, kind.phid_type), &tags).await?;
-    transactions.extend(tagged.iter().cloned().map(|planned| created(planned, false)));
+    transactions.extend(
+        tagged
+            .iter()
+            .cloned()
+            .map(|planned| created(planned, false)),
+    );
     let texts: Vec<&str> = match &new {
         NewObject::Panel {
             panel_type: NewPanelType::Text(text),

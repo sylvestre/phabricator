@@ -145,7 +145,9 @@ async fn mentions_revisions_in_project_descriptions() {
             &transactions("`{ns}_differential`.differential_transaction")
         )
         .await,
-        [r#"PHID-DREV-1 | core:edge | [] | ["PHID-PROJ-build"] | {"edge:type":51,"core.groupID":"G"}"#]
+        [
+            r#"PHID-DREV-1 | core:edge | [] | ["PHID-PROJ-build"] | {"edge:type":51,"core.groupID":"G"}"#
+        ]
     );
     assert_eq!(
         rows(
@@ -155,7 +157,10 @@ async fn mentions_revisions_in_project_descriptions() {
              FROM `{ns}_differential`.edge",
         )
         .await,
-        ["PHID-PROJ-build 52 PHID-DREV-1", "PHID-DREV-1 51 PHID-PROJ-build"]
+        [
+            "PHID-PROJ-build 52 PHID-DREV-1",
+            "PHID-DREV-1 51 PHID-PROJ-build"
+        ]
     );
     // The project's publish task, then D1's.
     assert_eq!(

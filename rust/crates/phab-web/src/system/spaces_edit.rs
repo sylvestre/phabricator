@@ -257,7 +257,8 @@ async fn apply<S: WebState>(
             (object, viewer.user.phid.as_str()),
             description.as_deref(),
             &mut planned,
-        ).await?;
+        )
+        .await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
@@ -855,7 +856,8 @@ async fn insert<S: WebState>(
     let api = crate::web_edit::request(state, &context, viewer, serde_json::Map::new());
     let write = async {
         let text = (!description.is_empty()).then_some(description);
-        let mentions = plan_mentions(&api, (&phid, viewer.user.phid.as_str()), text, &mut planned).await?;
+        let mentions =
+            plan_mentions(&api, (&phid, viewer.user.phid.as_str()), text, &mut planned).await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
