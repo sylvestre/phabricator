@@ -7607,3 +7607,52 @@ from `wip/timelines-images` a095db7466).
   the approval queue's 404 for non-administrators). `cargo +nightly fmt --check`, workspace
   clippy `-D warnings` and `test-nginx-routing.sh` (0 failures) are clean.
 
+
+## 2026-12-21: ranking leftovers (branch `wip/ranking-leftovers`)
+
+The last rows of `rust/FALLBACK_AUDIT.md`'s "what real users hit" ranking (from `rust-port`
+63ceaf6ce6).
+
+- **Default query with parameters** (#3) for projects, Herald rules, files, the feed and
+  Diffusion's commits (`project_search.rs`, `herald/search.rs`, `files/search.rs`,
+  `feed_search.rs`, `diffusion/commit_list.rs`, on `search_form.rs::RequestQuery`, which gains
+  `parse_with_lists()` for `name[]` arrays, `list_of()` (`getListFromRequest()`), `users()`
+  (usernames resolved newest first, `array_unique()` holes 421), `user_tokens()` and
+  `save_query_button()`): the request is read as `buildSavedQueryFromRequest()` (every field of
+  the engine in `buildSearchFields()` order, ending with `order` and, for commits, `bucket`),
+  the same `search_savedquery` row as PHP is saved (digest key, duplicate ignored), and the
+  saved query is drawn as "Advanced Search" with its form open, "Save Query" and "Edit Query".
+  The saved queries' pages (`/<app>/query/<key>/`) are Rust's too; the keys `advanced` and
+  `edit` are never looked up as saved queries (people too). Herald filters in memory
+  (`active`, `disabled`, `oldest`); commits gain `ListQuery::Saved` (authors, auditors,
+  statuses with the legacy digits, repositories, unreachable, permanent, four orders). Left to
+  PHP: fulltext queries, the relevance order, dates, IDs and PHIDs, spaces, project depths,
+  parents and ancestors, responsible users, subscribers, commit identifiers and ancestors,
+  function tokens other than `viewer()`, limits; before writing when the request tells, else
+  after a write identical to PHP's (PHP then ignores the duplicate).
+- **Older timeline pages** (#7): build steps (`harbormaster/phabricator.rs::step_older_events()`,
+  HTTP steps), dashboards and panels (`dashboards/phui_pages.rs::older_events()`) and files
+  (`files/page.rs::older_events()`) in `/transactions/showolder/`; and file pages with more
+  than 100 transactions (`PhuiTimeline::render_quoted()`: the link carries the comment form's
+  quote target and `F<id>`, as `setQuoteTargetID()`/`setQuoteRef()`).
+- **Medium list and common review** (#3, #4 of the task): not reached; the medium sites are
+  almost all Ajax/workflow variants of dialogs (FALLBACK_AUDIT.md, "What's left and why").
+- **Scripts**: `page-compare.py --viewer-pages leftovers` (`LEFTOVER_PAGES`: 39 default URLs,
+  their 32 saved pages, `advanced`, `edit` and an unknown key per engine);
+  `seed-long-timelines.sh` also gives build step 1, dashboard 1, panel W1 and the first renamed
+  file 120 renames (the last two need `seed-dev-dashboards.php` and `seed-dev-file-edits.py`);
+  `parity/ajax/long-timelines.json` gains 11 scenarios.
+- **Checks** on a fresh fab71 from `cebu-20261216.sql` (deployed 17f8936985): alice 850 / 10 /
+  4 and admin (`--viewer-pages admin`) 906 / 22 / 4, as before; `COMMON_PAGES` 60 / 16 / 0 and
+  `TAIL_PAGES` 42 / 0 / 0, as before; `show-older.json` 167 / 6 / 0, as before;
+  `LEFTOVER_PAGES` 69 / 20 / 0 as alice and as admin (at `rust-port` every default page with
+  parameters and every saved page of these engines was PHP's; the 20: six parameter sets Rust
+  doesn't run and four of their saved pages, `advanced` and `edit`). GET writes row for row
+  (each URL: PHP's row, table emptied, Rust's row): 33 same / 6 PHP's / 0 different, as alice
+  and as admin. On a seeded throwaway copy (fab70): `long-timelines.json` 14 / 1 / 0 → 24 / 2 /
+  0 as alice and admin (the 2: cursors of another object); step 1, dashboard 1, W1 and the
+  long file's source and hexdump pages the same.
+- Tests of the touched crates with MySQL (phab-web, phab-app-project, phab-app-diffusion): 578
+  passed, 0 failed. `cargo +nightly fmt --check`, workspace clippy `-D warnings` and
+  `test-nginx-routing.sh` (0 failures) are clean.
+- Fallback sites: 3,380 → 3,446 (common 226 → 260, medium 116 → 117); see FALLBACK_AUDIT.md.
