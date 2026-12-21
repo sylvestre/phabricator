@@ -1213,8 +1213,21 @@ pub(crate) async fn subtype<S: WebState>(
     let cancel = format!("/transactions/editengine/{engine_key}/view/{key}/");
     if posts_form(state, &viewer, &request, engine).await? {
         // `isValidSubtype()` of the builtin map.
-        if request.str("subtype") != Some(DEFAULT_SUBTYPE.0) {
-            return Err(PageError::Fallback("subtypes which aren't valid"));
+        let subtype = request.str("subtype").unwrap_or_default();
+        if subtype != DEFAULT_SUBTYPE.0 {
+            // The editor's validation exception, which the controller
+            // doesn't catch; in a workflow, PHP's answer is left to it.
+            if workflow::is_workflow(&request) {
+                return Err(PageError::Fallback("subtypes which aren't valid"));
+            }
+            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+                class: "PhabricatorApplicationTransactionValidationException",
+                message: format!(
+                    "Validation errors:\n  - Subtype \"{subtype}\" is not a valid subtype."
+                ),
+                controller: controller(engine),
+                node_ids: 0,
+            })));
         }
         apply(
             state,

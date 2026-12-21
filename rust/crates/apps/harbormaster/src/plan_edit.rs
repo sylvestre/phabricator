@@ -205,18 +205,14 @@ fn plan_changes(
                 // `$old === $new` skips the check: a null option is valid
                 // only while the property is unset.
                 let same = stored.unwrap_or(&Value::Null) == &json!(value);
-                match &value {
-                    Some(option) if !same && !options.contains(&option.as_str()) => {
-                        errors.push(format!(
-                            "Value \"{option}\" is not a valid option for behavior \"{key}\". \
-                             Valid options are: {}.",
-                            options.join(", ")
-                        ));
-                    }
-                    None if !same => {
-                        return Err(unsupported("null options of behaviors which are set"));
-                    }
-                    _ => {}
+                // A null option reads as "" in the message.
+                let option = value.as_deref().unwrap_or_default();
+                if !same && !options.contains(&option) {
+                    errors.push(format!(
+                        "Value \"{option}\" is not a valid option for behavior \"{key}\". \
+                         Valid options are: {}.",
+                        options.join(", ")
+                    ));
                 }
                 let mut planned = Planned::new(PLAN, "behavior", (json!(old), json!(value)));
                 planned.metadata.insert(BEHAVIOR_KEY.to_owned(), json!(key));
@@ -344,9 +340,11 @@ async fn create(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Valu
 }
 
 /// Applies `change` to the plan `id` as the web pages do, with a web
-/// content source. Validation errors, which PHP raises as exceptions, and
-/// what is not ported are [`MethodError::Unsupported`], before anything
-/// is written.
+/// content source. The validation errors of a behavior are PHP's
+/// [`validation_error()`](phab_conduit::edit::validation_error), which
+/// its dialog raises as an exception; other validation errors and what is
+/// not ported are [`MethodError::Unsupported`], before anything is
+/// written.
 pub async fn edit_plan(
     request: &ApiRequest<'_>,
     id: i64,
@@ -355,6 +353,8 @@ pub async fn edit_plan(
     let actor = crate::writes::actor(request)?;
     let missing = || unsupported("plans the viewer can't see");
     let plan = load_plan(request, Identifier::Id(id), missing).await?;
+    // The behavior dialog doesn't catch the editor's validation exception.
+    let raises = matches!(change, PlanChange::Behavior(..));
     let changes = match change {
         PlanChange::Status(status) => vec![Change::Status(status.to_owned())],
         PlanChange::Name(name) => vec![Change::Name(name)],
@@ -378,6 +378,11 @@ pub async fn edit_plan(
         }
     };
     match write(request, (actor, WEB_SOURCE), &plan, changes).await {
+        Err(error @ MethodError::Conduit { .. })
+            if raises && phab_conduit::edit::validation_messages(&error).is_some() =>
+        {
+            Err(error)
+        }
         Err(MethodError::Conduit { .. }) => Err(unsupported("edits PHP refuses")),
         other => other.map(|_| ()),
     }
