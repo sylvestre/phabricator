@@ -34,7 +34,7 @@
   }
  },
  {
-  "name": "web: admin chooses a file as the picture (left to PHP)",
+  "name": "web: admin chooses a file as the picture",
   "path": "/diffusion/picture/1/",
   "fields": {
    "phid": "PHID-FILE-parityrepopicture00"

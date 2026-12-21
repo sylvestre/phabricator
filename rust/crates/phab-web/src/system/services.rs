@@ -231,7 +231,10 @@ fn chooser<S: WebState>(
             instructions: "Choose a text encoding to use.",
             label: "Encoding",
             submit: "Choose Encoding",
-            options: ENCODINGS.iter().map(|encoding| (*encoding, *encoding)).collect(),
+            options: ENCODINGS
+                .iter()
+                .map(|encoding| (*encoding, *encoding))
+                .collect(),
         }),
     }
 }

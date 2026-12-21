@@ -582,6 +582,18 @@ Entre `d82c1667e8` et `806261ed2a` (171 commits), Rust sert beaucoup plus de pag
 - **Accueil personnalisé** : le menu et l'élément par défaut sont ceux de `/home/menu/view/` (mêmes contrôles de visibilité des éléments et des tableaux de bord).
 - **Documentation d'une méthode Conduit** : les méthodes à pages de documentation de moteur ont la page moderne et un lien vers celle de PHP ; la chaîne de requête est ignorée (la page n'a pas de formulaire).
 
+**Ajouts du 21 décembre, balayage** (restes épars ; branche `wip/sweep` ; `rust/crates/apps/{people/src/edit.rs,differential/src/edit.rs,differential/src/edit/inline_state.rs,diffusion/src/uri_edit.rs,policy/src/create.rs,settings/src/setting.rs}`, `rust/crates/phab-web/src/{policy_edit,saved_queries,saved_query_pages,mute,people_create,people_admin,project_edit,project_members,error_pages}.rs`, `settings/menus.rs`, `system/{services,spaces_edit}.rs`, `herald/webhook_edit.rs`, `diffusion/{picture,identity_edit}.rs`) :
+
+- **Sélection d'un projet dans la boîte de dialogue des politiques** (`select:project`) : écrit le réglage `policy.favorites` de l'utilisateur. Contrôles : envoi de formulaire avec un jeton CSRF valide, PHID de projet que l'utilisateur voit (`visible_projects`), écriture par l'éditeur des réglages, limitée aux réglages de l'utilisateur lui-même. Le nom et l'icône renvoyés en JSON sont ceux du projet visible.
+- **Politiques personnalisées des dépôts** (type `REPO` ajouté) : même création qu'aux autres types ; l'application vérifiée est Diffusion.
+- **`user.disable` / `user.enable` partiels** : comme PHP, les utilisateurs traités avant une erreur restent désactivés ; chaque désactivation garde ses contrôles (administrateur, pas soi-même).
+- **Sourdine** : un PHID d'un type qui n'est pas abonnable reçoit le 400 de PHP sans écriture ; seules les révisions sont écrites par Rust.
+- **Réglages inconnus** (`/settings/adjust/`) : une clé que ni PHP ni Rust ne connaît reçoit l'erreur de validation de PHP, sans écriture ; une clé que seul PHP connaît reste à PHP.
+- **Création d'un compte avec l'adresse d'un autre** : Rust ne crée pas l'utilisateur ; il écrit seulement la tâche d'indexation orpheline que PHP laisse (PHID d'utilisateur neuf, qu'aucun compte n'a), puis montre l'erreur du formulaire. Aucune adresse ni aucun compte n'est modifié.
+- **Pages d'exception reproduites** (politiques nulles des espaces et projets, fichier d'image qui n'existe pas, clés trop longues et doublons des requêtes enregistrées, page autonome de la boîte de dialogue des politiques) : rien n'est écrit avant l'erreur, sauf ce que PHP écrit aussi (les requêtes enregistrées avant la clé trop longue). Le message est le texte fixe de PHP ; seul un PHID posté pourrait y apparaître, et il n'y apparaît pas (fichier inexistant : message fixe).
+- **Assignation d'une identité par nom d'utilisateur** : le nom est résolu comme dans PHP (insensible à la casse, ASCII seulement) ; les autres contrôles sont ceux d'un PHID posté.
+- **Archivage d'un projet non modifiable** : l'exception de politique de PHP, dessinée par Rust, avec le nom du projet et sa politique de modification (que l'utilisateur voit déjà, le projet étant visible).
+
 ## Comment tester
 
 Le stack de développement fait tourner PHP et Rust côte à côte ; `rust/README.md`, `rust/TESTING.md` et `rust/DEPLOY.md` décrivent l'installation.

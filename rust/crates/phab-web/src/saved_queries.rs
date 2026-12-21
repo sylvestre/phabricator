@@ -209,7 +209,8 @@ async fn unnamed<S: WebState>(
     request: &LoginRequest,
     form: pages::EditForm<'_>,
 ) -> Result<Response, PageError> {
-    if workflow::is_workflow(request) || Style::from_headers(request.headers()) != Style::Phabricator
+    if workflow::is_workflow(request)
+        || Style::from_headers(request.headers()) != Style::Phabricator
     {
         return Err(PageError::Fallback("queries without a name"));
     }
@@ -697,15 +698,17 @@ async fn disable_builtin<S: WebState>(
         .await?;
         if !existing.is_empty() {
             // The new row breaks the unique key.
-            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
-                class: "AphrontDuplicateKeyQueryException",
-                message: format!(
-                    "#1062: Duplicate entry '{SCOPE_GLOBAL}-{}-{key}' for key 'key_userquery'",
-                    engine.class
-                ),
-                controller: crate::saved_query_pages::controller(),
-                node_ids: 0,
-            })));
+            return Err(PageError::Unhandled(Box::new(
+                crate::error_pages::Unhandled {
+                    class: "AphrontDuplicateKeyQueryException",
+                    message: format!(
+                        "#1062: Duplicate entry '{SCOPE_GLOBAL}-{}-{key}' for key 'key_userquery'",
+                        engine.class
+                    ),
+                    controller: crate::saved_query_pages::controller(),
+                    node_ids: 0,
+                },
+            )));
         }
         let query = NewQuery {
             engine_class: engine.class,

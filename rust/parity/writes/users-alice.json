@@ -15,7 +15,7 @@
   {"name": "user.disable by alice", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk"]}},
   {"name": "user.enable by alice", "method": "user.enable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk"]}},
   {"name": "alice sets bob's title", "method": "user.edit", "params": {"objectIdentifier": "PHID-USER-gjsswwcaxvzc2p3qhkkk", "transactions": [{"type": "title", "value": "Sheriff"}]}},
-  {"name": "alice sets her title to a number (left to PHP)", "method": "user.edit", "params": {"objectIdentifier": "PHID-USER-smtgbo5evsea6efnaz7m", "transactions": [{"type": "title", "value": 5}]}},
+  {"name": "alice sets her title to a number", "method": "user.edit", "params": {"objectIdentifier": "PHID-USER-smtgbo5evsea6efnaz7m", "transactions": [{"type": "title", "value": 5}]}},
   {"name": "alice empties her title", "method": "user.edit", "sql": ["INSERT INTO phabricator_user.user_profile (userPHID, title, blurb, profileImagePHID, icon, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'Reviewer', '', NULL, 'person', 1, 1)"], "params": {"objectIdentifier": "PHID-USER-smtgbo5evsea6efnaz7m", "transactions": [{"type": "title", "value": ""}]}},
   {"name": "alice sets her title to what it is", "method": "user.edit", "sql": ["INSERT INTO phabricator_user.user_profile (userPHID, title, blurb, profileImagePHID, icon, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'Reviewer', '', NULL, 'person', 1, 1)"], "params": {"objectIdentifier": "@alice", "transactions": [{"type": "title", "value": "Reviewer"}]}}
 ]

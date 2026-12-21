@@ -135,7 +135,9 @@ async fn resolved_assignee<S: WebState>(
         .map_err(phab_db::DbError::from)?;
     match row {
         Some(row) => Ok(Some(rows::text(&row, "phid")?)),
-        None => Err(PageError::Fallback("assignees named by usernames no user has")),
+        None => Err(PageError::Fallback(
+            "assignees named by usernames no user has",
+        )),
     }
 }
 

@@ -1277,4 +1277,3 @@ mod tests {
         assert_eq!(controller.crumbs[1].name, "Transcripts");
     }
 }
-

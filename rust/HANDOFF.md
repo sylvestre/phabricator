@@ -70,6 +70,48 @@ Three agents were stopped mid-work. On cebu, all three branches have `rust-port`
    - `/config/` is skipped (to be replaced by a CLI).
    - MFA, passwords, OAuth, one-time tokens and `conduit.connect`/`getcertificate` stay in PHP by rule.
 
+### What is left to PHP, by class (`wip/sweep`, 2026-12-21)
+
+At `20261221.2` the full run left 12 write and 110 web-write scenarios to PHP. `wip/sweep` ports 6 writes and 26 web writes (RUST_PORT_STATUS.md's 2026-12-21 section). The 90 that are left fall into four groups. "Done" means classes (a), (b) and the stacks agent's are all that's left.
+
+| Class | Writes | Web writes | Scenarios |
+|---|---|---|---|
+| (a) PHP by rule | 0 | 30 | `login-bmo` 7, `login-once` 4, `login-pages` 4, `login-finish` 2, `emailverify-alice` 2, `conduit-tokens(-alice)` 6 (arc handshake, certificate page, bad CSRF without a controller), `settings-alice` 2 (another user's tokens, token termination), `auth-actions(-alice)` 2 (unlinking another user's external account), `people-create` 1 (the welcome mail writes a one-time login token) |
+| (b) PHP fails or can't be reproduced | 0 | 3 | `diffusion-picture` "without a choice" and "without `__form__`", `people-admin` "picture form without a choice": the form builds the builtin images with PHP's image library, and two PHP runs already differ |
+| Stacks agent (`wip/revision-stacks`) | 2 | 1 | `writes/mozphab`, `writes/stack` (parents by monogram), `web-writes/relationships` (commit relationships) |
+| (c) portable | 4 | 50 | below |
+
+(c), with sizes S (< 1 h), M (half a day) and L (a day or more):
+
+| Corpus | Scenario(s) | Why it's portable | Size |
+|---|---|---|---|
+| `subscriptions` | a post to the subscribers list without a workflow | PHP shows the plain page of the same dialog | S |
+| `notifications-alice` | mark all read from the menu's workflow | the workflow answer of a write Rust already does | S |
+| `menu-workflows` | disable a home item with Quicksand; the link dialog with a `name` parameter | Quicksand answer of an existing write; a prefilled form | S each |
+| `dashboard-workflows` | archive a dashboard with Quicksand | as above | S |
+| `application-edit` | save Herald's policies unchanged | PHP writes the config entry all the same | S |
+| `herald-rules` | post the adapter menu | a redirect to the rule form | S |
+| `dashboard-create`, `dashboard-query-panels`, `dashboards` | text and query panels visible to a project (2); a query limit PHP reads as a float; W914 without its limit and W901 without its text; a portal tagged with a user | the policy check Rust has for other objects; PHP's float and null reads; the user-tag edge error | M |
+| `dashboard-create` | a hashtag tag (PHP's edge exception, raised after validation); a text panel in a column the dashboard lacks | a dry run of the editor's validation, then PHP's page; the layout's new column | M |
+| `differential-saved-queries-alice` | the query editor post; a project slug in a query | the editor form; slug evaluation as in search | M |
+| `editengine-forms`, `editengine-subtype` | defaults of a revision form; a preamble mentioning D1; locks with keys 1 and 0; subtypes of configured quick-create forms (3) | the engine's fields and remarkup references; the quick-create config | M |
+| `people-admin` | a blurb mentioning D1 | remarkup references of the blurb (the people editor has the others) | M |
+| `differential-comment-edits-alice` | a comment edit mentioning someone; editing a removed comment | the comment editor's remarkup effects; PHP's error for removed comments | M |
+| `fallbacks` | blank comment dialog, comments on drafts, a configured revision form, "foist upon" | the comment form's remaining paths | M |
+| `file-lightbox`, `file-attachments` (web and Conduit) | a lightbox comment; attaching through the object's editor; a description with a file attached elsewhere | the file comment editor; attachment through other editors | M |
+| `harbormaster-forms` | run a build plan manually | the build creation Rust has for Herald, from a form | M |
+| `herald-transactions` | remove another user's comment on D1 | the comment removal editor | M |
+| `lists` | make a reviewer blocking (adds and removes) | list edits that both add and remove | M |
+| `revision-edit` | edit everything with the edit form; change the author | the transactions the form editor doesn't write yet | M |
+| `differential-diffs`, `differential-diff-attach-alice` | a diff that isn't UTF-8; a new revision from a diff; a post without `__form__` | encoding detection; the revision creation path of the diff page; the form page | M |
+| `differential-inline-editor-alice` | save an inline edit | the inline editor's remaining operation | M |
+| `diffusion-admin`, `diffusion-repository-form` | Mercurial rVCT (2); two validation errors at once; a URI PhutilURI reads differently; tags on R2 | Mercurial checks; PhutilURI parsing; repository tag edges | M each |
+| `changeset-view-state-alice` | another encoding, hiding a comparison, highlighting a comparison | the changeset renderer's view state | L |
+| `menu-item-forms` | add a form item | the form menu item type | M |
+| writes: `ai-change`, `commit-edit`, `legacy-alice`, `file-attachments` | request and approve in one edit; mentions with subscriber edits; `differential.updaterevision` with all of arc's fields; files attached to other objects | editor paths Rust lacks; each is a separate transaction family | M each |
+
+The "Left:" list above is out of date for the ports of `wip/sweep`: webhooks' creation errors, the policy dialog, spaces' and projects' null policies, picture files that don't exist, saved queries' exception pages and unnamed queries, and the encoding chooser are now Rust's.
+
 ## Open items for the user
 
 - **D9115 on the shared dev DB.** The comment row `differential_transaction_comment` id 38 lost its emoji in an old 3-byte `mysqldump`; the remarkup cache still has it. A one-row fix was proposed (run with `mysql --default-character-set=utf8mb4`) and not applied:

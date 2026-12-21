@@ -8,7 +8,7 @@
   {"name": "user.disable bob and carol", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-qtho2qargwhzuh5wzjaj"]}},
   {"name": "user.enable dave, who is enabled", "method": "user.enable", "params": {"phids": ["PHID-USER-5fhrwkaff4cbtd44svtw"]}},
   {"name": "user.disable the admin", "method": "user.disable", "params": {"phids": ["PHID-USER-p2ejxxxls4jnndhjs4qb"]}},
-  {"name": "user.disable bob then the admin (PHP writes bob, then fails)", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-p2ejxxxls4jnndhjs4qb"]}},
+  {"name": "user.disable bob then the admin", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-p2ejxxxls4jnndhjs4qb"]}},
   {"name": "user.disable an unknown user", "method": "user.disable", "params": {"phids": ["PHID-USER-doesnotexist00000000"]}},
   {"name": "user.disable bob twice", "method": "user.disable", "params": {"phids": ["PHID-USER-gjsswwcaxvzc2p3qhkkk", "PHID-USER-gjsswwcaxvzc2p3qhkkk"]}},
   {"name": "user.disable nobody", "method": "user.disable", "params": {"phids": []}},

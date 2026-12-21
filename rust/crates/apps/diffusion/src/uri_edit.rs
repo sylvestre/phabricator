@@ -624,7 +624,7 @@ fn without_repository(request: &ApiRequest<'_>, value: &Value) -> Result<MethodE
     let mut errors = vec![
         "When creating a repository URI, you must specify which repository the URI will belong \
          to."
-            .to_owned(),
+        .to_owned(),
     ];
     errors.extend(uri_error);
     Ok(edit::validation_error(&errors))

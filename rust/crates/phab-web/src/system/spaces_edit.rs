@@ -757,11 +757,7 @@ pub(crate) async fn edit<S: WebState>(
     let (Some(view_policy), Some(edit_policy)) =
         (request.str("viewPolicy"), request.str("editPolicy"))
     else {
-        let changed = |key: &str, stored: &str| {
-            request
-                .str(key)
-                .filter(|policy| *policy != stored)
-        };
+        let changed = |key: &str, stored: &str| request.str(key).filter(|policy| *policy != stored);
         let new_policies = [
             changed("viewPolicy", &space.view_policy),
             changed("editPolicy", &space.edit_policy),
@@ -774,10 +770,10 @@ pub(crate) async fn edit<S: WebState>(
             Some(policy) => crate::web_edit::PostedPolicy::Changed(policy),
             None => crate::web_edit::PostedPolicy::Missing,
         };
-        let failure =
-            crate::web_edit::null_policy_failure((posted("viewPolicy"), posted("editPolicy")), || {
-                crate::error_pages::Controller::new(&SPACES_DIALOG, "/spaces/")
-            });
+        let failure = crate::web_edit::null_policy_failure(
+            (posted("viewPolicy"), posted("editPolicy")),
+            || crate::error_pages::Controller::new(&SPACES_DIALOG, "/spaces/"),
+        );
         return Err(failure.unwrap_or(PageError::Fallback("a form post without its policies")));
     };
     // `validatePolicyTransaction()` of the policies which change: the

@@ -640,7 +640,8 @@ async fn refuses_inline_values_like_php() {
                 {"type": "inline", "value": "x"},
                 {"type": "nope", "value": true},
             ]),
-            Ok("Transaction with key \"1\" has invalid type \"nope\". This type is not \
+            Ok(
+                "Transaction with key \"1\" has invalid type \"nope\". This type is not \
                 recognized. Valid types are: update, inline, inline.done, ai-change.request, \
                 title, author, summary, testPlan, reviewers.add, reviewers.remove, \
                 reviewers.set, repositoryPHID, parents.add, parents.remove, parents.set, \
@@ -649,7 +650,8 @@ async fn refuses_inline_values_like_php() {
                 resign, draft, view, edit, projects.add, projects.remove, projects.set, \
                 subscribers.add, subscribers.remove, subscribers.set, phabricator:auditors, \
                 bugzilla.bug-id, uplift.request, comment."
-                .to_owned()),
+                    .to_owned(),
+            ),
         ),
         // The monogram of a hidden revision names nothing for bob.
         (
