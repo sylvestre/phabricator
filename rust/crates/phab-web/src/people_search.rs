@@ -266,17 +266,33 @@ async fn enrolled_in_multi_factor<S: WebState>(
 }
 
 /// The users of the builtin query `key`, as `renderResultList()` lists
-/// them, for the page or a dashboard's query panel.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, then `renderResultList()`, in PHP's order"
-)]
+/// them, for a dashboard's query panel.
 pub(crate) async fn items<S: WebState>(
     state: &S,
     viewer: &WebUser,
     chrome: &crate::phui::page::Chrome,
     key: &str,
 ) -> Result<Vec<ObjectItem>, PageError> {
+    let (items, result) = items_paged(state, viewer, chrome, key, None).await?;
+    if !result["cursor"]["after"].is_null() {
+        return Err(PageError::Fallback("more than a page of users"));
+    }
+    Ok(items)
+}
+
+/// [`items()`] of the page the pager's `cursor` names, and the answer of
+/// `user.search`, whose cursors name the next and previous pages.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the query, then `renderResultList()`, in PHP's order"
+)]
+async fn items_paged<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    chrome: &crate::phui::page::Chrome,
+    key: &str,
+    cursor: Option<search_page::PageCursor>,
+) -> Result<(Vec<ObjectItem>, Value), PageError> {
     let is_admin = viewer.user.is_admin;
     let is_approval = key == "approval";
     let mut constraints = Map::new();
@@ -289,14 +305,12 @@ pub(crate) async fn items<S: WebState>(
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
     params.insert("limit".to_owned(), json!(crate::search_form::PAGE_SIZE));
+    search_page::PageCursor::insert_param(cursor, &mut params);
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let result = phab_app_people::search::UserSearch
         .execute(&scope.request_with(params))
         .await
         .map_err(crate::search_form::query_error)?;
-    if !result["cursor"]["after"].is_null() {
-        return Err(PageError::Fallback("more than a page of users"));
-    }
     let found: Vec<(Phid, i64)> = result["data"]
         .as_array()
         .into_iter()
@@ -394,7 +408,7 @@ pub(crate) async fn items<S: WebState>(
         items.push(item);
     }
 
-    Ok(items)
+    Ok((items, result))
 }
 
 /// `/people/` (`key` is `None`) or `/people/query/<key>/` in the
@@ -409,9 +423,12 @@ pub(crate) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
-    let (key, title) = engine.check(state, viewer, key, query).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = engine.check(state, viewer, key, None).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
-    let items = items(state, viewer, &frame.chrome, key).await?;
+    let (items, result) = items_paged(state, viewer, &frame.chrome, key, cursor).await?;
+    let pager = search_page::Pager::from_conduit(path, cursor, &result);
 
     let resources = Resources::new(0);
     let query = search_page::Query {
@@ -434,7 +451,7 @@ pub(crate) async fn render<S: WebState>(
         table: false,
         new_user: false,
         application_menu: None,
-        pager: None,
+        pager,
         results: Box::new(move |resources: &mut Resources| {
             ObjectList {
                 items,

@@ -656,8 +656,8 @@ pub(crate) async fn render<S: WebState>(
         pager = search_page::Pager::from_cursor(
             path,
             cursor,
-            page.next.as_ref().map(|revision| revision.id),
-            page.previous.as_ref().map(|revision| revision.id),
+            page.next.as_ref().map(|revision| revision.id.to_string()),
+            page.previous.as_ref().map(|revision| revision.id.to_string()),
         );
         Results::List(page.items)
     };
@@ -737,8 +737,8 @@ async fn render_saved<S: WebState>(
     let pager = search_page::Pager::from_cursor(
         path,
         cursor,
-        page.next.as_ref().map(|revision| revision.id),
-        page.previous.as_ref().map(|revision| revision.id),
+        page.next.as_ref().map(|revision| revision.id.to_string()),
+        page.previous.as_ref().map(|revision| revision.id.to_string()),
     );
     let revisions = page.items;
     let filled = saved_controls(state, viewer, &saved, true).await?;

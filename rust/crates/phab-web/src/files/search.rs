@@ -4,7 +4,7 @@
 //! them, and the cursor pager's next page.
 //!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
-//! any query string (the pager's next pages too), and authors whose
+//! any query string but the pager's cursor, and authors whose
 //! handles [`crate::hovercard::load_handles`] doesn't load.
 
 use axum::http::HeaderMap;
@@ -133,13 +133,15 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
     ]
 }
 
-/// The files of the query, as `file.search` loads them for the viewer,
-/// and the cursor of the next page.
+/// The files of the query from the pager's `cursor`, as `file.search`
+/// loads them for the viewer, and its answer, whose cursors name the next
+/// and previous pages.
 async fn load<S: WebState>(
     state: &S,
     viewer: &WebUser,
     key: &str,
-) -> Result<(Vec<File>, Option<String>), PageError> {
+    cursor: Option<search_page::PageCursor>,
+) -> Result<(Vec<File>, Value), PageError> {
     let scope = Scope::new(state, viewer);
     let mut params = serde_json::Map::new();
     if key == "authored" {
@@ -149,10 +151,17 @@ async fn load<S: WebState>(
         );
     }
     params.insert("limit".to_owned(), json!(super::PAGE_SIZE));
+    search_page::PageCursor::insert_param(cursor, &mut params);
     let result = files::search::FileSearch
         .execute(&scope.request_with(params))
         .await
-        .map_err(method_error)?;
+        .map_err(|error| match error {
+            // PHP's exception for a cursor which names no file.
+            phab_conduit::MethodError::Conduit { .. } if cursor.is_some() => {
+                PageError::Fallback("an invalid cursor")
+            }
+            other => method_error(other),
+        })?;
     let ids: Vec<i64> = result
         .get("data")
         .and_then(Value::as_array)
@@ -160,17 +169,13 @@ async fn load<S: WebState>(
         .flatten()
         .filter_map(|item| item.get("id").and_then(Value::as_i64))
         .collect();
-    let next = result
-        .pointer("/cursor/after")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
     let mut loaded = files::load_by_ids(state.database(), &ids).await?;
     loaded.sort_by_key(|file| std::cmp::Reverse(file.id));
     let order: Vec<i64> = loaded.iter().map(|file| file.id).collect();
     if order != ids {
         return Err(PageError::Fallback("files Rust can't load"));
     }
-    Ok((loaded, next))
+    Ok((loaded, result))
 }
 
 /// `/file/` (`key` is `None`) or `/file/query/<key>/` in the Phabricator
@@ -183,8 +188,10 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (key, title) = ENGINE.check(state, viewer, key, query).await?;
-    let (rows, next) = load(state, viewer, key).await?;
+    // `?after=` and `?before=`: the pager's pages.
+    let cursor = search_page::PageCursor::parse(query)?;
+    let (key, title) = ENGINE.check(state, viewer, key, None).await?;
+    let (rows, result) = load(state, viewer, key, cursor).await?;
     let database = state.database();
     let config = state.config();
     let phids: Vec<Phid> = rows.iter().map(|file| file.phid.clone()).collect();
@@ -242,10 +249,7 @@ pub(crate) async fn render<S: WebState>(
             ..ObjectItem::default()
         });
     }
-    let pager = next.map(|after| Pager {
-        next: Some(format!("{path}?after={after}")),
-        ..Pager::default()
-    });
+    let pager = Pager::from_conduit(path, cursor, &result);
     let query = search_page::Query {
         key,
         title,

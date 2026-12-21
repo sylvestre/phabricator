@@ -381,15 +381,50 @@ impl PageCursor {
     }
 }
 
+impl PageCursor {
+    /// Adds the cursor to the parameters of a search method's call
+    /// (`after` or `before`).
+    pub(crate) fn insert_param(
+        cursor: Option<Self>,
+        params: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
+        match cursor {
+            Some(Self::After(id)) => params.insert("after".to_owned(), id.to_string().into()),
+            Some(Self::Before(id)) => params.insert("before".to_owned(), id.to_string().into()),
+            None => None,
+        };
+    }
+}
+
 impl Pager {
+    /// [`Self::from_cursor()`] with the cursors a search method answered
+    /// (`cursor.after` names the next page, `cursor.before` the previous
+    /// one, as `buildConduitResponse()` reads them from the same pager).
+    pub(crate) fn from_conduit(
+        path: &str,
+        cursor: Option<PageCursor>,
+        result: &serde_json::Value,
+    ) -> Option<Self> {
+        let id = |key: &str| {
+            result
+                .pointer(&format!("/cursor/{key}"))
+                .and_then(|value| match value {
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    serde_json::Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+        };
+        Self::from_cursor(path, cursor, id("after"), id("before"))
+    }
+
     /// `AphrontCursorPagerView`'s links on the page of `path` read from
     /// `cursor`, once `executeWithCursorPager()` named the IDs of the next
     /// and previous pages; `None` when `willShowPagingControls()` is false.
     pub(crate) fn from_cursor(
         path: &str,
         cursor: Option<PageCursor>,
-        next: Option<i64>,
-        previous: Option<i64>,
+        next: Option<String>,
+        previous: Option<String>,
     ) -> Option<Self> {
         // getFirstPageURI(): after a cursor, or before one with more
         // results (whose previous page the query then names).
