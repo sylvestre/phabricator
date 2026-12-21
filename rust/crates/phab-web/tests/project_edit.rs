@@ -529,7 +529,7 @@ async fn the_edit_form_writes_what_changed() {
 
     for (changes, reason) in [
         (
-            vec![("std:project:internal:description", "Builds D1.")],
+            vec![("std:project:internal:description", "Builds {F1}.")],
             "description changes",
         ),
         (

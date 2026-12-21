@@ -4,6 +4,9 @@
 use std::collections::BTreeSet;
 
 use phab_core::Config;
+use phab_db::sqlx::MySqlConnection;
+
+use crate::{ApiRequest, MethodError};
 
 /// The engine options from the configuration
 /// (`getMarkupEngineDefaultConfiguration()`), without syntax highlighting.
@@ -78,4 +81,102 @@ pub fn is_inert(config: &Config, text: &str) -> bool {
     prepared.mentioned_usernames().is_empty()
         && prepared.object_references().is_empty()
         && prepared.file_attach_intent_ids().is_empty()
+}
+
+/// Whether `text` embeds files an editor would attach to the object
+/// (`newFileTransaction()`), which editors without attachments leave to
+/// PHP.
+pub fn attaches_files(config: &Config, text: &str) -> bool {
+    let engine = phab_remarkup::phabricator::engine(engine_config(config));
+    let prepared = engine.prepare(text.as_bytes(), phab_remarkup::Mode::Html);
+    !prepared.file_attach_intent_ids().is_empty()
+}
+
+/// Who edits an object whose remarkup mentions others, and how: what the
+/// inverse edits of its mention edges take from its editor.
+#[derive(Debug, Clone, Copy)]
+pub struct MentionOrigin<'a> {
+    /// The object whose text mentions the others.
+    pub object: &'a str,
+    /// The acting user.
+    pub actor: &'a str,
+    /// The serialized content source of the object's transactions.
+    pub content_source: &'a str,
+    /// The object's transaction group (`getTransactionGroupID()`), which
+    /// the sub-editors' transactions carry too.
+    pub group_id: &'a str,
+}
+
+/// A future of the mention hooks.
+pub type MentionFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, MethodError>> + Send + 'a>>;
+
+/// The mention edges an edit adds to an object, planned by the
+/// application which owns the mentioned objects (Differential's revisions,
+/// Diffusion's commits), for editors of applications it depends on.
+pub trait ObjectMentions: Send + Sync {
+    /// The PHIDs mentioned, in the order of the edges: the new value of
+    /// the `core:edge` transaction.
+    fn phids(&self) -> Vec<String>;
+    /// The edges and their inverses, in the edit's database transaction.
+    fn write_edges<'a>(
+        &'a self,
+        request: &'a ApiRequest<'a>,
+        object: &'a str,
+        connection: &'a mut MySqlConnection,
+    ) -> MentionFuture<'a, ()>;
+    /// The inverse edits, once the edit is committed.
+    fn write_inverse_edits<'a>(
+        &'a self,
+        request: &'a ApiRequest<'a>,
+        origin: MentionOrigin<'a>,
+        connection: &'a mut MySqlConnection,
+    ) -> MentionFuture<'a, ()>;
+    /// The sub-editors' publish tasks, after the object's.
+    fn queue_publishing<'a>(
+        &'a self,
+        request: &'a ApiRequest<'a>,
+        connection: &'a mut MySqlConnection,
+    ) -> MentionFuture<'a, ()>;
+}
+
+/// Plans the mentions of texts (`expandRemarkupBlockTransactions()`).
+pub trait MentionPlanner: Send + Sync {
+    /// The mentions `texts` add to `object`, edited by `actor` with the
+    /// serialized `content_source`, if any.
+    fn plan<'a>(
+        &'a self,
+        request: &'a ApiRequest<'a>,
+        origin: (&'a str, &'a str, &'a str),
+        texts: &'a [&'a str],
+    ) -> MentionFuture<'a, Option<Box<dyn ObjectMentions>>>;
+}
+
+static PLANNER: std::sync::OnceLock<Box<dyn MentionPlanner>> = std::sync::OnceLock::new();
+
+/// Registers the planner of [`plan_mentions()`] (once; later calls are
+/// ignored).
+pub fn set_mention_planner(planner: Box<dyn MentionPlanner>) {
+    let _ = PLANNER.set(planner);
+}
+
+/// The mentions `texts` add to `object`, through the registered planner.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] when texts reference objects and no
+/// planner is registered, and the planner's errors.
+pub async fn plan_mentions(
+    request: &ApiRequest<'_>,
+    origin: (&str, &str, &str),
+    texts: &[&str],
+) -> Result<Option<Box<dyn ObjectMentions>>, MethodError> {
+    let config = &request.context.config;
+    if !texts.iter().any(|text| has_object_effects(config, text)) {
+        return Ok(None);
+    }
+    match PLANNER.get() {
+        Some(planner) => planner.plan(request, origin, texts).await,
+        None => Err(MethodError::Unsupported("texts with references")),
+    }
 }

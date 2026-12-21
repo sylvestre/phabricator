@@ -84,7 +84,7 @@
   }
  },
  {
-  "name": "web: admin creates a tagged dashboard (left to PHP)",
+  "name": "web: admin creates a dashboard tagged with a project which doesn't exist",
   "path": "/dashboard/edit/",
   "sql": [
    "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
@@ -103,6 +103,50 @@
    "policy.view": "users",
    "policy.edit": "{@admin}",
    "projectPHIDs[0]": "PHID-PROJ-parity000999"
+  }
+ },
+ {
+  "name": "web: admin creates a dashboard tagged with Build Reviewers",
+  "path": "/dashboard/edit/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity New Board",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-full",
+   "policy.view": "users",
+   "policy.edit": "{@admin}",
+   "projectPHIDs[0]": "PHID-PROJ-fw4ppopw3mj73juscyek"
+  }
+ },
+ {
+  "name": "web: admin creates a dashboard tagged with a hashtag (left to PHP)",
+  "path": "/dashboard/edit/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity New Board",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-full",
+   "policy.view": "users",
+   "policy.edit": "{@admin}",
+   "projectPHIDs[0]": "build-reviewers"
   }
  },
  {
@@ -325,7 +369,7 @@
   }
  },
  {
-  "name": "web: admin creates a text panel which mentions D1 (left to PHP)",
+  "name": "web: admin creates a text panel which mentions D1",
   "path": "/dashboard/panel/edit/",
   "sql": [
    "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
@@ -341,6 +385,28 @@
    "panelType": "text",
    "name": "Parity New Notes",
    "text": "See D1",
+   "text_metadata": "{}",
+   "policy.view": "users",
+   "policy.edit": "{@admin}"
+  }
+ },
+ {
+  "name": "web: admin creates a text panel which embeds a file (left to PHP)",
+  "path": "/dashboard/panel/edit/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "panelType": "text",
+   "name": "Parity New Notes",
+   "text": "See {F1}",
    "text_metadata": "{}",
    "policy.view": "users",
    "policy.edit": "{@admin}"
@@ -499,6 +565,54 @@
   }
  },
  {
+  "name": "web: admin tags dashboard 911 with Build Reviewers",
+  "path": "/dashboard/edit/911/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Edit Board",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-half-and-half",
+   "policy.view": "users",
+   "policy.edit": "admin",
+   "projectPHIDs[0]": "PHID-PROJ-fw4ppopw3mj73juscyek"
+  }
+ },
+ {
+  "name": "web: admin removes the tag of dashboard 911",
+  "path": "/dashboard/edit/911/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "DELETE FROM phabricator_dashboard.edge WHERE type = 41 AND src = 'PHID-DSHB-parity000911'",
+   "DELETE FROM phabricator_project.edge WHERE type = 42 AND dst = 'PHID-DSHB-parity000911'",
+   "INSERT INTO phabricator_dashboard.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-DSHB-parity000911', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0, NULL)",
+   "INSERT INTO phabricator_project.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-PROJ-fw4ppopw3mj73juscyek', 42, 'PHID-DSHB-parity000911', 1, 0, NULL)"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Edit Board",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-half-and-half",
+   "policy.view": "users",
+   "policy.edit": "admin",
+   "projectPHIDs.initial[0]": "PHID-PROJ-fw4ppopw3mj73juscyek"
+  }
+ },
+ {
   "name": "web: admin makes dashboard 911 visible to administrators and renames it",
   "path": "/dashboard/edit/911/",
   "sql": [
@@ -560,7 +674,7 @@
   }
  },
  {
-  "name": "web: admin changes the text of panel W911 to mention @alice (left to PHP)",
+  "name": "web: admin changes the text of panel W911 to mention @alice",
   "path": "/dashboard/panel/edit/911/",
   "sql": [
    "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
@@ -575,6 +689,27 @@
    "editEngine": "true",
    "name": "Parity Notes",
    "text": "Hi @alice",
+   "text_metadata": "{}",
+   "policy.view": "users",
+   "policy.edit": "users"
+  }
+ },
+ {
+  "name": "web: admin changes the text of panel W911 to reference D1 and D2",
+  "path": "/dashboard/panel/edit/911/",
+  "sql": [
+   "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (911, 912, 913)",
+   "DELETE FROM phabricator_dashboard.dashboard WHERE id IN (911, 912)",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 911, 'PHID-DSHP-parity000911', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 912, 'PHID-DSHP-parity000912', 'Parity Tab Set', 'tabs', 'users', 'users', 0, '{\"config\":[{\"name\":\"One\",\"panelID\":911},{\"name\":\"Two\",\"panelID\":913}]}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 913, 'PHID-DSHP-parity000913', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hi\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 911, 'PHID-DSHB-parity000911', 'Parity Edit Board', '{\"layoutMode\":\"layout-mode-half-and-half\",\"panels\":[{\"panelKey\":\"parityaa\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"left\"},{\"panelKey\":\"paritybb\",\"panelPHID\":\"PHID-DSHP-parity000913\",\"columnKey\":\"right\"},{\"panelKey\":\"paritycc\",\"panelPHID\":\"PHID-DSHP-parity000911\",\"columnKey\":\"right\"}]}', 'users', 'users', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'",
+   "INSERT INTO phabricator_dashboard.dashboard (id, phid, name, layoutConfig, viewPolicy, editPolicy, dateCreated, dateModified, status, authorPHID, icon) SELECT 912, 'PHID-DSHB-parity000912', 'Parity Admin Board', '[]', 'users', 'admin', 1, 1, 'active', phid, 'fa-dashboard' FROM phabricator_user.user WHERE userName = 'alice'"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Notes",
+   "text": "After D2 and D1",
    "text_metadata": "{}",
    "policy.view": "users",
    "policy.edit": "users"

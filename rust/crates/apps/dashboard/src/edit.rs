@@ -16,13 +16,18 @@
 //! matters. An edit with none left is still saved and published, but for
 //! archiving panels, whose controller doesn't continue on no effect.
 //!
-//! Ported edit types: `name`, and a text panel's `text` without
-//! references. Left to PHP: creating panels and portals, the other types
-//! (policies, projects, the fields of other panel types), panels
+//! Ported edit types: `name`, and a text panel's `text` (the revisions
+//! and commits it references get mention edges, `mentions`; panels aren't
+//! subscribable, so mentioned users have no effect); the web forms also
+//! change the tags of dashboards and portals. A query panel's `text` gets
+//! PHP's type error. Left to PHP: creating panels and portals through
+//! Conduit, the other types (policies, projects, the fields of other panel
+//! types), texts which embed files, panels
 //! and portals the viewer can't see or edit (PHP raises policy
 //! exceptions), and panels archived or activated again (PHP raises its
 //! no-effect exception).
 
+use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType, php};
@@ -80,6 +85,8 @@ pub enum Change {
         layout: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`).
+        tags: TagChange,
     },
     /// The fields of the panel edit form: the name, a text panel's text
     /// and the policies, each a transaction when it changes.
@@ -100,6 +107,8 @@ pub enum Change {
         name: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`).
+        tags: TagChange,
     },
     /// Sets the panels of a dashboard (`panels`): the list of panel
     /// specifications `PhabricatorDashboardPanelRefList::toDictionary()`
@@ -111,6 +120,111 @@ pub enum Change {
     /// Sets the text of a text panel (`text.text`) through Conduit, whose
     /// string value has no remarkup metadata.
     PanelText(String),
+}
+
+/// A change of the tags of a dashboard or a portal: the `core:edge`
+/// transaction of `PhabricatorProjectObjectHasProjectEdgeType` the
+/// projects field of the edit form makes (`+` and `-` operations, as it
+/// reads them against the `.initial` values), as the tags it adds and
+/// removes; each list holds PHIDs of the project type, in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TagChange {
+    /// The tags added: the posted ones which the object doesn't have yet.
+    pub added: Vec<String>,
+    /// The tags removed: those the object has which the form showed and
+    /// no longer posts.
+    pub removed: Vec<String>,
+}
+
+impl TagChange {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
+const TAG_EDGE: (i64, i64) = (41, 42);
+
+/// Checks that `applyProjectConflictRules()` keeps the tags `tags` (the
+/// object's once the edit applies) as they are: each is a project which
+/// doesn't exist (PHP keeps such PHIDs) or a root project which isn't a
+/// milestone, so no tag is the ancestor or a sibling milestone of another.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for other projects.
+async fn check_tags(request: &ApiRequest<'_>, tags: &[String]) -> Result<(), MethodError> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT phid FROM {} WHERE phid IN ({}) AND (parentProjectPHID IS NOT NULL OR \
+         milestoneNumber IS NOT NULL)",
+        database.table("project", "project"),
+        phab_db::placeholders(tags.len())
+    );
+    let nested = phab_db::bind_all(phab_db::sqlx::query(&sql), tags.iter().map(String::as_str))
+        .fetch_optional(database.pool())
+        .await?;
+    if nested.is_some() {
+        return Err(unsupported("tags which are subprojects or milestones"));
+    }
+    Ok(())
+}
+
+/// The tags of `object`, in the order of their edges.
+async fn current_tags(request: &ApiRequest<'_>, object: &str) -> Result<Vec<String>, MethodError> {
+    let database = &request.context.database;
+    Ok(
+        phab_db::edges::load_edges(database, &[Phid::new(object)], &[TAG_EDGE.0], None)
+            .await?
+            .into_iter()
+            .map(|edge| edge.dst.as_str().to_owned())
+            .collect(),
+    )
+}
+
+/// The `core:edge` transaction of a tag change, last of the edit form's
+/// (the projects field is an extension's), and the tags once it applies.
+async fn plan_tags(
+    request: &ApiRequest<'_>,
+    (object, phid_type): (Option<&str>, PhidType),
+    tags: &TagChange,
+) -> Result<Option<Planned>, MethodError> {
+    if tags.is_empty() {
+        return Ok(None);
+    }
+    if tags
+        .added
+        .iter()
+        .chain(&tags.removed)
+        .any(|phid| !phid.starts_with("PHID-PROJ-"))
+    {
+        return Err(unsupported("tags which aren't projects"));
+    }
+    let mut all = match object {
+        Some(object) => current_tags(request, object).await?,
+        None => Vec::new(),
+    };
+    if tags.removed.iter().any(|phid| !all.contains(phid))
+        || tags.added.iter().any(|phid| all.contains(phid))
+    {
+        return Err(unsupported("tag changes without effect"));
+    }
+    all.retain(|phid| !tags.removed.contains(phid));
+    all.extend(tags.added.iter().cloned());
+    check_tags(request, &all).await?;
+    let mut planned = Planned::new(
+        phid_type,
+        "core:edge",
+        (json!(tags.removed), json!(tags.added)),
+    );
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
+    Ok(Some(planned))
 }
 
 /// The fields of a query panel's form, as PHP reads them from a post:
@@ -241,23 +355,46 @@ fn remarkup_metadata(planned: &mut Planned) {
         .insert("remarkup.control".to_owned(), json!([]));
 }
 
-/// Whether `text` is remarkup without references: PHP's editor records
-/// the objects and users a text mentions and the files it embeds (edges,
-/// attachments), which Rust doesn't, so texts which might have any (an
-/// `@`, `{`, `#`, `/`, or a letter followed by a digit, as monograms
-/// are) are left to PHP.
-pub fn is_plain_remarkup(text: &str) -> bool {
-    let mut previous: Option<char> = None;
-    for character in text.chars() {
-        if matches!(character, '@' | '{' | '#' | '/') {
-            return false;
-        }
-        if character.is_ascii_digit() && previous.is_some_and(char::is_alphabetic) {
-            return false;
-        }
-        previous = Some(character);
-    }
-    true
+/// The mention edges of the texts of an edit of `object`, as
+/// `expandRemarkupBlockTransactions()` adds them after the edit's own
+/// transactions, with their `core:edge` transaction.
+async fn plan_mentions(
+    request: &ApiRequest<'_>,
+    (object, phid_type): (&str, PhidType),
+    (actor, source): (&str, &'static str),
+    texts: &[&str],
+) -> Result<Option<(Mentions, Planned)>, MethodError> {
+    let Some(mentions) = Mentions::plan(request, (object, actor, source), texts).await? else {
+        return Ok(None);
+    };
+    let mut planned = Planned::new(phid_type, "core:edge", (json!([]), json!(mentions.phids())));
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+    Ok(Some((mentions, planned)))
+}
+
+/// The inverse edits of `mentions` once the edit is committed, then the
+/// sub-editors' publish tasks, which follow the object's.
+async fn write_mentions(
+    request: &ApiRequest<'_>,
+    mentions: Option<&Mentions>,
+    publication: &Publication,
+) -> Result<(), MethodError> {
+    let Some(mentions) = mentions else {
+        return Ok(());
+    };
+    let mut connection = request.context.database.pool().acquire().await?;
+    let origin = Origin {
+        object: &publication.object,
+        actor: &publication.actor,
+        content_source: publication.content_source,
+        group_id: &publication.group_id,
+    };
+    mentions
+        .write_inverse_edits(request, origin, &mut connection)
+        .await?;
+    mentions.queue_publishing(request, &mut connection).await
 }
 
 /// What differs between panels, portals and dashboards.
@@ -569,6 +706,7 @@ fn plan(
             icon,
             layout,
             policies,
+            ..
         } if kind.phid_type == DASHBOARD => {
             let errors = name_errors(kind, &name);
             if !errors.is_empty() {
@@ -639,9 +777,6 @@ fn plan(
                 ColumnValue::Text(name),
             )];
             if let Some(text) = text {
-                if !is_plain_remarkup(&text) {
-                    return Err(unsupported("texts with references"));
-                }
                 let old = raw_map(&object.serialized)?
                     .get("text")
                     .cloned()
@@ -681,7 +816,7 @@ fn plan(
             planned.extend(policy_transactions(kind, object, policies));
             Ok(planned)
         }
-        Change::Portal { name, policies } if kind.phid_type == PORTAL => {
+        Change::Portal { name, policies, .. } if kind.phid_type == PORTAL => {
             let errors = name_errors(kind, &name);
             if !errors.is_empty() {
                 return Err(edit::validation_error(&errors));
@@ -706,9 +841,6 @@ fn plan(
             one(planned, kind.serialized, value)
         }
         Change::PanelText(text) if kind.phid_type == PANEL => {
-            if !is_plain_remarkup(&text) {
-                return Err(unsupported("texts with references"));
-            }
             let old = raw_map(&object.serialized)?
                 .get("text")
                 .cloned()
@@ -863,6 +995,8 @@ pub enum NewObject {
         layout: String,
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
+        /// The tags (`projectPHIDs`), PHIDs of the project type.
+        tags: Vec<String>,
     },
     /// `PhabricatorDashboardPanel::initializeNewPanel()` of a type and the
     /// panel edit form's fields.
@@ -1032,8 +1166,8 @@ pub async fn create(
             let mut transactions = vec![create(PANEL), named(PANEL, "dashpanel:name")];
             let properties = match panel_type {
                 NewPanelType::Text(text) => {
-                    if !is_plain_remarkup(text) {
-                        return Err(unsupported("texts with references"));
+                    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
+                        return Err(unsupported("texts with files"));
                     }
                     let mut xaction = Planned::new(PANEL, "text.text", (Value::Null, json!(text)));
                     remarkup_metadata(&mut xaction);
@@ -1083,6 +1217,40 @@ pub async fn create(
         }
     };
 
+    let mut transactions = transactions;
+    let tags = match &new {
+        NewObject::Dashboard { tags, .. } => TagChange {
+            added: tags.clone(),
+            removed: Vec::new(),
+        },
+        NewObject::Panel { .. } => TagChange::default(),
+    };
+    let tagged = plan_tags(request, (None, kind.phid_type), &tags).await?;
+    transactions.extend(
+        tagged
+            .iter()
+            .cloned()
+            .map(|planned| created(planned, false)),
+    );
+    let texts: Vec<&str> = match &new {
+        NewObject::Panel {
+            panel_type: NewPanelType::Text(text),
+            ..
+        } => vec![text.as_str()],
+        _ => Vec::new(),
+    };
+    let mentions = plan_mentions(
+        request,
+        (phid.as_str(), kind.phid_type),
+        (&actor, source),
+        &texts,
+    )
+    .await?
+    .map(|(mentions, planned)| {
+        // `applyTransactions()` marks every transaction of a new object.
+        transactions.push(created(planned, false));
+        mentions
+    });
     let mut publication = Publication::new(
         database,
         actor.clone(),
@@ -1099,10 +1267,21 @@ pub async fn create(
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if tagged.is_some() {
+        let types = (phid.as_str(), TAG_EDGE.0, TAG_EDGE.1);
+        let lists = (tags.removed.as_slice(), tags.added.as_slice());
+        phab_db::editor::save_edges(&mut transaction, database, types, lists, now).await?;
+    }
+    if let Some(mentions) = &mentions {
+        mentions
+            .write_edges(request, phid.as_str(), &mut transaction)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
+    write_mentions(request, mentions.as_ref(), &publication).await?;
     Ok((id, phid))
 }
 
@@ -1259,55 +1438,21 @@ pub async fn install_query_panel(
     Ok(id)
 }
 
-/// Writes `change` on `object`: its transactions with an effect, as
-/// `setContinueOnNoEffect()` keeps them, and the object even when none
-/// is left.
-async fn write(
-    request: &ApiRequest<'_>,
-    (kind, object): (&Kind, Edited),
-    change: Change,
-    (actor, source): (String, &'static str),
-) -> Result<Value, MethodError> {
-    // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
-    // continue on no effect: PHP raises its exception.
-    let continues = !matches!(change, Change::PanelArchived(_));
-    let planned: Vec<_> = plan(kind, &object, change)?
-        .into_iter()
-        .filter(|(planned, ..)| !identical(&planned.old, &planned.new))
-        .collect();
-    // An edit of nothing with an effect is saved all the same (the row,
-    // its `dateModified`, and the publish task, which indexes the object).
-    if planned.is_empty() && !continues {
-        return Err(unsupported("edits without effect"));
-    }
-
-    let database = &request.context.database;
-    let mut sets: Vec<(&'static str, ColumnValue)> = Vec::new();
-    let mut transactions = Vec::new();
-    for (planned, column, value) in planned {
-        sets.retain(|(known, _)| *known != column);
-        sets.push((column, value));
-        transactions.push(planned);
-    }
-    let mut publication = Publication::new(
-        database,
-        actor,
-        object.phid.as_str().to_owned(),
-        transactions,
-    )
-    .await?;
-    publication.content_source = source;
-    let now = request.now;
-    let table = database.table("dashboard", kind.table);
-    let mut transaction = database.pool().begin().await?;
-    // Lisk saves every column: the serialized one is encoded again.
+/// Saves the row as Lisk does, every column: the serialized one is encoded
+/// again.
+async fn update_row(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    (kind, table, id): (&Kind, &str, i64),
+    mut sets: Vec<(&'static str, ColumnValue)>,
+    now: i64,
+) -> Result<(), MethodError> {
     if !sets.iter().any(|(column, _)| *column == kind.serialized) {
         let serialized = phab_db::sqlx::query(&format!(
             "SELECT {} AS serialized FROM {table} WHERE id = ? FOR UPDATE",
             kind.serialized
         ))
-        .bind(object.id)
-        .fetch_one(&mut *transaction)
+        .bind(id)
+        .fetch_one(&mut *connection)
         .await?;
         sets.push((
             kind.serialized,
@@ -1330,19 +1475,116 @@ async fn write(
             ColumnValue::Json(value) => query.bind(php::json_encode(&php::round_trip(&value))),
         };
     }
-    query
-        .bind(now)
-        .bind(object.id)
-        .execute(&mut *transaction)
-        .await?;
+    query.bind(now).bind(id).execute(&mut *connection).await?;
+    Ok(())
+}
+
+/// The text a panel edit sets, whose remarkup changes are expanded before
+/// the transactions without effect are dropped; texts which embed files
+/// (`newFileTransaction()`) are PHP's.
+fn panel_text(
+    request: &ApiRequest<'_>,
+    kind: &Kind,
+    change: &Change,
+) -> Result<Option<String>, MethodError> {
+    let text = match change {
+        Change::Panel {
+            text: Some(text), ..
+        }
+        | Change::PanelText(text)
+            if kind.phid_type == PANEL =>
+        {
+            text
+        }
+        _ => return Ok(None),
+    };
+    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
+        return Err(unsupported("texts with files"));
+    }
+    Ok(Some(text.clone()))
+}
+
+/// Writes `change` on `object`: its transactions with an effect, as
+/// `setContinueOnNoEffect()` keeps them, and the object even when none
+/// is left.
+async fn write(
+    request: &ApiRequest<'_>,
+    (kind, object): (&Kind, Edited),
+    change: Change,
+    (actor, source): (String, &'static str),
+) -> Result<Value, MethodError> {
+    // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
+    // continue on no effect: PHP raises its exception.
+    let continues = !matches!(change, Change::PanelArchived(_));
+    let text = panel_text(request, kind, &change)?;
+    let tags = match &change {
+        Change::Dashboard { tags, .. } | Change::Portal { tags, .. } => tags.clone(),
+        _ => TagChange::default(),
+    };
+    let planned: Vec<_> = plan(kind, &object, change)?
+        .into_iter()
+        .filter(|(planned, ..)| !identical(&planned.old, &planned.new))
+        .collect();
+    // An edit of nothing with an effect is saved all the same (the row,
+    // its `dateModified`, and the publish task, which indexes the object).
+    if planned.is_empty() && !continues {
+        return Err(unsupported("edits without effect"));
+    }
+
+    let database = &request.context.database;
+    let mut sets: Vec<(&'static str, ColumnValue)> = Vec::new();
+    let mut transactions = Vec::new();
+    for (planned, column, value) in planned {
+        sets.retain(|(known, _)| *known != column);
+        sets.push((column, value));
+        transactions.push(planned);
+    }
+    let object_phid = object.phid.as_str().to_owned();
+    let tagged = plan_tags(request, (Some(&object_phid), kind.phid_type), &tags).await?;
+    transactions.extend(tagged.iter().cloned());
+    let texts: Vec<&str> = text.as_deref().into_iter().collect();
+    let mentions = plan_mentions(
+        request,
+        (&object_phid, kind.phid_type),
+        (&actor, source),
+        &texts,
+    )
+    .await?
+    .map(|(mentions, planned)| {
+        transactions.push(planned);
+        mentions
+    });
+    let mut publication = Publication::new(
+        database,
+        actor,
+        object.phid.as_str().to_owned(),
+        transactions,
+    )
+    .await?;
+    publication.content_source = source;
+    let now = request.now;
+    let table = database.table("dashboard", kind.table);
+    let mut transaction = database.pool().begin().await?;
+    update_row(&mut transaction, (kind, &table, object.id), sets, now).await?;
     let transactions = database.table("dashboard", kind.transactions);
     publication
         .write_transactions(&mut transaction, &transactions, now)
         .await?;
+    if tagged.is_some() {
+        let types = (object_phid.as_str(), TAG_EDGE.0, TAG_EDGE.1);
+        let lists = (tags.removed.as_slice(), tags.added.as_slice());
+        phab_db::editor::save_edges(&mut transaction, database, types, lists, now).await?;
+    }
+    if let Some(mentions) = &mentions {
+        mentions
+            .write_edges(request, &object_phid, &mut transaction)
+            .await?;
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
+    write_mentions(request, mentions.as_ref(), &publication).await?;
     Ok(publication.response(object.id))
 }
 
@@ -1362,8 +1604,14 @@ async fn rename(request: &ApiRequest<'_>, target: Target) -> Result<Value, Metho
         // A text panel's `text` field (`PhabricatorDashboardTextPanelType`);
         // other panels have no such type.
         [xaction] if xaction.kind == "text" && target == Target::Panel => {
-            if panel_type(request, object.id).await? != "text" {
-                return Err(unsupported("transactions not ported"));
+            match panel_type(request, object.id).await?.as_str() {
+                "text" => {}
+                // The fields of `PhabricatorDashboardQueryPanelType`.
+                "query" => {
+                    edit::check_types(&raw, &["name", "class", "key", "limit", "view", "edit"])?;
+                    return Err(unsupported("transactions not ported"));
+                }
+                _ => return Err(unsupported("transactions not ported")),
             }
             let text = xaction
                 .value

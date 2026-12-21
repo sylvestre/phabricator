@@ -1064,7 +1064,7 @@ async fn space_forms(test_db: &TestDatabase) {
         "/spaces/edit/2/",
         &[
             ("name", "Team"),
-            ("description", "Theirs, see D1."),
+            ("description", "Theirs, see {F1}."),
             ("viewPolicy", "users"),
             ("editPolicy", "users"),
         ],
@@ -1158,7 +1158,7 @@ async fn spaces_are_created(test_db: &TestDatabase) {
         (
             &[
                 ("name", "No"),
-                ("description", "Text, see D1."),
+                ("description", "Text, see {F1}."),
                 ("viewPolicy", "users"),
                 ("editPolicy", "admin"),
             ],

@@ -6476,3 +6476,54 @@ Verification (fresh copy `fab71` of `/tmp/parity-dumps/cebu-20261216.sql`, `--sn
   an unknown type) and `/applications/`, Herald's details, `/people/`, `/people/manage/4/`: all
   `same` (alice: the refusals and 403s); Differential's details and `/diffusion/1/` stay PHP's as
   before. The modern style answers 200 with its forms.
+
+## 2026-12-21: remarkup edges in object texts (branch `wip/remarkup-edges`)
+
+The remarkup side effects of object texts which PHP's editors expand before dropping
+transactions without effect (`expandSupportTransactions()`), and list edits the web forms left
+to PHP:
+
+- **Mention edges of descriptions and texts** (`phab_conduit::remarkup::plan_mentions()`, the
+  `ObjectMentions`/`MentionPlanner` hooks, implemented by
+  `phab_app_differential::edit::mentions`): the revisions and commits a text references
+  (`PhabricatorMentionableInterface`, visible to the actor, not the object itself) get the
+  `core:edge` transaction of type 52 after the edit's own, the edges, then after the commit the
+  targets' inverse edits (type 51, the parent's group ID, the revision's `dateModified`) and
+  their publish tasks after the object's. Wired into `project.edit` and the project form,
+  `diffusion.repository.edit` and the repository form, `dashboard.panel.edit` and the panel
+  forms (new panels: `core.create`), and the space forms (edit and create). User mentions have no
+  effect on these objects (not subscribable), as in PHP. Texts which embed files
+  (`remarkup::attaches_files`) stay PHP's: `core:file` and file policies aren't ported.
+- **Tags of dashboards and portals** (web forms, edit and create): project PHIDs as
+  `PhabricatorPHIDListEditField` computes them against `.initial`, edges 41/42, nonexistent
+  projects kept as `applyProjectConflictRules()` keeps them; hashtags, users, subprojects and
+  milestones stay PHP's. Dashboard edges now resolve to the `dashboard` database
+  (`phab_db::edges::edge_database`).
+- **Auditors added and removed at once** on the commit form: one `{"+", "-"}` transaction
+  (`auditors.edit`, accepted from the web only), as `DiffusionCommitAuditorsTransaction` reads it.
+- A text on a query panel (`dashboard.panel.edit`) now answers PHP's type error.
+
+Left to PHP: embedded files in any text and attaching files through an object's editor (the
+revision editor's Herald and mail, another branch's area), tag and subscriber changes which add
+and remove on the commit form, reviewer edits ("make a reviewer blocking"), and the
+differential transactions not ported (AI change, inline, legacy `updaterevision`).
+
+Parity on fresh copies (same / left to PHP / DIFFERENT):
+
+- Before (fresh `fab60`, `rust-port` at 6094bd4376) → after (fresh `fab61`, this branch):
+  `writes/` (projects, conduit2) 129 / 11 / 0 (140 scenarios) → 137 / 8 / 0 (145):
+  conduit2 66 / 8 → 70 / 6, projects 63 / 3 → 67 / 2. `web-writes/` (dashboard-create,
+  dashboards, diffusion-repository-form, files, commit-edit, lists, revision-edit, spaces,
+  spaces-create, spaces-create-alice) 173 / 17 / 0 (190) → 188 / 15 / 0 (203):
+  dashboard-create 22 / 5 → 29 / 4, dashboards 15 / 2 → 17 / 2, diffusion-repository-form
+  21 / 3 → 23 / 2, commit-edit 8 / 1 → 10 / 0, spaces 18 / 1 → 19 / 2 (two new scenarios, one
+  of them a file left to PHP), spaces-create 9 / 0 → 10 / 0; files, lists, revision-edit and
+  spaces-create-alice unchanged. Verdicts == scenarios everywhere.
+- page-compare `--style phabricator`, admin and alice: `/dashboard/edit/`,
+  `/dashboard/panel/edit/?panelType=text`, `/diffusion/edit/2/`, `/project/edit/1/`,
+  `/spaces/create/`, `/diffusion/commit/edit/102/` (and the 404s of objects the base copy
+  lacks): all `same`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -D
+  warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-conduit`, `phab-db`,
+  `phab-app-project`, `phab-app-dashboard`, `phab-app-diffusion`, `phab-app-differential` and
+  `phab-web`: 1161 passed, 0 failed.

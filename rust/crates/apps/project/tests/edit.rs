@@ -591,12 +591,12 @@ async fn leaves_the_rest_to_php() {
     };
     let edit = |identifier: Value, transactions: Value| json!({"objectIdentifier": identifier, "transactions": transactions});
     for (method, params) in [
-        // Policies, descriptions with remarkup effects.
+        // Policies, descriptions with files.
         (
             "project.edit",
             edit(
                 json!(1),
-                json!([{"type": "description", "value": "Hi @bob"}]),
+                json!([{"type": "description", "value": "See {F1}"}]),
             ),
         ),
         (

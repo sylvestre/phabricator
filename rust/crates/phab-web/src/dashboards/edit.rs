@@ -41,7 +41,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing};
-use phab_app_dashboard::edit::{self, Change, NewObject, NewPanelType, Policies, Target};
+use phab_app_dashboard::edit::{
+    self, Change, NewObject, NewPanelType, Policies, TagChange, Target,
+};
 use phab_app_dashboard::storage::{self, Dashboard, Panel, Policied};
 use phab_conduit::MethodError;
 use phab_conduit::edit::Identifier;
@@ -833,15 +835,40 @@ async fn tags<S: WebState>(state: &S, viewer: &WebUser, phids: &[Phid]) -> Resul
     })
 }
 
-/// Whether the posted tags are the object's, unchanged.
-fn same_tags(request: &LoginRequest, tags: &[Phid]) -> bool {
+/// The tag change of a post against the object's tags `tags`, as the
+/// projects field reads it (`PhabricatorPHIDListEditField`): the posted
+/// tags the form didn't show (`.initial`, read with `getArr()`, so none
+/// when it isn't posted) are added, those it showed and no longer posts
+/// removed; adding a tag the object has or removing one it doesn't has
+/// no effect. Tokens which aren't project PHIDs (hashtags, which
+/// `PhabricatorProjectPHIDResolver` resolves) are left to PHP.
+fn posted_tags(request: &LoginRequest, tags: &[Phid]) -> Result<TagChange, PageError> {
     let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
     let initial: Vec<String> = request
         .array("projectPHIDs.initial")
         .into_iter()
         .map(|(_, value)| value)
         .collect();
-    token_list(request, "projectPHIDs") == tags && initial == tags
+    let posted = token_list(request, "projectPHIDs");
+    if posted
+        .iter()
+        .chain(&initial)
+        .any(|phid| !phid.starts_with("PHID-PROJ-"))
+    {
+        return Err(PageError::Fallback("tags which aren't project PHIDs"));
+    }
+    let mut change = TagChange::default();
+    for phid in &posted {
+        if !initial.contains(phid) && !tags.contains(phid) && !change.added.contains(phid) {
+            change.added.push(phid.clone());
+        }
+    }
+    for phid in &initial {
+        if !posted.contains(phid) && tags.contains(phid) && !change.removed.contains(phid) {
+            change.removed.push(phid.clone());
+        }
+    }
+    Ok(change)
 }
 
 /// The form of portal `portal` in the Phabricator style, under the
@@ -923,16 +950,19 @@ pub(crate) async fn portal_edit<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    if !same_tags(&request, &tags) {
-        return Err(PageError::Fallback("tag changes"));
-    }
+    let tag_change = posted_tags(&request, &tags)?;
     // The editor sets the policies Rust knows the actor keeps
     // (`is_settable_policy()`), as for dashboards and panels.
     let change = Change::Portal {
         name: name.clone(),
         policies: policies.clone(),
+        tags: tag_change.clone(),
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Portal, id), change).await? {
+        // The form again shows the posted tags.
+        if !tag_change.is_empty() {
+            return Err(PageError::Fallback("tag changes PHP refuses"));
+        }
         let values = edit_page::Values {
             view_policy: policies.view,
             edit_policy: policies.edit,
@@ -1046,9 +1076,7 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    if !same_tags(&request, &tags) {
-        return Err(PageError::Fallback("tag changes"));
-    }
+    let tag_change = posted_tags(&request, &tags)?;
     let icon = field(&request, "icon")?;
     // PHP takes any icon its column holds (`varchar(32)`); its form shows
     // only those of the icon set again.
@@ -1062,8 +1090,13 @@ pub(crate) async fn dashboard_edit<S: WebState>(
         icon: icon.clone(),
         layout: layout.clone(),
         policies: policies.clone(),
+        tags: tag_change.clone(),
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Dashboard, id), change).await? {
+        // The form again shows the posted tags.
+        if !tag_change.is_empty() {
+            return Err(PageError::Fallback("tag changes PHP refuses"));
+        }
         known_layout(&layout)?;
         if !known_icon {
             return Err(PageError::Fallback("icons not in the icon set"));
@@ -1209,9 +1242,7 @@ pub(crate) async fn dashboard_create<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    if !same_tags(&request, &[]) {
-        return Err(PageError::Fallback("tag changes"));
-    }
+    let tag_change = posted_tags(&request, &[])?;
     let icon = field(&request, "icon")?;
     // PHP takes any icon its column holds (`varchar(32)`); its form shows
     // only those of the icon set again.
@@ -1225,10 +1256,15 @@ pub(crate) async fn dashboard_create<S: WebState>(
         icon: icon.clone(),
         layout: layout.clone(),
         policies: policies.clone(),
+        tags: tag_change.added.clone(),
     };
     let id = match create_object(state, &viewer, new).await? {
         Ok((id, _)) => id,
         Err(errors) => {
+            // The form again shows the posted tags.
+            if !tag_change.is_empty() {
+                return Err(PageError::Fallback("tag changes PHP refuses"));
+            }
             known_layout(&layout)?;
             if !known_icon {
                 return Err(PageError::Fallback("icons not in the icon set"));

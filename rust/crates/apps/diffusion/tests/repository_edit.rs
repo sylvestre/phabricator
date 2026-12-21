@@ -344,7 +344,7 @@ async fn edits_repositories() {
         ),
         edit(
             json!(1),
-            json!([{"type": "description", "value": "Ask @alice"}]),
+            json!([{"type": "description", "value": "See {F1}."}]),
         ),
         edit(
             json!(1),

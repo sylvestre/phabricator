@@ -294,7 +294,7 @@ async fn panels_and_portals_are_edited_from_the_web() {
 
     // Left to PHP: other changes, missing fields, bad names.
     for (changes, reason) in [
-        (vec![("text", "Hi @bob")], "texts with references"),
+        (vec![("text", "See {F1}")], "texts with files"),
         (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
     ] {
         let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&changes)).await;
@@ -393,7 +393,7 @@ async fn panels_and_portals_are_edited_from_the_web() {
         [r#"PHID-USER-bob {"text":"Bye"}"#]
     );
 
-    // Portals: the tags must be posted unchanged.
+    // Portals: tags which aren't project PHIDs (hashtags) are PHP's.
     let (status, body) = page(&test_db, "/portal/edit/1/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Edit Portal: Home"), "{body}");
@@ -404,10 +404,10 @@ async fn panels_and_portals_are_edited_from_the_web() {
         ("policy.edit", "users"),
     ];
     let mut tagged = portal.to_vec();
-    tagged.push(("projectPHIDs[]", "PHID-PROJ-x"));
+    tagged.push(("projectPHIDs[]", "x"));
     assert_eq!(
         fallback_reason(&post(&test_db, "/portal/edit/1/", &tagged).await),
-        "tag changes"
+        "tags which aren't project PHIDs"
     );
     let response = post(&test_db, "/portal/edit/1/", &portal).await;
     assert_eq!(
@@ -1593,10 +1593,10 @@ async fn dashboards_and_panels_are_created_from_the_web() {
         ("policy.edit", "PHID-USER-bob"),
     ];
     let mut referencing = panel.to_vec();
-    referencing[2] = ("text", "See T1");
+    referencing[2] = ("text", "See {F1}");
     assert_eq!(
         fallback_reason(&post(&test_db, &path, &referencing).await),
-        "texts with references"
+        "texts with files"
     );
     let response = post(&test_db, &path, &panel).await;
     assert_eq!(

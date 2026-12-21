@@ -101,13 +101,8 @@ pub(super) fn minus(from: &[String], other: &[String]) -> Vec<String> {
 
 /// The application database holding the edges of `phid` as a source.
 pub(super) fn edge_database(phid: &str) -> Result<&'static str, MethodError> {
-    match Phid::new(phid).phid_type() {
-        PhidType::USER => Ok("user"),
-        PhidType::PROJECT => Ok("project"),
-        PhidType::REVISION => Ok("differential"),
-        PhidType::COMMIT => Ok("repository"),
-        _ => Err(MethodError::Unsupported("edges of other objects")),
-    }
+    phab_db::edges::edge_database(Phid::new(phid).phid_type())
+        .ok_or(MethodError::Unsupported("edges of other objects"))
 }
 
 /// Whether every user exists.

@@ -266,9 +266,11 @@ pub(super) fn auditor_map(audits: &[Audit]) -> Vec<(String, String)> {
 pub(super) fn new_auditors(
     old: &[(String, String)],
     operation: Operation,
-    phids: &[String],
+    (phids, removed): (&[String], &[String]),
 ) -> Vec<(String, String)> {
     let mut auditors: Vec<(String, String)> = old.to_vec();
+    // `-` goes first: an auditor removed and added again comes last.
+    auditors.retain(|(phid, _)| !removed.contains(phid));
     if operation == Operation::Remove {
         auditors.retain(|(phid, _)| !phids.contains(phid));
     }
@@ -412,7 +414,7 @@ mod tests {
     fn edits_auditors_like_php() {
         let old = pairs(&[("a", ACCEPTED), ("b", AUDIT_REQUESTED)]);
         assert_eq!(
-            new_auditors(&old, Operation::Add, &strings(&["c", "a"])),
+            new_auditors(&old, Operation::Add, (&strings(&["c", "a"]), &[])),
             pairs(&[
                 ("a", ACCEPTED),
                 ("b", AUDIT_REQUESTED),
@@ -420,11 +422,20 @@ mod tests {
             ])
         );
         assert_eq!(
-            new_auditors(&old, Operation::Remove, &strings(&["a", "x"])),
+            new_auditors(&old, Operation::Remove, (&strings(&["a", "x"]), &[])),
             pairs(&[("b", AUDIT_REQUESTED)])
         );
         assert_eq!(
-            new_auditors(&old, Operation::Set, &strings(&["c", "a"])),
+            new_auditors(&old, Operation::Set, (&strings(&["c", "a"]), &[])),
+            pairs(&[("c", AUDIT_REQUESTED), ("a", ACCEPTED)])
+        );
+        // `+` and `-` together: the removed one goes first.
+        assert_eq!(
+            new_auditors(
+                &old,
+                Operation::Add,
+                (&strings(&["c", "a"]), &strings(&["a", "b"]))
+            ),
             pairs(&[("c", AUDIT_REQUESTED), ("a", ACCEPTED)])
         );
         assert!(!auditors_differ(

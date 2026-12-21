@@ -81,6 +81,9 @@ fn unsupported(what: &'static str) -> MethodError {
 struct ListEdit {
     operation: Operation,
     phids: Vec<String>,
+    /// With [`Operation::Add`], the PHIDs one edit form transaction removes
+    /// too (`-` with `+`), which only the web's auditors make.
+    removed: Vec<String>,
 }
 
 /// One transaction of the request.
@@ -135,12 +138,36 @@ fn list_edit(operation: &str, value: &Value, types: &[&str]) -> Result<ListEdit,
             phids.push(phid.to_owned());
         }
     }
-    Ok(ListEdit { operation, phids })
+    Ok(ListEdit {
+        operation,
+        phids,
+        removed: Vec::new(),
+    })
+}
+
+/// The edit form's auditor transaction which adds and removes
+/// (`{"+": [...], "-": [...]}`, as `PhabricatorPHIDListEditField` makes it
+/// against the `.initial` values): a web edit's only, which Conduit can't
+/// say.
+fn web_auditor_edit(value: &Value) -> Result<ListEdit, MethodError> {
+    let list = |key: &str| -> Result<Vec<String>, MethodError> {
+        let added = list_edit("add", &value[key], &["PHID-USER-", "PHID-PROJ-"])?;
+        Ok(added.phids)
+    };
+    Ok(ListEdit {
+        operation: Operation::Add,
+        phids: list("+")?,
+        removed: list("-")?,
+    })
 }
 
 /// The transactions of the request, as the edit types build them: one of
 /// each, and one action.
-fn changes(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Vec<Change>, MethodError> {
+fn changes(
+    request: &ApiRequest<'_>,
+    raw: &[RawTransaction],
+    source: &str,
+) -> Result<Vec<Change>, MethodError> {
     let families: Vec<&str> = raw
         .iter()
         .map(|xaction| {
@@ -170,6 +197,9 @@ fn changes(request: &ApiRequest<'_>, raw: &[RawTransaction]) -> Result<Vec<Chang
         } else {
             let value = &xaction.value;
             match kind.split_once('.') {
+                Some(("auditors", "edit")) if source == db_editor::WEB_SOURCE => {
+                    Change::Auditors(web_auditor_edit(value)?)
+                }
                 Some(("auditors", operation)) => {
                     Change::Auditors(list_edit(operation, value, &["PHID-USER-", "PHID-PROJ-"])?)
                 }
@@ -645,6 +675,9 @@ fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: &[String]) -> Vec
     {
         result.retain(|phid| !edit.phids.contains(phid));
     }
+    if let Some(edit) = edit {
+        result.retain(|phid| !edit.removed.contains(phid));
+    }
     result
 }
 
@@ -816,7 +849,7 @@ async fn plan_auditors(
     can_author_close: bool,
 ) -> Result<(Planned, Vec<i64>, Vec<audits::Write>), MethodError> {
     let old = audits::auditor_map(&target.audits);
-    let new = audits::new_auditors(&old, edit.operation, &edit.phids);
+    let new = audits::new_auditors(&old, edit.operation, (&edit.phids, &edit.removed));
     let added: Vec<String> = new
         .iter()
         .filter(|(phid, _)| !old.iter().any(|(known, _)| known == phid))
@@ -1614,7 +1647,7 @@ impl CommitEdit {
         let raw = edit::raw_transactions(request)?;
         // Commits can't be created (a "No One" creation policy).
         let identifier = edit::identifier(request)?.ok_or_else(|| unsupported("creations"))?;
-        let changes = changes(request, &raw)?;
+        let changes = changes(request, &raw, source)?;
         let target = load(request, identifier).await?;
         let plan = plan(request, &target, changes, (actor, source)).await?;
         write(request, &target, &plan).await?;
@@ -1659,6 +1692,7 @@ mod tests {
         ListEdit {
             operation,
             phids: strings(phids),
+            removed: Vec::new(),
         }
     }
 
