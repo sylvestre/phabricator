@@ -6527,3 +6527,99 @@ Parity on fresh copies (same / left to PHP / DIFFERENT):
   warnings`, `test-nginx-routing.sh` (0 failures); tests of `phab-conduit`, `phab-db`,
   `phab-app-project`, `phab-app-dashboard`, `phab-app-diffusion`, `phab-app-differential` and
   `phab-web`: 1161 passed, 0 failed.
+
+## 2026-12-21: modern style of the newer forms and dialogs (branch `wip/modern-tail`)
+
+This branch continues `wip/modern-errors` for the forms and dialogs ported since then. They were
+still sent to PHP (421) in the modern style (`phab_style=modern`). Each one keeps its handler:
+the same application, capability, policy and CSRF checks, and the same validation. Nothing is
+written on an error, and the response is marked `style::unwritten`, so the Phabricator style
+keeps PHP's page. Only the rendering differs. The shared pieces are reused:
+`templates/form_errors.html`, `ModernDialog`, and the modern templates of each form.
+`DialogField` gained `textarea()` (a `multiline` field), `with_error()` and `with_hint()`.
+Workflow, Ajax and Quicksand requests stay with PHP's JSON.
+
+Now drawn in the modern style (28 sites):
+
+- Repository form (`/diffusion/edit/<id>/page/<page>/`):
+  - The pages other than Basics that Rust writes (Branches, Encoding, Staging, Automation,
+    Storage, …) are modern dialogs. They post the same fields with `editEngine=true`, and PHP's
+    warnings (Track Only, staging instructions) are shown as hints.
+  - Posts without `editEngine` show these dialogs, as a GET does.
+  - The validation errors of the other pages are shown on the dialogs, with the posted values.
+  - Basics: the empty-name and lowercase-callsign errors (`Callsign Invalid`), and the
+    Conduit-side validation errors, with `Required` / `Invalid` markers.
+- Spaces (`/spaces/edit/<id>/`, `/spaces/create/`): PHP's refusals ("Spaces must have a name.",
+  invalid policies), with a `Required` marker on the name.
+- Webhooks (`/herald/webhook/edit/<id>/`):
+  - The form errors (name, URI, status, policies), with the posted values.
+  - A post without `editEngine` shows the form (CSRF checked when `__form__` is there).
+- Relationships (`/search/rel/…`): the "Invalid Relationship" and "Circular Dependency"
+  refusals (the cycle path as text), as dialogs.
+- Revision form (`/differential/revision/edit/<id>/`):
+  - The errors (empty title, policies which exclude the actor, texts which read as commit
+    message fields), on the form with the posted values. The policy checks are the same in
+    both styles.
+  - Posts without `editEngine` show the form.
+- Projects (`/project/edit/<id>/`): policies which exclude the viewer (the form, with the
+  posted policies and name), and refused renames (another project's name).
+- People admin: the welcome mail form (`/people/welcome/<id>/`), with PHP's three paragraphs
+  and the "Custom Message" text area.
+- Subscriptions: the "Automatically Subscribed" refusal.
+- Services: the syntax highlighting and "view as" choosers (`/services/highlight/`,
+  `/services/viewas/`), as dialogs with a select.
+- Files:
+  - The upload form (`/file/upload/`) and its "You must select a file to upload." error,
+    with the posted name.
+  - The curtain posts which aren't a form.
+- Diffs (`/differential/diff/create/`): the attach and policy errors, on the modern form.
+- Settings: the external editor pattern refusal, with the posted value and an `Invalid` marker.
+- Harbormaster:
+  - Build command refusals (pause, restart, …; "No Build Plan Permission", "Already
+    Restarting", …), as dialogs.
+  - Plan edit: a policy which excludes the viewer (the posted name and policies), and posts
+    without `editEngine`.
+- Diffusion URI edit: posts without `editEngine` show the form.
+- Dashboards: every dialog of the install workflow (`/dashboard/install/<id>/…`): the menu
+  choice, the modes, "No Permission", the confirmations and the object chooser with its errors
+  ("Choose a valid object.").
+- Revision searches (`/differential/`): the saved query posts. Only the advanced search form
+  posted without `__form__` stays with PHP.
+
+Counts: modern-style fallback sites in `phab-web/src` went from about 46 to 18. This uses the
+same heuristic as `wip/modern-errors`: each `Fallback` reached only in the modern style,
+outside workflow requests.
+
+Still with PHP in the modern style (18):
+
+- Read pages and features not drawn by Rust's modern templates (13):
+  - revision lines and comparisons between diffs (`revision.rs`);
+  - dashboard panel rendering, fulltext results, and file engine keys and lines;
+  - conduit method doc pages;
+  - two home page cases (a query string, a customized menu);
+  - the settings activity logs panel;
+  - Harbormaster saved buildable queries;
+  - `web_edit` previews;
+  - the revision advanced search form without `__form__`.
+- By rule (4): one-time login, email verification, conduit tokens and the temporary tokens
+  panel (with MFA, passwords and OAuth, out of scope).
+- Workflow requests (`error_pages::workflow_result`, 1).
+
+Verification:
+
+- page-compare `--style phabricator` on a fresh `fab60` (from `/tmp/parity-dumps/cebu-20261216.sql`,
+  built from this branch): alice 841 / 10 / 4, admin (`--viewer-pages admin`) 897 / 22 / 4.
+  This is the same as `fabrique-20261220.4`. The 4 DIFFERENT are D9115's, as before.
+- `parity-all.sh` on a fresh `fab61`, run on the touched web-writes corpora
+  (`web-writes/(dashboard-install|differential-diffs|differential-saved-queries|diffusion-admin|diffusion-repository-form|files$|harbormaster|herald-webhook|people-admin|projects-alice|relationships|revision-edit|settings|spaces|subscriptions)`,
+  29 corpora, Phabricator style): 539 / 34 / 0 (573 scenarios, verdicts == scenarios).
+- Tests with MySQL of `phab-web`: 40 test targets, 0 failed. These tests asserted the old
+  fallbacks and now assert the modern pages, their structure, escaping and "nothing written":
+  `dashboard_edit`, `diff_create`, `diffusion`, `files`, `harbormaster`, `herald_edit`,
+  `people_admin`, `project_edit`, `relationships`, `revision_edit`, `saved_queries`,
+  `settings_actions`, `system` and `web_edit`.
+- `cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings`, and `test-nginx-routing.sh` (0 failures) are clean.
+- The shared tmpfs test MySQL (`phab-rust-test-mysql-tmp`, 13307) crashed during this branch's
+  test run (InnoDB abort after "table is full"). The tests ran on a separate tmpfs server
+  started for this branch on 13318 instead.
