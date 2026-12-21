@@ -735,19 +735,14 @@ pub(crate) async fn post<S: WebState>(
         .await?;
     let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if uri.path() == "/differential/query/edit/" {
-        // `processEditRequest()` reads nothing of the post: the page is
-        // the GET's. Workflow requests and form posts whose CSRF token
-        // PHP may check are PHP's.
+        // `processEditRequest()` reads nothing of the post, nor checks its
+        // CSRF token (it never asks `isFormPost()`): the page is the GET's.
+        // Workflow requests are PHP's.
         if style != Style::Phabricator {
             return Err(PageError::Fallback("the query editor"));
         }
         if crate::workflow::is_ajax(&form) || crate::workflow::is_quicksand(&form) {
             return Err(PageError::Fallback("a workflow request"));
-        }
-        if crate::workflow::is_form_post(&form)
-            && crate::workflow::validate_csrf(state, &viewer, &form).is_err()
-        {
-            return Err(PageError::Fallback("invalid CSRF tokens"));
         }
         return crate::revision_list::render_manage(state, &viewer, &headers, uri.query())
             .await;

@@ -725,6 +725,18 @@ UNPORTED_ROUTE_PAGES = [
     "/people/new/bogus/",
 ]
 
+# The pages of `wip/last-misc`: Differential's "Saved Queries", R2's URIs
+# in the Phabricator style, the history of repositories with transactions,
+# and Basics of a new repository with a fetch error (its notice and "Raw
+# Error"). Basics of rVCT is left out: Rust's host has no `hg`, so PHP draws
+# it.
+LAST_MISC_PAGES = [
+    "/differential/query/edit/", "/diffusion/2/uri/view/101/", "/diffusion/2/uri/view/102/",
+    "/source/vct/manage/history/", "/source/fabrique-contract/manage/",
+    "/source/fabrique-contract/manage/basics/", "/source/fabrique-contract/manage/history/",
+    "/diffusion/2/manage/history/",
+]
+
 PHABRICATOR_PAGES = [
     "/differential/", "/differential/query/active/",
     "/differential/query/action-with-needs-changes/",
@@ -763,7 +775,7 @@ PHABRICATOR_PAGES = [
      + HERALD_EDIT_ALICE_PAGES
      + SMALL_APP_PAGES
      + WEBHOOK_PAGES + SPACE_EDIT_PAGES + MAIL_PAGES + AUTH_PAGES
-     + UNPORTED_ROUTE_PAGES)
+     + UNPORTED_ROUTE_PAGES + LAST_MISC_PAGES)
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
