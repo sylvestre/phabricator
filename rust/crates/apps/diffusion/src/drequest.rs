@@ -44,11 +44,24 @@ impl DiffusionRequest {
     /// the deprecated `callsign`), with the call's `branch`, `path` and
     /// `commit`.
     pub async fn from_query(request: &ApiRequest<'_>) -> Result<Self, MethodError> {
+        Self::from_query_of(request, false).await
+    }
+
+    /// [`Self::from_query()`] for the pages which run no VCS command (the
+    /// management and edit pages): Mercurial repositories too, whose
+    /// default branch is `default` (`DiffusionMercurialRequest`).
+    pub async fn from_query_without_commands(
+        request: &ApiRequest<'_>,
+    ) -> Result<Self, MethodError> {
+        Self::from_query_of(request, true).await
+    }
+
+    async fn from_query_of(request: &ApiRequest<'_>, any_vcs: bool) -> Result<Self, MethodError> {
         let identifier = match request.value("repository") {
             None | Some(Value::Null) => request.value("callsign"),
             some => some,
         };
-        match Self::load(request, identifier, request.value("path")).await? {
+        match Self::load_of(request, identifier, request.value("path"), any_vcs).await? {
             Some(drequest) => Ok(drequest),
             None => Err(pager::core_error(format!(
                 "Repository \"{}\" is not a valid repository.",
@@ -63,6 +76,16 @@ impl DiffusionRequest {
         request: &ApiRequest<'_>,
         identifier: Option<&Value>,
         path: Option<&Value>,
+    ) -> Result<Option<Self>, MethodError> {
+        Self::load_of(request, identifier, path, false).await
+    }
+
+    /// [`Self::load()`], Mercurial repositories too with `any_vcs`.
+    async fn load_of(
+        request: &ApiRequest<'_>,
+        identifier: Option<&Value>,
+        path: Option<&Value>,
+        any_vcs: bool,
     ) -> Result<Option<Self>, MethodError> {
         let identifier = match identifier {
             None | Some(Value::Null) => {
@@ -109,7 +132,7 @@ impl DiffusionRequest {
         if rows::opt_text(&row, "almanacServicePHID")?.is_some_and(|phid| !phid.is_empty()) {
             return Err(MethodError::Unsupported("calls proxied to a cluster"));
         }
-        if repository.vcs != "git" {
+        if repository.vcs != "git" && !(any_vcs && repository.vcs == "hg") {
             return Err(MethodError::Unsupported("Mercurial repositories"));
         }
         let local_path = rows::opt_text(&row, "localPath")?.unwrap_or_default();

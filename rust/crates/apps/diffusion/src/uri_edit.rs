@@ -130,6 +130,8 @@ struct RepositoryRow {
     id: i64,
     phid: String,
     details: Map<String, Value>,
+    /// `git` or `hg`.
+    vcs: String,
 }
 
 /// The URI and its repository, with `CAN_VIEW` on the repository (the
@@ -202,8 +204,9 @@ async fn load_repository(
         .bind(found.id)
         .fetch_one(database.pool())
         .await?;
-    if rows::text(&row, "versionControlSystem")? != "git" {
-        return Err(unsupported("URIs of repositories other than Git"));
+    let vcs = rows::text(&row, "versionControlSystem")?;
+    if vcs != "git" && vcs != "hg" {
+        return Err(unsupported("URIs of Subversion repositories"));
     }
     if rows::opt_text(&row, "almanacServicePHID")?.is_some_and(|phid| !phid.is_empty()) {
         return Err(unsupported("repositories served by a cluster"));
@@ -217,6 +220,7 @@ async fn load_repository(
         id: rows::int(&row, "id")?,
         phid: rows::text(&row, "phid")?,
         details,
+        vcs,
     })
 }
 
@@ -354,8 +358,12 @@ fn final_effects(
                 return Ok("<void>/".to_owned());
             }
             let display = uri.effective_uri()?.to_uri_string();
-            remote_uri::normalized_git(&display, &domains)
-                .ok_or(unsupported("URIs PhutilURI may read differently"))
+            let normalized = if repository.vcs == "hg" {
+                remote_uri::normalized_hg(&display, &domains)
+            } else {
+                remote_uri::normalized_git(&display, &domains)
+            };
+            normalized.ok_or(unsupported("URIs PhutilURI may read differently"))
         })
         .collect::<Result<_, _>>()?;
     Ok(FinalEffects { details, index })
@@ -501,7 +509,7 @@ impl AttachedUri {
 ///
 /// # Errors
 ///
-/// [`MethodError::Unsupported`] for repositories other than Git.
+/// [`MethodError::Unsupported`] for Subversion repositories.
 pub async fn attached_uris(
     database: &Database,
     phid: &str,
@@ -515,8 +523,8 @@ pub async fn attached_uris(
         .fetch_optional(database.pool())
         .await?
         .ok_or(unsupported("unknown repositories"))?;
-    if rows::text(&row, "versionControlSystem")? != "git" {
-        return Err(unsupported("URIs of repositories other than Git"));
+    if !matches!(rows::text(&row, "versionControlSystem")?.as_str(), "git" | "hg") {
+        return Err(unsupported("URIs of Subversion repositories"));
     }
     let uris = repository_uris(database, phid).await?;
     Ok(uris

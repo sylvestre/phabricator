@@ -23,6 +23,7 @@ pub mod buildable;
 mod constraints;
 pub mod drafts;
 pub mod engine;
+pub mod manual;
 pub mod message;
 pub mod object_edit;
 pub mod plan;

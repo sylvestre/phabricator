@@ -1399,15 +1399,43 @@ pub(crate) async fn plan_run<S: WebState>(
     let mut error = None;
     let mut value = String::new();
     let mut posted = None;
+    let mut label = "Required";
     if form.is_post() {
         web_edit::check_form_post(state, &viewer, &form)?;
         form.str("buildablePHID")
             .unwrap_or_default()
             .clone_into(&mut value);
         if phab_core::php::is_truthy_str(&value) {
-            return Err(PageError::Fallback("running plans manually"));
+            match named_buildable(state, &viewer, &value).await? {
+                Some((buildable, container)) => {
+                    check_writes(state)?;
+                    if !phab_app_harbormaster::manual::steps_are_inert(state.database(), &plan.phid)
+                        .await?
+                    {
+                        return Err(PageError::Fallback("steps which act when a build starts"));
+                    }
+                    let actor = viewer.user.phid.as_str();
+                    let id = phab_app_harbormaster::manual::run(
+                        state.database(),
+                        (actor, &plan.phid),
+                        (&buildable, &container),
+                        state.now(),
+                    )
+                    .await?;
+                    let done = format!("/B{id}");
+                    if crate::workflow::is_workflow(&form) {
+                        return crate::workflow::redirect(state, &viewer, &form, Some(&done)).await;
+                    }
+                    return Ok(form.redirect(state.config(), &done));
+                }
+                None => {
+                    error = Some("Enter the name of a revision or commit.");
+                    label = "Invalid";
+                }
+            }
+        } else {
+            error = Some("You must choose a revision or commit to build.");
         }
-        error = Some("You must choose a revision or commit to build.");
         posted = form.str("buildablePHID").map(str::to_owned);
     }
     let title = "Run Build Plan Manually";
@@ -1427,9 +1455,103 @@ pub(crate) async fn plan_run<S: WebState>(
             .into_response(),
         ));
     }
-    let response = run_dialog(state, &viewer, &form, (id, cancel), posted).await?;
+    let response = run_dialog(state, &viewer, &form, (id, cancel), (posted, label)).await?;
     // Nothing is written.
     Ok(crate::style::unwritten(response))
+}
+
+/// `D123` (any case), as `DifferentialRevisionPHIDType` names revisions.
+fn revision_name(name: &str) -> Option<i64> {
+    let digits = name.strip_prefix(['D', 'd'])?;
+    if digits.starts_with('0') || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// Whether `name` matches `getCommitObjectNamePattern()` with a hash: a
+/// qualified one (`rXYZ`, `rXYZ:` or `R1:`, then 5 to 40 hex digits) or a
+/// bare one (7 to 40).
+fn commit_name(name: &str) -> bool {
+    let is_hash = |text: &str, min: usize| {
+        (min..=40).contains(&text.len())
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    let qualified = if let Some(rest) = name.strip_prefix('r') {
+        let callsign = rest.bytes().take_while(u8::is_ascii_uppercase).count();
+        (callsign > 0).then(|| {
+            let rest = &rest[callsign..];
+            rest.strip_prefix(':').unwrap_or(rest)
+        })
+    } else if let Some(rest) = name.strip_prefix('R') {
+        rest.split_once(':')
+            .filter(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(_, hash)| hash)
+    } else {
+        None
+    };
+    match qualified {
+        Some(hash) => is_hash(hash, 5),
+        None => is_hash(name, 7),
+    }
+}
+
+/// The buildable PHID and container of the object `name` names
+/// (`PhabricatorObjectQuery::withNames()`, then
+/// `HarbormasterBuildableInterface`): a revision's active diff, or a commit
+/// and its repository. `None` is PHP's "Invalid": a revision which doesn't
+/// exist, or a name no object type reads (one starting with a space). Other
+/// names, hidden objects and names of several types are left to PHP.
+async fn named_buildable<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    name: &str,
+) -> Result<Option<(String, String)>, PageError> {
+    let unsupported = || PageError::Fallback("running plans manually on these objects");
+    if name.starts_with(|c: char| c.is_ascii_whitespace()) {
+        return Ok(None);
+    }
+    let revision = revision_name(name);
+    let commit = commit_name(name);
+    match (revision, commit) {
+        (Some(id), false) => {
+            let database = state.database();
+            let Some(found) = phab_app_differential::storage::load_revisions_by_id(database, &[id])
+                .await?
+                .pop()
+            else {
+                return Ok(None);
+            };
+            let found = web_edit::load_revision(state, viewer, Some(found))
+                .await
+                .map_err(|_| unsupported())?;
+            let diff = found.active_diff_phid.ok_or_else(unsupported)?;
+            Ok(Some((diff.into_string(), found.phid.into_string())))
+        }
+        (None, true) => {
+            let found = phab_app_differential::commit::load_visible_by_identifiers(
+                state.database(),
+                state.config(),
+                &viewer.user.viewer(),
+                &[name.to_owned()],
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?;
+            let mut commits = found.into_values();
+            match (commits.next(), commits.next()) {
+                (Some(commit), None) => Ok(Some((
+                    commit.phid.into_string(),
+                    commit.repository.phid.into_string(),
+                ))),
+                _ => Err(unsupported()),
+            }
+        }
+        _ => Err(unsupported()),
+    }
 }
 
 /// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
@@ -1441,7 +1563,7 @@ async fn run_dialog<S: WebState>(
     viewer: &WebUser,
     form: &LoginRequest,
     (id, cancel): (i64, String),
-    posted: Option<String>,
+    (posted, label): (Option<String>, &str),
 ) -> Result<Response, PageError> {
     let title = "Run Build Plan Manually";
     let is_post = form.is_post();
@@ -1467,7 +1589,7 @@ async fn run_dialog<S: WebState>(
         caption: None,
     };
     let field = if is_post {
-        Control::Error(Box::new(field), "Required".to_owned())
+        Control::Error(Box::new(field), label.to_owned())
     } else {
         field
     };

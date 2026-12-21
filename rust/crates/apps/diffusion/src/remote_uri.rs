@@ -221,6 +221,35 @@ pub fn normalized_git(display: &str, domains: &[(&str, String)]) -> Option<Strin
     Some(format!("{domain}/{}", phabricator_path(path)))
 }
 
+/// `getNormalizedURI()` of `ArcanistRepositoryURINormalizer` for a
+/// Mercurial URI: the path of a URI with a protocol, the whole text of one
+/// without (`TYPE_MERCURIAL` keeps a `.git` suffix), then the domain as for
+/// Git.
+pub fn normalized_hg(display: &str, domains: &[(&str, String)]) -> Option<String> {
+    let uri = RemoteUri::parse(display)?;
+    if uri.git {
+        // `getProtocol()` of a Git-style URI is `ssh`, but `PhutilURI`'s
+        // reading of it as a Mercurial one is left to PHP.
+        return None;
+    }
+    let domain = if uri.domain.is_empty() {
+        "<void>".to_owned()
+    } else {
+        let domain = uri.domain.to_ascii_lowercase();
+        domains
+            .iter()
+            .find(|(_, value)| *value == domain)
+            .map_or(domain, |(key, _)| (*key).to_owned())
+    };
+    let path = if uri.protocol.is_empty() {
+        display
+    } else {
+        &uri.path
+    };
+    let path = path.trim_matches('/');
+    Some(format!("{domain}/{}", phabricator_path(path)))
+}
+
 /// `^(diffusion/(?:[A-Z]+|\d+))`: a Phabricator path stripped to its
 /// callsign or ID.
 fn phabricator_path(path: &str) -> &str {
