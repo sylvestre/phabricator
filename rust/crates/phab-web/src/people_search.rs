@@ -534,7 +534,7 @@ async fn save_from_get<S: WebState>(
         key: String::new(),
         parameters: parameters.clone(),
     };
-    saved_params(&saved, viewer.user.is_admin)?;
+    saved_params(&saved)?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE.class,
@@ -548,12 +548,8 @@ async fn save_from_get<S: WebState>(
 /// `user.search`'s constraints and order of a saved query, as
 /// `buildQueryFromParameters()` reads its parameters; what Rust doesn't
 /// run (a fulltext query, IDs, PHIDs, dates, orders but the builtin ones,
-/// "Has MFA" for others than administrators, PHP's constraint exception)
-/// is PHP's.
-fn saved_params(
-    saved: &crate::search_form::SavedQuery,
-    is_admin: bool,
-) -> Result<Map<String, Value>, PageError> {
+/// "Has MFA") is PHP's.
+fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Value>, PageError> {
     let mut known = vec!["usernames", "nameLike", "mfa", "order", "query", "ids", "phids"];
     known.extend(["createdStart", "createdEnd"]);
     known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
@@ -580,11 +576,10 @@ fn saved_params(
             constraints.insert(key.to_owned(), json!(value));
         }
     }
-    if let Some(value) = saved.three_state("mfa")? {
-        if !is_admin {
-            return Err(PageError::Fallback("the MFA constraint for other viewers"));
-        }
-        constraints.insert("mfa".to_owned(), json!(value));
+    // `user.search` doesn't take "Has MFA" (`withIsEnrolledInMultiFactor()`),
+    // which other viewers than administrators can't use.
+    if saved.three_state("mfa")?.is_some() {
+        return Err(PageError::Fallback("the MFA constraint"));
     }
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
@@ -669,7 +664,7 @@ async fn render_saved<S: WebState>(
         return Err(PageError::Fallback("saved search queries"));
     }
     let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
-    let params = saved_params(&saved, is_admin)?;
+    let params = saved_params(&saved)?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
             .await?;

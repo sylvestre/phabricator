@@ -1651,6 +1651,21 @@ impl<'a> PhuiTimeline<'a> {
         transactions: &'a [Transaction],
         title: impl Fn(&Transaction) -> Result<Option<Title>, PageError>,
     ) -> Result<Self, PageError> {
+        Self::load_page(state, (scope, viewer), (transactions, None), title).await
+    }
+
+    /// [`Self::load()`] of the page the cursor names (the newest without
+    /// one), as `/transactions/showolder/` loads it: the cursor must be a
+    /// transaction of the object the viewer sees (PHP fails otherwise).
+    pub(crate) async fn load_page<S: WebState>(
+        state: &S,
+        (scope, viewer): (&Scope, &WebUser),
+        (transactions, cursor): (
+            &'a [Transaction],
+            Option<crate::herald::rule_page::TimelineCursor>,
+        ),
+        title: impl Fn(&Transaction) -> Result<Option<Title>, PageError>,
+    ) -> Result<Self, PageError> {
         if state.config().truthy("phabricator.developer-mode") {
             return Err(PageError::Fallback("developer mode's titles"));
         }
@@ -1669,8 +1684,13 @@ impl<'a> PhuiTimeline<'a> {
             .zip(visible)
             .filter_map(|(transaction, visible)| visible.then_some(transaction))
             .collect();
-        // The newest page (`executeWithCursorPager()`).
-        let (visible, next_page) = crate::herald::rule_page::page_of(visible, None);
+        if let Some(cursor) = cursor
+            && !visible.iter().any(|transaction| transaction.id == cursor.id())
+        {
+            return Err(PageError::Fallback("a cursor outside the timeline"));
+        }
+        // The page (`executeWithCursorPager()`).
+        let (visible, next_page) = crate::herald::rule_page::page_at(visible, cursor);
         let mut shown = Vec::new();
         for transaction in visible {
             if transaction.comment_phid.is_some() {
@@ -1748,6 +1768,42 @@ impl<'a> PhuiTimeline<'a> {
             Some(next) => Some(timeline::older_href(object.as_str(), next, (None, None))),
             None => None,
         };
+        let events = self.events(resources, object)?;
+        Ok(timeline::render_paged(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+            &json!([]),
+            terminate,
+        ))
+    }
+
+    /// The events as `/transactions/showolder/` answers them, with the
+    /// link to the next page, which keeps the request's quote target.
+    pub(crate) fn render_older(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        quote: (Option<&str>, Option<&str>),
+    ) -> Result<String, PageError> {
+        let older = self
+            .next_page
+            .map(|next| timeline::older_href(object.as_str(), next, quote));
+        let events = self.events(resources, object)?;
+        Ok(timeline::render_older(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+        ))
+    }
+
+    /// The timeline's events, their titles rendered.
+    fn events(
+        &self,
+        resources: &mut Resources,
+        object: &Phid,
+    ) -> Result<Vec<timeline::Event>, PageError> {
         let mut events = Vec::new();
         for group in &self.groups {
             let mut titles = Vec::new();
@@ -1780,14 +1836,40 @@ impl<'a> PhuiTimeline<'a> {
                 titles,
             });
         }
-        Ok(timeline::render_paged(
-            resources,
-            chrome,
-            (&events, older.as_deref()),
-            &json!([]),
-            terminate,
-        ))
+        Ok(events)
     }
+}
+
+/// The events of a build plan's timeline as `/transactions/showolder/`
+/// answers them: the page the cursor names, with the link to the next
+/// one.
+/// Plans which don't load or the viewer can't see (PHP's 404) are PHP's.
+pub(crate) async fn plan_older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, cursor, quote): (
+        &Phid,
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (Option<&str>, Option<&str>),
+    ),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    viewer.require_application(state, super::APPLICATION).await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(phid))
+        .await
+        .map_err(method_error)?
+        .remove(phid)
+        .ok_or(PageError::Fallback("objects which don't load"))?;
+    let transactions =
+        harbormaster::transactions(state.database(), TransactionTable::Plan, &plan.phid).await?;
+    let timeline =
+        PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), plan_title)
+            .await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &chrome, &plan.phid, quote)
 }
 
 /// `GET /harbormaster/step/view/<id>/` in the Phabricator style
