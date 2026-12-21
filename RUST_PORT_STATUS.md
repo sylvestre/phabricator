@@ -7416,3 +7416,7 @@ medium 116, rare 2,640), then a hand-written ranking of what real users hit.
 - Next (FALLBACK_AUDIT.md): the pagers of the other lists (projects, Herald rules,
   notifications, commits, repositories, builds, dashboards: S each), the default query with
   parameters (a GET which saves a query: M), logged-out viewers on a public install (L).
+- Tests of the touched crates (`phab-web`, `phab-app-differential`) with MySQL: 917 passed, 0
+  failed (the styles test which asserted the file list's `?after=1` fallback now asserts Rust's
+  page). `cargo +nightly fmt --check`, workspace clippy `-D warnings` and `test-nginx-routing.sh`
+  (0 failures) are clean.

@@ -3164,13 +3164,18 @@ async fn file_herald_and_repository_lists_render_in_both_styles() {
         .await;
     }
     for path in [
-        "/file/?after=1",
+        "/file/?order=oldest",
+        "/file/?after=0",
+        "/file/?after=1&before=2",
         "/herald/?order=oldest",
         "/diffusion/?status=open",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
+    // The pager's cursor pages are Rust's.
+    let response = get(&test_db, "/file/?after=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
     test_db.drop_databases().await;
 }
 
