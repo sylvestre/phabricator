@@ -43,6 +43,10 @@ import sys
 # `PHAB_COMPARE_PROXY` and `PHAB_COMPARE_NGINX` name another stack (as in
 # `write-parity.py`).
 PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
+# `PAGE_COMPARE_RUST_FIRST=1` asks Rust before PHP (in the Phabricator
+# style), to compare how Rust draws what PHP caches on its first visit
+# (a profile image's `user_cache` row deleted beforehand, for instance).
+RUST_FIRST = os.environ.get("PAGE_COMPARE_RUST_FIRST") == "1"
 STACK = "http://phabricator.test"
 
 PAGES = [
@@ -956,8 +960,12 @@ def fetch_phabricator(path, phsid, rust):
 def compare_phabricator(phsid, pages):
     print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
     for path in pages:
-        php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
-        rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+        if RUST_FIRST:
+            rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
+            php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+        else:
+            php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
+            rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
         if served is None:
             verdict = "(PHP serves it)"
         elif isinstance(served, str):

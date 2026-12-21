@@ -522,10 +522,19 @@ impl Chrome {
         // The viewer's own picture: PHP reads its cache row without checking
         // its version when the session's copy is stale (`requireCacheData()`
         // then `PhabricatorUserCache::readCaches()`), unless the request
-        // rewrote it first; only a valid row is certain.
-        let profile_image = phab_app_people::profile_image::cached_uri(database, config, user)
-            .await?
-            .ok_or(PageError::Fallback("profile images PHP must cache"))?;
+        // rewrote it first (a query of the viewer with their picture, as
+        // handles make): a stale row is PHP's. Without a row, PHP computes
+        // the value (`newValueForUsers()`), as Rust does, and caches it.
+        let profile_image =
+            match phab_app_people::profile_image::cached_uri(database, config, user).await? {
+                Some(uri) => uri,
+                None if !phab_app_people::profile_image::has_cache_row(database, user).await? => {
+                    crate::profile_images::uri(database, config, user)
+                        .await?
+                        .ok_or(PageError::Fallback("profile images PHP must cache"))?
+                }
+                None => return Err(PageError::Fallback("profile images PHP must cache")),
+            };
         let notifications =
             if crate::harbormaster::can_use(state, viewer, "PhabricatorNotificationsApplication")
                 .await?
