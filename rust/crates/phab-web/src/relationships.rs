@@ -37,10 +37,10 @@
 //! in JSON), Quicksand and workflow requests without Ajax, invalid CSRF
 //! tokens of other posts than Ajax ones, PHIDs which are
 //! not revisions the viewer can see (PHP's "Invalid Relationship" dialog
-//! or policy exception), and every edit the editor leaves to PHP, which
-//! includes the dependency cycles Rust doesn't know. The revision itself
-//! (PHP's "Invalid Relationship" dialog) and the cycle of a parent which
-//! depends only on the revision (its "Circular Dependency" dialog) are
+//! or policy exception), and every edit the editor leaves to PHP. The
+//! revision itself (PHP's "Invalid Relationship" dialog) and the cycles of
+//! parents and children (its "Circular Dependency" dialog, with the cycle
+//! the edge editor finds, `phab_app_differential::edit::cycles`) are
 //! drawn by Rust in the Phabricator style, but for workflow requests. The selector's results with a
 //! query, which PHP finds with the Ferret fulltext engine and by object
 //! name, are left to PHP too: without one, they are the revisions the
