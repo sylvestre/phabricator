@@ -686,7 +686,7 @@ async fn clear_dialog<S: WebState>(
             cancel,
         ));
     };
-    clear_dialog_modern(state, viewer, uri, chrono_key, cancel)
+    Ok(clear_dialog_modern(state, viewer, uri, chrono_key, cancel))
 }
 
 /// The notifications of the viewer up to `chrono_key` marked read, and
@@ -729,7 +729,7 @@ fn clear_dialog_modern<S: WebState>(
     uri: &Uri,
     chrono_key: String,
     cancel: String,
-) -> Result<Response, PageError> {
+) -> Response {
     let serious = state
         .config()
         .value("phabricator.serious-business")
@@ -739,7 +739,7 @@ fn clear_dialog_modern<S: WebState>(
     } else {
         "You can't ignore your problems forever, you know."
     };
-    Ok(project_edit::dialog(
+    project_edit::dialog(
         state,
         viewer,
         uri,
@@ -750,7 +750,7 @@ fn clear_dialog_modern<S: WebState>(
         ),
         vec![("chronoKey", chrono_key)],
         cancel,
-    ))
+    )
 }
 
 /// `PhabricatorNotificationsApplication`, as the chrome of its dialogs'

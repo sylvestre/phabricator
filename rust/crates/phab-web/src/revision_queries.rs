@@ -514,7 +514,8 @@ async fn read_list<S: WebState>(
             if slugs.is_empty() {
                 return Ok(phids);
             }
-            let viewer = viewer.ok_or(PageError::Fallback("search tokens Rust doesn't evaluate"))?;
+            let viewer =
+                viewer.ok_or(PageError::Fallback("search tokens Rust doesn't evaluate"))?;
             phids.extend(projects_with_slugs(state, viewer, &slugs).await?);
             // `array_unique()`, which keeps the keys: a repeated value
             // leaves a hole, which the saved query would keep.

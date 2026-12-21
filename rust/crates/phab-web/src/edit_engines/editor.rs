@@ -94,6 +94,10 @@ fn locks_value(locks: &[(String, String)]) -> Value {
 /// The old and new values of `change` on `form`, and the transaction
 /// type; applies it to `form` when it has an effect
 /// (`applyInternalEffects()`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per transaction type, as the editor's"
+)]
 fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
     if let Change::FromDefault(inner) = change {
         let mut planned = plan(form, inner, is_new)?;
@@ -205,9 +209,7 @@ fn plan(form: &mut Form, change: &Change, is_new: bool) -> Option<Planned> {
     }
     let mut planned = Planned::new(FORM, kind, (php::round_trip(&old), php::round_trip(&new)));
     if let Change::Default(key, _) = change {
-        planned
-            .metadata
-            .insert("field.key".to_owned(), json!(key));
+        planned.metadata.insert("field.key".to_owned(), json!(key));
     }
     if let Change::Preamble(_, control) = change {
         planned
@@ -311,7 +313,14 @@ pub(crate) async fn apply(
     (actor, source): (&str, &'static str),
     now: i64,
 ) -> Result<i64, MethodError> {
-    apply_mentioning(database, form, (changes, create), (actor, source), (now, None)).await
+    apply_mentioning(
+        database,
+        form,
+        (changes, create),
+        (actor, source),
+        (now, None),
+    )
+    .await
 }
 
 /// [`apply()`], with the remarkup texts of the edit (the new preamble)
@@ -331,7 +340,9 @@ pub(crate) async fn apply_mentioning(
         form.phid = Some(Phid::generate(FORM, None));
     }
     let mentions = match (texts, &form.phid) {
-        (Some((request, texts)), Some(phid)) => Mentions::plan(request, (phid.as_str(), actor, source), texts).await?,
+        (Some((request, texts)), Some(phid)) => {
+            Mentions::plan(request, (phid.as_str(), actor, source), texts).await?
+        }
         _ => None,
     };
     let mut transaction = database.pool().begin().await?;

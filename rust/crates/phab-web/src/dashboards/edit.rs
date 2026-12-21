@@ -696,6 +696,10 @@ fn panel_form(panel: &Panel) -> edit_page::Form {
 }
 
 /// `GET|POST /dashboard/panel/edit/{id}/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's edit engine in one method: the reads, the refusals and the write"
+)]
 pub(crate) async fn panel_edit<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1246,7 +1250,11 @@ fn check_query(uri: &Uri, known: &[&str]) -> Result<(), PageError> {
 /// `GET|POST /dashboard/edit/`: the create form of
 /// `PhabricatorDashboardEditEngine`, with PHP's default form (configured
 /// forms go to PHP). The new dashboard has the posted name, icon, layout
-/// mode and policies, and no tags.
+/// mode, policies and tags (projects and users).
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's edit engine in one method: the reads, the refusals and the write"
+)]
 pub(crate) async fn dashboard_create<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

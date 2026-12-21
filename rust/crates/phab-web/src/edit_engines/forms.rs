@@ -1192,7 +1192,10 @@ pub(crate) async fn defaults<S: WebState>(
         return Err(PageError::Fallback("defaults of other fields"));
     }
     let mut changes = Vec::new();
-    for field in fields.iter().filter(|field| field.form && field.defaultable) {
+    for field in fields
+        .iter()
+        .filter(|field| field.form && field.defaultable)
+    {
         let key = field.key.as_str();
         let value = match (field.class.as_str(), key) {
             ("PhabricatorTextEditField", "title") => match request.str("title") {
@@ -1710,7 +1713,9 @@ async fn edit_post<S: WebState>(
     // References to revisions and commits get mention edges; users,
     // projects and files (which `{` embeds) are left to PHP.
     let changes_preamble = preamble.as_deref() != Some(posted_preamble.as_str());
-    if changes_preamble && may_reference(&posted_preamble) && posted_preamble.contains(['{', '@', '#'])
+    if changes_preamble
+        && may_reference(&posted_preamble)
+        && posted_preamble.contains(['{', '@', '#'])
     {
         return Err(PageError::Fallback("preambles which may reference objects"));
     }

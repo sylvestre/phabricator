@@ -883,6 +883,80 @@ fn keep_control(transactions: &mut [Planned], control: Option<&Value>) {
 /// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
 const TAG_EDGE: (i64, i64) = (41, 42);
 
+/// The tags (`projects.*`), last as the form posts them: the projects
+/// they remove and add, `None` without them or without effect.
+async fn plan_tags(
+    request: &ApiRequest<'_>,
+    repository: &str,
+    raw: &[RawTransaction],
+) -> Result<Option<(Vec<String>, Vec<String>)>, MethodError> {
+    match raw
+        .iter()
+        .position(|xaction| xaction.kind.starts_with("projects."))
+    {
+        None => Ok(None),
+        Some(index) if index + 1 == raw.len() => {
+            let xaction = &raw[index];
+            let current = current_tags(request, repository).await?;
+            plan_object_tags(request, (&xaction.kind, &xaction.value), &current).await
+        }
+        Some(_) => Err(unsupported("tags before other transactions")),
+    }
+}
+
+/// The `core:edge` transaction of the tags, in the slim format of edges.
+fn tag_transaction((removed, added): &(Vec<String>, Vec<String>)) -> Planned {
+    let mut planned = Planned::new(
+        PhidType::REPOSITORY,
+        "core:edge",
+        (json!(removed), json!(added)),
+    );
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
+    planned
+}
+
+/// Saves the repository: Lisk saves every column; only these change.
+async fn save_row(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    edited: &Row,
+    now: i64,
+) -> Result<(), MethodError> {
+    phab_db::sqlx::query(&format!(
+        "UPDATE {} SET name = ?, callsign = ?, repositorySlug = ?, details = ?, \
+         dateModified = ? WHERE id = ?",
+        database.table("repository", "repository")
+    ))
+    .bind(&edited.name)
+    .bind(edited.callsign.as_deref())
+    .bind(edited.slug.as_deref())
+    .bind(php::json_encode(&php::round_trip(&Value::Object(
+        edited.details.clone(),
+    ))))
+    .bind(now)
+    .bind(edited.id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// The edges of the tags, with their inverses.
+async fn write_tags(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    database: &Database,
+    repository: &str,
+    tags: Option<&(Vec<String>, Vec<String>)>,
+    now: i64,
+) -> Result<(), MethodError> {
+    if let Some((removed, added)) = tags {
+        let types = (repository, TAG_EDGE.0, TAG_EDGE.1);
+        phab_db::editor::save_edges(connection, database, types, (removed, added), now).await?;
+    }
+    Ok(())
+}
+
 /// The projects the repository is tagged with.
 async fn current_tags(request: &ApiRequest<'_>, phid: &str) -> Result<Vec<String>, MethodError> {
     let edges = phab_db::edges::load_edges(
@@ -924,18 +998,7 @@ impl RepositoryEdit {
                 _ => None,
             })
             .collect();
-        // The tags (`projects.*`), last as the form posts them.
-        let mut changes = changes;
-        let tag_change = match raw.iter().position(|xaction| xaction.kind.starts_with("projects.")) {
-            None => None,
-            Some(index) if index + 1 == raw.len() => {
-                changes.pop();
-                let xaction = &raw[index];
-                let current = current_tags(request, &row.phid).await?;
-                plan_object_tags(request, (&xaction.kind, &xaction.value), &current).await?
-            }
-            Some(_) => return Err(unsupported("tags before other transactions")),
-        };
+        let tag_change = plan_tags(request, &row.phid, &raw).await?;
         let (transactions, edited, errors) = plan(request, &row, changes).await?;
         match errors.as_slice() {
             [] => {}
@@ -946,17 +1009,7 @@ impl RepositoryEdit {
             .into_iter()
             .filter(Planned::has_effect)
             .collect();
-        if let Some((removed, added)) = &tag_change {
-            let mut planned = Planned::new(
-                PhidType::REPOSITORY,
-                "core:edge",
-                (json!(removed), json!(added)),
-            );
-            planned
-                .metadata
-                .insert("edge:type".to_owned(), json!(TAG_EDGE.0));
-            transactions.push(planned);
-        }
+        transactions.extend(tag_change.as_ref().map(tag_transaction));
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
         transactions.extend(mentions.as_ref().map(mention_transaction));
@@ -977,31 +1030,19 @@ impl RepositoryEdit {
         publication.content_source = source;
         let now = request.now;
         let mut transaction = database.pool().begin().await?;
-        // Lisk saves every column; only these change.
-        phab_db::sqlx::query(&format!(
-            "UPDATE {} SET name = ?, callsign = ?, repositorySlug = ?, details = ?, \
-             dateModified = ? WHERE id = ?",
-            database.table("repository", "repository")
-        ))
-        .bind(&edited.name)
-        .bind(edited.callsign.as_deref())
-        .bind(edited.slug.as_deref())
-        .bind(php::json_encode(&php::round_trip(&Value::Object(
-            edited.details.clone(),
-        ))))
-        .bind(now)
-        .bind(row.id)
-        .execute(&mut *transaction)
-        .await?;
+        save_row(&mut transaction, database, &edited, now).await?;
         let table = database.table("repository", "repository_transaction");
         publication
             .write_transactions(&mut transaction, &table, now)
             .await?;
-        if let Some((removed, added)) = &tag_change {
-            let types = (row.phid.as_str(), TAG_EDGE.0, TAG_EDGE.1);
-            phab_db::editor::save_edges(&mut transaction, database, types, (removed, added), now)
-                .await?;
-        }
+        write_tags(
+            &mut transaction,
+            database,
+            &row.phid,
+            tag_change.as_ref(),
+            now,
+        )
+        .await?;
         if let Some(mentions) = &mentions {
             mentions
                 .write_edges(request, &row.phid, &mut transaction)

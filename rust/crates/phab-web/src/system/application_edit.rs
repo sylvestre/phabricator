@@ -377,10 +377,15 @@ fn group_name(kind: &str) -> &'static str {
     }
 }
 
-/// `GET /applications/edit/<class>/`; posts go to PHP.
+/// `GET|POST /applications/edit/<class>/`: posts which save the policies
+/// unchanged are Rust's ([`save_unchanged()`]), others go to PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP's controller in one method: the checks, the form and both styles' pages"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,

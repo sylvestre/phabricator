@@ -362,8 +362,14 @@ pub(crate) async fn repository<S: WebState>(
     }
     let dialog = explaining.unwrap_or_else(|| confirmation(repository, action));
     if phabricator_page && !request.is_post() {
-        return confirmation_page(state, viewer, (repository, &request), (action, &dialog), panel)
-            .await;
+        return confirmation_page(
+            state,
+            viewer,
+            (repository, &request),
+            (action, &dialog),
+            panel,
+        )
+        .await;
     }
     let page = dialog_page(
         state,
@@ -447,26 +453,30 @@ async fn confirmation_page<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::diff_html::escape;
     let children = if action == "activate" {
-        dialog.paragraphs.iter().map(|text| escape(text)).collect::<String>()
-    } else {
         dialog
             .paragraphs
             .iter()
-            .map(|text| {
-                let html = match dialog.link {
-                    Some(name) if text.contains(name) => escape(text).replace(
-                        &escape(name),
-                        &format!(
-                            "<a href=\"{}\" target=\"_blank\">{}</a>",
-                            escape(&super::manage::phui_doclink(name)),
-                            escape(name)
-                        ),
+            .map(|text| escape(text))
+            .collect::<String>()
+    } else {
+        let mut html = String::new();
+        for text in &dialog.paragraphs {
+            let paragraph = match dialog.link {
+                Some(name) if text.contains(name) => escape(text).replace(
+                    &escape(name),
+                    &format!(
+                        "<a href=\"{}\" target=\"_blank\">{}</a>",
+                        escape(&super::manage::phui_doclink(name)),
+                        escape(name)
                     ),
-                    _ => escape(text),
-                };
-                format!("<p class=\"aphront-dialog-view-paragraph\">{html}</p>")
-            })
-            .collect()
+                ),
+                _ => escape(text),
+            };
+            html.push_str("<p class=\"aphront-dialog-view-paragraph\">");
+            html.push_str(&paragraph);
+            html.push_str("</p>");
+        }
+        html
     };
     let view = crate::phui::views::Dialog {
         title: dialog.title.to_owned(),

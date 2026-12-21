@@ -545,30 +545,8 @@ pub(crate) async fn plan_from(
         profile,
     } = apply_changes(&user, changes, profile)?;
     let mut transactions = transactions;
-    // The new blurb's remarkup: references to revisions and commits get
-    // mention edges, after the edit's transactions; files it would attach
-    // are left to PHP.
-    let mut mentions = None;
-    let blurb = transactions
-        .iter()
-        .find(|planned| planned.field == Some("user:blurb"))
-        .and_then(|planned| planned.new.as_str().map(str::to_owned));
-    if let Some(blurb) = blurb.filter(|blurb| !is_plain_blurb(blurb)) {
-        if remarkup::attaches_files(&request.context.config, &blurb) {
-            return Err(unsupported("blurbs which attach files"));
-        }
-        let origin = (user.phid.as_str(), actor.as_str(), source.content_source());
-        mentions = remarkup::plan_mentions(request, origin, &[blurb.as_str()]).await?;
-        if let Some(mentions) = &mentions {
-            transactions.push(Planned {
-                phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
-                kind: "core:edge",
-                field: None,
-                old: json!([]),
-                new: json!(mentions.phids()),
-            });
-        }
-    }
+    let origin = (user.phid.as_str(), actor.as_str(), source.content_source());
+    let mentions = plan_blurb_mentions(request, origin, &mut transactions).await?;
     // Through Conduit, PHP saves the profile only for a field transaction
     // with an effect, as the parity corpus shows: a title set to what it
     // is leaves the row alone.
@@ -621,6 +599,38 @@ pub(crate) async fn plan_from(
         herald_header,
         mentions,
     }))
+}
+
+/// The mention edges of the new blurb, if the edit changes it
+/// (`expandRemarkupBlockTransactions()`): references to revisions and
+/// commits, whose `core:edge` transaction follows the edit's; files it
+/// would attach are left to PHP.
+async fn plan_blurb_mentions(
+    request: &ApiRequest<'_>,
+    origin: (&str, &str, &str),
+    transactions: &mut Vec<Planned>,
+) -> Result<Option<Box<dyn ObjectMentions>>, MethodError> {
+    let blurb = transactions
+        .iter()
+        .find(|planned| planned.field == Some("user:blurb"))
+        .and_then(|planned| planned.new.as_str().map(str::to_owned));
+    let Some(blurb) = blurb.filter(|blurb| !is_plain_blurb(blurb)) else {
+        return Ok(None);
+    };
+    if remarkup::attaches_files(&request.context.config, &blurb) {
+        return Err(unsupported("blurbs which attach files"));
+    }
+    let mentions = remarkup::plan_mentions(request, origin, &[blurb.as_str()]).await?;
+    if let Some(mentions) = &mentions {
+        transactions.push(Planned {
+            phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::USER)).into_string(),
+            kind: "core:edge",
+            field: None,
+            old: json!([]),
+            new: json!(mentions.phids()),
+        });
+    }
+    Ok(mentions)
 }
 
 /// The user, profile and transactions after `changes`.

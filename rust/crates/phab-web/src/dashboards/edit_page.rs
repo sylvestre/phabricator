@@ -204,7 +204,7 @@ async fn controls<S: WebState>(
     // `setControlError()` of the policy fields' validation errors.
     let policy_invalid = |capability: &str| {
         let message = crate::web_edit::excluded_policy_message(capability);
-        errors.iter().any(|error| *error == message)
+        errors.contains(&message)
     };
     let policy_marks = [policy_invalid("view"), policy_invalid("edit")];
     let view_groups = policies.groups("view", &view_policy)?;

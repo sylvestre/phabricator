@@ -511,7 +511,8 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
         .collect();
     let posted = (revision_edit::list(request, TAGS.0), initial);
     // The tags' transaction, after the texts' (the editor checks them).
-    transactions.extend(revision_edit::list_change(TAGS.1, &posted, current).map_err(PageError::Fallback)?);
+    transactions
+        .extend(revision_edit::list_change(TAGS.1, &posted, current).map_err(PageError::Fallback)?);
     Ok(transactions)
 }
 
