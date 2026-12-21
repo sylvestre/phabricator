@@ -932,10 +932,20 @@ fn wanted_list(
     typing: Option<bool>,
 ) -> Result<(), MethodError> {
     let unsupported = || MethodError::Unsupported("transactions not ported");
-    let Some((list, "add" | "remove" | "set")) = kind.split_once('.') else {
+    let Some((list, operation @ ("add" | "remove" | "set" | "edit"))) = kind.split_once('.')
+    else {
         return Err(unsupported());
     };
+    // `.edit` is no Conduit type: only the web's reviewers say it.
+    if operation == "edit" && (list != "reviewers" || typing.is_some()) {
+        return Err(unsupported());
+    }
     match list {
+        // The web forms' one transaction which adds and removes.
+        "reviewers" if wanted.reviewers.is_none() && operation == "edit" => {
+            wanted.reviewers = Some(reviewers::parse_edit(value)?);
+            wanted.order.push(Action::Reviewers);
+        }
         "reviewers" if wanted.reviewers.is_none() => {
             wanted.reviewers = Some(reviewers::parse(kind, value)?);
             wanted.order.push(Action::Reviewers);

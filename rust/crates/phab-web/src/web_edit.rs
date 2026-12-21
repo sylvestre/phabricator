@@ -326,9 +326,14 @@ pub(crate) fn list_transaction(
     match (added.is_empty(), removed.is_empty()) {
         (false, true) => Ok(json!({"type": format!("{edit_type}.add"), "value": added})),
         (true, false) => Ok(json!({"type": format!("{edit_type}.remove"), "value": removed})),
-        // Both are one transaction, which Conduit can't say; neither is
-        // an edit without effect.
+        // Both are one transaction, which Conduit can't say: the editor
+        // takes the reviewers' from the web (`reviewers.edit`).
+        (false, false) if edit_type == "reviewers" => Ok(json!({
+            "type": "reviewers.edit",
+            "value": {"+": added, "-": removed},
+        })),
         (false, false) => Err("list changes which add and remove"),
+        // Neither is an edit without effect.
         (true, true) => Err("list changes without effect"),
     }
 }

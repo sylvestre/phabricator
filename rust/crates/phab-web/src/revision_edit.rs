@@ -459,6 +459,10 @@ pub(crate) fn list_change(
         Err("list changes without effect") => return Ok(None),
         Err(reason) => return Err(reason),
     };
+    // A reviewer edit which adds and removes changes the list.
+    if transaction["type"] == "reviewers.edit" {
+        return Ok(Some(transaction));
+    }
     let items: Vec<&str> = transaction["value"]
         .as_array()
         .into_iter()
