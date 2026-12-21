@@ -337,18 +337,29 @@ async fn results_render_in_the_modern_style(test_db: &TestDatabase) {
     let alice = page(test_db, "/search/query/tab000000001/", ALICE_MODERN).await;
     assert!(alice.contains("<title>Search Results"), "{alice}");
     assert!(
-        alice.contains("<p class=\"fulltext-tokens\">Searched For: <span class=\"tag\">tab</span></p>"),
+        alice.contains(
+            "<p class=\"fulltext-tokens\">Searched For: <span class=\"tag\">tab</span></p>"
+        ),
         "{alice}"
     );
     assert!(
-        alice.contains("<a href=\"/D1\">D1: Make the <strong>tab</strong> padding configurable</a>"),
+        alice
+            .contains("<a href=\"/D1\">D1: Make the <strong>tab</strong> padding configurable</a>"),
         "{alice}"
     );
     // Bob's secret revision isn't Alice's to see.
     assert!(!alice.contains("Secret"), "{alice}");
     assert!(!alice.contains("phui-oi"), "{alice}");
-    let bob = page(test_db, "/search/query/tab000000001/", "phsid=bob-token; phab_style=modern").await;
-    assert!(bob.contains("D2: Secret <strong>tab</strong> work"), "{bob}");
+    let bob = page(
+        test_db,
+        "/search/query/tab000000001/",
+        "phsid=bob-token; phab_style=modern",
+    )
+    .await;
+    assert!(
+        bob.contains("D2: Secret <strong>tab</strong> work"),
+        "{bob}"
+    );
     let padding = page(test_db, "/search/query/pad000000001/", ALICE_MODERN).await;
     let escaped = padding
         .find("D3: Use the <strong>padding</strong> &lt;variable&gt;</a>")

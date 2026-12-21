@@ -53,8 +53,8 @@ pub(crate) use forms::{
     new_project,
 };
 pub(crate) use view::{
-    customized_home,
-    favorites_home, favorites_item, home_item, portal as portal_page, portal_item, project_item,
+    customized_home, favorites_home, favorites_item, home_item, portal as portal_page, portal_item,
+    project_item,
 };
 pub(crate) use writes::{
     default_favorites, default_home, default_portal, default_project, hide_favorites, hide_home,

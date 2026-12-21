@@ -155,9 +155,16 @@ fn is_line_range(text: &str) -> bool {
 
 /// How the page shows the file itself.
 pub(crate) enum Content {
-    Image { uri: String, alt: String },
-    Audio { uri: String },
-    Video { uri: String },
+    Image {
+        uri: String,
+        alt: String,
+    },
+    Audio {
+        uri: String,
+    },
+    Video {
+        uri: String,
+    },
     Text(String),
     /// Text with lines selected (`$<lines>`): each line with its number,
     /// and whether it is selected.

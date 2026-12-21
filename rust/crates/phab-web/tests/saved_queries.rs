@@ -878,7 +878,10 @@ async fn the_revision_advanced_search_posted_without_form_renders_in_the_modern_
     let response = send(&test_db, request).await;
     assert_eq!(fallback(&response), None);
     let page = text(response).await;
-    assert!(page.contains("<h1>Revisions: Advanced Search</h1>"), "{page}");
+    assert!(
+        page.contains("<h1>Revisions: Advanced Search</h1>"),
+        "{page}"
+    );
     assert!(
         page.contains("<input type=\"text\" name=\"authorPHIDs\" value=\"viewer()\">"),
         "{page}"
@@ -891,10 +894,19 @@ async fn the_revision_advanced_search_posted_without_form_renders_in_the_modern_
         page.contains("<option value=\"updated\" selected>Date Updated (Latest First)</option>"),
         "{page}"
     );
-    assert!(page.contains("<option value=\"none\" selected>No Bucketing</option>"), "{page}");
+    assert!(
+        page.contains("<option value=\"none\" selected>No Bucketing</option>"),
+        "{page}"
+    );
     // The form posts back as a form, to the same path.
-    assert!(page.contains("<input type=\"hidden\" name=\"__form__\" value=\"1\">"), "{page}");
-    assert!(page.contains("action=\"/differential/query/advanced/\""), "{page}");
+    assert!(
+        page.contains("<input type=\"hidden\" name=\"__form__\" value=\"1\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains("action=\"/differential/query/advanced/\""),
+        "{page}"
+    );
     // The query is saved, as PHP saves it.
     let saved = rows(
         &test_db,
@@ -904,7 +916,10 @@ async fn the_revision_advanced_search_posted_without_form_renders_in_the_modern_
     .await;
     assert_eq!(saved.len(), 1, "{saved:?}");
     assert!(
-        page.contains(&format!("<a href=\"/differential/query/{}/\">Show Results</a>", saved[0])),
+        page.contains(&format!(
+            "<a href=\"/differential/query/{}/\">Show Results</a>",
+            saved[0]
+        )),
         "{page}"
     );
     // A fulltext query reads as a saved query's key: still PHP's.

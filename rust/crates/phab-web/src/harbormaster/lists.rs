@@ -172,7 +172,9 @@ fn require_unconstrained(saved: &crate::search_form::SavedQuery) -> Result<(), P
     if unconstrained {
         Ok(())
     } else {
-        Err(PageError::Fallback("a saved buildable query with constraints"))
+        Err(PageError::Fallback(
+            "a saved buildable query with constraints",
+        ))
     }
 }
 

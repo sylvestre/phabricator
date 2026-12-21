@@ -248,7 +248,10 @@ async fn revisions_show_one_of_their_diffs() {
         page.contains("Showing the changes between Diff 7 and Diff 9."),
         "{page}"
     );
-    assert!(page.contains("href=\"/D1?id=9\">Show the diff alone</a>"), "{page}");
+    assert!(
+        page.contains("href=\"/D1?id=9\">Show the diff alone</a>"),
+        "{page}"
+    );
     // The left side is diff 7's new file (`y = 2`), the right diff 9's.
     assert!(
         page.contains("<span class=\"bright\"><span class=\"hl-number\">2</span>"),
@@ -339,7 +342,10 @@ async fn new_changes_show_why_everything_is_shown() {
     assert_eq!(response.status(), StatusCode::OK);
     let page = text(response).await;
     assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
-    assert!(page.contains("Showing the changes between Diff 7 and Diff 9."), "{page}");
+    assert!(
+        page.contains("Showing the changes between Diff 7 and Diff 9."),
+        "{page}"
+    );
 
     // `id` and `vs` don't go with `/new/`.
     for path in ["/D1/new/?vs=7", "/D1/new/?id=7"] {

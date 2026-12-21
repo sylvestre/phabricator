@@ -16,8 +16,8 @@ use phab_app_differential::storage::{self, Revision};
 use phab_app_differential::{details, merge_conflict};
 use phab_app_project as project;
 use phab_core::{Config, Phid, PhidType};
-use phab_diff::{ChangeType, Changeset};
 use phab_db::edges;
+use phab_diff::{ChangeType, Changeset};
 use phab_policy::{Viewer, application};
 use phab_remarkup::{Markup, Mode};
 

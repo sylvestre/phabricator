@@ -349,7 +349,10 @@ async fn conduit_methods(test_db: &TestDatabase) {
         ALICE,
     )
     .await;
-    assert!(search.contains("API Method: differential.revision.search"), "{search}");
+    assert!(
+        search.contains("API Method: differential.revision.search"),
+        "{search}"
+    );
     assert!(search.contains("<h2>Engine Documentation</h2>"), "{search}");
     assert!(
         search.contains(
@@ -532,7 +535,10 @@ async fn the_home_page_and_its_menu(test_db: &TestDatabase) {
     // `/home/menu/view/` shows them.
     let home = page(test_db, "/", ALICE).await;
     assert!(home.contains("<nav class=\"portal-menu\""), "{home}");
-    assert!(home.contains("<li class=\"portal-label\">Favorites</li>"), "{home}");
+    assert!(
+        home.contains("<li class=\"portal-label\">Favorites</li>"),
+        "{home}"
+    );
     // Other query parameters than the bucket are ignored.
     let again = page(test_db, "/?x=1", ALICE).await;
     assert!(again.contains("<nav class=\"portal-menu\""), "{again}");

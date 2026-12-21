@@ -3301,7 +3301,9 @@ async fn temporary_tokens_and_activity_logs_render_in_the_phabricator_style() {
     let page = text(response).await;
     assert!(page.contains("<h2>Account Activity Logs</h2>"), "{page}");
     assert!(
-        page.contains("<td>7</td>\n          <td class=\"wide\"><a href=\"/people/logs/7/\">Login</a></td>"),
+        page.contains(
+            "<td>7</td>\n          <td class=\"wide\"><a href=\"/people/logs/7/\">Login</a></td>"
+        ),
         "{page}"
     );
     assert!(page.contains("<td>10.0.0.1</td>"), "{page}");
@@ -4560,7 +4562,10 @@ async fn file_pages_render_in_both_styles() {
         );
     }
     let page = text(get(&test_db, "/file/view/4/hexdump/", Some(ALICE_MODERN)).await).await;
-    assert!(page.contains("<pre class=\"file-text\">hello</pre>"), "{page}");
+    assert!(
+        page.contains("<pre class=\"file-text\">hello</pre>"),
+        "{page}"
+    );
     // A file the modern page doesn't show as text: its page, without lines.
     let response = get(&test_db, "/F8$1", Some(ALICE_MODERN)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -7874,8 +7879,14 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
     let response = get(&test_db, "/dashboard/panel/render/1/", Some(ALICE_MODERN)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = text(response).await;
-    assert!(page.contains("<title>Panel \u{b7} Notes \u{b7} Phabricator</title>"), "{page}");
-    assert!(page.contains("<li class=\"tag\">Standalone View</li>"), "{page}");
+    assert!(
+        page.contains("<title>Panel \u{b7} Notes \u{b7} Phabricator</title>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<li class=\"tag\">Standalone View</li>"),
+        "{page}"
+    );
     assert!(page.contains("<a href=\"/W1\">W1</a>"), "{page}");
     assert!(page.contains("Hello"), "{page}");
     assert!(!page.contains("phui-crumb"), "{page}");

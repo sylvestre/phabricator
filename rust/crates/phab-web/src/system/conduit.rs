@@ -396,12 +396,10 @@ pub(crate) async fn method<S: WebState>(
                 }),
             )
             .anchor("parameters"),
-        )
-        ;
-    if let Some(html) = engine_documentation {
-        page = page.section(
-            Section::new("Engine Documentation", Body::Html(html)).anchor("engine"),
         );
+    if let Some(html) = engine_documentation {
+        page =
+            page.section(Section::new("Engine Documentation", Body::Html(html)).anchor("engine"));
     }
     Ok(page
         .section(Section::new("Call Method", Body::Html(call)).anchor("call"))

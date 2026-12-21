@@ -1254,7 +1254,11 @@ async fn render_modern<S: WebState>(
                 html,
                 "<li{}><p class=\"hm-item\"><a href=\"{}\">{}</a></p>\
                  <p class=\"hm-attribute muted\">{}{}</p></li>",
-                if item.closed { " class=\"hm-disabled\"" } else { "" },
+                if item.closed {
+                    " class=\"hm-disabled\""
+                } else {
+                    ""
+                },
                 escape(&item.uri),
                 embolden(&item.full_name, &results.tokens)?,
                 escape(item.type_name),
@@ -1275,9 +1279,18 @@ async fn render_modern<S: WebState>(
             html.push_str("<nav class=\"pager\" aria-label=\"Pages\">");
             for (label, href, current) in links {
                 if current {
-                    write!(html, " <strong aria-current=\"page\">{}</strong>", escape(&label))
+                    write!(
+                        html,
+                        " <strong aria-current=\"page\">{}</strong>",
+                        escape(&label)
+                    )
                 } else {
-                    write!(html, " <a href=\"{}\">{}</a>", escape(&href), escape(&label))
+                    write!(
+                        html,
+                        " <a href=\"{}\">{}</a>",
+                        escape(&href),
+                        escape(&label)
+                    )
                 }
                 .map_err(|error| PageError::Internal(Box::new(error)))?;
             }
