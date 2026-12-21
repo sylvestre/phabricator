@@ -823,6 +823,14 @@ COMMON_PAGES = [
     "/diffusion/2/history/master/?offset=100",
 ]
 
+# Timelines longer than PHP's first page (100 transactions), on a copy
+# seeded by `seed-long-timelines.sh` once the other lists are compared: D2
+# (alice sees the newest page, admin the events from his latest comment),
+# H28 and build plan 1, with their "Show Older Changes" links. Their older
+# pages are `rust/parity/ajax/long-timelines.json` (`ajax-compare.py`).
+# As alice or admin: `--viewer-pages timelines <phsid>`.
+TIMELINE_PAGES = ["/D2", "/H28", "/harbormaster/plan/1/"]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -888,6 +896,8 @@ VIEWER_PAGES = {
     "florian": REVISION_PAGES + OTHER_REVISION_PAGES,
     # Not a viewer: the common GET variants, as alice.
     "common": COMMON_PAGES,
+    # Not a viewer: the seeded long timelines, as alice or admin.
+    "timelines": TIMELINE_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

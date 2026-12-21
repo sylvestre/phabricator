@@ -12,7 +12,8 @@
 //! strings, handles [`PageHandles`] doesn't render, what
 //! [`ObjectCurtain`] doesn't draw, transactions other than the rule's own
 //! (subscribers, policies), silent, MFA or lock override transactions,
-//! comments, and more than a page of transactions.
+//! and comments. A timeline longer than a page shows its newest page and
+//! the "Show Older Changes" link ([`page_of()`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -961,6 +962,33 @@ mod tests {
             content_source: "web".to_owned(),
             date_created: 0,
         }
+    }
+
+    #[test]
+    fn pages_hold_the_newest_transactions() {
+        let all: Vec<Transaction> = (1..=230)
+            .map(|id| Transaction {
+                id,
+                ..transaction("herald:name", Value::Null, json!("Rule"), Value::Null)
+            })
+            .collect();
+        let visible: Vec<&Transaction> = all.iter().collect();
+        // The newest 100, oldest first, and the cursor of the next page.
+        let (page, next) = page_of(visible.clone(), None);
+        assert_eq!(page.len(), 100);
+        assert_eq!(page.first().map(|transaction| transaction.id), Some(131));
+        assert_eq!(page.last().map(|transaction| transaction.id), Some(230));
+        assert_eq!(next, Some(131));
+        let (page, next) = page_of(visible.clone(), Some(131));
+        assert_eq!(page.first().map(|transaction| transaction.id), Some(31));
+        assert_eq!(next, Some(31));
+        // The last page has no next one.
+        let (page, next) = page_of(visible.clone(), Some(31));
+        assert_eq!(page.len(), 30);
+        assert_eq!(next, None);
+        // Exactly a page: no link.
+        let (page, next) = page_of(visible[..100].to_vec(), None);
+        assert_eq!((page.len(), next), (100, None));
     }
 
     #[test]

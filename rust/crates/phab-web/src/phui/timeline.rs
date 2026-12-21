@@ -105,9 +105,9 @@ pub(crate) fn older_href(object: &str, after: i64, quote: (Option<&str>, Option<
             href.push('&');
             href.push_str(key);
             href.push('=');
-            href.push_str(&String::from_utf8_lossy(
-                &phab_remarkup::uri::rawurlencode(value.as_bytes()),
-            ));
+            href.push_str(&String::from_utf8_lossy(&phab_remarkup::uri::rawurlencode(
+                value.as_bytes(),
+            )));
         }
     }
     href
@@ -301,4 +301,38 @@ fn render_event(resources: &mut Resources, chrome: &Chrome, event: &Event) -> St
             &content,
         )),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_links_carry_the_quote_target() {
+        assert_eq!(
+            older_href("PHID-HRUL-x", 38, (None, None)),
+            "/transactions/showolder/PHID-HRUL-x/?after=38"
+        );
+        assert_eq!(
+            older_href("PHID-HRUL-x", 38, (Some("UQ0_9"), Some("H 28"))),
+            "/transactions/showolder/PHID-HRUL-x/?after=38&quoteTargetID=UQ0_9&quoteRef=H%2028"
+        );
+        // An empty target is kept, as `replaceQueryParam()` keeps it.
+        assert_eq!(
+            older_href("PHID-HRUL-x", 1, (Some(""), None)),
+            "/transactions/showolder/PHID-HRUL-x/?after=1&quoteTargetID="
+        );
+    }
+
+    #[test]
+    fn older_pages_start_with_the_link() {
+        let mut resources = Resources::new(0);
+        let html = render_lazy_paged(&mut resources, &json!([]), (true, Some("/x")), |_| {
+            vec!["<e/>".to_owned()]
+        });
+        let block = html.find("phui-timeline-older-transactions-are-hidden");
+        let event = html.find("<e/>");
+        assert!(block.is_some() && block < event);
+        assert!(html.contains("There are a very large number of changes"));
+    }
 }
