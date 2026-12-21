@@ -246,6 +246,10 @@ type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
 /// modern style, its access denied page) instead of going to PHP.
 const POLICY_EXCEPTION: &str = "policy exception";
 
+/// The reason of the cases which show the modern form again with PHP's
+/// error, nothing written.
+const MODERN_ERROR: &str = "the modern form's error";
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(
         response.status(),
@@ -477,20 +481,20 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
     };
     let cases: &[Case] = &[
         // The policy excludes Bob (no object policy applies to diffs): PHP
-        // shows the form with its error, which Rust draws in the
-        // Phabricator style only.
+        // shows the form with its error, which the modern form shows too,
+        // nothing written.
         (
             CREATE,
             &[
                 ("diff", RAW_DIFF),
                 ("viewPolicy", "obj.differential.author"),
             ],
-            "diffs PHP refuses",
+            MODERN_ERROR,
         ),
         (
             CREATE,
             &[("diff", RAW_DIFF), ("viewPolicy", "no-one")],
-            "diffs PHP refuses",
+            MODERN_ERROR,
         ),
         (
             CREATE,
@@ -525,6 +529,21 @@ async fn what_the_diff_forms_do_not_write_goes_to_php() {
         let response = post(&test_db, path, fields).await;
         if *reason == POLICY_EXCEPTION {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            continue;
+        }
+        if *reason == MODERN_ERROR {
+            assert_eq!(response.status(), StatusCode::OK, "{fields:?}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(
+                body.contains(
+                    "You can not select this view policy, because you would no longer be able \
+                     to view the object."
+                ),
+                "{body}"
+            );
             continue;
         }
         let actual = fallback_reason(&response);
@@ -689,16 +708,8 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
         return;
     };
     let cases: &[Case] = &[
-        (
-            ATTACH,
-            &[("update[]", "PHID-DIFF-2")],
-            "updates with another diff",
-        ),
-        (
-            ATTACH,
-            &[("update[]", "<none>")],
-            "updates without the diff",
-        ),
+        (ATTACH, &[("update[]", "PHID-DIFF-2")], MODERN_ERROR),
+        (ATTACH, &[("update[]", "<none>")], MODERN_ERROR),
         (
             ATTACH,
             &[("author[0]", "PHID-USER-alice")],
@@ -709,7 +720,7 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
             &[],
             "diffs already attached",
         ),
-        (ATTACH, &[("title", "")], "empty titles"),
+        (ATTACH, &[("title", "")], MODERN_ERROR),
         (
             "/differential/revision/attach/101/to/2/",
             &[],
@@ -730,6 +741,18 @@ async fn what_the_attach_form_does_not_write_goes_to_php() {
         let response = post(&test_db, path, &attach_fields(changes)).await;
         if *reason == POLICY_EXCEPTION {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        } else if *reason == MODERN_ERROR {
+            // PHP's validation error on the modern form, nothing written.
+            assert_eq!(response.status(), StatusCode::OK, "{path} {changes:?}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert!(
+                body.contains("<ul class=\"errors\" role=\"alert\">"),
+                "{body}"
+            );
+            assert!(body.contains("name=\"update[]\""), "{body}");
         } else {
             assert_eq!(fallback_reason(&response), *reason, "{path} {changes:?}");
         }

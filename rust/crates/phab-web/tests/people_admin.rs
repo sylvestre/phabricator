@@ -546,6 +546,24 @@ async fn welcoming(test_db: &TestDatabase) {
              ('PHID-USER-carol', 'carol@example.com', 1, 1, 'vcode', 1, 1, 'PHID-EADR-1')",
         )
         .await;
+    // The form in the modern style: PHP's texts and the message field.
+    let page = dialog(test_db, ROOT, "/people/welcome/3/").await;
+    assert!(
+        page.contains("<h1 id=\"dialog-title\">Send Welcome Email</h1>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("This workflow will send this user (&#34;"),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"message\" rows=\"6\"></textarea>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<button type=\"submit\">Send Email</button>"),
+        "{page}"
+    );
     let response = post(test_db, ROOT, "/people/welcome/3/", &[("message", "")]).await;
     assert_eq!(
         location(&response),

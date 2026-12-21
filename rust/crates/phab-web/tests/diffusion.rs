@@ -1588,20 +1588,14 @@ async fn edits(fixture: &Fixture) {
         ("io", "observe"),
         ("display", "never"),
     ];
-    // Without `editEngine`, PHP's form again, which the modern style
-    // leaves to PHP.
-    let (status, reason, _) = answer(
+    // Without `editEngine`, the form again, as a get shows it.
+    let (status, reason, page) = answer(
         fixture,
         root_request("/diffusion/GIT/uri/edit/100/", Some(&fields[1..]), token),
     )
     .await;
-    check_eq!(
-        (status, reason),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "posts which aren't edit form posts".to_owned()
-        )
-    );
+    check_eq!((status, reason), (StatusCode::OK, String::new()));
+    check!(page.contains("name=\"editEngine\" value=\"true\""), page);
     let response = send_with_base(
         fixture,
         root_request("/diffusion/GIT/uri/edit/100/", Some(&fields), token),
@@ -1707,7 +1701,7 @@ async fn repository_form(fixture: &Fixture) {
     // A callsign PHP refuses: PHP's form again with its errors, which the
     // Phabricator style draws (`tests/styles.rs` has no repository the
     // viewer edits; the parity corpus `diffusion-repository-form` compares
-    // the page) and the modern style leaves to PHP; nothing written.
+    // the page) and the modern style draws on its form; nothing written.
     let lowercase = [
         ("editEngine", "true"),
         ("name", "Git"),
@@ -1716,17 +1710,17 @@ async fn repository_form(fixture: &Fixture) {
         ("description", "Edited"),
         ("description_metadata", "{}"),
     ];
-    let (status, why, _) = answer(
+    let (status, why, page) = answer(
         fixture,
         root_request("/diffusion/edit/1/", Some(&lowercase), token),
     )
     .await;
-    check_eq!(
-        (status, why),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "edits PHP refuses".to_owned()
-        )
+    check_eq!((status, why), (StatusCode::OK, String::new()));
+    check!(
+        page.contains("<ul class=\"errors\" role=\"alert\">")
+            && page.contains("Callsign <span class=\"error\">Invalid</span>")
+            && page.contains("name=\"callsign\" value=\"git\""),
+        page
     );
     check_eq!(
         lines(
@@ -1791,18 +1785,19 @@ async fn repository_form_pages(fixture: &Fixture) {
     let marker = "name=\"__csrf__\" value=\"";
     let start = page.find(marker).expect("a CSRF token") + marker.len();
     let token = &page[start..start + page[start..].find('"').unwrap()];
-    // The modern style has no template for them.
-    let (status, why, _) = answer(
+    // The other pages in a modern dialog: their fields, as text.
+    let (status, why, page) = answer(
         fixture,
         root_request("/diffusion/edit/1/page/branches/", None, ""),
     )
     .await;
-    check_eq!(
-        (status, why),
-        (
-            StatusCode::MISDIRECTED_REQUEST,
-            "the repository form's other pages in the modern style".to_owned()
-        )
+    check_eq!((status, why), (StatusCode::OK, String::new()));
+    check!(
+        page.contains("name=\"defaultBranch\"")
+            && page.contains("<textarea id=\"dialog-field-2\" name=\"fetchRefs\" rows=\"6\">")
+            && page.contains("WARNING: The &#34;Track Only&#34; feature is deprecated.")
+            && page.contains("<input type=\"hidden\" name=\"editEngine\" value=\"true\">"),
+        page
     );
     let post = |path: &'static str, fields: Vec<(&'static str, &'static str)>| {
         let token = token.to_owned();
@@ -1892,9 +1887,10 @@ async fn repository_form_pages(fixture: &Fixture) {
             && !details[0].contains("branch-filter"),
         details[0]
     );
-    // PHP's validation errors: its page again, which the modern style
-    // leaves to PHP (`tests/styles.rs` and the parity scenarios check the
-    // Phabricator style's); nothing written.
+    // PHP's validation errors: the modern dialog again with the posted
+    // values, the errors and the fields' short messages (`tests/styles.rs`
+    // and the parity scenarios check the Phabricator style's); nothing
+    // written.
     for (path, fields) in [
         (
             "/diffusion/edit/1/page/limits/",
@@ -1924,13 +1920,15 @@ async fn repository_form_pages(fixture: &Fixture) {
             .get(FALLBACK_HEADER)
             .map(|value| value.to_str().unwrap().to_owned())
             .unwrap_or_default();
-        check_eq!(
-            (response.status(), why),
-            (
-                StatusCode::MISDIRECTED_REQUEST,
-                "the validation errors of the repository form's other pages in the modern style"
-                    .to_owned()
-            )
+        check_eq!((response.status(), why), (StatusCode::OK, String::new()));
+        let bytes = body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let page = String::from_utf8_lossy(&bytes);
+        check!(
+            page.contains("<ul class=\"errors\" role=\"alert\">")
+                && page.contains("<span class=\"error\">Invalid</span>"),
+            page
         );
     }
     // What PHP answers: rules with regular expressions or integers, lists

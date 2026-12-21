@@ -256,6 +256,21 @@ async fn workflow(
     (status, reason, String::from_utf8_lossy(&body).into_owned())
 }
 
+/// The modern form again with PHP's errors, nothing written.
+async fn modern_errors(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert!(
+        body.contains("<ul class=\"errors\" role=\"alert\">"),
+        "{body}"
+    );
+    body
+}
+
 fn fallback_reason(response: &Response) -> &str {
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     response.headers()[FALLBACK_HEADER].to_str().unwrap()
@@ -527,29 +542,40 @@ async fn the_edit_form_writes_what_changed() {
     let (status, _) = get(&test_db, "/project/edit/1/?parent=2").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
 
-    for (changes, reason) in [
-        (
-            vec![("std:project:internal:description", "Builds {F1}.")],
-            "description changes",
+    let changes = vec![("std:project:internal:description", "Builds {F1}.")];
+    let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
+    assert_eq!(fallback_reason(&response), "description changes");
+    // A policy which excludes Bob: the modern form again with PHP's error
+    // and the posted policy; nothing written.
+    let response = post(
+        &test_db,
+        "/project/edit/1/",
+        &edit_form(&[("policy.edit", "admin"), ("name", "Build <Reviewers>")]),
+    )
+    .await;
+    let body = modern_errors(response).await;
+    assert!(
+        body.contains(
+            "<li>You can not select this edit policy, because you would no longer be able to \
+             edit the object.</li>"
         ),
-        (
-            vec![("policy.edit", "admin")],
-            "policies which exclude the viewer",
-        ),
-    ] {
-        let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
-        assert_eq!(fallback_reason(&response), reason, "{changes:?}");
-    }
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"value="Build &#60;Reviewers&#62;""#),
+        "{body}"
+    );
     // Another project's name: PHP's form again with its error, which the
     // Phabricator style draws (`tests/styles.rs`) and the modern style
-    // leaves to PHP; nothing written.
+    // draws on its form; nothing written.
     let response = post(
         &test_db,
         "/project/edit/1/",
         &edit_form(&[("name", "Locked Team")]),
     )
     .await;
-    assert_eq!(fallback_reason(&response), "edits PHP refuses");
+    let body = modern_errors(response).await;
+    assert!(body.contains(r#"value="Locked Team""#), "{body}");
     let mut partial = edit_form(&[("name", "Build")]);
     partial.retain(|(key, _)| *key != "policy.join");
     let response = post(&test_db, "/project/edit/1/", &partial).await;
