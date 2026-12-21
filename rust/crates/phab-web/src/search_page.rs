@@ -745,6 +745,10 @@ pub(crate) struct Saved {
     /// `PHUIPagerView`'s links, when it shows: label, URI and whether it
     /// is the current page.
     pub(crate) offset_pager: Option<Vec<(String, String, bool)>>,
+    /// The default page's query, which PHP built from the request's
+    /// parameters and saved: "Edit Query" links to the advanced page
+    /// without a key (the controller has none).
+    pub(crate) from_request: bool,
     /// `query/advanced/`: the form alone (`setForm()`), without results,
     /// "Use Results" or anchor (PHP runs no query), "Advanced Search"
     /// selected.
@@ -872,8 +876,9 @@ pub(crate) fn render_saved<S: WebState>(
                 show: "Edit Query".to_owned(),
                 hide: "Hide Query".to_owned(),
                 href: format!(
-                    "{}query/advanced/?query={query_key}",
-                    engine.application_uri
+                    "{}query/advanced/?query={}",
+                    engine.application_uri,
+                    if saved.from_request { "" } else { &query_key }
                 ),
                 open: saved.key.is_some(),
             },

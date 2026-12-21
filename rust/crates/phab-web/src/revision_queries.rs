@@ -587,6 +587,91 @@ async fn parameters_from_form<S: WebState>(
     Ok(parameters(&posted, &lists))
 }
 
+/// `GET /differential/` with parameters: PHP builds the query from them
+/// (`buildSavedQueryFromRequest()`, a tokenizer read as `name[]` or with
+/// `getStrList()`), saves it (`saveQuery()`) and shows its results. Saves
+/// the query Rust runs like PHP, and returns its key; the pager's
+/// `after` and `before` are left out, other parameters the form doesn't
+/// read, lists given both ways and queries Rust doesn't run are PHP's
+/// (before anything is written).
+pub(crate) async fn save_from_get<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<String, PageError> {
+    let mut posted = Posted {
+        lists: Vec::new(),
+        texts: vec![None; TEXTS.len()],
+    };
+    let known = |name: &str| {
+        TOKENIZERS
+            .iter()
+            .zip(FIELDS)
+            .any(|((key, _), (_, aliases))| *key == name || aliases.contains(&name))
+    };
+    let mut as_arrays: Vec<String> = Vec::new();
+    let mut as_strings: Vec<String> = Vec::new();
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        if key.contains('\u{fffd}') || value.contains('\u{fffd}') {
+            return Err(PageError::Fallback("parameters which aren't UTF-8"));
+        }
+        if matches!(key.as_ref(), "after" | "before") {
+            continue;
+        }
+        if let Some(name) = key.strip_suffix("[]")
+            && known(name)
+        {
+            as_arrays.push(name.to_owned());
+            match posted.lists.iter_mut().find(|(list, _)| list == name) {
+                Some((_, values)) => values.push(value.into_owned()),
+                None => posted
+                    .lists
+                    .push((name.to_owned(), vec![value.into_owned()])),
+            }
+        } else if known(&key) {
+            // `getStrList()`: the last value, split on spaces and commas.
+            as_strings.push(key.clone().into_owned());
+            let values: Vec<String> = value
+                .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+            match posted.lists.iter_mut().find(|(list, _)| *list == key) {
+                Some((_, list)) => *list = values,
+                None => posted.lists.push((key.into_owned(), values)),
+            }
+        } else if let Some(index) = TEXTS.iter().position(|text| *text == key) {
+            // `getStr()` reads the last value of a repeated parameter.
+            posted.texts[index] = Some(value.into_owned());
+        } else {
+            return Err(PageError::Fallback(
+                "search parameters Rust doesn't read",
+            ));
+        }
+    }
+    if as_arrays.iter().any(|name| as_strings.contains(name)) {
+        return Err(PageError::Fallback("lists given both ways"));
+    }
+    let mut lists = Vec::new();
+    for index in 0..TOKENIZERS.len() {
+        lists.push(read_list(state, Some(viewer), &posted, index).await?);
+    }
+    let parameters = parameters(&posted, &lists);
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // What Rust runs and shows like PHP, before saving.
+    RevisionQuery::from_parameters("", &parameters, false)?;
+    crate::saved_query_store::save(
+        state.database(),
+        ENGINE_CLASS,
+        &parameters,
+        None,
+        state.now(),
+    )
+    .await
+}
+
 /// The parameters of the query, in PHP's order, from the posted texts and
 /// the tokenizers' lists.
 fn parameters(posted: &Posted, lists: &[Vec<String>]) -> Map<String, Value> {
