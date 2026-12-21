@@ -752,7 +752,36 @@ pub(crate) async fn plan_edit<S: WebState>(
         // `validatePolicyTransaction()`'s errors, the only ones: the form
         // again with the posted values in the Phabricator style.
         if !phabricator {
-            return Err(PageError::Fallback("policies which exclude the viewer"));
+            // The modern form again with the posted name and policies and
+            // PHP's errors (it keeps the tags and subscribers, checked
+            // unchanged above); nothing written.
+            let id = plan.id;
+            let shown_policy = |index: usize, stored: &str| {
+                changed[index].clone().unwrap_or_else(|| stored.to_owned())
+            };
+            let errors = ["view", "edit"]
+                .into_iter()
+                .zip(excluded)
+                .filter(|(_, excludes)| *excludes)
+                .map(|(capability, _)| web_edit::excluded_policy_message(capability))
+                .collect();
+            let response = Page(PlanEditPage {
+                shell: Shell::for_user(state.config(), &viewer, "Edit Build Plan", current(&uri)),
+                title: format!("Edit Build Plan: {}", plan.name),
+                action: format!("/harbormaster/plan/edit/{id}/"),
+                cancel: format!("/harbormaster/plan/{id}/"),
+                submit: "Save Changes",
+                name,
+                view_policy: shown_policy(0, &plan.view_policy),
+                edit_policy: shown_policy(1, &plan.edit_policy),
+                tags,
+                subscribers,
+                policies: Vec::new(),
+                name_error: None,
+                errors,
+            })
+            .into_response();
+            return Ok(crate::style::unwritten(response));
         }
         let posted = |key: &str| {
             (

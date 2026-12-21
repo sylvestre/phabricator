@@ -23,15 +23,20 @@
 //! exist get PHP's 404, those the viewer can't see its policy exception.
 //! Pages in the Phabricator style, JSON to workflow requests.
 //!
-//! Left to PHP (`421`, before writing): the modern style's dialogs,
-//! Quicksand requests, invalid CSRF tokens and read-only installs.
+//! The modern style draws the same dialogs with
+//! [`crate::modern_dialog::ModernDialog`]: their texts, links, the
+//! object's field (its ID or PHID, as the tokenizer posts it), the hidden
+//! inputs and the buttons, after the same checks.
+//!
+//! Left to PHP (`421`, before writing): Quicksand requests, invalid CSRF
+//! tokens and read-only installs.
 
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use phab_app_dashboard::menu::{self, MenuItem};
 use phab_app_dashboard::storage::{self, Dashboard};
 use phab_core::Phid;
@@ -43,6 +48,7 @@ use super::edit::visible;
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::modern_dialog::{DialogField, DialogLink, ModernDialog};
 use crate::phui::form::{Control, Token};
 use crate::phui::views::{Attribute, Dialog, Icon, LazyHtml, ObjectItem, ObjectList};
 use crate::phui::{Attrs, phutil_tag};
@@ -184,8 +190,76 @@ const WORKFLOWS: [(&str, &str, &str, &str); 4] = [
 /// What a request of a workflow answers: a dialog, or the menu to install
 /// the dashboard on (and the item's user, for a personal item).
 enum Outcome {
-    Dialog(Dialog),
+    /// PHP's dialog, and the same dialog in the modern style.
+    Dialog(Box<(Dialog, Modern)>),
     Install(Engine, Option<Phid>),
+}
+
+impl Outcome {
+    fn dialog(dialog: Dialog, modern: Modern) -> Self {
+        Self::Dialog(Box::new((dialog, modern)))
+    }
+}
+
+/// A dialog of the workflows in the modern style: the texts of PHP's
+/// dialog (text, not HTML), its links, its field, hidden inputs and
+/// submit button. It cancels to the dashboard and posts to the request's
+/// URI, as PHP's `newDialog()` does.
+#[derive(Default)]
+struct Modern {
+    title: String,
+    paragraphs: Vec<String>,
+    links: Vec<DialogLink>,
+    field: Option<DialogField>,
+    hidden: Vec<(String, String)>,
+    submit: Option<String>,
+    errors: Vec<String>,
+}
+
+impl Modern {
+    fn new(title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn render<S: WebState>(
+        self,
+        state: &S,
+        viewer: &WebUser,
+        request: &LoginRequest,
+        dashboard: &Dashboard,
+    ) -> Response {
+        let mut dialog =
+            ModernDialog::new(state, viewer, &request.uri, self.title, dashboard.uri())
+                .links(self.links)
+                .errors(self.errors)
+                .hidden(self.hidden);
+        for paragraph in self.paragraphs {
+            dialog = dialog.paragraph(paragraph);
+        }
+        if let Some(field) = self.field {
+            dialog = dialog.field(field);
+        }
+        if let Some(submit) = self.submit {
+            dialog = dialog.submit(submit);
+        }
+        dialog.response()
+    }
+}
+
+/// The links of the modern menu of `items` (as [`item_list()`] takes
+/// them).
+fn modern_links(items: &[(String, &str, &str, String, bool)]) -> Vec<DialogLink> {
+    items
+        .iter()
+        .map(|(href, header, _, text, _)| DialogLink {
+            label: (*header).to_owned(),
+            href: href.clone(),
+            description: text.clone(),
+        })
+        .collect()
 }
 
 /// `getDashboardDisplayName()`: the dashboard's name in bold.
@@ -232,8 +306,8 @@ fn item_list(items: Vec<(String, &str, &str, String, bool)>) -> LazyHtml {
 
 /// The controller's `newWorkflowDialog()`: the workflows, posted to the
 /// request's path.
-fn workflow_menu(dashboard: &Dashboard, request: &LoginRequest) -> Dialog {
-    let items = WORKFLOWS
+fn workflow_menu(dashboard: &Dashboard, request: &LoginRequest) -> (Dialog, Modern) {
+    let items: Vec<_> = WORKFLOWS
         .iter()
         .map(|(key, header, icon, text)| {
             (
@@ -245,11 +319,17 @@ fn workflow_menu(dashboard: &Dashboard, request: &LoginRequest) -> Dialog {
             )
         })
         .collect();
-    Dialog {
+    let title = "Add Dashboard to Menu";
+    let modern = Modern {
+        links: modern_links(&items),
+        ..Modern::new(title)
+    };
+    let dialog = Dialog {
         submit_uri: Some(request.uri.path().to_owned()),
         children: Some(item_list(items)),
-        ..workflow_dialog(dashboard, "Add Dashboard to Menu")
-    }
+        ..workflow_dialog(dashboard, title)
+    };
+    (dialog, modern)
 }
 
 /// `PhabricatorDashboardApplicationInstallWorkflow::handleRequest()`.
@@ -272,26 +352,35 @@ async fn application_workflow<S: WebState>(
         let mut dialog = workflow_dialog(dashboard, title);
         dialog.paragraphs = vec![escape(question).replace("%s", &display_name(dashboard))];
         dialog.submit = Some(workflow.submit.to_owned());
-        dialog
+        let modern = Modern {
+            paragraphs: vec![question.replace("%s", &dashboard.name)],
+            submit: Some(workflow.submit.to_owned()),
+            ..Modern::new(title)
+        };
+        Outcome::dialog(dialog, modern)
     };
     Ok(match mode {
         Some("global") if !can_global => {
             let mut dialog = workflow_dialog(dashboard, "No Permission");
             dialog.paragraphs = vec![escape(workflow.no_permission)];
-            Outcome::Dialog(dialog)
+            let modern = Modern {
+                paragraphs: vec![workflow.no_permission.to_owned()],
+                ..Modern::new("No Permission")
+            };
+            Outcome::dialog(dialog, modern)
         }
         Some("global") => {
             if dialogs::is_form_post(state, viewer, request).await? {
                 Outcome::Install(engine, None)
             } else {
-                Outcome::Dialog(confirm(workflow.global_title, workflow.global_question))
+                confirm(workflow.global_title, workflow.global_question)
             }
         }
         Some("personal") => {
             if dialogs::is_form_post(state, viewer, request).await? {
                 Outcome::Install(engine, Some(viewer.user.phid.clone()))
             } else {
-                Outcome::Dialog(confirm(workflow.personal_title, workflow.personal_question))
+                confirm(workflow.personal_title, workflow.personal_question)
             }
         }
         _ => {
@@ -312,10 +401,17 @@ async fn application_workflow<S: WebState>(
                     !can_global,
                 ),
             ];
-            Outcome::Dialog(Dialog {
-                children: Some(item_list(items)),
-                ..workflow_dialog(dashboard, workflow.mode_title)
-            })
+            let modern = Modern {
+                links: modern_links(&items),
+                ..Modern::new(workflow.mode_title)
+            };
+            Outcome::dialog(
+                Dialog {
+                    children: Some(item_list(items)),
+                    ..workflow_dialog(dashboard, workflow.mode_title)
+                },
+                modern,
+            )
         }
     })
 }
@@ -449,7 +545,20 @@ async fn object_workflow<S: WebState>(
             dialogs::hidden("confirm", Some("1")),
             dialogs::hidden("target", Some(target.phid.as_str())),
         ];
-        return Ok(Outcome::Dialog(dialog));
+        let modern = Modern {
+            paragraphs: vec![
+                question
+                    .replace("%s", &dashboard.name)
+                    .replace("%o", &target.name),
+            ],
+            hidden: vec![
+                ("confirm".to_owned(), "1".to_owned()),
+                ("target".to_owned(), target.phid.as_str().to_owned()),
+            ],
+            submit: Some(submit.to_owned()),
+            ..Modern::new(title)
+        };
+        return Ok(Outcome::dialog(dialog, modern));
     }
     let mut errors = Vec::new();
     if identifier.is_some() {
@@ -506,14 +615,37 @@ async fn object_workflow<S: WebState>(
         },
     ];
     // PHP titles the portals' selection as the projects'.
-    let mut dialog = workflow_dialog(dashboard, "Add Dashboard to Project Menu");
+    let title = "Add Dashboard to Project Menu";
+    let modern = Modern {
+        paragraphs: vec![instructions.replace("%s", &dashboard.name)],
+        field: Some(
+            DialogField::text(
+                label,
+                "target",
+                target
+                    .as_ref()
+                    .map(|target| target.phid.as_str().to_owned())
+                    .unwrap_or_default(),
+            )
+            .with_hint(if is_project {
+                "The project's ID or PHID (PHID-PROJ-...)."
+            } else {
+                "The portal's ID or PHID (PHID-PRTL-...)."
+            }),
+        ),
+        hidden: vec![("pick".to_owned(), "1".to_owned())],
+        submit: Some("Continue".to_owned()),
+        errors: errors.clone(),
+        ..Modern::new(title)
+    };
+    let mut dialog = workflow_dialog(dashboard, title);
     dialog.errors = errors;
     let user_name = viewer.user.user_name.clone();
     dialog.children = Some(LazyHtml(Arc::new(move |resources| {
         crate::phui::form::layout_view(resources, &user_name, &controls)
     })));
     dialog.submit = Some("Continue".to_owned());
-    Ok(Outcome::Dialog(dialog))
+    Ok(Outcome::dialog(dialog, modern))
 }
 
 /// The ID of the project or portal `identifier` names: an ID
@@ -588,12 +720,16 @@ pub(super) async fn install<S: WebState>(
         Some(key @ ("project" | "portal")) => {
             object_workflow(state, viewer, (&dashboard, key, mode), &request).await?
         }
-        _ => Outcome::Dialog(workflow_menu(&dashboard, &request)),
+        _ => {
+            let (dialog, modern) = workflow_menu(&dashboard, &request);
+            Outcome::dialog(dialog, modern)
+        }
     };
     let (engine, custom) = match outcome {
-        Outcome::Dialog(dialog) => {
+        Outcome::Dialog(dialogs) => {
+            let (dialog, modern) = *dialogs;
             return dialogs::answer(state, viewer, &request, &dialog, || {
-                PageError::Fallback("the dialogs of installing dashboards").into_response()
+                modern.render(state, viewer, &request, &dashboard)
             })
             .await;
         }
