@@ -730,13 +730,28 @@ pub(crate) async fn post<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
-    if uri.path().starts_with("/differential/query/edit/") {
-        return Err(PageError::Fallback("the query editor"));
-    }
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;
     let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    if uri.path() == "/differential/query/edit/" {
+        // `processEditRequest()` reads nothing of the post: the page is
+        // the GET's. Workflow requests and form posts whose CSRF token
+        // PHP may check are PHP's.
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("the query editor"));
+        }
+        if crate::workflow::is_ajax(&form) || crate::workflow::is_quicksand(&form) {
+            return Err(PageError::Fallback("a workflow request"));
+        }
+        if crate::workflow::is_form_post(&form)
+            && crate::workflow::validate_csrf(state, &viewer, &form).is_err()
+        {
+            return Err(PageError::Fallback("invalid CSRF tokens"));
+        }
+        return crate::revision_list::render_manage(state, &viewer, &headers, uri.query())
+            .await;
+    }
     if uri.path() == "/differential/query/advanced/" && !form.exists("__form__") {
         // Not a form post: PHP saves the query the request makes, as a
         // `GET` does, and shows its form; a fulltext query is read as the

@@ -1477,7 +1477,7 @@ pub(crate) fn changeset_list(
 
 /// `nl2br()` of escaped HTML (`phutil_escape_html_newlines()`): `<br />`
 /// before each line break (`\r\n`, `\n\r`, `\n` or `\r`).
-fn nl2br(html: &str) -> String {
+pub(crate) fn nl2br(html: &str) -> String {
     let mut result = String::with_capacity(html.len());
     let mut characters = html.chars().peekable();
     while let Some(character) = characters.next() {

@@ -414,6 +414,15 @@ fn resolve_binary(config: &phab_core::Config, binary: &str) -> Option<String> {
         .find(|path| Path::new(path).is_file())
 }
 
+/// The messages of Basics' notice for a newly created repository, as
+/// HTML.
+const NEW_REPOSITORY_NOTICE: [&str; 2] = [
+    "This newly created repository is not active yet. Configure policies, options, and URIs. \
+     When ready, <strong>Activate</strong> the repository.",
+    "If activated now, this repository will observe an existing remote repository and begin \
+     importing changes. Configure the remote in the <strong>URIs</strong> panel.",
+];
+
 /// `buildStateView()`.
 fn state_box(repository: &Repository) -> PanelBox {
     let is_new = repository
@@ -705,11 +714,10 @@ async fn basics<S: WebState>(
         .detail("newly-initialized")
         .is_some_and(is_truthy);
     let notice = is_new.then(|| {
-        "<p>This newly created repository is not active yet. Configure policies, options, and \
-         URIs. When ready, <strong>Activate</strong> the repository.</p><p>If activated now, \
-         this repository will observe an existing remote repository and begin importing \
-         changes. Configure the remote in the <strong>URIs</strong> panel.</p>"
-            .to_owned()
+        NEW_REPOSITORY_NOTICE
+            .iter()
+            .map(|message| format!("<p>{message}</p>"))
+            .collect()
     });
     let encoding = match repository.detail("encoding") {
         Some(Value::String(encoding)) if !encoding.is_empty() => escape(encoding),
@@ -774,7 +782,7 @@ async fn basics<S: WebState>(
         && fetch.code == "error"
     {
         let raw = if can_edit {
-            escape(&message_text(fetch)).replace('\n', "<br />")
+            crate::revision_view::contents::nl2br(&escape(&message_text(fetch)))
         } else {
             em(
                 "You must be able to edit a repository to see raw error messages because they \
@@ -1440,11 +1448,14 @@ pub(crate) async fn phabricator<S: WebState>(
             .await?
         }
     };
-    if notice.is_some() {
-        return Err(PageError::Fallback("a management panel's notice"));
-    }
-    if boxes.iter().any(|panel_box| !panel_box.sections.is_empty()) {
-        return Err(PageError::Fallback("a working copy's raw error"));
+    // `Filesystem::resolveBinary()` runs on PHP's host, whose binaries
+    // may not be this one's: Rust runs no Mercurial, and its host may lack
+    // `hg` where PHP's has it. A binary missing here is PHP's to report.
+    if selected == "basics" && repository.is_tracked() {
+        let binary = if repository.vcs == "hg" { "hg" } else { "git" };
+        if resolve_binary(state.config(), binary).is_none() {
+            return Err(PageError::Fallback("a binary this host lacks"));
+        }
     }
     // The documentation links of PHP's markup.
     let updates = "Diffusion User Guide: Repository Updates";
@@ -1519,8 +1530,22 @@ pub(crate) async fn phabricator<S: WebState>(
     // none).
     // Basics makes its own action list, which has no ID.
     let action_list_id = (!matches!(selected, "history" | "basics")).then(|| resources.unique_id());
-    // The boxes (`newBox()`), then the curtain and the header.
-    let mut main = match selected {
+    // The boxes (`newBox()`), then the curtain and the header; Basics'
+    // notice (`PHUIInfoView` of its messages) before its boxes.
+    let notice = notice.map(|_| {
+        let items: String = NEW_REPOSITORY_NOTICE
+            .iter()
+            .map(|message| format!("<li>{message}</li>"))
+            .collect();
+        crate::phui::layout::info_view_icon(
+            &mut resources,
+            "notice",
+            None,
+            Some(&format!("<ul class=\"phui-info-view-list\">{items}</ul>")),
+        )
+    });
+    let mut main = notice.unwrap_or_default();
+    main += &match selected {
         "uris" => uris_content(&mut resources, repository, &uris),
         "history" => {
             crate::phui::timeline::render_lazy(&mut resources, &serde_json::json!([]), true, |_| {
@@ -1557,6 +1582,13 @@ pub(crate) async fn phabricator<S: WebState>(
             let mut properties = panel_box.properties.clone();
             for (index, items) in &panel_box.statuses {
                 properties[*index].1 = phui_status_list(resources, items);
+            }
+            if !panel_box.sections.is_empty() {
+                return views::property_list_with_sections(
+                    resources,
+                    &properties,
+                    &panel_box.sections,
+                );
             }
             views::property_list(resources, &properties)
         });
