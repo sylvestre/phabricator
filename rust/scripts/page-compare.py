@@ -328,6 +328,72 @@ COMPARISON_PAGES = [
     "/D9157?vs=9234&id=9237", "/D9161?vs=9245",
 ]
 
+# The pages of `wip/ranking-leftovers`, as alice or admin on a fresh copy:
+# the default queries of projects, Herald rules, files, the feed and
+# Diffusion's commits with parameters (PHP saves a query from them: Rust
+# saves the same `search_savedquery` row, or falls back before writing),
+# then the pages of the saved queries they make (keys follow from the
+# parameters, so they are the same on every copy of the dump; a page
+# visited before its query exists is a 404 both ways), and the keys
+# "advanced" and "edit", which aren't saved queries. `--viewer-pages
+# leftovers <phsid>`.
+LEFTOVER_PAGES = [
+    '/project/?name=foo', '/project/?members=alice&status=all',
+    '/project/?memberPHIDs=alice,bob&order=newest',
+    '/project/?watchers=viewer()',
+    '/project/?status=archived&isMilestone=true',
+    '/project/?icons%5B%5D=project&colors%5B%5D=red',
+    '/project/?icons=group,tag&isRoot=false', '/project/?utm_source=mail',
+    '/project/?slugs=build_reviewers', '/project/?query=foo',
+    '/project/?order=relevance', '/project/?member=nobody,alice,alice',
+    '/herald/?authors=alice', '/herald/?authorPHIDs=viewer()&active=true',
+    '/herald/?ruleTypes=global,object&order=oldest',
+    '/herald/?contentTypes%5B%5D=differential&disabled=false',
+    '/herald/?active=false', '/herald/?utm_source=x',
+    '/herald/?subscribers=alice', '/file/?authors=alice',
+    '/file/?author=admin&explicit=true&order=oldest', '/file/?explicit=false',
+    '/file/?utm_source=x', '/file/?name=foo', '/file/?authorPHIDs=viewer()',
+    '/feed/?userPHIDs=alice', '/feed/?userPHIDs=viewer()',
+    '/feed/?viewerProjects=self',
+    '/feed/?projectPHIDs=PHID-PROJ-fw4ppopw3mj73juscyek',
+    '/feed/?utm_source=x', '/feed/?rangeStart_d=2020-01-01',
+    '/diffusion/commit/?authors=alice',
+    '/diffusion/commit/?statuses=needs-audit,audited',
+    '/diffusion/commit/?status=1&order=oldest',
+    '/diffusion/commit/?auditors=viewer()',
+    '/diffusion/commit/?unreachable=false&permanent=true',
+    '/diffusion/commit/?utm_source=x', '/diffusion/commit/?responsible=alice',
+    '/diffusion/commit/?order=importnew',
+    '/project/query/OB63muOQpbFD/', '/project/query/jzZKmdy2yHJG/',
+    '/project/query/A8TkkXcNyXnM/', '/project/query/yTGWaDj4RVE8/',
+    '/project/query/pXSYmD91It7L/', '/project/query/Ub4OMmewJfO1/',
+    '/project/query/6ZUda0TM4WGt/', '/project/query/R8kVhIxQmyUA/',
+    '/diffusion/commit/query/r.pbM7Z0Ixyf/', '/herald/query/WZGswJH3s69./',
+    '/herald/query/8v2X4HDaCGNU/', '/herald/query/RQMmuS45r7CB/',
+    '/herald/query/l98ndkSibgN2/', '/herald/query/3QqlUDUEPQPa/',
+    '/herald/query/KAG3cncAfsfj/', '/herald/query/6l8Q70e0lusW/',
+    '/file/query/MJgotTLu5Xxp/', '/file/query/IU753fyyiVWO/',
+    '/file/query/8Fg7SKsncNxm/', '/file/query/eRf7nUAPzay0/',
+    '/file/query/J.3FmeUuI.V5/', '/file/query/hh_n1OpIUkoy/',
+    '/feed/query/4nHxIneC32wY/', '/feed/query/FnM84RJEJTMs/',
+    '/feed/query/h2mjV9rKSi.C/', '/feed/query/Ig4Em.F.We_A/',
+    '/feed/query/gA1cyDx3dxMQ/', '/feed/query/uThSQAfumi4f/',
+    '/diffusion/commit/query/SgSRHp1UuNwR/',
+    '/diffusion/commit/query/BXBKACgjsAca/',
+    '/diffusion/commit/query/CDpEoHkl_K72/',
+    '/diffusion/commit/query/PwLIGl0cDovy/',
+    '/diffusion/commit/query/4eZ0W1fNxaVb/',
+    '/diffusion/commit/query/yYcPa150ASbT/',
+    '/diffusion/commit/query/2VFEIVblPtqo/',
+    '/project/query/advanced/', '/project/query/edit/',
+    '/project/query/nosuchkey/', '/herald/query/advanced/',
+    '/herald/query/edit/', '/herald/query/nosuchkey/',
+    '/file/query/advanced/', '/file/query/edit/', '/file/query/nosuchkey/',
+    '/feed/query/advanced/', '/feed/query/edit/', '/feed/query/nosuchkey/',
+    '/diffusion/commit/query/advanced/', '/diffusion/commit/query/edit/',
+    '/diffusion/commit/query/nosuchkey/',
+]
+
 # The stack dialogs ("Edit Parent Revisions", "Edit Child Revisions") of
 # D1 and D2, a stack, and of an imported revision.
 STACK_DIALOG_PAGES = [f"/search/rel/revision.has-{kind}/PHID-DREV-{phid}/"
@@ -954,6 +1020,8 @@ VIEWER_PAGES = {
     "timelines": TIMELINE_PAGES,
     # Not a viewer: the pages of `wip/fallback-tail`, as alice.
     "tail": TAIL_PAGES,
+    # Not a viewer: the pages of `wip/ranking-leftovers`, as alice or admin.
+    "leftovers": LEFTOVER_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

@@ -221,7 +221,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query, &spaces).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
+    {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
@@ -266,7 +268,15 @@ pub(crate) async fn render<S: WebState>(
     };
     let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |project| project.id);
     let icons = Icons::load(config);
-    let items = list_items(state, viewer, &spaces, &icons, sliced.items, pager.is_some()).await?;
+    let items = list_items(
+        state,
+        viewer,
+        &spaces,
+        &icons,
+        sliced.items,
+        pager.is_some(),
+    )
+    .await?;
     // The viewer's own token, which PHP renders from their handle.
     crate::hovercard::load_handles(state, viewer, std::slice::from_ref(&viewer.user.phid)).await?;
     let controls = controls(viewer, key, &icons, spaces.exist())?;
@@ -475,7 +485,10 @@ async fn save_from_get<S: WebState>(
     let mut put = |key: &str, value: Value| {
         parameters.insert(key.to_owned(), value);
     };
-    put("name", request.text(&["name"], Value::String(String::new())));
+    put(
+        "name",
+        request.text(&["name"], Value::String(String::new())),
+    );
     put("slugs", request.list(&["slugs"]));
     put(
         "memberPHIDs",
@@ -505,7 +518,10 @@ async fn save_from_get<S: WebState>(
         "ancestorPHIDs",
         request.list(&["ancestorPHIDs", "ancestor", "ancestors", "ancestorPHID"]),
     );
-    put("query", request.text(&["query"], Value::String(String::new())));
+    put(
+        "query",
+        request.text(&["query"], Value::String(String::new())),
+    );
     put("ids", request.list(&["ids"]));
     put("phids", request.list(&["phids"]));
     put("order", request.text(&["order"], Value::Null));
@@ -626,8 +642,7 @@ async fn render_saved<S: WebState>(
     if spaces.exist() {
         return Err(PageError::Fallback("saved queries of projects in spaces"));
     }
-    let saved =
-        crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
     let filters = saved_query(state, viewer, &saved).await?;
     let errors = search_page::invalid_cursor(
         state,
@@ -662,7 +677,15 @@ async fn render_saved<S: WebState>(
         return Err(PageError::Fallback("pager links Rust can't write"));
     }
     let icons = Icons::load(state.config());
-    let items = list_items(state, viewer, &spaces, &icons, sliced.items, pager.is_some()).await?;
+    let items = list_items(
+        state,
+        viewer,
+        &spaces,
+        &icons,
+        sliced.items,
+        pager.is_some(),
+    )
+    .await?;
     let controls = saved_controls(state, viewer, &saved, &icons).await?;
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);

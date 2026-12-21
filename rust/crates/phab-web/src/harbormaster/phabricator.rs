@@ -1791,9 +1791,9 @@ impl<'a> PhuiTimeline<'a> {
         object: &Phid,
         quote: (&str, &str),
     ) -> Result<String, PageError> {
-        let older = self
-            .next_page
-            .map(|next| timeline::older_href(object.as_str(), next, (Some(quote.0), Some(quote.1))));
+        let older = self.next_page.map(|next| {
+            timeline::older_href(object.as_str(), next, (Some(quote.0), Some(quote.1)))
+        });
         let events = self.events(resources, object)?;
         Ok(timeline::render_paged(
             resources,

@@ -551,7 +551,9 @@ impl RequestQuery {
             for (position, phid) in phids.iter().enumerate() {
                 if unique.contains(phid) {
                     if position + 1 < phids.len()
-                        && phids[position + 1..].iter().any(|later| !unique.contains(later))
+                        && phids[position + 1..]
+                            .iter()
+                            .any(|later| !unique.contains(later))
                     {
                         return Err(PageError::Fallback("search tokens Rust doesn't evaluate"));
                     }

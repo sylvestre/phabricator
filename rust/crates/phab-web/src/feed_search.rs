@@ -111,7 +111,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
+    {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=<key>` and `?before=<key>`: the pager's pages.
@@ -302,8 +304,7 @@ fn request_cursor(
             _ => plain = false,
         }
     }
-    let (cursor, _) =
-        search_page::PageCursor::parse_key_on(path, None, Some(&cursors.join("&")))?;
+    let (cursor, _) = search_page::PageCursor::parse_key_on(path, None, Some(&cursors.join("&")))?;
     let base = if plain {
         format!("{path}?{}", others.join("&"))
     } else {
@@ -383,7 +384,11 @@ async fn saved_references<S: WebState>(
     known.extend(["rangeStart", "rangeEnd", "ids", "phids"]);
     saved.only(&known)?;
     for key in ["rangeStart", "rangeEnd"] {
-        if saved.parameters.get(key).is_some_and(|value| !value.is_null()) {
+        if saved
+            .parameters
+            .get(key)
+            .is_some_and(|value| !value.is_null())
+        {
             return Err(PageError::Fallback("saved query parameters not ported"));
         }
     }
@@ -455,8 +460,8 @@ async fn render_saved<S: WebState>(
         Some(_) => return Err(PageError::Fallback("unusual saved query parameters")),
     };
     let users = crate::search_form::user_tokens(state, viewer, &saved.list("userPHIDs")?).await?;
-    let projects = crate::search_form::user_tokens(state, viewer, &saved.list("projectPHIDs")?)
-        .await?;
+    let projects =
+        crate::search_form::user_tokens(state, viewer, &saved.list("projectPHIDs")?).await?;
     render_feed(
         state,
         viewer,

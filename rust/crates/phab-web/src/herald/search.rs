@@ -268,7 +268,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
+    {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
@@ -422,7 +424,10 @@ async fn save_from_get<S: WebState>(
             )
             .await?,
     );
-    put("ruleTypes", list(request.list_of(&["ruleTypes", "ruleType"])));
+    put(
+        "ruleTypes",
+        list(request.list_of(&["ruleTypes", "ruleType"])),
+    );
     put("contentTypes", list(request.list_of(&["contentTypes"])));
     put("active", request.three_state(&["active"]));
     put("disabled", request.three_state(&["disabled"]));

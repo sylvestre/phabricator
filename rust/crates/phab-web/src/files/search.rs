@@ -214,7 +214,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
-    if let Some(saved) = key.filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none()) {
+    if let Some(saved) = key
+        .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
+    {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
@@ -383,7 +385,10 @@ async fn save_from_get<S: WebState>(
     put("explicit", request.three_state(&["explicit"]));
     put("createdStart", request.text(&["createdStart"], Value::Null));
     put("createdEnd", request.text(&["createdEnd"], Value::Null));
-    put("name", request.text(&["name"], Value::String(String::new())));
+    put(
+        "name",
+        request.text(&["name"], Value::String(String::new())),
+    );
     put("ids", request.list(&["ids"]));
     put("phids", request.list(&["phids"]));
     put(

@@ -105,8 +105,7 @@ pub(crate) async fn show_older<S: WebState>(
             )
             .await
         } else if is_file {
-            crate::files::page::older_events(state, &viewer, &headers, target, &mut resources)
-                .await
+            crate::files::page::older_events(state, &viewer, &headers, target, &mut resources).await
         } else {
             crate::dashboards::phui_pages::older_events(
                 state,
