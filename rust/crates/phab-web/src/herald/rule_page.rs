@@ -231,8 +231,9 @@ pub(crate) enum Piece {
     Discard(Phid),
 }
 
-/// `shouldHide()` of the rule's transactions.
-fn should_hide(transaction: &Transaction) -> bool {
+/// `shouldHide()` of the rule's transactions (the default of
+/// `PhabricatorApplicationTransaction`).
+pub(crate) fn should_hide(transaction: &Transaction) -> bool {
     let is_create = transaction.metadata_flag("core.create");
     if !is_create {
         return false;
@@ -375,6 +376,22 @@ pub(crate) async fn load_colored_timeline<'a, S: WebState>(
     hide: fn(&Transaction) -> bool,
     title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
 ) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+    let visible = visible_flags(state, scope, transactions).await?;
+    let visible: Vec<&Transaction> = transactions
+        .iter()
+        .zip(visible)
+        .filter_map(|(transaction, visible)| visible.then_some(transaction))
+        .collect();
+    shown_groups(visible, hide, title)
+}
+
+/// Whether the viewer sees each of `transactions`, which must fit in a
+/// page of the timeline.
+async fn visible_flags<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    transactions: &[Transaction],
+) -> Result<Vec<bool>, PageError> {
     let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
     let visible = phab_app_differential::storage::visible_subjects(
         state.database(),
@@ -385,14 +402,42 @@ pub(crate) async fn load_colored_timeline<'a, S: WebState>(
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
-    let visible: Vec<&Transaction> = transactions
-        .iter()
-        .zip(visible)
-        .filter_map(|(transaction, visible)| visible.then_some(transaction))
-        .collect();
-    if visible.len() > TRANSACTION_PAGE {
+    if visible.iter().filter(|visible| **visible).count() > TRANSACTION_PAGE {
         return Err(PageError::Fallback("a long timeline"));
     }
+    Ok(visible)
+}
+
+/// The transactions of `transactions` the viewer sees, as
+/// [`load_colored_timeline()`] filters them, for [`group_shown()`].
+pub(crate) async fn visible_transactions<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    transactions: &[Transaction],
+) -> Result<Vec<Transaction>, PageError> {
+    let visible = visible_flags(state, scope, transactions).await?;
+    Ok(transactions
+        .iter()
+        .zip(visible)
+        .filter_map(|(transaction, visible)| visible.then(|| transaction.clone()))
+        .collect())
+}
+
+/// [`load_colored_timeline()`] of transactions the viewer sees.
+pub(crate) fn group_shown<'a>(
+    visible: &'a [Transaction],
+    hide: fn(&Transaction) -> bool,
+    title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
+) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
+    shown_groups(visible.iter().collect(), hide, title)
+}
+
+/// The checks, titles and groups of the visible transactions.
+fn shown_groups<'a>(
+    visible: Vec<&'a Transaction>,
+    hide: fn(&Transaction) -> bool,
+    title: impl Fn(&Transaction) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
+) -> Result<Vec<Vec<Shown<'a>>>, PageError> {
     let mut shown = Vec::new();
     for transaction in visible {
         if transaction.comment_phid.is_some() {

@@ -1317,6 +1317,116 @@ fn phui_policy_link(
 }
 
 /// Whether the repository has transactions, which History shows.
+/// The repository's timeline (History), loaded.
+struct HistoryTimeline {
+    transactions: Vec<phab_app_harbormaster::web::Transaction>,
+    handles: crate::page_handles::PageHandles,
+    images: std::collections::HashMap<Phid, (String, String)>,
+    object: Phid,
+}
+
+impl HistoryTimeline {
+    /// `buildTransactionTimeline()`, terminated, as History shows it.
+    fn render(
+        &self,
+        resources: &mut crate::phui::Resources,
+        chrome: &crate::phui::page::Chrome,
+    ) -> Result<String, PageError> {
+        let groups = self.groups()?;
+        let events =
+            crate::herald::rule_page::build_events(resources, &self.handles, &groups, &self.images)?;
+        Ok(crate::phui::timeline::render(
+            resources,
+            chrome,
+            &events,
+            &serde_json::json!([]),
+            true,
+        ))
+    }
+
+    fn groups(&self) -> Result<Vec<Vec<crate::herald::rule_page::Shown<'_>>>, PageError> {
+        crate::herald::rule_page::group_shown(
+            &self.transactions,
+            crate::herald::rule_page::should_hide,
+            |transaction| Ok(("fa-pencil", None, repository_title(transaction, &self.object)?)),
+        )
+    }
+}
+
+/// `getTitle()` of the repository's transactions Rust draws: its
+/// creation and its activation (`PhabricatorRepositoryActivateTransaction`,
+/// whose old boolean values mean the same). The others, unless hidden
+/// (the values of a creation), are PHP's.
+fn repository_title(
+    transaction: &phab_app_harbormaster::web::Transaction,
+    object: &Phid,
+) -> Result<Vec<crate::herald::rule_page::Piece>, PageError> {
+    use crate::herald::rule_page::Piece;
+    let author = Piece::Link(transaction.author_phid.clone());
+    Ok(match transaction.transaction_type.as_str() {
+        "core:create" => vec![
+            author,
+            Piece::Discard(object.clone()),
+            Piece::Html(" created this object.".to_owned()),
+        ],
+        "repo:activate" => {
+            let new = &transaction.new_value;
+            let deactivate = !is_truthy(new) || new.as_str() == Some("inactive");
+            vec![
+                author,
+                Piece::Html(
+                    if deactivate {
+                        " deactivated this repository."
+                    } else {
+                        " activated this repository."
+                    }
+                    .to_owned(),
+                ),
+            ]
+        }
+        _ => return Err(PageError::Fallback("repository transactions not ported")),
+    })
+}
+
+/// Loads History's timeline: the transactions the viewer sees, as
+/// `PhabricatorApplicationTransactionView` checks them, their authors'
+/// handles and images.
+async fn history_timeline<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    repository: &Repository,
+) -> Result<HistoryTimeline, PageError> {
+    use phab_app_harbormaster::web::TransactionTable;
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let all = phab_app_harbormaster::web::transactions(
+        state.database(),
+        TransactionTable::Repository,
+        &repository.phid,
+    )
+    .await?;
+    let transactions =
+        crate::herald::rule_page::visible_transactions(state, &scope, &all).await?;
+    let object = repository.phid.clone();
+    let mut timeline = HistoryTimeline {
+        transactions,
+        handles: crate::page_handles::PageHandles::default(),
+        images: std::collections::HashMap::new(),
+        object,
+    };
+    // The titles are checked before anything else loads.
+    let groups = timeline.groups()?;
+    let mut authors: Vec<Phid> = Vec::new();
+    for item in groups.iter().flatten() {
+        if !authors.contains(&item.transaction.author_phid) {
+            authors.push(item.transaction.author_phid.clone());
+        }
+    }
+    drop(groups);
+    timeline.handles = crate::page_handles::PageHandles::load(state, viewer, &authors).await?;
+    timeline.images = crate::herald::rule_page::author_images(state, &authors).await?;
+    Ok(timeline)
+}
+
 async fn has_transactions<S: WebState>(
     state: &S,
     repository: &Repository,
@@ -1420,9 +1530,13 @@ pub(crate) async fn phabricator<S: WebState>(
     let Some(current) = panels.iter().find(|(key, ..)| *key == selected) else {
         return Err(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES));
     };
-    if selected == "history" && has_transactions(state, repository).await? {
-        return Err(PageError::Fallback("the repository's transactions"));
-    }
+    // History's timeline: the transactions, their authors' handles and
+    // images, loaded before the page renders.
+    let history = if selected == "history" && has_transactions(state, repository).await? {
+        Some(history_timeline(state, viewer, repository).await?)
+    } else {
+        None
+    };
     let storage = storage(state, repository).await?;
     if storage.service.is_some() {
         return Err(PageError::Fallback("a repository served by a cluster"));
@@ -1547,11 +1661,15 @@ pub(crate) async fn phabricator<S: WebState>(
     let mut main = notice.unwrap_or_default();
     main += &match selected {
         "uris" => uris_content(&mut resources, repository, &uris),
-        "history" => {
-            crate::phui::timeline::render_lazy(&mut resources, &serde_json::json!([]), true, |_| {
-                Vec::new()
-            })
-        }
+        "history" => match &history {
+            Some(history) => history.render(&mut resources, &chrome)?,
+            None => crate::phui::timeline::render_lazy(
+                &mut resources,
+                &serde_json::json!([]),
+                true,
+                |_| Vec::new(),
+            ),
+        },
         _ => String::new(),
     };
     for panel_box in boxes {
