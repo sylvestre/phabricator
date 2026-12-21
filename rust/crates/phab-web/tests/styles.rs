@@ -10293,3 +10293,142 @@ async fn refused_revision_forms_render_dialogs_in_the_modern_style() {
     .await;
     test_db.drop_databases().await;
 }
+
+/// [`get()`] by a logged-out visitor of a public install, with the `Host`
+/// on which PHP sets their session cookie.
+async fn get_logged_out(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+            ("policy.allow-public".to_owned(), serde_json::json!(true)),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let mut request = Request::get(path).header(header::HOST, "phab-rust-1.tail153c3.ts.net");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// Files of alice whose view policies are "public", "users", a project's
+/// and "no-one": a logged-out visitor of a public install sees the first
+/// one, drawn by Rust with the public chrome and PHP's anonymous session
+/// cookie; PHP answers the others (its login page).
+#[tokio::test]
+async fn logged_out_visitors_see_public_objects_only() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (1, 'hello', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               isMembershipLocked, projectPath, projectDepth, projectPathKey, hasWorkboard, \
+               hasMilestones, hasSubprojects, properties, subtype) VALUES \
+             (1, 'team', 'PHID-PROJ-team', '{ALICE_PHID}', 1, 1, 0, 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 'team', 0, 'aaaa', 0, 0, 0, '{{}}', 'default'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-team', 60, '{ALICE_PHID}', 1, 0); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-1', 'public.bin', 'application/octet-stream', 5, 'blob', 'raw', '1', 1, 1, \
+               '{ALICE_PHID}', 'key1xxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', 0, 0, NULL, 1), \
+             (2, 'PHID-FILE-2', 'users.bin', 'application/octet-stream', 5, 'blob', 'raw', '1', 1, 1, \
+               '{ALICE_PHID}', 'key2xxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', 0, 0, NULL, 1), \
+             (3, 'PHID-FILE-3', 'team.bin', 'application/octet-stream', 5, 'blob', 'raw', '1', 1, 1, \
+               '{ALICE_PHID}', 'key3xxxxxxxxxxxxxxxx', '{{}}', 'k', 'PHID-PROJ-team', 0, 0, \
+               NULL, 1), \
+             (4, 'PHID-FILE-4', 'nobody.bin', 'application/octet-stream', 5, 'blob', 'raw', '1', 1, 1, \
+               '{ALICE_PHID}', 'key4xxxxxxxxxxxxxxxx', '{{}}', 'k', 'no-one', 0, 0, NULL, 1)"
+        ))
+        .await;
+    let response = get_logged_out(&test_db, "/F1", None).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    let token = cookies[0]
+        .strip_prefix("phsid=A%2F")
+        .and_then(|rest| rest.split_once(';'))
+        .map(|(token, _)| token)
+        .unwrap_or_default();
+    assert_eq!(token.len(), 40, "{cookies:?}");
+    assert!(
+        cookies[0].ends_with(
+            "; Max-Age=157680000; path=/; domain=phab-rust-1.tail153c3.ts.net; HttpOnly"
+        ),
+        "{cookies:?}"
+    );
+    let page = text(response).await;
+    assert!(page.contains("public.bin"), "{page}");
+    assert!(
+        page.contains(&format!("href=\"{BASE}auth/start/?next=%2FF1\"")),
+        "{page}"
+    );
+    assert!(
+        page.contains("<a class=\"login-to-comment button\" href=\"/login/?next=\">"),
+        "{page}"
+    );
+    for absent in [
+        "alert-notifications",
+        "global-drag-and-drop",
+        "Alice Liddell",
+        "/file/edit/1/comment/",
+    ] {
+        assert!(!page.contains(absent), "{absent}: {page}");
+    }
+    // A visitor who has a cookie keeps it, anonymous or stale.
+    for cookie in ["phsid=A/abcdefghijklmnopqrst", "phsid=stale-token"] {
+        let response = get_logged_out(&test_db, "/F1", Some(cookie)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{cookie}");
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
+    // A visitor sees only the first; Alice, their author, sees them all
+    // (Rust draws the second and the fourth, which "no one" may see but its
+    // author, PHP describes the project policy of the third).
+    for path in ["/F2", "/F3", "/F4"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
+    let response = get_logged_out(&test_db, "/F2", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = get_logged_out(&test_db, "/F3", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "view policies Rust can't describe"
+    );
+    let response = get_logged_out(&test_db, "/F4", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    test_db.drop_databases().await;
+}

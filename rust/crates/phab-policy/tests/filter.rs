@@ -464,3 +464,26 @@ fn later_pages_keep_the_rules_of_the_first() {
         [true]
     );
 }
+
+/// A logged-out visitor of a public install sees the public objects, and
+/// nothing a user, a project member or an administrator must be logged in
+/// for; they never edit, even what is editable by "public".
+#[test]
+fn logged_out_visitors_of_a_public_install() {
+    let facts = PolicyFacts {
+        allow_public: true,
+        ..PolicyFacts::default()
+    };
+    for (policy, visible) in [
+        ("public", true),
+        ("users", false),
+        ("admin", false),
+        ("no-one", false),
+        ("PHID-PROJ-team", false),
+        ("PHID-USER-user", false),
+    ] {
+        assert_eq!(can_view("public", &object(policy), &facts), visible, "{policy}");
+    }
+    let subject = object("public").with_policy(Capability::EDIT, "public");
+    assert!(!has_capability(&viewer("public"), &subject, Capability::EDIT, &facts).unwrap());
+}

@@ -1,0 +1,246 @@
+//! Logged-out visitors of a public install (`policy.allow-public`).
+//!
+//! Files F1 to F4 have the view policies "public", "users", a project's and
+//! "no-one". A visitor gets from Rust only what PHP shows them: the public
+//! objects (`styles.rs` draws F1 for them, with the caches the page needs);
+//! everything else, and every page PHP draws only for users, goes to PHP
+//! (a `421`, without a cookie), which shows its login page.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::Response;
+use phab_core::{Config, hash};
+use phab_db::Database;
+use phab_db::testing::TestDatabase;
+use phab_web::{FALLBACK_HEADER, WebState};
+use serde_json::json;
+use tower::ServiceExt;
+
+const NOW: i64 = 1_700_000_000;
+const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
+
+struct State {
+    database: Database,
+    config: Config,
+    remarkup: phab_remarkup::Engine,
+}
+
+impl WebState for State {
+    fn database(&self) -> &Database {
+        &self.database
+    }
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn now(&self) -> i64 {
+        NOW
+    }
+
+    fn remarkup(&self) -> &phab_remarkup::Engine {
+        &self.remarkup
+    }
+
+    fn php(&self) -> Option<&phab_web::php::PhpConduit> {
+        None
+    }
+}
+
+fn session_key(token: &str) -> String {
+    hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
+}
+
+/// Alice (session `alice-token`), member of project `PHID-PROJ-team`, and
+/// the four files.
+async fn setup() -> Option<TestDatabase> {
+    let test_db = TestDatabase::create(&[
+        "flag",
+        "application",
+        "cache",
+        "calendar",
+        "dashboard",
+        "conduit",
+        "audit",
+        "worker",
+        "config",
+        "system",
+        "user",
+        "auth",
+        "feed",
+        "differential",
+        "project",
+        "policy",
+        "spaces",
+        "repository",
+        "file",
+        "harbormaster",
+        "search",
+        "herald",
+        "draft",
+    ])
+    .await?;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
+               accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1), \
+               ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_user`.phabricator_session \
+               (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial) VALUES \
+             ('PHID-USER-alice', 'web', '{alice}', 1, {expires}, 'PHID-SSSN-1', 0); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (1, 'team', 'PHID-PROJ-team', 'PHID-USER-alice', 1, 1, 0, 'users', 'users', \
+               'users', 'project', 'blue', 'k', 0, NULL, 'team', 0, 'aaaa', 0, 0, 0, NULL, \
+               '{{}}', 'default'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-team', 60, 'PHID-USER-alice', 1, 0); \
+             INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (1, 'hello', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-1', 'public.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key1xxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', 0, 0, NULL, 1), \
+             (2, 'PHID-FILE-2', 'users.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key2xxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', 0, 0, NULL, 1), \
+             (3, 'PHID-FILE-3', 'team.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key3xxxxxxxxxxxxxxxx', '{{}}', 'k', 'PHID-PROJ-team', 0, 0, \
+               NULL, 1), \
+             (4, 'PHID-FILE-4', 'nobody.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key4xxxxxxxxxxxxxxxx', '{{}}', 'k', 'no-one', 0, 0, NULL, 1)",
+            alice = session_key("alice-token"),
+            expires = NOW + 29 * 86_400,
+        ))
+        .await;
+    Some(test_db)
+}
+
+fn config(allow_public: bool) -> Config {
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) = json!({
+        "phabricator.base-uri": "http://phab.test/",
+        "policy.allow-public": allow_public,
+    }) {
+        config.push_layer("test", map);
+    }
+    config
+}
+
+async fn send(
+    test_db: &TestDatabase,
+    allow_public: bool,
+    method: Method,
+    path: &str,
+    cookie: Option<&str>,
+) -> Response {
+    let config = config(allow_public);
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "phab.test");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
+    send(test_db, true, Method::GET, path, cookie).await
+}
+
+fn fallback_reason(response: &Response) -> Option<&str> {
+    (response.status() == StatusCode::MISDIRECTED_REQUEST)
+        .then(|| response.headers()[FALLBACK_HEADER].to_str().unwrap())
+}
+
+fn set_cookies(response: &Response) -> Vec<String> {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect()
+}
+
+/// "users", a project's and "no-one": PHP's login page, with PHP's cookie.
+async fn restricted_objects(test_db: &TestDatabase) {
+    for path in ["/F2", "/F3", "/F4", "/F5"] {
+        let response = get(test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), Some("logged out"), "{path}");
+        assert!(set_cookies(&response).is_empty(), "{path}");
+    }
+}
+
+/// The pages PHP draws only for users, and the other ways a visitor goes
+/// to PHP.
+async fn other_pages_are_php(test_db: &TestDatabase) {
+    for path in [
+        "/people/",
+        "/settings/",
+        "/notification/",
+        "/flag/",
+        "/conduit/",
+        "/file/",
+        "/herald/",
+        "/project/",
+        "/project/view/1/",
+        "/differential/query/active/",
+        "/differential/?authors=alice",
+        "/P1",
+        "/T1",
+        "/D1/new/",
+        "/F1?download=true",
+    ] {
+        let response = get(test_db, path, None).await;
+        assert!(
+            response.status() == StatusCode::MISDIRECTED_REQUEST
+                || response.status() == StatusCode::NOT_FOUND
+                || response.status() == StatusCode::METHOD_NOT_ALLOWED,
+            "{path}: {}",
+            response.status()
+        );
+        assert!(set_cookies(&response).is_empty(), "{path}");
+    }
+    // Forms: PHP checks the anonymous CSRF token.
+    let response = send(test_db, true, Method::POST, "/F1", None).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The modern style is drawn for users only.
+    let response = get(test_db, "/F1", Some("phab_style=modern")).await;
+    assert_eq!(fallback_reason(&response), Some("logged out"));
+    // An install which isn't public shows the login page everywhere.
+    for path in ["/", "/F1", "/feed/", "/p/alice/"] {
+        let response = send(test_db, false, Method::GET, path, None).await;
+        assert_eq!(fallback_reason(&response), Some("logged out"), "{path}");
+        assert!(set_cookies(&response).is_empty(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn logged_out_visitors() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    restricted_objects(&test_db).await;
+    other_pages_are_php(&test_db).await;
+    test_db.drop_databases().await;
+}
