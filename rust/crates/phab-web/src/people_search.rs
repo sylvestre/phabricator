@@ -501,7 +501,10 @@ async fn save_from_get<S: WebState>(
 ) -> Result<String, PageError> {
     let request = crate::search_form::RequestQuery::parse(query)?;
     let mut parameters = Map::new();
-    parameters.insert("usernames".to_owned(), request.list(&["usernames", "username"]));
+    parameters.insert(
+        "usernames".to_owned(),
+        request.list(&["usernames", "username"]),
+    );
     parameters.insert(
         "nameLike".to_owned(),
         request.text(&["nameLike"], Value::String(String::new())),
@@ -517,8 +520,14 @@ async fn save_from_get<S: WebState>(
     if viewer.user.is_admin {
         parameters.insert("mfa".to_owned(), request.three_state(&["mfa"]));
     }
-    parameters.insert("createdStart".to_owned(), request.text(&["createdStart"], Value::Null));
-    parameters.insert("createdEnd".to_owned(), request.text(&["createdEnd"], Value::Null));
+    parameters.insert(
+        "createdStart".to_owned(),
+        request.text(&["createdStart"], Value::Null),
+    );
+    parameters.insert(
+        "createdEnd".to_owned(),
+        request.text(&["createdEnd"], Value::Null),
+    );
     parameters.insert(
         "query".to_owned(),
         request.text(&["query"], Value::String(String::new())),
@@ -550,7 +559,15 @@ async fn save_from_get<S: WebState>(
 /// run (a fulltext query, IDs, PHIDs, dates, orders but the builtin ones,
 /// "Has MFA") is PHP's.
 fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Value>, PageError> {
-    let mut known = vec!["usernames", "nameLike", "mfa", "order", "query", "ids", "phids"];
+    let mut known = vec![
+        "usernames",
+        "nameLike",
+        "mfa",
+        "order",
+        "query",
+        "ids",
+        "phids",
+    ];
     known.extend(["createdStart", "createdEnd"]);
     known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
     saved.only(&known)?;

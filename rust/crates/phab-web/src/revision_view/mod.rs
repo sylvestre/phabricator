@@ -566,7 +566,10 @@ pub(crate) async fn older_events<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     (revision, view_data): (&Revision, &Value),
-    (cursor, quote): (Option<crate::herald::rule_page::TimelineCursor>, (&str, &str)),
+    (cursor, quote): (
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (&str, &str),
+    ),
     resources: &mut Resources,
 ) -> Result<String, PageError> {
     let unusual = || PageError::Fallback("unusual view data");

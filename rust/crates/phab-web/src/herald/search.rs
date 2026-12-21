@@ -267,7 +267,12 @@ pub(crate) async fn render<S: WebState>(
     let mut page = load_rule_list(state, &scope, viewer, key).await?;
     let rules = std::mem::take(&mut page.rules);
     let sliced = if errors.is_empty() {
-        search_page::page_list(&rules, |rule| rule.id, cursor, crate::search_form::PAGE_SIZE)?
+        search_page::page_list(
+            &rules,
+            |rule| rule.id,
+            cursor,
+            crate::search_form::PAGE_SIZE,
+        )?
     } else {
         phab_conduit::pager::Paged {
             items: Vec::new(),

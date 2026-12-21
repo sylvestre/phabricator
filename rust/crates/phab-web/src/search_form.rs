@@ -371,58 +371,6 @@ pub(crate) fn edited_key(query: Option<&str>) -> Result<Option<String>, PageErro
     Ok(key)
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn saved(parameters: Value) -> SavedQuery {
-        let Value::Object(parameters) = parameters else {
-            panic!("parameters are a map");
-        };
-        SavedQuery {
-            key: "abc".to_owned(),
-            parameters,
-        }
-    }
-
-    #[test]
-    fn parameters_read_like_php_fields() {
-        let query = saved(json!({
-            "name": "build",
-            "memberPHIDs": ["PHID-USER-a", "viewer()"],
-            "isMilestone": false,
-            "maxDepth": null,
-            "limit": "2000",
-        }));
-        assert_eq!(query.text("name").unwrap(), "build");
-        assert_eq!(query.text("other").unwrap(), "");
-        assert_eq!(
-            query.list("memberPHIDs").unwrap(),
-            ["PHID-USER-a", "viewer()"]
-        );
-        assert_eq!(query.three_state("isMilestone").unwrap(), Some(false));
-        assert_eq!(query.int("maxDepth").unwrap(), None);
-        assert_eq!(query.page_size(), 1000);
-        assert_eq!(int_cast(" 12abc"), 12);
-        assert_eq!(int_cast("x"), 0);
-        assert!(query.only(&["name"]).is_err());
-        assert!(is_function_token("viewer()"));
-        assert!(!is_function_token("PHID-USER-a"));
-    }
-
-    #[test]
-    fn the_form_edits_a_query_by_key() {
-        assert_eq!(
-            edited_key(Some("query=abc")).unwrap().as_deref(),
-            Some("abc")
-        );
-        assert_eq!(edited_key(None).unwrap(), None);
-        assert!(edited_key(Some("name=x")).is_err());
-    }
-}
-
 /// The parameters of a `GET` of an engine's default page, as
 /// `buildSavedQueryFromRequest()` reads them through its search fields
 /// (`AphrontRequest`'s `getStr()`, `getStrList()`, `getBool()`, of the
@@ -494,9 +442,60 @@ impl RequestQuery {
     pub(crate) fn three_state(&self, keys: &[&str]) -> Value {
         match self.value(keys) {
             None | Some("") => Value::Null,
-            Some("true") => Value::Bool(true),
             Some("false" | "0") => Value::Bool(false),
             Some(_) => Value::Bool(true),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn saved(parameters: Value) -> SavedQuery {
+        let Value::Object(parameters) = parameters else {
+            panic!("parameters are a map");
+        };
+        SavedQuery {
+            key: "abc".to_owned(),
+            parameters,
+        }
+    }
+
+    #[test]
+    fn parameters_read_like_php_fields() {
+        let query = saved(json!({
+            "name": "build",
+            "memberPHIDs": ["PHID-USER-a", "viewer()"],
+            "isMilestone": false,
+            "maxDepth": null,
+            "limit": "2000",
+        }));
+        assert_eq!(query.text("name").unwrap(), "build");
+        assert_eq!(query.text("other").unwrap(), "");
+        assert_eq!(
+            query.list("memberPHIDs").unwrap(),
+            ["PHID-USER-a", "viewer()"]
+        );
+        assert_eq!(query.three_state("isMilestone").unwrap(), Some(false));
+        assert_eq!(query.int("maxDepth").unwrap(), None);
+        assert_eq!(query.page_size(), 1000);
+        assert_eq!(int_cast(" 12abc"), 12);
+        assert_eq!(int_cast("x"), 0);
+        assert!(query.only(&["name"]).is_err());
+        assert!(is_function_token("viewer()"));
+        assert!(!is_function_token("PHID-USER-a"));
+    }
+
+    #[test]
+    fn the_form_edits_a_query_by_key() {
+        assert_eq!(
+            edited_key(Some("query=abc")).unwrap().as_deref(),
+            Some("abc")
+        );
+        assert_eq!(edited_key(None).unwrap(), None);
+        assert!(edited_key(Some("name=x")).is_err());
     }
 }

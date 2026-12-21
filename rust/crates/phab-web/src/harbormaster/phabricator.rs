@@ -1685,7 +1685,9 @@ impl<'a> PhuiTimeline<'a> {
             .filter_map(|(transaction, visible)| visible.then_some(transaction))
             .collect();
         if let Some(cursor) = cursor
-            && !visible.iter().any(|transaction| transaction.id == cursor.id())
+            && !visible
+                .iter()
+                .any(|transaction| transaction.id == cursor.id())
         {
             return Err(PageError::Fallback("a cursor outside the timeline"));
         }
@@ -1855,7 +1857,9 @@ pub(crate) async fn plan_older_events<S: WebState>(
     ),
     resources: &mut Resources,
 ) -> Result<String, PageError> {
-    viewer.require_application(state, super::APPLICATION).await?;
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
     let scope = Scope::new(state, viewer);
     let request = scope.request();
     let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(phid))

@@ -180,7 +180,9 @@ pub(crate) async fn bucket_groups<S: WebState>(
 ) -> Result<Vec<BucketGroup>, PageError> {
     let (groups, next, previous) = bucket_groups_paged(state, viewer, bucket, None).await?;
     if next.is_some() || previous.is_some() {
-        return Err(PageError::Fallback("more than a page of bucketed revisions"));
+        return Err(PageError::Fallback(
+            "more than a page of bucketed revisions",
+        ));
     }
     Ok(groups)
 }
@@ -215,15 +217,25 @@ pub(crate) async fn bucket_groups_paged<S: WebState>(
         .config()
         .value("differential.sticky-accept")
         .is_none_or(phab_core::php::is_truthy);
-    let sliced =
-        crate::search_page::page_list(&revisions, |revision| revision.id, cursor, BUCKET_PAGE_SIZE)?;
+    let sliced = crate::search_page::page_list(
+        &revisions,
+        |revision| revision.id,
+        cursor,
+        BUCKET_PAGE_SIZE,
+    )?;
     let next = sliced.next.as_ref().map(|revision| revision.id);
     let previous = sliced.previous.as_ref().map(|revision| revision.id);
     Ok((
-        buckets::group(sliced.items, &phids, &viewer.user.phid, bucket, sticky_accept)
-            .into_iter()
-            .map(|group| (group.name, group.no_data, group.revisions))
-            .collect(),
+        buckets::group(
+            sliced.items,
+            &phids,
+            &viewer.user.phid,
+            bucket,
+            sticky_accept,
+        )
+        .into_iter()
+        .map(|group| (group.name, group.no_data, group.revisions))
+        .collect(),
         next,
         previous,
     ))

@@ -140,6 +140,10 @@ fn big_info(
 /// `/spaces/` (`key` is `None`) or `/spaces/query/<key>/` in the
 /// Phabricator style, when the viewer sees no space: the new user view on
 /// the default page, an empty list otherwise.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn spaces<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -172,8 +176,12 @@ pub(crate) async fn spaces<S: WebState>(
         .filter_map(|(space, visible)| visible.then_some(space))
         .collect();
     let (shown, pager) = if errors.is_empty() {
-        let sliced =
-            search_page::page_list(&found, |space| space.id, cursor, crate::search_form::PAGE_SIZE)?;
+        let sliced = search_page::page_list(
+            &found,
+            |space| space.id,
+            cursor,
+            crate::search_form::PAGE_SIZE,
+        )?;
         let pager = search_page::Pager::from_paged(&base, cursor, &sliced, |space| space.id);
         (sliced.items, pager)
     } else {

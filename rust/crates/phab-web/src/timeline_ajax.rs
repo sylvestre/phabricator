@@ -33,6 +33,10 @@ use crate::state::WebState;
 use crate::viewer::WebUser;
 
 /// `GET` or `POST /transactions/showolder/<phid>/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn show_older<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

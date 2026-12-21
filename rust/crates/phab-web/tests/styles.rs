@@ -1154,8 +1154,10 @@ async fn the_people_and_project_lists_render_in_both_styles() {
         .await;
     let response = get(&test_db, "/people/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "profile images PHP must cache");
+    // The approval queue is an administrator's query: for others, a key
+    // which names no query (PHP's 404).
     let response = get(&test_db, "/people/query/approval/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a saved search query");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/project/?status=all", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
     test_db
@@ -2667,11 +2669,23 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
         !older.contains("phui-timeline-older-transactions-are-hidden"),
         "{older}"
     );
+    // Before a cursor: the newer events, without the hidden ones.
+    let newer = text(
+        get(
+            &test_db,
+            &query("before=32&quoteTargetID=UQ0_2&quoteRef=D2&"),
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(newer.contains("Fifth."), "{newer}");
+    assert!(!newer.contains("created this revision."), "{newer}");
     for (path, reason) in [
         (query("after=32&"), "timelines without quote targets"),
         (
-            query("before=32&quoteTargetID=UQ0_2&quoteRef=D2&"),
-            "pages of newer transactions",
+            query("before=32&after=32&quoteTargetID=UQ0_2&quoteRef=D2&"),
+            "two cursors",
         ),
         (
             query("after=9999&quoteTargetID=UQ0_2&quoteRef=D2&"),
@@ -4207,7 +4221,8 @@ World</p></div></div></div>"#;
             "/diffusion/1/browse/master/nowhere/",
             "a Git failure PHP rethrows",
         ),
-        ("/diffusion/1/browse/master/?grep=x", "query parameters"),
+        ("/diffusion/1/browse/master/?grep=x", "code searches (grep)"),
+        ("/diffusion/1/browse/master/?offset=100", "query parameters"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -8351,10 +8366,13 @@ async fn space_and_bulk_job_lists_render_in_the_phabricator_style() {
              ('PHID-BULK-one', '{ALICE_PHID}', 'export', 'complete', '{{}}', 1, 0, 1, 1)"
         ))
         .await;
-    for (path, reason) in [
-        ("/spaces/", "spaces the viewer can see"),
-        ("/daemon/bulk/", "bulk jobs"),
-    ] {
+    // The spaces the viewer sees, PHP's list.
+    let spaces = text(get(&test_db, "/spaces/", Some(ALICE)).await).await;
+    assert!(spaces.contains(r#"href="/S1""#), "{spaces}");
+    assert!(spaces.contains("fa-certificate"), "{spaces}");
+    let invalid = text(get(&test_db, "/spaces/?after=2", Some(ALICE)).await).await;
+    assert!(invalid.contains("Query Errors"), "{invalid}");
+    for (path, reason) in [("/daemon/bulk/", "bulk jobs")] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }

@@ -72,6 +72,10 @@ fn controls(key: &str) -> Vec<Control> {
 
 /// `/notification/` (`key` is `None`) or `/notification/query/<key>/` in
 /// the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,

@@ -368,7 +368,9 @@ async fn load_timeline<'a, S: WebState>(
     // (`newInternalCursorFromExternalCursor()`): PHP fails when it
     // doesn't load; the links' cursors are transactions of the rule.
     if let Some(cursor) = cursor
-        && !visible.iter().any(|transaction| transaction.id == cursor.id())
+        && !visible
+            .iter()
+            .any(|transaction| transaction.id == cursor.id())
     {
         return Err(PageError::Fallback("a cursor outside the timeline"));
     }

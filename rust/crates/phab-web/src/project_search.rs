@@ -248,9 +248,13 @@ pub(crate) async fn render<S: WebState>(
         watcher: (key == "watching").then(|| viewer_phid.clone()),
         active_only: key != "all",
     };
-    let errors =
-        search_page::invalid_cursor(state, cursor, ("project", "project"), "PhabricatorProjectQuery")
-            .await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("project", "project"),
+        "PhabricatorProjectQuery",
+    )
+    .await?;
     let sliced = if errors.is_empty() {
         phab_app_project::web::list_paged(
             &scope.request(),

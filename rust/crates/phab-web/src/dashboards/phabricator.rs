@@ -290,8 +290,13 @@ pub(crate) async fn dashboards<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Dashboard) -> i64 = |dashboard| dashboard.id;
-    let errors =
-        search_page::invalid_cursor(state, cursor, ("dashboard", "dashboard"), "PhabricatorDashboardQuery").await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("dashboard", "dashboard"),
+        "PhabricatorDashboardQuery",
+    )
+    .await?;
     let sliced = if errors.is_empty() {
         visible_paged(
             state,
@@ -434,6 +439,10 @@ fn panel_type_name(panel: &Panel) -> String {
 
 /// `/dashboard/panel/` (`key` is `None`) or
 /// `/dashboard/panel/query/<key>/` in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn panels<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -448,8 +457,13 @@ pub(crate) async fn panels<S: WebState>(
     let database = state.database();
     let list_filter = filter(viewer, key);
     let id: fn(&Panel) -> i64 = |panel| panel.id;
-    let errors =
-        search_page::invalid_cursor(state, cursor, ("dashboard", "dashboard_panel"), "PhabricatorDashboardPanelQuery").await?;
+    let errors = search_page::invalid_cursor(
+        state,
+        cursor,
+        ("dashboard", "dashboard_panel"),
+        "PhabricatorDashboardPanelQuery",
+    )
+    .await?;
     let sliced = if errors.is_empty() {
         visible_paged(
             state,
