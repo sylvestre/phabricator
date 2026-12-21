@@ -1153,6 +1153,39 @@ pub(crate) fn not_found_requiring(resources: &'static [&'static str]) -> Respons
     PageError::NotFoundRequiring(resources).into_response()
 }
 
+/// `AphrontUnhandledExceptionResponse`, the bare page of an exception
+/// raised while PHP rendered its answer (`AphrontStandaloneHTMLResponse`,
+/// the stylesheets inline, no stack traces): a 500 with the class and the
+/// message of the exception.
+pub(crate) fn standalone_exception(
+    config: &phab_core::Config,
+    headers: &HeaderMap,
+    now: i64,
+    (class, message): (&str, &str),
+) -> Response {
+    const STYLES: [&str; 2] = [
+        include_str!("../assets/php/config-template.css"),
+        include_str!("../assets/php/unhandled-exception.css"),
+    ];
+    let resources: Vec<String> = STYLES
+        .iter()
+        .map(|css| format!("<style type=\"text/css\">{css}</style>"))
+        .collect();
+    let html = format!(
+        "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    \
+         <title>Unhandled Exception</title>\n    {}\n  </head>\n  <body \
+         class=\"unhandled-exception\"><div class=\"unhandled-exception-detail\"><h1 \
+         class=\"unhandled-exception-title\">{}</h1><div \
+         class=\"unhandled-exception-body\">{}</div></div></body>\n</html>",
+        resources.join("\n"),
+        escape(class),
+        escape(message).replace('\n', "<br />\n"),
+    );
+    let mut response = page::html_response(config, headers, now, html);
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -1210,3 +1243,4 @@ mod tests {
         assert_eq!(controller.crumbs[1].name, "Transcripts");
     }
 }
+

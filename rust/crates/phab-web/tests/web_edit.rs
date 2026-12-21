@@ -1211,9 +1211,21 @@ async fn custom_policies_php_refuses() {
         ),
         ("default", "deny"),
     ];
-    assert_eq!(
-        fallback_reason(&post(&test_db, path, DAVE, &empty).await),
-        "edits PHP refuses"
+    // As a page, PHP's dialog fails while the page renders: its bare
+    // exception page.
+    let response = post(&test_db, path, DAVE, &empty).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let page = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        page.contains(
+            "<h1 class=\"unhandled-exception-title\">Exception</h1><div \
+             class=\"unhandled-exception-body\">Attempting to add more metadata after metadata \
+             has been locked.</div>"
+        ),
+        "{page}"
     );
     // From a workflow: PHP's dialog again with its error, as JSON;
     // nothing written.
@@ -1265,7 +1277,7 @@ async fn custom_policies_php_refuses() {
         "PHP's unhandled exceptions"
     );
     assert_eq!(
-        fallback_reason(&post(&test_db, "/policy/edit/type/REPO/", DAVE, &reviewers).await),
+        fallback_reason(&post(&test_db, "/policy/edit/type/HRUL/", DAVE, &reviewers).await),
         "policies of other object types"
     );
     assert_eq!(

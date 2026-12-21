@@ -57,8 +57,8 @@ const KEYS: &[&str] = &["commentPHID", "done"];
 /// `getTransactionValueFromConduit()` without the read of the comment: a
 /// dictionary of a `commentPHID` and a boolean `done`, or a string
 /// `ConduitBoolParameterType` reads as one. PHP refuses the others: their
-/// exception is the inner `Err`. A `done` which `phutil_utf8_strtolower()`
-/// can't take (a list) is left to PHP.
+/// exception is the inner `Err`, as is the `TypeError` of a `done` which
+/// `phutil_utf8_strtolower()` can't take (a list).
 pub(super) fn parse_done(value: &Value) -> Result<Result<Done, MethodError>, MethodError> {
     let Some(map) = super::inlines::dictionary(value) else {
         return Ok(Err(refusal("Inline done value must be a dictionary.")));
@@ -86,8 +86,17 @@ pub(super) fn parse_done(value: &Value) -> Result<Result<Done, MethodError>, Met
         Some(Value::Bool(done)) => *done,
         Some(Value::String(text)) if matches!(text.to_lowercase().as_str(), "1" | "true") => true,
         Some(Value::String(text)) if matches!(text.to_lowercase().as_str(), "0" | "false") => false,
+        // `phutil_utf8_strtolower()` of the non-strict boolean type: PHP's
+        // `TypeError`, which no transaction exception wraps.
         Some(Value::Array(_) | Value::Object(_)) => {
-            return Err(MethodError::Unsupported("inline.done values PHP refuses"));
+            return Ok(Err(MethodError::Conduit {
+                code: "TypeError".to_owned(),
+                info: Some(
+                    "mb_convert_case(): Argument #1 ($string) must be of type string, array \
+                     given"
+                        .to_owned(),
+                ),
+            }));
         }
         Some(_) => {
             return Ok(Err(refusal(
@@ -437,7 +446,14 @@ mod tests {
         }
         assert_eq!(
             parse_done(&json!({"commentPHID": phid, "done": [true]})),
-            Err(MethodError::Unsupported("inline.done values PHP refuses"))
+            Ok(Err(MethodError::Conduit {
+                code: "TypeError".to_owned(),
+                info: Some(
+                    "mb_convert_case(): Argument #1 ($string) must be of type string, array \
+                     given"
+                        .to_owned()
+                ),
+            }))
         );
     }
 

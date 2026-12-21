@@ -7,8 +7,8 @@
 //! (`PhabricatorSettingsIssueController`, the account setup issues of the
 //! main menu, byte for byte).
 //!
-//! Left to PHP (`421`): settings Rust's editor doesn't know or values PHP
-//! refuses, requests without a valid CSRF token (PHP's write guard), the
+//! Left to PHP (`421`): settings Rust's editor doesn't know (but keys no
+//! setting has, PHP's validation error) or values PHP refuses, requests without a valid CSRF token (PHP's write guard), the
 //! time zone dialog as a workflow (Ajax) and offsets which aren't numbers.
 
 use std::sync::Arc;
@@ -83,7 +83,41 @@ async fn save<S: WebState>(
     Ok(())
 }
 
-/// `GET|POST /settings/adjust/`: `key` set to `value`.
+/// The keys of every setting of PHP's (`PhabricatorSetting::SETTINGKEY`),
+/// those Rust's editor doesn't know included.
+const PHP_SETTINGS: &[&str] = &[
+    "app-pinned",
+    "date-format",
+    "diff-ghosts",
+    "diff-unified",
+    "diffusion-blame",
+    "editor",
+    "export.format",
+    "filetree.width",
+    "html-emails",
+    "mailtags",
+    "monospaced",
+    "monospaced-textareas",
+    "nav-collapsed",
+    "no-mail",
+    "policy.favorites",
+    "pronoun",
+    "re-prefix",
+    "resource-postprocessor",
+    "search-scope",
+    "self-mail",
+    "stamps",
+    "time-format",
+    "time.offset.ignore",
+    "timezone",
+    "titles",
+    "translation",
+    "vary-subject",
+    "week-start-day",
+];
+
+/// `GET|POST /settings/adjust/`: `key` set to `value`; a key no setting
+/// has is PHP's validation error.
 pub(crate) async fn adjust<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -104,6 +138,24 @@ pub(crate) async fn adjust<S: WebState>(
     let value = request
         .str("value")
         .map_or(Value::Null, |value| json!(value));
+    if setting::find(key).is_none() && !PHP_SETTINGS.contains(&key) {
+        // The editor's validation exception, as the Ajax exception
+        // handler answers it.
+        let message = format!(
+            "Validation errors:\n  - There is no known application setting with key \"{key}\"."
+        );
+        let body = format!(
+            "for (;;);{}",
+            phab_conduit::json::encode(&json!({
+                "error": {
+                    "code": "PhabricatorApplicationTransactionValidationException",
+                    "info": message,
+                },
+                "payload": null,
+            }))
+        );
+        return Ok(datasource::ajax_response(state, &headers, body));
+    }
     save(state, &viewer, vec![(key, value)]).await?;
     let body = format!(
         "for (;;);{}",

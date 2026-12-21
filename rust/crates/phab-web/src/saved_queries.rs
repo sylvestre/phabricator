@@ -13,10 +13,11 @@
 //! and dialogs are Rust pages; the rows are written as Lisk saves them.
 //!
 //! Only the engines of the pages Rust has, whose URIs and builtin queries
-//! Rust knows ([`crate::search_engines`]), are ported. Left to PHP
-//! (`421`): other engines, empty names (PHP shows the form again), queries
-//! saved twice and builtin queries disabled twice (PHP fails on the unique
-//! key), global queries the viewer can't edit (PHP's policy exception),
+//! Rust knows ([`crate::search_engines`]), are ported. An empty name shows
+//! the form again with PHP's error (in the Phabricator style); builtin
+//! keys longer than their column and builtin queries disabled twice get
+//! PHP's query exceptions, after the rows PHP saves before. Left to PHP
+//! (`421`): other engines, queries saved twice, global queries the viewer can't edit (PHP's policy exception),
 //! workflow requests (but the order's, which PHP's drag and drop posts and
 //! which is answered as PHP answers it) and invalid CSRF tokens.
 
@@ -192,14 +193,27 @@ async fn start<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError
     Ok(())
 }
 
-/// The name a post gives a query (`getStr('name')`); PHP shows the form
-/// again with an error for an empty one.
-fn posted_name(request: &LoginRequest) -> Result<String, PageError> {
+/// The name a post gives a query (`getStr('name')`); none for an empty one,
+/// for which PHP shows the form again with an error.
+fn posted_name(request: &LoginRequest) -> Option<String> {
     let name = request.str("name").unwrap_or_default();
-    if name.is_empty() {
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The form again after a post without a name ("You must name the
+/// query."), in the Phabricator style; the modern style and workflow
+/// requests are left to PHP.
+async fn unnamed<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    form: pages::EditForm<'_>,
+) -> Result<Response, PageError> {
+    if workflow::is_workflow(request) || Style::from_headers(request.headers()) != Style::Phabricator
+    {
         return Err(PageError::Fallback("queries without a name"));
     }
-    Ok(name.to_owned())
+    pages::edit_page(state, viewer, request.headers(), form).await
 }
 
 #[derive(Template)]
@@ -245,8 +259,20 @@ pub(crate) async fn save<S: WebState>(
     let can_global = viewer.user.is_admin;
     if request.is_post() && request.exists("__form__") {
         web_edit::check_form_post(state, &viewer, &request)?;
-        let name = posted_name(&request)?;
-        let owner = if can_global && request.bool("global") {
+        let global = can_global && request.bool("global");
+        let Some(name) = posted_name(&request) else {
+            let form = pages::EditForm {
+                title: "Save Query",
+                icon: "fa-search",
+                name: Some(""),
+                can_global,
+                cancel_uri: format!("{base}query/{key}/"),
+                unnamed: true,
+                global,
+            };
+            return unnamed(state, &viewer, &request, form).await;
+        };
+        let owner = if global {
             SCOPE_GLOBAL
         } else {
             viewer.user.phid.as_str()
@@ -291,6 +317,8 @@ pub(crate) async fn save<S: WebState>(
                 name: None,
                 can_global,
                 cancel_uri: format!("{base}query/{key}/"),
+                unnamed: false,
+                global: false,
             },
         )
         .await;
@@ -340,7 +368,18 @@ pub(crate) async fn rename<S: WebState>(
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if request.is_post() && request.exists("__form__") {
         web_edit::check_form_post(state, &viewer, &request)?;
-        let name = posted_name(&request)?;
+        let Some(name) = posted_name(&request) else {
+            let form = pages::EditForm {
+                title: "Edit Saved Query",
+                icon: "fa-pencil",
+                name: Some(""),
+                can_global: false,
+                cancel_uri: manage,
+                unnamed: true,
+                global: false,
+            };
+            return unnamed(state, &viewer, &request, form).await;
+        };
         // Lisk saves every column; only these change.
         let sql = format!(
             "UPDATE {} SET queryName = ?, dateModified = ? WHERE id = ?",
@@ -369,6 +408,8 @@ pub(crate) async fn rename<S: WebState>(
                 name: Some(&query.query_name),
                 can_global: false,
                 cancel_uri: manage,
+                unnamed: false,
+                global: false,
             },
         )
         .await;
@@ -645,7 +686,7 @@ async fn disable_builtin<S: WebState>(
     if writes {
         if key.len() > QUERY_KEY_LENGTH {
             // The column refuses the key (strict mode).
-            return Err(PageError::Fallback("builtin keys longer than their column"));
+            return Err(too_long_key());
         }
         let database = state.database();
         let existing = load_named_queries(
@@ -656,7 +697,15 @@ async fn disable_builtin<S: WebState>(
         .await?;
         if !existing.is_empty() {
             // The new row breaks the unique key.
-            return Err(PageError::Fallback("builtin queries disabled twice"));
+            return Err(PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+                class: "AphrontDuplicateKeyQueryException",
+                message: format!(
+                    "#1062: Duplicate entry '{SCOPE_GLOBAL}-{}-{key}' for key 'key_userquery'",
+                    engine.class
+                ),
+                controller: crate::saved_query_pages::controller(),
+                node_ids: 0,
+            })));
         }
         let query = NewQuery {
             engine_class: engine.class,
@@ -827,8 +876,9 @@ pub(crate) async fn order<S: WebState>(
     // the column fails (strict mode) after the queries saved before it.
     let too_long =
         |query: &Listed| matches!(query, Listed::Builtin((key, _)) if key.len() > QUERY_KEY_LENGTH);
-    if ordered.iter().any(too_long) {
-        return Err(PageError::Fallback("builtin keys longer than their column"));
+    let failing = ordered.iter().position(too_long);
+    if let Some(index) = failing {
+        ordered.truncate(index);
     }
     let database = state.database();
     let table = database.table("search", "search_namedquery");
@@ -873,9 +923,23 @@ pub(crate) async fn order<S: WebState>(
         }
     }
     transaction.commit().await.map_err(phab_db::DbError::from)?;
+    if failing.is_some() {
+        return Err(too_long_key());
+    }
     // `AphrontAjaxResponse` without content.
     let body = "for (;;);{\"error\":null,\"payload\":null}".to_owned();
     Ok(crate::datasource::ajax_response(state, &headers, body))
+}
+
+/// The `AphrontQueryException` of a builtin key longer than the `queryKey`
+/// column (MySQL's error 1406, in strict mode).
+fn too_long_key() -> PageError {
+    PageError::Unhandled(Box::new(crate::error_pages::Unhandled {
+        class: "AphrontQueryException",
+        message: "#1406: Data too long for column 'queryKey' at row 1".to_owned(),
+        controller: crate::saved_query_pages::controller(),
+        node_ids: 0,
+    }))
 }
 
 /// The routes of the saved queries.

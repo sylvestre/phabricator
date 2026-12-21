@@ -427,9 +427,16 @@ async fn edit<S: WebState>(
         // "None of these policy rules have any effect.": PHP's dialog
         // again, nothing written.
         if !is_workflow {
-            // As a page, PHP's dialog fails ("Attempting to add more
-            // metadata after metadata has been locked").
-            return Err(PageError::Fallback("edits PHP refuses"));
+            // As a page, PHP's dialog fails while the page renders.
+            return Ok(crate::error_pages::standalone_exception(
+                state.config(),
+                &headers,
+                state.now(),
+                (
+                    "Exception",
+                    "Attempting to add more metadata after metadata has been locked.",
+                ),
+            ));
         }
         let title = dialog_title(request.str("capability"))?;
         let shown = Shown {

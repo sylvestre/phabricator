@@ -10,9 +10,9 @@
 //! values their parameter type refuses, users named `@<username>`, and
 //! the policy exception of creating users (which no one may do through
 //! Conduit). Left to PHP: the other custom field transactions
-//! (`realName`, `icon`, `blurb`), `mfa`, other monograms, and
-//! `user.enable`/`user.disable` calls whose edits PHP would apply only in
-//! part before failing.
+//! (`realName`, `icon`, `blurb`), `mfa` and other monograms.
+//! `user.enable`/`user.disable` calls which fail on a user after the first
+//! write the users before it, as PHP does, then answer the error.
 
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, edit};
 use phab_core::php;
@@ -52,13 +52,11 @@ fn transactions<'a>(request: &'a ApiRequest<'_>) -> Result<Vec<(&'a str, &'a Val
 fn changes(request: &ApiRequest<'_>, raw: &[(&str, &Value)]) -> Result<Vec<Change>, MethodError> {
     raw.iter()
         .map(|(kind, value)| {
-            // The title field's `ConduitStringParameterType`, whose error
-            // the custom field edit type words otherwise.
+            // The title field's `ConduitStringParameterType`: a value which
+            // isn't a string is its validation exception.
             if *kind == "title" {
-                let title = value
-                    .as_str()
-                    .ok_or_else(|| unsupported("titles which are not strings"))?;
-                return Ok(Change::Field("user:title", title.to_owned()));
+                let title = edit::string(kind, value)?;
+                return Ok(Change::Field("user:title", title));
             }
             let value = edit::boolean(kind, value, request.strictly_typed)?;
             Ok(match *kind {
@@ -245,9 +243,13 @@ async fn toggle(request: &ApiRequest<'_>, disabled: bool) -> Result<Value, Metho
         };
         match planned {
             Ok(plan) => plans.push(plan),
-            // PHP has applied the edits of the users before.
-            Err(MethodError::Conduit { .. }) if index > 0 => {
-                return Err(unsupported("calls failing after some edits"));
+            // PHP has applied the edits of the users before, one by one,
+            // then fails.
+            Err(error @ MethodError::Conduit { .. }) if index > 0 => {
+                for plan in &plans {
+                    editor::write(request, plan).await?;
+                }
+                return Err(error);
             }
             Err(error) => return Err(error),
         }

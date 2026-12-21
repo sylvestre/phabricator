@@ -73,6 +73,7 @@ pub const OBJECT_TYPES: &[(&str, &str)] = &[
     ("DREV", "PhabricatorDifferentialApplication"),
     ("PROJ", "PhabricatorProjectApplication"),
     ("USER", "PhabricatorPeopleApplication"),
+    ("REPO", "PhabricatorDiffusionApplication"),
 ];
 
 /// Every PHID type of the install (`PhabricatorPHIDType::getAllTypes()`,
