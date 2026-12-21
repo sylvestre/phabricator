@@ -21,15 +21,18 @@
 //! dialog makes: `policy_edit.rs`) included, between the reviewers and the
 //! tags as PHP's policy extension orders them.
 //!
-//! Left to PHP (`421`, before writing): changes to the author or the
-//! repository, policies the editor leaves to PHP, a missing field, attached files, workflow
+//! A new author is the editor's `author` transaction, after the title.
+//!
+//! Left to PHP (`421`, before writing): authors which aren't users, changes
+//! to the repository, policies the editor leaves to PHP, a missing field, attached files, workflow
 //! (Ajax) requests, invalid CSRF tokens, viewers who can't edit the
 //! revision, configured revision forms or `differential.fields` which add
 //! or remove fields of the form, revisions with an uplift request (which
 //! PHP's form clears), validation errors PHP shows on the form (empty
-//! titles and test plans, texts which read as commit message fields), list
-//! changes which both add and remove, edits without effect, and every edit
-//! the editor leaves to PHP.
+//! titles and test plans, texts which read as commit message fields),
+//! subscriber and tag changes which both add and remove (the reviewers'
+//! are one `reviewers.edit` transaction), edits without effect, and every
+//! edit the editor leaves to PHP.
 //!
 //! Without JavaScript tokenizers, the Rust form lists the tokens as
 //! checkboxes and adds names typed in its own `rust.add.*` inputs: a post
@@ -502,9 +505,16 @@ fn transactions(
     else {
         return Err(fallback("form posts without every field"));
     };
-    if form.author != current.author || form.repository != current.repository {
-        return Err(fallback("changes to the author or repository"));
+    if form.repository != current.repository {
+        return Err(fallback("changes to the repository"));
     }
+    // The author's datasource field has a single value (`head()`); without
+    // one, PHP's validation error.
+    let author = match form.author.first() {
+        _ if form.author == current.author => None,
+        Some(author) if author.starts_with("PHID-USER-") => Some(author),
+        _ => return Err(fallback("authors PHP refuses")),
+    };
     let (Some(view_policy), Some(edit_policy)) = (&form.view_policy, &form.edit_policy) else {
         return Err(fallback("form posts without every field"));
     };
@@ -563,6 +573,11 @@ fn transactions(
     }
     if valid[2] && Some(title) != current.title.as_ref() {
         transactions.push(json!({"type": "title", "value": title}));
+    }
+    if let Some(author) = author
+        && current.author.first() != Some(author)
+    {
+        transactions.push(json!({"type": "author", "value": author}));
     }
     if valid[0] && Some(summary) != current.summary.as_ref() {
         transactions.push(json!({"type": "summary", "value": summary}));

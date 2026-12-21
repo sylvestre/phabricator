@@ -491,9 +491,6 @@ struct Wanted {
     /// The comment form's empty comment, which it only sends when nothing
     /// else is published.
     empty_comment: bool,
-    /// Whether that comment is whitespace, which the form posts even when
-    /// something else is published.
-    blank_comment: bool,
     /// The edit form's empty comment field (`update.comment`): a comment
     /// transaction without effect, which PHP drops, but only after it
     /// implied the actor's subscription (`applyImplicitCC()`).
@@ -623,21 +620,14 @@ fn wanted(
                     wanted.empty_comment = true;
                     continue;
                 }
-                // A comment of whitespace alone: the comment form posts it
-                // whatever else is published, so it is only the empty
-                // comment's case when nothing else is.
-                if drafts && transactions.len() == 1 && is_empty_comment(text) {
-                    wanted.empty_comment = true;
-                    wanted.blank_comment = true;
-                    continue;
-                }
                 if *source == Source::EditForm && !is_new && text.is_empty() {
                     wanted.form_comment = true;
                     continue;
                 }
-                // The edit form's comment of whitespace is saved as any
-                // comment is.
-                if (is_new || *source != Source::EditForm) && is_empty_comment(text) {
+                // The forms' comment of whitespace is saved as any comment
+                // is.
+                let from_form = matches!(source, Source::EditForm | Source::Web { .. });
+                if (is_new || !from_form) && is_empty_comment(text) {
                     return Err(MethodError::Unsupported("empty comments"));
                 }
                 wanted.comment = Some(text.clone());
@@ -4467,11 +4457,6 @@ async fn plan_inlines(
     } else {
         inlines::plan(request, revision, &wanted.inlines, actor).await?
     };
-    if wanted.blank_comment
-        && (!planned.planned.is_empty() || inline_state::has_pending(request, revision, actor).await?)
-    {
-        return Err(MethodError::Unsupported("empty comments with inline comments"));
-    }
     if wanted.empty_comment && planned.planned.is_empty() {
         if inline_state::has_pending(request, revision, actor).await? {
             // Inline comments with pending states make an inline state

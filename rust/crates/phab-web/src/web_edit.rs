@@ -851,13 +851,7 @@ pub(crate) async fn comment<S: WebState>(
             return Err(PageError::Fallback("actions the viewer may not take"));
         }
     }
-    // `isEmptyComment()`: a comment of whitespace alone is empty too.
-    let text = form.comment.as_deref().unwrap_or_default();
-    let empty = text.is_empty()
-        || (form.actions.is_empty()
-            && text
-                .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B'])
-                .is_empty());
+    let empty = form.comment.as_deref().unwrap_or_default().is_empty();
     let source = Source::Web {
         remarkup_control: form.metadata,
         continues: form.continues,
