@@ -401,15 +401,54 @@ async fn creates_diffs_like_php() {
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["repositoryPHID"] = json!("PHID-REPO-secret");
     fallback(&context, "differential.creatediff", params).await;
+    // Mercurial diffs are saved as Git diffs are, with their system.
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["sourceControlSystem"] = json!("hg");
-    fallback(&context, "differential.creatediff", params).await;
+    let response = call(&context, "differential.creatediff", params).await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    // Without a repository, PHP looks for the base revision's commit: none
+    // here, so the diff has no repository.
     let mut params = create_params(&json!([change("x", "+x\n")]));
     params["repositoryPHID"] = json!(null);
-    fallback(&context, "differential.creatediff", params).await;
+    let response = call(&context, "differential.creatediff", params).await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', IFNULL(repositoryPHID, '-'), IFNULL(repositoryUUID, '-')) \
+               AS line FROM `{ns}_differential`.differential_diff ORDER BY id DESC LIMIT 1"
+        )
+        .await,
+        ["- -"]
+    );
+    // A change missing keys: PHP's warning, the first key it reads.
     let mut params = create_params(&json!([{"hunks": []}]));
     params["sourcePath"] = json!("/");
-    fallback(&context, "differential.creatediff", params).await;
+    assert_eq!(
+        error(&context, "differential.creatediff", params).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Undefined array key \"metadata\"".to_owned()
+        )
+    );
     test_db
         .execute(
             "INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
@@ -426,9 +465,9 @@ async fn creates_diffs_like_php() {
     );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
-        5
+        7
     );
-    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 2);
+    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 4);
 }
 
 /// Mozilla's `properties` (Bug 2074873): saved with the diff, as given
@@ -631,10 +670,25 @@ async fn creates_raw_diffs_like_php() {
     for params in [
         json!({"diff": "Index: x\n===\n"}),
         json!({"diff": diff, "viewPolicy": "PHID-PLCY-abcdefghijklmnopqrst"}),
-        json!({"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"}),
     ] {
         fallback(&context, "differential.createrawdiff", params).await;
     }
+    // The parser's exception quotes the lines around the one it stopped at.
+    assert_eq!(
+        error(
+            &context,
+            "differential.createrawdiff",
+            json!({"diff": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"})
+        )
+        .await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Diff Parse Exception: Found the wrong number of hunk lines.\n\n              1   \
+             diff --git a/x b/x\n              2   --- a/x\n              3   +++ b/x\n              \
+             4   @@ -1 +1 @@\n              5   -a\n"
+                .to_owned()
+        )
+    );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
         4

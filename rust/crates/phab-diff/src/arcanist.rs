@@ -924,7 +924,6 @@ mod tests {
         for diff in [
             "Index: x\n===\n",
             "--- a/x\t2020-01-01\n+++ b/x\t2020-01-01\n@@ -1 +1 @@\n-a\n+b\n",
-            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n",
             "diff --git a/12 b/12\n--- a/12\n+++ b/12\n@@ -1 +1 @@\n-a\n+b\n",
             "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -01 +1 @@\n-a\n+b\n",
         ] {
@@ -933,6 +932,19 @@ mod tests {
                 "{diff}"
             );
         }
+    }
+
+    #[test]
+    fn quotes_the_lines_of_parse_failures() {
+        assert_eq!(
+            parse_diff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n"),
+            Err(ParseError::Failed(
+                "Diff Parse Exception: Found the wrong number of hunk lines.\n\n              1   \
+                 diff --git a/x b/x\n              2   --- a/x\n              3   +++ b/x\n              \
+                 4   @@ -1 +1 @@\n              5   -a\n"
+                    .to_owned()
+            ))
+        );
     }
 
     #[test]

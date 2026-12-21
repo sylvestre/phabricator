@@ -95,7 +95,9 @@ pub(crate) fn text_value(value: Option<&Value>) -> Result<Option<String>, Method
 /// its own way are left to PHP: those with a fraction between `1e-4` and
 /// `1e15` are printed alike (the shortest digits which read back the
 /// same, `serialize_precision = -1`, in fixed notation), the others not
-/// (PHP's `1.0e+15`, `10.0`).
+/// (PHP's `1.0e+15`, `10.0`). serde reads floats as PHP does (the
+/// workspace's `float_roundtrip`: its default parser may read
+/// `999999999999999.9` as `1e15`).
 pub(crate) fn encode(value: &Value) -> Result<String, MethodError> {
     fn has_float(value: &Value) -> bool {
         match value {
