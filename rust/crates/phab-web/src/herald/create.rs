@@ -341,8 +341,20 @@ async fn phabricator_page<S: WebState>(
                 Some(&content_box),
             )
         }
-        PhabricatorContent::Form(adapter) => {
+        PhabricatorContent::Form(adapter, posted) => {
             use crate::phui::form::Control;
+
+            content_box.validation_errors = posted.errors;
+            let object = Control::Text {
+                label: "Object".to_owned(),
+                name: "objectName".to_owned(),
+                value: posted.object_name,
+                placeholder: None,
+            };
+            let object = match posted.error {
+                Some(error) => Control::Error(Box::new(object), error.to_owned()),
+                None => object,
+            };
 
             let explain = if adapter.supports("object") {
                 "<p>This rule can trigger for <strong>repositories</strong> and \
@@ -370,12 +382,7 @@ async fn phabricator_page<S: WebState>(
                         .to_owned(),
                 ),
                 Control::Instructions(explain.to_owned()),
-                Control::Text {
-                    label: "Object".to_owned(),
-                    name: "objectName".to_owned(),
-                    value: None,
-                    placeholder: None,
-                },
+                object,
                 Control::SubmitCancelText {
                     value: "Continue".to_owned(),
                     cancel_uri: format!(
@@ -437,7 +444,41 @@ async fn phabricator_page<S: WebState>(
 /// the content types), or the object form of an adapter.
 enum PhabricatorContent {
     Menu(Vec<MenuItem>, Option<&'static str>),
-    Form(&'static Adapter),
+    Form(&'static Adapter, TargetForm),
+}
+
+/// What the object form shows again after a post: the posted name, the
+/// errors and the control's error.
+#[derive(Default)]
+struct TargetForm {
+    object_name: Option<String>,
+    errors: Vec<String>,
+    error: Option<&'static str>,
+}
+
+/// The errors of a posted object name which no object can have; the
+/// names of objects are left to PHP (its object query, the edit policy and
+/// the adapter's objects decide).
+fn target_errors(object_name: Option<&str>) -> Result<TargetForm, PageError> {
+    let Some(object_name) = object_name else {
+        // `strlen(null)`.
+        return Err(PageError::Fallback("object forms without a name"));
+    };
+    let (error, control) = if object_name.is_empty() {
+        (
+            "You must choose an object to associate this rule with.",
+            "Required",
+        )
+    } else if phab_conduit::edit::names_no_object(object_name) {
+        ("No object exists by that name.", "Invalid")
+    } else {
+        return Err(PageError::Fallback("object rules' objects"));
+    };
+    Ok(TargetForm {
+        object_name: Some(object_name.to_owned()),
+        errors: vec![error.to_owned()],
+        error: Some(control),
+    })
 }
 
 /// `GET|POST /herald/new/` and `/herald/create/`.
@@ -453,16 +494,23 @@ pub(crate) async fn new_rule<S: WebState>(
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     let phabricator = style == Style::Phabricator;
-    if phabricator {
-        if method != Method::GET {
-            return Err(PageError::Fallback("posts"));
-        }
-        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
-            return Err(PageError::Fallback(reason));
-        }
+    if phabricator && let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
+        return Err(PageError::Fallback(reason));
     }
+    // Posts only redirect to the editor (global and personal rules), which
+    // checks no CSRF token; PHP draws the other pages.
+    let is_get = method == Method::GET;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    if phabricator
+        && !is_get
+        && !(request
+            .str("adapter")
+            .is_some_and(|adapter| !adapter.is_empty())
+            && matches!(request.str("type"), Some("global" | "personal" | "object")))
+    {
+        return Err(PageError::Fallback("posts"));
+    }
     let adapters = enabled_adapters(state, &viewer).await?;
     let adapter = request
         .str("adapter")
@@ -471,6 +519,9 @@ pub(crate) async fn new_rule<S: WebState>(
         .copied();
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     let Some(adapter) = adapter else {
+        if phabricator && !is_get {
+            return Err(PageError::Fallback("posts"));
+        }
         let title = "Create Herald Rule".to_owned();
         if phabricator {
             let content = PhabricatorContent::Menu(adapter_menu(adapters), None);
@@ -493,12 +544,21 @@ pub(crate) async fn new_rule<S: WebState>(
             Ok(request.redirect(state.config(), &next))
         }
         Some("object") if phabricator => {
+            let posted = if request.exists("__form__") && !is_get {
+                crate::web_edit::check_form_post(state, &viewer, &request)?;
+                target_errors(request.str("objectName"))?
+            } else {
+                TargetForm {
+                    object_name: request.str("objectName").map(str::to_owned),
+                    ..TargetForm::default()
+                }
+            };
             phabricator_page(
                 state,
                 &viewer,
                 &page_headers,
                 "Choose Object",
-                PhabricatorContent::Form(adapter),
+                PhabricatorContent::Form(adapter, posted),
             )
             .await
         }

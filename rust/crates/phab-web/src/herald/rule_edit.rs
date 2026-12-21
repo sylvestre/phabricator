@@ -88,6 +88,10 @@ const ACTIONS: &[(&str, bool)] = &[
     ("differential.reviewers.self.add", false),
     ("differential.reviewers.self.blocking", false),
     ("nothing", false),
+    // Flags: personal rules' actions, which PHP saves on any rule
+    // (`willSaveActionValue()` keeps the color as posted).
+    ("flag", false),
+    ("unflag", false),
 ];
 
 /// The conditions `willSaveCondition()` knows, but the bit tests.
@@ -782,7 +786,7 @@ fn form_page<S: WebState>(state: &S, viewer: &WebUser, uri: &Uri, edited: &Edite
             // `getActions($rule_type)`: the self actions only in personal
             // rules, tags only in global ones.
             let personal = edited.rule_type == "personal";
-            if key.contains(".self") {
+            if key.contains(".self") || key.ends_with("flag") {
                 personal
             } else if key.starts_with("projects.") {
                 !personal
@@ -838,7 +842,7 @@ mod tests {
             "[]",
             r#"{"conditions": [], "actions": [["nothing"]]}"#,
             r#"{"conditions": [["space", "is", "x"]], "actions": [["nothing"]]}"#,
-            r#"{"conditions": [["cc", "exists", null]], "actions": [["flag", 1]]}"#,
+            r#"{"conditions": [["cc", "exists", null]], "actions": [["nope", 1]]}"#,
             r#"{"conditions": [["cc", "exists", null]], "actions": [["email.other", null]]}"#,
         ] {
             assert!(posted_rule(Some(invalid)).is_err(), "{invalid}");

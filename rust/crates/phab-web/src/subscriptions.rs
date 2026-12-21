@@ -49,6 +49,21 @@ const SUBSCRIPTIONS_DIALOG: crate::phui::page::Application = crate::phui::page::
     help: &[],
 };
 
+/// The application's controllers, as their policy exceptions draw them:
+/// the application has no URI, so its crumb is a `span`.
+pub(crate) fn controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller {
+        application: &SUBSCRIPTIONS_DIALOG,
+        crumbs: vec![crate::phui::views::Crumb {
+            name: "Subscriptions".to_owned(),
+            href: Some(String::new()),
+            icon: Some(SUBSCRIPTIONS_DIALOG.icon.to_owned()),
+        }],
+        required: &[],
+        crumb_actions: Vec::new(),
+    }
+}
+
 /// The dialog of `PhabricatorSubscriptionsEditController::buildErrorResponse()`:
 /// `message` (text) with a "Cancel" button to the object's URI.
 pub(crate) fn error_dialog(

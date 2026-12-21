@@ -9,5 +9,8 @@
   {"name": "add a blocking reviewer to accepted D2", "method": "differential.revision.edit", "params": {"objectIdentifier": "D2", "transactions": [{"type": "reviewers.add", "value": ["blocking(PHID-USER-qtho2qargwhzuh5wzjaj)"]}]}},
   {"name": "add the author to D1", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-smtgbo5evsea6efnaz7m"]}]}},
   {"name": "add bob again to D1", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-gjsswwcaxvzc2p3qhkkk"]}]}},
-  {"name": "add carol with a comment to D1", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-qtho2qargwhzuh5wzjaj"]}, {"type": "comment", "value": "Carol, please look."}]}}
+  {"name": "add carol with a comment to D1", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "reviewers.add", "value": ["PHID-USER-qtho2qargwhzuh5wzjaj"]}, {"type": "comment", "value": "Carol, please look."}]}},
+  {"name": "admin accepts D1, which he doesn't review", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "accept", "value": true}]}},
+  {"name": "admin requests changes to D1, which he doesn't review, with a comment", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "comment", "value": "Not yet."}, {"type": "reject", "value": true}]}},
+  {"name": "admin resigns from D1, which he doesn't review (PHP refuses)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "resign", "value": true}]}}
 ]

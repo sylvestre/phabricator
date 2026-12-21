@@ -8052,6 +8052,44 @@ async fn herald_rule_creation_renders_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::FOUND);
+    // Posts: the rule type's redirect, without a CSRF token as PHP...
+    let response = post(
+        &test_db,
+        "/herald/create/?adapter=differential&type=personal",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    // ... the object form's errors, after the CSRF check...
+    let token = alice_csrf_token(&test_db).await;
+    let path = "/herald/create/?adapter=commit&type=object";
+    for (name, error) in [
+        ("", "You must choose an object to associate this rule with."),
+        ("no such thing", "No object exists by that name."),
+    ] {
+        let form = [
+            ("__form__", "1"),
+            ("__csrf__", token.as_str()),
+            ("objectName", name),
+        ];
+        let page = text(post(&test_db, path, &form, None).await).await;
+        assert!(page.contains(error), "{page}");
+        assert!(
+            page.contains(&format!(r#"name="objectName" value="{name}""#)),
+            "{page}"
+        );
+    }
+    // ... and PHP's for the others.
+    let form = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("objectName", "#nope"),
+    ];
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(fallback_reason(&response), "object rules' objects");
+    let response = post(&test_db, "/herald/create/", &[], None).await;
+    assert_eq!(fallback_reason(&response), "posts");
     test_db.drop_databases().await;
 }
 

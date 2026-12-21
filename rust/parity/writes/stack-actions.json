@@ -181,7 +181,7 @@
     ]
   },
   {
-    "name": "D7 gets the parent D2, then accept and reject (two reviews, PHP refuses: not a reviewer of both)",
+    "name": "D7 gets the parent D2, then accept and reject (two reviews by someone who isn't a reviewer)",
     "method": "differential.revision.edit",
     "params": {
       "objectIdentifier": "D7",

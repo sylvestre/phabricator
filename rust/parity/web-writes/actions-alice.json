@@ -19,5 +19,7 @@
   {"name": "web: accept D1 (own revision: PHP drops the action)", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "accept", "value": true, "initialValue": null}], "comment": "Self-review.", "comment_metadata": "{}"}},
   {"name": "web: accept D6 (abandoned)", "path": "/differential/revision/edit/6/comment/", "fields": {"editengine.actions": [{"type": "accept", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
   {"name": "web: request review of D1 (needs review already)", "path": "/differential/revision/edit/1/comment/", "fields": {"editengine.actions": [{"type": "request-review", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
-  {"name": "web: plan changes on D3 (not mine)", "path": "/differential/revision/edit/3/comment/", "fields": {"editengine.actions": [{"type": "plan-changes", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}}
+  {"name": "web: plan changes on D3 (not mine)", "path": "/differential/revision/edit/3/comment/", "fields": {"editengine.actions": [{"type": "plan-changes", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: accept D9103, which alice doesn't review", "path": "/differential/revision/edit/9103/comment/", "fields": {"editengine.actions": [{"type": "accept", "value": true, "initialValue": null}], "comment": "", "comment_metadata": "{}"}},
+  {"name": "web: request changes to D50 with a comment, which has no reviewers", "path": "/differential/revision/edit/50/comment/", "fields": {"editengine.actions": [{"type": "reject", "value": true, "initialValue": null}], "comment": "Please split this.", "comment_metadata": "{}"}}
 ]

@@ -395,7 +395,7 @@ async fn save<S: WebState>(
 }
 
 /// `Aphront400Response`: its text, as is, to pages and workflows alike.
-fn bad_request<S: WebState>(state: &S, headers: &HeaderMap) -> Response {
+pub(crate) fn bad_request<S: WebState>(state: &S, headers: &HeaderMap) -> Response {
     let mut response = crate::phui::page::html_response(
         state.config(),
         headers,

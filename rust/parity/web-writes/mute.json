@@ -4,5 +4,6 @@
   {"name": "web: admin mutes D2", "path": "/subscriptions/mute/{D2}/", "fields": {}},
   {"name": "web: admin mutes D9113", "path": "/subscriptions/mute/{D9113}/", "fields": {}},
   {"name": "web: admin mutes D54, a draft", "path": "/subscriptions/mute/{D54}/", "fields": {}},
-  {"name": "web: admin mutes an unknown revision (left to PHP)", "path": "/subscriptions/mute/PHID-DREV-parity000404/", "fields": {}}
+  {"name": "web: admin mutes an unknown revision (400)", "path": "/subscriptions/mute/PHID-DREV-parity000404/", "fields": {}},
+  {"name": "web: admin opens the mute dialog of an unknown revision from a workflow (400)", "path": "/subscriptions/mute/PHID-DREV-parity000404/", "fields": {"__ajax__": "true", "__wflow__": "true", "__metablock__": "1", "__form__": null}}
 ]

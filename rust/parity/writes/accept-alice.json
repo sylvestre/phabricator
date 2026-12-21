@@ -3,5 +3,7 @@
   {"name": "accept D7 (becomes accepted)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D7", "transactions": [{"type": "accept", "value": true}]}},
   {"name": "accept D6 (abandoned)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D6", "transactions": [{"type": "accept", "value": true}]}},
   {"name": "accept D1 (own revision)", "method": "differential.revision.edit", "params": {"objectIdentifier": "D1", "transactions": [{"type": "accept", "value": true}]}},
-  {"name": "accept D3 with a comment", "method": "differential.revision.edit", "params": {"objectIdentifier": "D3", "transactions": [{"type": "comment", "value": "Looks fine now."}, {"type": "accept", "value": true}]}}
+  {"name": "accept D3 with a comment", "method": "differential.revision.edit", "params": {"objectIdentifier": "D3", "transactions": [{"type": "comment", "value": "Looks fine now."}, {"type": "accept", "value": true}]}},
+  {"name": "accept D9103, which alice doesn't review", "method": "differential.revision.edit", "params": {"objectIdentifier": "D9103", "transactions": [{"type": "accept", "value": true}]}},
+  {"name": "request changes to D50, which has no reviewers", "method": "differential.revision.edit", "params": {"objectIdentifier": "D50", "transactions": [{"type": "reject", "value": true}]}}
 ]
