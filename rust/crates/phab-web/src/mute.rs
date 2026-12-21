@@ -52,6 +52,23 @@ async fn is_muted<S: WebState>(
 /// rules, commits, build plans and files.
 const SUBSCRIBABLE: &[&str] = &["DREV", "CEVT", "HRUL", "CMIT", "HMCP", "FILE"];
 
+/// The title, text and button of the mute (`is_mute`) or unmute dialog.
+fn dialog_texts(is_mute: bool) -> (&'static str, &'static str, &'static str) {
+    if is_mute {
+        (
+            "Mute Notifications",
+            "Mute this object? You will no longer receive notifications or email about it.",
+            "Mute",
+        )
+    } else {
+        (
+            "Unmute Notifications",
+            "Unmute this object? You will receive notifications and email again.",
+            "Unmute",
+        )
+    }
+}
+
 /// `GET|POST /subscriptions/mute/<phid>/`.
 pub(crate) async fn mute<S: WebState>(
     State(state): State<Arc<S>>,
@@ -138,20 +155,7 @@ pub(crate) async fn mute<S: WebState>(
         }
         return Ok(request.redirect(state.config(), &object_uri));
     }
-    let dialog = if is_mute {
-        (
-            "Mute Notifications",
-            "Mute this object? You will no longer receive notifications or email about it.",
-            "Mute",
-        )
-    } else {
-        (
-            "Unmute Notifications",
-            "Unmute this object? You will receive notifications and email again.",
-            "Unmute",
-        )
-    };
-    let (title, paragraph, submit) = dialog;
+    let (title, paragraph, submit) = dialog_texts(is_mute);
     if workflow {
         let dialog = crate::phui::views::Dialog {
             title: title.to_owned(),

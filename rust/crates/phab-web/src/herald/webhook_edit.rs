@@ -596,6 +596,7 @@ async fn validate<S: WebState>(
 /// style: the posted values (a missing field is empty, a missing policy
 /// the webhook's), the box's errors, the fields' short messages; no field
 /// is marked required once the form is submitted.
+#[allow(clippy::too_many_lines)]
 async fn render_with_errors<S: WebState>(
     state: &S,
     viewer: &WebUser,

@@ -717,7 +717,7 @@ fn wanted_inline(wanted: &mut Wanted, kind: &str, value: &Value) -> Result<(), M
         wanted.state_trigger.get_or_insert(wanted.order.len());
         return Ok(());
     }
-    match inline_state::parse_done(value)? {
+    match inline_state::parse_done(value) {
         Ok(done) => {
             wanted.value_checks.push(ValueCheck::Done(done.clone()));
             wanted.inline_done.push(done);

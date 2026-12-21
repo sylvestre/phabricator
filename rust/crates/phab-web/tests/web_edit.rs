@@ -1190,6 +1190,7 @@ async fn the_custom_policy_dialog_saves_a_policy() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn custom_policies_php_refuses() {
     let Some(test_db) = setup().await else {
         return;

@@ -232,6 +232,7 @@ fn parse_offset(offset: &str) -> Result<i64, PageError> {
 }
 
 /// `GET|POST /settings/timezone/<offset>/`.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn timezone<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,

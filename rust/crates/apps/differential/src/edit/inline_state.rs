@@ -57,31 +57,29 @@ const KEYS: &[&str] = &["commentPHID", "done"];
 /// `getTransactionValueFromConduit()` without the read of the comment: a
 /// dictionary of a `commentPHID` and a boolean `done`, or a string
 /// `ConduitBoolParameterType` reads as one. PHP refuses the others: their
-/// exception is the inner `Err`, as is the `TypeError` of a `done` which
+/// exception is the `Err`, as is the `TypeError` of a `done` which
 /// `phutil_utf8_strtolower()` can't take (a list).
-pub(super) fn parse_done(value: &Value) -> Result<Result<Done, MethodError>, MethodError> {
+pub(super) fn parse_done(value: &Value) -> Result<Done, MethodError> {
     let Some(map) = super::inlines::dictionary(value) else {
-        return Ok(Err(refusal("Inline done value must be a dictionary.")));
+        return Err(refusal("Inline done value must be a dictionary."));
     };
     if let Some(unknown) = super::inlines::unknown_keys(&map, KEYS) {
-        return Ok(Err(refusal(&format!(
+        return Err(refusal(&format!(
             "Inline done value has unknown keys: {unknown}. Valid keys are: {}.",
             KEYS.join(", ")
-        ))));
+        )));
     }
     let phid = match map.get("commentPHID") {
         Some(Value::String(phid)) if !phid.is_empty() => phid.clone(),
         _ => {
-            return Ok(Err(refusal(
+            return Err(refusal(
                 "Inline done value must have a \"commentPHID\" string.",
-            )));
+            ));
         }
     };
     let done = match map.get("done") {
         None => {
-            return Ok(Err(refusal(
-                "Inline done value must have a boolean \"done\".",
-            )));
+            return Err(refusal("Inline done value must have a boolean \"done\"."));
         }
         Some(Value::Bool(done)) => *done,
         Some(Value::String(text)) if matches!(text.to_lowercase().as_str(), "1" | "true") => true,
@@ -89,23 +87,23 @@ pub(super) fn parse_done(value: &Value) -> Result<Result<Done, MethodError>, Met
         // `phutil_utf8_strtolower()` of the non-strict boolean type: PHP's
         // `TypeError`, which no transaction exception wraps.
         Some(Value::Array(_) | Value::Object(_)) => {
-            return Ok(Err(MethodError::Conduit {
+            return Err(MethodError::Conduit {
                 code: "TypeError".to_owned(),
                 info: Some(
                     "mb_convert_case(): Argument #1 ($string) must be of type string, array \
                      given"
                         .to_owned(),
                 ),
-            }));
+            });
         }
         Some(_) => {
-            return Ok(Err(refusal(
+            return Err(refusal(
                 "Error while reading \"done\": Expected boolean (true or false), got something \
                  else.",
-            )));
+            ));
         }
     };
-    Ok(Ok(Done { phid, done }))
+    Ok(Done { phid, done })
 }
 
 /// The published inline comment of `revision` an `inline.done` names, or
@@ -404,7 +402,7 @@ mod tests {
     #[test]
     fn parses_inline_done_like_php() {
         let done = |value: Value| match parse_done(&value) {
-            Ok(Ok(done)) => Some(done.done),
+            Ok(done) => Some(done.done),
             _ => None,
         };
         let phid = "PHID-XCMT-1";
@@ -442,18 +440,18 @@ mod tests {
             (json!([phid]), dictionary),
             (json!(true), dictionary),
         ] {
-            assert_eq!(parse_done(&value), Ok(Err(refusal(message))), "{value}");
+            assert_eq!(parse_done(&value), Err(refusal(message)), "{value}");
         }
         assert_eq!(
             parse_done(&json!({"commentPHID": phid, "done": [true]})),
-            Ok(Err(MethodError::Conduit {
+            Err(MethodError::Conduit {
                 code: "TypeError".to_owned(),
                 info: Some(
                     "mb_convert_case(): Argument #1 ($string) must be of type string, array \
                      given"
                         .to_owned()
                 ),
-            }))
+            })
         );
     }
 

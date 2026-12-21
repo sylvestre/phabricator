@@ -1077,6 +1077,31 @@ fn one_time_login(
     Ok((code, login_uri))
 }
 
+/// The ID and text of the configured default welcome message, if it has
+/// text (`PhabricatorAuthMessage::loadMessage()`).
+async fn default_welcome_message<S: WebState>(
+    state: &S,
+) -> Result<Option<(i64, String)>, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id, messageText FROM {} WHERE messageKey = ?",
+        database.table("auth", "auth_message")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(WELCOME_MAIL_MESSAGE)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let text = phab_db::rows::text(&row, "messageText")?;
+    if text.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((phab_db::rows::int(&row, "id")?, text)))
+}
+
 /// The welcome mail's form, in PHP's markup: the instructions, the
 /// custom message's remarkup control; in the modern style, a
 /// [`crate::modern_dialog::ModernDialog`] with the same texts and field.
@@ -1090,24 +1115,7 @@ async fn welcome_form<S: WebState>(
     profile_uri: String,
 ) -> Result<Response, PageError> {
     // A configured default message: the last instruction links to it.
-    let database = state.database();
-    let sql = format!(
-        "SELECT id, messageText FROM {} WHERE messageKey = ?",
-        database.table("auth", "auth_message")
-    );
-    let default_message = phab_db::sqlx::query(&sql)
-        .bind(WELCOME_MAIL_MESSAGE)
-        .fetch_optional(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?
-        .map(|row| -> Result<(i64, String), phab_db::DbError> {
-            Ok((
-                phab_db::rows::int(&row, "id")?,
-                phab_db::rows::text(&row, "messageText")?,
-            ))
-        })
-        .transpose()?
-        .filter(|(_, text)| !text.is_empty());
+    let default_message = default_welcome_message(state).await?;
     let message_instructions = match &default_message {
         Some((id, _)) => format!(
             "The email will identify you as the sender. You may optionally replace the [[ \
