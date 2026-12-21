@@ -44,6 +44,30 @@ pub(super) async fn plan(
     }))
 }
 
+/// The transaction of `PhabricatorFileUICurtainAttachController` and
+/// `PhabricatorFileDetachController`: `file` in `mode` (attach or
+/// detach), against the revision's attachments, if it has an effect.
+pub(super) async fn plan_explicit(
+    request: &ApiRequest<'_>,
+    revision_phid: &str,
+    (file, mode): (&str, &str),
+) -> Result<Option<Planned>, MethodError> {
+    let existing = shared::attachments(&request.context.database, revision_phid).await?;
+    let wanted = [(file.to_owned(), mode.to_owned())];
+    let (old, new) = shared::internal_values(&existing, &wanted);
+    if old.is_empty() && new.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Planned {
+        phid: super::transaction_phid(),
+        edit: FileEdit {
+            old,
+            new,
+            implicit: false,
+        },
+    }))
+}
+
 /// The transaction and the attachments.
 pub(super) async fn write(
     request: &ApiRequest<'_>,

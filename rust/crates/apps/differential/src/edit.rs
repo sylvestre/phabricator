@@ -525,6 +525,9 @@ struct Wanted {
     /// continues on no effect, saves the revision all the same, once the
     /// actor passes `CAN_EDIT` (`applyCapabilityChecks()`).
     nothing: bool,
+    /// The explicit `core:file` transaction of the curtain's attach and
+    /// detach dialogs: a file and its mode. It needs no capability.
+    file_change: Option<(String, String)>,
 }
 
 /// A value of the `transactions` parameter which PHP reads or refuses in
@@ -3491,7 +3494,10 @@ async fn plan_remarkup(
 ) -> Result<(Vec<Link>, Option<files::Planned>), MethodError> {
     let links = plan_links(request, wanted, revision).await?;
     let object = (revision.phid.as_str(), is_new);
-    let file_edit = files::plan(request, finder, object, &new_texts(wanted), attached).await?;
+    let file_edit = match &wanted.file_change {
+        Some((file, mode)) => files::plan_explicit(request, revision.phid.as_str(), (file, mode)).await?,
+        None => files::plan(request, finder, object, &new_texts(wanted), attached).await?,
+    };
     Ok((links, file_edit))
 }
 
@@ -5477,6 +5483,27 @@ pub async fn apply(
     source: Source,
 ) -> Result<Value, MethodError> {
     let mut plan = plan(request, files, Editor::of_request(source, false)).await?;
+    write(request, &mut plan).await?;
+    Ok(result(&plan))
+}
+
+/// The edit of `PhabricatorFileUICurtainAttachController` (`mode`
+/// `attach`) and `PhabricatorFileDetachController` (`detach`): a lone
+/// `core:file` transaction of `file` on the revision of the request's
+/// `objectIdentifier`, made from a web form whose editor continues on no
+/// effect. The callers checked that the actor sees the revision and the
+/// file; the transaction needs no capability (`TYPE_FILE`).
+pub async fn apply_file_change(
+    request: &ApiRequest<'_>,
+    (file, mode): (&str, &str),
+) -> Result<Value, MethodError> {
+    let editor = Editor::of_request(Source::EditForm, false);
+    let wanted = Wanted {
+        file_change: Some((file.to_owned(), mode.to_owned())),
+        from_web: true,
+        ..Wanted::default()
+    };
+    let mut plan = plan_wanted(request, None, editor, (wanted, false)).await?;
     write(request, &mut plan).await?;
     Ok(result(&plan))
 }

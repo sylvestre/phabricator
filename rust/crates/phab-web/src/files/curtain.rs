@@ -4,7 +4,7 @@
 //! a file an object references (`/file/ui/curtain/attach/<object>/<file>/`)
 //! and detach an attached one (`/file/ui/detach/<object>/<file>/`). Their
 //! final posts apply a `core:file` transaction with the object's own
-//! editor; they are left to PHP.
+//! editor.
 //!
 //! The object is loaded as `PhabricatorObjectQuery` would through its
 //! handle: objects of types Rust doesn't load go to PHP, objects the
@@ -17,8 +17,12 @@
 //! style as PHP draws a dialog outside a workflow (a page under the Files
 //! crumb); the list too, in the Phabricator style.
 //!
+//! The final posts which attach or detach apply the `core:file`
+//! transaction with the revision editor, for revisions.
+//!
 //! Left to PHP (`421`): the list's workflow requests, objects of types
-//! Rust doesn't load, and the posts which attach or detach.
+//! Rust doesn't load, and the final posts on objects other than
+//! revisions.
 
 use std::sync::Arc;
 
@@ -277,6 +281,50 @@ pub(super) async fn load_context<S: WebState>(
     })
 }
 
+/// `PhabricatorFileDetachController::MODE_DETACH`.
+const MODE_DETACH: &str = "detach";
+
+/// The final post of the attach and detach dialogs: the object's editor
+/// applies a `core:file` transaction of the file in `mode`
+/// (`setContinueOnNoEffect(true)`), then the dialog redirects to
+/// `redirect`. Attaching lets anyone who can see the object see the file;
+/// the viewer sees both (`load_context()`), and the transaction needs no
+/// capability. Only revisions' editor is ported.
+async fn apply_change<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (context, (object, file)): (&Context, (&Phid, &Phid)),
+    (mode, redirect): (&str, &str),
+) -> Result<Response, PageError> {
+    if object.phid_type() != PhidType::REVISION {
+        return Err(PageError::Fallback(if mode == MODE_DETACH {
+            "detaching files through the object's editor"
+        } else {
+            "attaching files through the object's editor"
+        }));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    // The handle's URI is the revision's monogram (`/D1`).
+    let monogram = context
+        .object
+        .uri
+        .as_deref()
+        .and_then(|uri| uri.strip_prefix('/'))
+        .ok_or(PageError::NotFound)?;
+    let api_context = crate::web_edit::context(state);
+    let mut params = serde_json::Map::new();
+    params.insert("objectIdentifier".to_owned(), serde_json::json!(monogram));
+    params.insert("transactions".to_owned(), serde_json::json!([]));
+    let api = crate::web_edit::request(state, &api_context, viewer, params);
+    phab_app_differential::edit::apply_file_change(&api, (file.as_str(), mode))
+        .await
+        .map_err(crate::web_edit::editor_error)?;
+    crate::project_edit_page::redirect(state, viewer, request, redirect).await
+}
+
 /// What a dialog's request is.
 pub(super) struct DialogRequest {
     /// `isDialogFormPost()`.
@@ -368,9 +416,9 @@ pub(crate) async fn detach<S: WebState>(
             true,
         ),
         Some(_) => {
-            return Err(PageError::Fallback(
-                "detaching files through the object's editor",
-            ));
+            let redirect = context.file.uri.clone().unwrap_or_default();
+            let change = (MODE_DETACH, redirect.as_str());
+            return apply_change(state, &viewer, &request, (&context, phids), change).await;
         }
     };
     if phabricator {
@@ -500,9 +548,9 @@ async fn attach_dialog<S: WebState>(
     } else if !kind.confirm {
         AttachStep::Confirm
     } else {
-        return Err(PageError::Fallback(
-            "attaching files through the object's editor",
-        ));
+        let redirect = context.object.uri.clone().unwrap_or_default();
+        let change = (MODE_ATTACH, redirect.as_str());
+        return apply_change(state, viewer, request, (&context, phids), change).await;
     };
     let cancel = context.object.uri.clone().unwrap_or_default();
     if workflow || style == Style::Phabricator {
