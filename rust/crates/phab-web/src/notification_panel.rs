@@ -629,53 +629,54 @@ pub(crate) async fn clear<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
     let chrono_key = request.str("chronoKey").map(str::to_owned);
+    if request.exists("__ajax__") || request.exists("__wflow__") {
+        // `isDialogFormPost()`, else `hasCSRF()`: in a workflow request,
+        // any valid token clears, and the answer is the
+        // `AphrontReloadResponse`, whose URI is null in Ajax.
+        if !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
+            return Err(PageError::Fallback("a workflow request"));
+        }
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        let resources = crate::workflow::resources(state, &viewer, &request).await?;
+        mark_read(state, &viewer, chrono_key).await?;
+        return crate::workflow::redirect_in(state, &request, &resources, None);
+    }
     if request.is_post() {
         web_edit::check_form_post(state, &viewer, &request)?;
         if state.config().is_read_only() {
             return Err(PageError::Fallback("writes on a read-only install"));
         }
-        let database = state.database();
-        let sql = format!(
-            "UPDATE {} SET hasViewed = 1 WHERE userPHID = ? AND hasViewed = 0 and \
-             chronologicalKey <= ?",
-            database.table("feed", "feed_storynotification")
-        );
-        phab_db::sqlx::query(&sql)
-            .bind(viewer.user.phid.as_str())
-            .bind(chrono_key.unwrap_or_default())
-            .execute(database.pool())
-            .await
-            .map_err(phab_db::DbError::from)?;
-        // PhabricatorUserCache::clearCache().
-        let sql = format!(
-            "DELETE FROM {} WHERE cacheIndex = ? AND userPHID = ?",
-            database.table("user", "user_cache")
-        );
-        phab_db::sqlx::query(&sql)
-            .bind(phab_core::hash::digest_for_index(COUNT_CACHE.as_bytes()))
-            .bind(viewer.user.phid.as_str())
-            .execute(database.pool())
-            .await
-            .map_err(phab_db::DbError::from)?;
+        mark_read(state, &viewer, chrono_key).await?;
         return Ok(request.redirect(state.config(), "/notification/"));
     }
     if request.exists("__csrf__") {
         // hasCSRF(): a link carrying a token clears without a dialog.
         return Err(PageError::Fallback("clearing from a link"));
     }
+    clear_dialog(state, &viewer, style, &headers, &uri, chrono_key).await
+}
+
+/// The clear dialog `GET /notification/clear/` shows.
+async fn clear_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: crate::style::Style,
+    headers: &HeaderMap,
+    uri: &Uri,
+    chrono_key: Option<String>,
+) -> Result<Response, PageError> {
     let cancel = "/notification/".to_owned();
     if style == crate::style::Style::Phabricator {
-        return clear_phabricator(state, &viewer, &headers, &uri, chrono_key).await;
+        return clear_phabricator(state, viewer, headers, uri, chrono_key).await;
     }
     let Some(chrono_key) = chrono_key.filter(|key| php::is_truthy_str(key)) else {
         return Ok(project_edit::dialog(
             state,
-            &viewer,
-            &uri,
+            viewer,
+            uri,
             (
                 "No notifications to mark as read.",
                 vec!["You have no unread notifications."],
@@ -685,6 +686,50 @@ pub(crate) async fn clear<S: WebState>(
             cancel,
         ));
     };
+    clear_dialog_modern(state, viewer, uri, chrono_key, cancel)
+}
+
+/// The notifications of the viewer up to `chrono_key` marked read, and
+/// their count's cache cleared.
+async fn mark_read<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    chrono_key: Option<String>,
+) -> Result<(), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "UPDATE {} SET hasViewed = 1 WHERE userPHID = ? AND hasViewed = 0 and \
+             chronologicalKey <= ?",
+        database.table("feed", "feed_storynotification")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(viewer.user.phid.as_str())
+        .bind(chrono_key.unwrap_or_default())
+        .execute(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    // PhabricatorUserCache::clearCache().
+    let sql = format!(
+        "DELETE FROM {} WHERE cacheIndex = ? AND userPHID = ?",
+        database.table("user", "user_cache")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(phab_core::hash::digest_for_index(COUNT_CACHE.as_bytes()))
+        .bind(viewer.user.phid.as_str())
+        .execute(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    Ok(())
+}
+
+/// The modern dialog asking to mark the notifications read.
+fn clear_dialog_modern<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    uri: &Uri,
+    chrono_key: String,
+    cancel: String,
+) -> Result<Response, PageError> {
     let serious = state
         .config()
         .value("phabricator.serious-business")
@@ -696,8 +741,8 @@ pub(crate) async fn clear<S: WebState>(
     };
     Ok(project_edit::dialog(
         state,
-        &viewer,
-        &uri,
+        viewer,
+        uri,
         (
             "Really mark all notifications as read?",
             vec![text],

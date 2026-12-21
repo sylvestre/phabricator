@@ -498,16 +498,17 @@ pub(crate) async fn new_rule<S: WebState>(
         return Err(PageError::Fallback(reason));
     }
     // Posts only redirect to the editor (global and personal rules), which
-    // checks no CSRF token; PHP draws the other pages.
+    // checks no CSRF token, or without an adapter show the adapter menu of
+    // a GET; PHP draws the other pages.
     let is_get = method == Method::GET;
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if phabricator
         && !is_get
-        && !(request
+        && request
             .str("adapter")
             .is_some_and(|adapter| !adapter.is_empty())
-            && matches!(request.str("type"), Some("global" | "personal" | "object")))
+        && !matches!(request.str("type"), Some("global" | "personal" | "object"))
     {
         return Err(PageError::Fallback("posts"));
     }
@@ -519,7 +520,7 @@ pub(crate) async fn new_rule<S: WebState>(
         .copied();
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     let Some(adapter) = adapter else {
-        if phabricator && !is_get {
+        if phabricator && !is_get && request.str("adapter").is_some_and(|key| !key.is_empty()) {
             return Err(PageError::Fallback("posts"));
         }
         let title = "Create Herald Rule".to_owned();

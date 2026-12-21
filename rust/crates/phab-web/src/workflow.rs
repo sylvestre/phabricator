@@ -138,6 +138,46 @@ pub(crate) async fn dialog_resources<S: WebState>(
     ajax_resources(state, viewer, request).await
 }
 
+/// [`resources()`] of a redirect: `willSendResponse()` answers Quicksand
+/// requests' redirects as it answers Ajax ones (`redirect` and `close` in
+/// an `AphrontAjaxResponse`; an `AphrontReloadResponse` keeps its URI, as
+/// `isAjax()` is false).
+pub(crate) async fn redirect_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
+    dialog_resources(state, viewer, request).await
+}
+
+/// A Quicksand form post PHP writes on, whose answer is a redirect
+/// ([`redirect_resources()`]): `isFormPost()` with a valid CSRF token.
+/// Invalid tokens (PHP's exception, which Quicksand draws differently) go
+/// to PHP.
+pub(crate) async fn check_quicksand_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
+    if !is_form_post(request) || !has_valid_csrf(state, viewer, request)? {
+        return Err(PageError::Fallback(
+            "Quicksand requests which aren't form posts",
+        ));
+    }
+    redirect_resources(state, viewer, request).await
+}
+
+/// [`redirect()`] to a Quicksand request: PHP's JSON, with the URI.
+pub(crate) async fn quicksand_redirect<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    path: &str,
+) -> Result<Response, PageError> {
+    let resources = redirect_resources(state, viewer, request).await?;
+    redirect_in(state, request, &resources, Some(path))
+}
+
 async fn ajax_resources<S: WebState>(
     state: &S,
     viewer: &WebUser,

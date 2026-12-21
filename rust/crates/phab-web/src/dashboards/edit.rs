@@ -1738,7 +1738,7 @@ pub(crate) async fn panel_archive<S: WebState>(
     let result = async {
         let panel = archivable(state, &viewer, panels).await?;
         let next = format!("/{}", panel.monogram());
-        if dialogs::is_form_post(state, &viewer, &request).await? {
+        if dialogs::is_form_post_or_quicksand(state, &viewer, &request).await? {
             let change = Change::PanelArchived(!panel.is_archived);
             apply(state, &viewer, (Target::Panel, id), change).await?;
             return dialogs::redirect(state, &viewer, &request, &next).await;
@@ -1796,7 +1796,7 @@ pub(crate) async fn dashboard_archive<S: WebState>(
     let result = async {
         let dashboard: Dashboard = archivable(state, &viewer, dashboards).await?;
         let view = dashboard.uri();
-        if dialogs::is_form_post(state, &viewer, &request).await? {
+        if dialogs::is_form_post_or_quicksand(state, &viewer, &request).await? {
             let status = if dashboard.is_archived() {
                 "active"
             } else {

@@ -79,6 +79,21 @@ pub(super) async fn is_form_post<S: WebState>(
     crate::project_edit_page::is_form_post(state, viewer, request).await
 }
 
+/// [`is_form_post()`] of a dialog whose post always ends in
+/// [`redirect()`] (the archive dialogs): Quicksand form posts write too,
+/// and get the redirect as JSON.
+pub(super) async fn is_form_post_or_quicksand<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<bool, PageError> {
+    if workflow::is_quicksand(request) && workflow::is_form_post(request) {
+        workflow::check_quicksand_post(state, viewer, request).await?;
+        return Ok(true);
+    }
+    is_form_post(state, viewer, request).await
+}
+
 /// The `AphrontRedirectResponse` to `path` after a write: PHP's JSON to
 /// a workflow request.
 pub(super) async fn redirect<S: WebState>(
@@ -87,6 +102,9 @@ pub(super) async fn redirect<S: WebState>(
     request: &LoginRequest,
     path: &str,
 ) -> Result<Response, PageError> {
+    if workflow::is_quicksand(request) {
+        return workflow::quicksand_redirect(state, viewer, request, path).await;
+    }
     crate::project_edit_page::redirect(state, viewer, request, path).await
 }
 

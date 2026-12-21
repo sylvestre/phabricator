@@ -806,15 +806,25 @@ async fn respond<S: WebState>(
         // A workflow request which doesn't submit the form opens it as
         // PHP's dialog; new objects would take their values from its
         // parameters.
-        if workflow::is_quicksand(&request)
-            || request
-                .passthrough_parameters()
-                .iter()
-                .any(|(key, _)| key != "editEngine")
-        {
+        if workflow::is_quicksand(&request) {
             return Err(PageError::Fallback("edit forms with parameters"));
         }
-        let form = (engine, item, &target, mode);
+        // `readValueFromRequest()` of a new item's text fields: the
+        // parameter's string, when it exists.
+        let mut item = item.clone();
+        for (key, value) in request.passthrough_parameters() {
+            if key == "editEngine" {
+                continue;
+            }
+            let is_text = fields
+                .iter()
+                .any(|field| field.key == key && field.kind == Kind::Text);
+            if !is_text || !matches!(target, Target::New) {
+                return Err(PageError::Fallback("edit forms with parameters"));
+            }
+            item.properties.insert(key, Value::String(value));
+        }
+        let form = (engine, &item, &target, mode);
         return phabricator_form(state, viewer, form, (&request, uri.path()), &fields, None).await;
     }
     super::writes::in_menu_controller(state, engine, check_post(state, viewer, &request).await)

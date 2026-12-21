@@ -331,18 +331,18 @@ async fn written<S: WebState>(
     (engine, items, request): (&Engine, &[MenuItem], LoginRequest),
     done: &str,
 ) -> Result<Response, PageError> {
-    if workflow::is_ajax(&request) {
-        let resources = workflow::resources(state, viewer, &request).await?;
+    if workflow::is_ajax(&request) || workflow::is_quicksand(&request) {
+        let resources = workflow::redirect_resources(state, viewer, &request).await?;
         let resources = navigation_resources(resources, engine, items);
         return workflow::redirect_in(state, &request, &resources, Some(done));
     }
     Ok(request.redirect(state.config(), done))
 }
 
-/// What a dialog route accepts as its post (`isFormPost()`): Quicksand
-/// posts are left to PHP; a post with an invalid
-/// CSRF token is PHP's exception page. What the answer of an Ajax post
-/// needs is checked before the route writes.
+/// What a dialog route accepts as its post (`isFormPost()`): a post with
+/// an invalid CSRF token is PHP's exception page. What the answer of an
+/// Ajax or Quicksand post (the redirect as JSON) needs is checked before
+/// the route writes.
 async fn form_post<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -351,12 +351,14 @@ async fn form_post<S: WebState>(
     if !workflow::is_form_post(request) {
         return Ok(false);
     }
-    if workflow::is_quicksand(request) {
-        return Err(PageError::Fallback("a workflow request"));
+    if workflow::is_quicksand(request) && !workflow::has_valid_csrf(state, viewer, request)? {
+        return Err(PageError::Fallback(
+            "Quicksand requests with an invalid CSRF token",
+        ));
     }
     workflow::validate_csrf(state, viewer, request)?;
-    if workflow::is_ajax(request) {
-        workflow::resources(state, viewer, request).await?;
+    if workflow::is_ajax(request) || workflow::is_quicksand(request) {
+        workflow::redirect_resources(state, viewer, request).await?;
     }
     Ok(true)
 }
