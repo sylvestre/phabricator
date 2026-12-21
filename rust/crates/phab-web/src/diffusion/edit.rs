@@ -20,13 +20,12 @@
 //! dialogs' posts as workflow (Ajax) requests are answered in JSON. Left to
 //! PHP (`421`, before writing): other workflow requests, invalid CSRF
 //! tokens (but Ajax ones), read-only installs, and every edit the editors leave to
-//! PHP (cluster repositories, URIs `PhutilURI` may read differently,
-//! several validation errors...).
+//! PHP (cluster repositories, URIs `PhutilURI` may read differently...).
 //!
 //! In the Phabricator style, the URI form is PHP's page byte for byte
-//! ([`render_uri_form()`]), and a post the URI editor refuses with one
-//! error shows it again with the posted values, the error and the
-//! field's "Invalid", nothing written; in the modern style, PHP shows
+//! ([`render_uri_form()`]), and a post the URI editor refuses shows it
+//! again with the posted values, the errors and their fields' "Invalid",
+//! nothing written; in the modern style, PHP shows
 //! those errors.
 
 use axum::body::Bytes;
@@ -354,14 +353,18 @@ pub(crate) async fn repository<S: WebState>(
         }
         return Ok(request.redirect(state.config(), &panel));
     }
-    if action == "delete"
-        && crate::style::Style::from_headers(&post.headers) == crate::style::Style::Phabricator
+    let phabricator_page = crate::style::Style::from_headers(&post.headers)
+        == crate::style::Style::Phabricator
         && !crate::workflow::is_workflow(&request)
-        && crate::phui::page::unsupported_request(post.uri.query()).is_none()
-    {
+        && crate::phui::page::unsupported_request(post.uri.query()).is_none();
+    if action == "delete" && phabricator_page {
         return delete_dialog_page(state, viewer, (repository, &request), panel).await;
     }
     let dialog = explaining.unwrap_or_else(|| confirmation(repository, action));
+    if phabricator_page && !request.is_post() {
+        return confirmation_page(state, viewer, (repository, &request), (action, &dialog), panel)
+            .await;
+    }
     let page = dialog_page(
         state,
         viewer,
@@ -425,6 +428,67 @@ async fn delete_dialog_page<S: WebState>(
         viewer,
         request.headers(),
         (resources, &dialog),
+        (controller.application, controller.crumbs),
+        None,
+    )
+    .await
+}
+
+/// The confirmation dialog of `edit/<action>/` in the Phabricator style,
+/// as the page of its controller: the activation's body is its text
+/// (`appendChild()`), the others' are paragraphs (`appendParagraph()`),
+/// the update's last one with the documentation's link.
+async fn confirmation_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (repository, request): (&repository::Repository, &LoginRequest),
+    (action, dialog): (&str, &Dialog),
+    panel: String,
+) -> Result<Response, PageError> {
+    use crate::diff_html::escape;
+    let children = if action == "activate" {
+        dialog.paragraphs.iter().map(|text| escape(text)).collect::<String>()
+    } else {
+        dialog
+            .paragraphs
+            .iter()
+            .map(|text| {
+                let html = match dialog.link {
+                    Some(name) if text.contains(name) => escape(text).replace(
+                        &escape(name),
+                        &format!(
+                            "<a href=\"{}\" target=\"_blank\">{}</a>",
+                            escape(&super::manage::phui_doclink(name)),
+                            escape(name)
+                        ),
+                    ),
+                    _ => escape(text),
+                };
+                format!("<p class=\"aphront-dialog-view-paragraph\">{html}</p>")
+            })
+            .collect()
+    };
+    let view = crate::phui::views::Dialog {
+        title: dialog.title.to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(
+            move |_| children.clone(),
+        ))),
+        submit: dialog.submit.map(str::to_owned),
+        cancel_uri: panel,
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    let controller = manage_controller(repository);
+    let mut resources = crate::phui::Resources::new(0);
+    for name in controller.required {
+        resources.require(name);
+    }
+    crate::revision_edit_page::application_dialog_page_in(
+        state,
+        viewer,
+        request.headers(),
+        (resources, &view),
         (controller.application, controller.crumbs),
         None,
     )
