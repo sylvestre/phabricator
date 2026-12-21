@@ -6,8 +6,11 @@
 //!
 //! Ported: revisions, with the revision page's timeline
 //! (`revision_view::timeline`), Herald rules, with the rule page's
-//! (`herald::rule_older_events()`), and build plans, with the plan page's
-//! (`harbormaster::phabricator::plan_older_events()`); each page holds 100
+//! (`herald::rule_older_events()`), build plans and steps, with their
+//! pages' (`harbormaster::phabricator::plan_older_events()`,
+//! `step_older_events()`), dashboards and panels
+//! (`dashboards::phui_pages::older_events()`) and files
+//! (`files::page::older_events()`); each page holds 100
 //! transactions and links to the next. Left to PHP (`421`):
 //! other objects,
 //! objects which don't load or the viewer can't see (PHP's 404), both
@@ -52,10 +55,14 @@ pub(crate) async fn show_older<S: WebState>(
     }
     let is_rule = phid.starts_with("PHID-HRUL-");
     let is_plan = phid.starts_with("PHID-HMCP-");
-    if !phid.starts_with("PHID-DREV-") && !is_rule && !is_plan {
+    let is_step = phid.starts_with("PHID-HMCS-");
+    let is_dashboard = phid.starts_with("PHID-DSHB-") || phid.starts_with("PHID-DSHP-");
+    let is_file = phid.starts_with("PHID-FILE-");
+    let other = is_rule || is_plan || is_step || is_dashboard || is_file;
+    if !phid.starts_with("PHID-DREV-") && !other {
         return Err(PageError::Fallback("timelines of objects not ported"));
     }
-    if !is_rule && !is_plan {
+    if !other {
         viewer
             .require_application(state, application::DIFFERENTIAL)
             .await?;
@@ -76,6 +83,48 @@ pub(crate) async fn show_older<S: WebState>(
         (None, Some(before)) => Some(TimelineCursor::Before(before)),
         (None, None) => None,
     };
+    if is_step || is_dashboard || is_file {
+        let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+        crate::hovercard::viewer_time_zone(state, &viewer).await?;
+        let mut resources = crate::phui::Resources::new(block);
+        let target = (
+            &Phid::new(&phid),
+            after,
+            (
+                parameters.get("quoteTargetID").map(String::as_str),
+                parameters.get("quoteRef").map(String::as_str),
+            ),
+        );
+        let timeline = if is_step {
+            crate::harbormaster::phabricator::step_older_events(
+                state,
+                &viewer,
+                &headers,
+                target,
+                &mut resources,
+            )
+            .await
+        } else if is_file {
+            crate::files::page::older_events(state, &viewer, &headers, target, &mut resources)
+                .await
+        } else {
+            crate::dashboards::phui_pages::older_events(
+                state,
+                &viewer,
+                &headers,
+                target,
+                &mut resources,
+            )
+            .await
+        }
+        .map_err(|error| match error {
+            PageError::NotFound | PageError::PolicyDenied => {
+                PageError::Fallback("objects which don't load")
+            }
+            other => other,
+        })?;
+        return answer(state, &headers, &resources, &timeline);
+    }
     if is_plan {
         let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
         crate::hovercard::viewer_time_zone(state, &viewer).await?;

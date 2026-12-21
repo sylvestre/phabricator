@@ -855,6 +855,53 @@ fn attachments_table(resources: &mut Resources, file: &File, attachments: &[Atta
     .render(resources)
 }
 
+/// The events of a file's timeline as `/transactions/showolder/` answers
+/// them: the page the cursor names, with the link to the next one, which
+/// keeps the request's quote target. Files which don't load, the viewer
+/// can't see, or the file page leaves to PHP (deleted, temporary or
+/// partial) are PHP's.
+pub(crate) async fn older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, cursor, quote): (
+        &Phid,
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (Option<&str>, Option<&str>),
+    ),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    let database = state.database();
+    let details = files::details(database, std::slice::from_ref(phid))
+        .await?
+        .remove(phid)
+        .ok_or(PageError::Fallback("objects which don't load"))?;
+    if details.is_deleted || details.ttl.is_some() {
+        return Err(PageError::Fallback("objects which don't load"));
+    }
+    let file = load_visible(state, viewer, phid)
+        .await
+        .map_err(|error| match error {
+            PageError::Internal(error) => PageError::Internal(error),
+            _ => PageError::Fallback("objects which don't load"),
+        })?;
+    if file.is_partial {
+        return Err(PageError::Fallback("temporary and partial files"));
+    }
+    let transactions = phab_app_harbormaster::web::transactions(
+        database,
+        phab_app_harbormaster::web::TransactionTable::File,
+        phid,
+    )
+    .await?;
+    let scope = Scope::new(state, viewer);
+    let timeline =
+        PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), title).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &chrome, phid, quote)
+}
+
 /// `GET /F<id>` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -993,7 +1040,12 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     main.push_str(&metadata_box.render(&mut resources));
-    main.push_str(&timeline.render_terminated(&mut resources, &chrome, &phid, false)?);
+    main.push_str(&timeline.render_quoted(
+        &mut resources,
+        &chrome,
+        &phid,
+        (&comment_id, &file.monogram()),
+    )?);
     // `renderCommentPanel()`: the author changes the subscribers; the
     // actions render with the form.
     let comment_actions = can_edit.then(|| {

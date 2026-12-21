@@ -18,7 +18,7 @@ mod edit;
 mod iconset;
 mod lightbox;
 pub(crate) mod multipart;
-mod page;
+pub(crate) mod page;
 mod search;
 mod transforms;
 mod upload;

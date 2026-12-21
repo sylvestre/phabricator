@@ -897,6 +897,69 @@ async fn render_dashboard_in<S: WebState>(
     Ok(div("phui-box dashboard-view", &multi_column))
 }
 
+/// The events of a dashboard's or a panel's timeline as
+/// `/transactions/showolder/` answers them: the page the cursor names,
+/// with the link to the next one. Objects which don't load or the viewer
+/// can't see (PHP's 404) are PHP's.
+pub(crate) async fn older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, cursor, quote): (
+        &Phid,
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (Option<&str>, Option<&str>),
+    ),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
+    let is_panel = phid.as_str().starts_with("PHID-DSHP-");
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE phid = ?",
+        database.table(
+            "dashboard",
+            if is_panel {
+                "dashboard_panel"
+            } else {
+                "dashboard"
+            }
+        )
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::Fallback("objects which don't load"))?;
+    let id = phab_db::rows::int(&row, "id")?;
+    let not_loaded = |error: PageError| match error {
+        PageError::Internal(error) => PageError::Internal(error),
+        _ => PageError::Fallback("objects which don't load"),
+    };
+    let (table, view_policy) = if is_panel {
+        let panel = visible_panel(state, viewer, id).await.map_err(not_loaded)?;
+        ("dashboard_paneltransaction", panel.view_policy)
+    } else {
+        let dashboard = visible_dashboard(state, viewer, id)
+            .await
+            .map_err(not_loaded)?;
+        ("dashboard_transaction", dashboard.view_policy)
+    };
+    let scope = Scope::new(state, viewer);
+    let transactions = transactions(state, table, phid).await?;
+    let users = policy_users(state, &[&view_policy], &transactions).await?;
+    let timeline = PhuiTimeline::load_page(
+        state,
+        (&scope, viewer),
+        (&transactions, cursor),
+        |transaction| title(transaction, &users),
+    )
+    .await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &chrome, phid, quote)
+}
+
 /// The dashboard with this ID, if the viewer can see it.
 async fn visible_dashboard<S: WebState>(
     state: &S,

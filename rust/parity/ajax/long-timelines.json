@@ -148,5 +148,115 @@
    "__metablock__": "1",
    "viewData": "{\"left\":\"2\",\"right\":\"2\",\"old\":\"3\",\"new\":\"3\"}"
   }
+ },
+ {
+  "name": "the second page of build step 1's long timeline",
+  "path": "/transactions/showolder/PHID-HMCS-jviwy4gcdk7o2cltcydr/?after=33",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "build step 1's timeline after another cursor, with a quote target",
+  "path": "/transactions/showolder/PHID-HMCS-jviwy4gcdk7o2cltcydr/?after=80&quoteTargetID=UQ0_9&quoteRef=x",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "build step 1's timeline before a cursor",
+  "path": "/transactions/showolder/PHID-HMCS-jviwy4gcdk7o2cltcydr/?before=3",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "the second page of dashboard 1's long timeline",
+  "path": "/transactions/showolder/{dashboard:1}/?after=37",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "dashboard 1's timeline before its first transaction",
+  "path": "/transactions/showolder/{dashboard:1}/?before=1",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "the second page of panel W1's long timeline",
+  "path": "/transactions/showolder/{W1}/?after=48",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "panel W1's timeline before a cursor",
+  "path": "/transactions/showolder/{W1}/?before=40",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "the second page of a renamed file's long timeline, with the page's quote target",
+  "path": "/transactions/showolder/{file:150}/?after=27&quoteTargetID=UQ0_1&quoteRef=F150",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "a renamed file's timeline after another cursor",
+  "path": "/transactions/showolder/{file:150}/?after=60&quoteTargetID=UQ0_1&quoteRef=F150",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "a renamed file's timeline before a cursor",
+  "path": "/transactions/showolder/{file:150}/?before=8&quoteTargetID=UQ0_1&quoteRef=F150",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
+ },
+ {
+  "name": "a step's timeline after a cursor of another object",
+  "path": "/transactions/showolder/PHID-HMCS-jviwy4gcdk7o2cltcydr/?after=136",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "viewData": "[]"
+  }
  }
 ]

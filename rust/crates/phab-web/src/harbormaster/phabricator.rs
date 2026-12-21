@@ -1780,6 +1780,30 @@ impl<'a> PhuiTimeline<'a> {
         ))
     }
 
+    /// The timeline of a page with a comment form (which doesn't
+    /// terminate), whose link to older transactions names the form's
+    /// quote target and the object's monogram (`setQuoteTargetID()`,
+    /// `setQuoteRef()`).
+    pub(crate) fn render_quoted(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        quote: (&str, &str),
+    ) -> Result<String, PageError> {
+        let older = self
+            .next_page
+            .map(|next| timeline::older_href(object.as_str(), next, (Some(quote.0), Some(quote.1))));
+        let events = self.events(resources, object)?;
+        Ok(timeline::render_paged(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+            &json!([]),
+            false,
+        ))
+    }
+
     /// The events as `/transactions/showolder/` answers them, with the
     /// link to the next page, which keeps the request's quote target.
     pub(crate) fn render_older(
@@ -1874,6 +1898,61 @@ pub(crate) async fn plan_older_events<S: WebState>(
             .await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     timeline.render_older(resources, &chrome, &plan.phid, quote)
+}
+
+/// The events of a build step's timeline as `/transactions/showolder/`
+/// answers them: the page the cursor names, with the link to the next
+/// one. Steps which don't load or the viewer can't see (PHP's 404), and
+/// steps of implementations the step page leaves to PHP, are PHP's.
+pub(crate) async fn step_older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, cursor, quote): (
+        &Phid,
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (Option<&str>, Option<&str>),
+    ),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE phid = ?",
+        database.table("harbormaster", "harbormaster_buildstep")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::Fallback("objects which don't load"))?;
+    let id = phab_db::rows::int(&row, "id")?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let Lookup::Visible(step) = harbormaster::step(&request, id)
+        .await
+        .map_err(method_error)?
+    else {
+        return Err(PageError::Fallback("objects which don't load"));
+    };
+    let is_http = step.class_name == "HarbormasterHTTPRequestBuildStepImplementation";
+    if !is_http {
+        return Err(PageError::Fallback("build steps of other implementations"));
+    }
+    let transactions =
+        harbormaster::transactions(state.database(), TransactionTable::Step, &step.phid).await?;
+    let timeline = PhuiTimeline::load_page(
+        state,
+        (&scope, viewer),
+        (&transactions, cursor),
+        |transaction| step_title(transaction, is_http),
+    )
+    .await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &chrome, &step.phid, quote)
 }
 
 /// `GET /harbormaster/step/view/<id>/` in the Phabricator style
