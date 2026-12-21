@@ -695,24 +695,14 @@ fn plan_transaction(
             json!(image),
             None,
         ),
-        Change::ViewPolicy(policy) => (
-            "core:view-policy",
-            json!(state.view_policy),
-            json!(policy),
-            None,
-        ),
-        Change::EditPolicy(policy) => (
-            "core:edit-policy",
-            json!(state.edit_policy),
-            json!(policy),
-            None,
-        ),
-        Change::JoinPolicy(policy) => (
-            "core:join-policy",
-            json!(state.join_policy),
-            json!(policy),
-            None,
-        ),
+        Change::ViewPolicy(policy) | Change::EditPolicy(policy) | Change::JoinPolicy(policy) => {
+            let (kind, old) = match change {
+                Change::ViewPolicy(_) => ("core:view-policy", &state.view_policy),
+                Change::EditPolicy(_) => ("core:edit-policy", &state.edit_policy),
+                _ => ("core:join-policy", &state.join_policy),
+            };
+            (kind, json!(old), json!(policy), None)
+        }
         // `getApplicationTransactionHasEffect()`: `!==`, so an empty
         // description is an effect without a row.
         Change::Description(text) => (
@@ -1067,6 +1057,29 @@ async fn load_description(
 }
 
 /// Plans the edit of `target` by `changes`.
+/// The descriptions of the edit, whose remarkup changes are expanded
+/// before the transactions without effect are dropped. Projects aren't
+/// subscribable: mentioned users have no effect; referenced revisions and
+/// commits get mention edges ([`plan()`]); embedded files would be
+/// attached (`newFileTransaction()`), which PHP does.
+fn remarkup_texts(
+    config: &phab_core::config::Config,
+    changes: &[Change],
+) -> Result<Vec<String>, MethodError> {
+    let mut texts = Vec::new();
+    for change in changes {
+        match change {
+            Change::Description(text) if phab_conduit::remarkup::attaches_files(config, text) => {
+                return Err(unsupported("descriptions with files"));
+            }
+            Change::Description(text) => texts.push(text.clone()),
+            Change::Mentions(_) => return Err(unsupported("transactions not ported")),
+            _ => {}
+        }
+    }
+    Ok(texts)
+}
+
 async fn plan(
     request: &ApiRequest<'_>,
     target: Target,
@@ -1082,30 +1095,7 @@ async fn plan(
         .map(|phid| phid.as_str().to_owned())
         .ok_or_else(|| unsupported("edits by the omnipotent user"))?;
     check_environment(request).await?;
-    // Projects aren't subscribable: mentioned users have no effect.
-    // Referenced revisions and commits get mention edges, planned below;
-    // embedded files would be attached (`newFileTransaction()`).
-    if changes.iter().any(|change| {
-        matches!(change, Change::Description(text)
-            if phab_conduit::remarkup::attaches_files(&context.config, text))
-    }) {
-        return Err(unsupported("descriptions with files"));
-    }
-    if changes
-        .iter()
-        .any(|change| matches!(change, Change::Mentions(_)))
-    {
-        return Err(unsupported("transactions not ported"));
-    }
-    // The remarkup changes are expanded before the transactions without
-    // effect are dropped.
-    let descriptions: Vec<String> = changes
-        .iter()
-        .filter_map(|change| match change {
-            Change::Description(text) => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
+    let descriptions = remarkup_texts(&context.config, &changes)?;
 
     // At most one transaction of each type: PHP merges or repeats them.
     // Colors and icons are repeated: each transaction's old value is the

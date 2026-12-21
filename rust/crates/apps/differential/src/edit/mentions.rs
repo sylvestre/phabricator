@@ -180,7 +180,7 @@ impl Mentions {
 
 impl ObjectMentions for Mentions {
     fn phids(&self) -> Vec<String> {
-        Mentions::phids(self)
+        Self::phids(self)
     }
 
     fn write_edges<'a>(
@@ -189,7 +189,7 @@ impl ObjectMentions for Mentions {
         object: &'a str,
         connection: &'a mut phab_db::sqlx::MySqlConnection,
     ) -> MentionFuture<'a, ()> {
-        Box::pin(Mentions::write_edges(self, request, object, connection))
+        Box::pin(Self::write_edges(self, request, object, connection))
     }
 
     fn write_inverse_edits<'a>(
@@ -198,9 +198,7 @@ impl ObjectMentions for Mentions {
         origin: Origin<'a>,
         connection: &'a mut phab_db::sqlx::MySqlConnection,
     ) -> MentionFuture<'a, ()> {
-        Box::pin(Mentions::write_inverse_edits(
-            self, request, origin, connection,
-        ))
+        Box::pin(Self::write_inverse_edits(self, request, origin, connection))
     }
 
     fn queue_publishing<'a>(
@@ -208,7 +206,7 @@ impl ObjectMentions for Mentions {
         request: &'a ApiRequest<'a>,
         connection: &'a mut phab_db::sqlx::MySqlConnection,
     ) -> MentionFuture<'a, ()> {
-        Box::pin(Mentions::queue_publishing(self, request, connection))
+        Box::pin(Self::queue_publishing(self, request, connection))
     }
 }
 

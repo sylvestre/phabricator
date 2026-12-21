@@ -732,6 +732,20 @@ pub async fn form_errors_without_name(
     Ok(errors)
 }
 
+/// The `core:edge` transaction of the description's mentions, after the
+/// edit's own.
+fn mention_transaction(mentions: &Mentions) -> Planned {
+    let mut planned = Planned::new(
+        PhidType::REPOSITORY,
+        "core:edge",
+        (json!([]), json!(mentions.phids())),
+    );
+    planned
+        .metadata
+        .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+    planned
+}
+
 /// `diffusion.repository.edit`.
 pub struct RepositoryEdit;
 
@@ -770,17 +784,7 @@ impl RepositoryEdit {
             .collect();
         let texts: Vec<&str> = descriptions.iter().map(String::as_str).collect();
         let mentions = Mentions::plan(request, (&row.phid, &actor, source), &texts).await?;
-        if let Some(mentions) = &mentions {
-            let mut planned = Planned::new(
-                PhidType::REPOSITORY,
-                "core:edge",
-                (json!([]), json!(mentions.phids())),
-            );
-            planned
-                .metadata
-                .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
-            transactions.push(planned);
-        }
+        transactions.extend(mentions.as_ref().map(mention_transaction));
         if form {
             for planned in &mut transactions {
                 if planned.kind == "repo:description" {

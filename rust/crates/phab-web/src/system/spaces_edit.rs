@@ -170,6 +170,64 @@ fn form_request<S: WebState>(
     Ok((request, is_form_post))
 }
 
+/// A change's transaction (its type, old and new values) and the column it
+/// sets; none for a change without effect.
+fn space_change(
+    space: &Space,
+    change: Change,
+) -> Option<(&'static str, Value, Value, &'static str, Value)> {
+    let planned = match change {
+        Change::Name(name) if name == space.name => return None,
+        Change::Name(name) => (
+            "spaces:name",
+            json!(space.name),
+            json!(name),
+            "namespaceName",
+            Value::String(name),
+        ),
+        Change::Description(text) if text == space.description => return None,
+        Change::Description(text) => (
+            "spaces:description",
+            json!(space.description),
+            json!(text),
+            "description",
+            Value::String(text),
+        ),
+        // `generateOldValue()` is the column as MySQL gives it, a
+        // string, which `getTransactionHasEffect()` compares strictly
+        // (`!==`) with the controller's integer: archiving an archived
+        // space has an effect all the same.
+        Change::Archive(archive) => {
+            let old = if space.is_archived { "1" } else { "0" };
+            let new = i64::from(archive);
+            (
+                "spaces:archive",
+                json!(old),
+                json!(new),
+                "isArchived",
+                json!(new),
+            )
+        }
+        Change::ViewPolicy(policy) if policy == space.view_policy => return None,
+        Change::ViewPolicy(policy) => (
+            "core:view-policy",
+            json!(space.view_policy),
+            json!(policy),
+            "viewPolicy",
+            Value::String(policy),
+        ),
+        Change::EditPolicy(policy) if policy == space.edit_policy => return None,
+        Change::EditPolicy(policy) => (
+            "core:edit-policy",
+            json!(space.edit_policy),
+            json!(policy),
+            "editPolicy",
+            Value::String(policy),
+        ),
+    };
+    Some(planned)
+}
+
 /// Applies `changes` to `space` as the viewer, in the controller's order:
 /// the row, the transactions with an effect and the publish task.
 async fn apply<S: WebState>(
@@ -191,54 +249,8 @@ async fn apply<S: WebState>(
     let mut planned = Vec::new();
     let mut columns: Vec<(&'static str, Value)> = Vec::new();
     for change in changes {
-        let (kind, old, new, column, value) = match change {
-            Change::Name(name) if name == space.name => continue,
-            Change::Name(name) => (
-                "spaces:name",
-                json!(space.name),
-                json!(name),
-                "namespaceName",
-                Value::String(name),
-            ),
-            Change::Description(text) if text == space.description => continue,
-            Change::Description(text) => (
-                "spaces:description",
-                json!(space.description),
-                json!(text),
-                "description",
-                Value::String(text),
-            ),
-            // `generateOldValue()` is the column as MySQL gives it, a
-            // string, which `getTransactionHasEffect()` compares strictly
-            // (`!==`) with the controller's integer: archiving an archived
-            // space has an effect all the same.
-            Change::Archive(archive) => {
-                let old = if space.is_archived { "1" } else { "0" };
-                let new = i64::from(archive);
-                (
-                    "spaces:archive",
-                    json!(old),
-                    json!(new),
-                    "isArchived",
-                    json!(new),
-                )
-            }
-            Change::ViewPolicy(policy) if policy == space.view_policy => continue,
-            Change::ViewPolicy(policy) => (
-                "core:view-policy",
-                json!(space.view_policy),
-                json!(policy),
-                "viewPolicy",
-                Value::String(policy),
-            ),
-            Change::EditPolicy(policy) if policy == space.edit_policy => continue,
-            Change::EditPolicy(policy) => (
-                "core:edit-policy",
-                json!(space.edit_policy),
-                json!(policy),
-                "editPolicy",
-                Value::String(policy),
-            ),
+        let Some((kind, old, new, column, value)) = space_change(space, change) else {
+            continue;
         };
         planned.push(Planned::new(SPACE, kind, (old, new)));
         columns.push((column, value));

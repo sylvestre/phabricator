@@ -298,6 +298,7 @@ async fn edits_the_text_of_text_panels() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mentions_revisions_in_panel_texts() {
     let Some((test_db, context)) = setup().await else {
         return;

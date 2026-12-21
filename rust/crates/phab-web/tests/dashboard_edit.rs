@@ -1593,10 +1593,10 @@ async fn dashboards_and_panels_are_created_from_the_web() {
         ("policy.edit", "PHID-USER-bob"),
     ];
     let mut referencing = panel.to_vec();
-    referencing[2] = ("text", "See T1");
+    referencing[2] = ("text", "See {F1}");
     assert_eq!(
         fallback_reason(&post(&test_db, &path, &referencing).await),
-        "references to other objects"
+        "texts with files"
     );
     let response = post(&test_db, &path, &panel).await;
     assert_eq!(

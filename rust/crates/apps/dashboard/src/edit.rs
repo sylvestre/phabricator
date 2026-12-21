@@ -1438,6 +1438,72 @@ pub async fn install_query_panel(
     Ok(id)
 }
 
+/// Saves the row as Lisk does, every column: the serialized one is encoded
+/// again.
+async fn update_row(
+    connection: &mut phab_db::sqlx::MySqlConnection,
+    (kind, table, id): (&Kind, &str, i64),
+    mut sets: Vec<(&'static str, ColumnValue)>,
+    now: i64,
+) -> Result<(), MethodError> {
+    if !sets.iter().any(|(column, _)| *column == kind.serialized) {
+        let serialized = phab_db::sqlx::query(&format!(
+            "SELECT {} AS serialized FROM {table} WHERE id = ? FOR UPDATE",
+            kind.serialized
+        ))
+        .bind(id)
+        .fetch_one(&mut *connection)
+        .await?;
+        sets.push((
+            kind.serialized,
+            ColumnValue::Json(rows::json(&serialized, "serialized")?),
+        ));
+    }
+    let assignments: Vec<String> = sets
+        .iter()
+        .map(|(column, _)| format!("{column} = ?"))
+        .collect();
+    let update = format!(
+        "UPDATE {table} SET {}, dateModified = ? WHERE id = ?",
+        assignments.join(", ")
+    );
+    let mut query = phab_db::sqlx::query(&update);
+    for (_, value) in sets {
+        query = match value {
+            ColumnValue::Text(text) => query.bind(text),
+            ColumnValue::Int(number) => query.bind(number),
+            ColumnValue::Json(value) => query.bind(php::json_encode(&php::round_trip(&value))),
+        };
+    }
+    query.bind(now).bind(id).execute(&mut *connection).await?;
+    Ok(())
+}
+
+/// The text a panel edit sets, whose remarkup changes are expanded before
+/// the transactions without effect are dropped; texts which embed files
+/// (`newFileTransaction()`) are PHP's.
+fn panel_text(
+    request: &ApiRequest<'_>,
+    kind: &Kind,
+    change: &Change,
+) -> Result<Option<String>, MethodError> {
+    let text = match change {
+        Change::Panel {
+            text: Some(text), ..
+        }
+        | Change::PanelText(text)
+            if kind.phid_type == PANEL =>
+        {
+            text
+        }
+        _ => return Ok(None),
+    };
+    if phab_conduit::remarkup::attaches_files(&request.context.config, text) {
+        return Err(unsupported("texts with files"));
+    }
+    Ok(Some(text.clone()))
+}
+
 /// Writes `change` on `object`: its transactions with an effect, as
 /// `setContinueOnNoEffect()` keeps them, and the object even when none
 /// is left.
@@ -1450,24 +1516,7 @@ async fn write(
     // `PhabricatorDashboardPanelArchiveController`'s editor doesn't
     // continue on no effect: PHP raises its exception.
     let continues = !matches!(change, Change::PanelArchived(_));
-    // The text's remarkup changes, expanded before the transactions
-    // without effect are dropped.
-    let text = match &change {
-        Change::Panel {
-            text: Some(text), ..
-        }
-        | Change::PanelText(text)
-            if kind.phid_type == PANEL =>
-        {
-            Some(text.clone())
-        }
-        _ => None,
-    };
-    if let Some(text) = &text
-        && phab_conduit::remarkup::attaches_files(&request.context.config, text)
-    {
-        return Err(unsupported("texts with files"));
-    }
+    let text = panel_text(request, kind, &change)?;
     let tags = match &change {
         Change::Dashboard { tags, .. } | Change::Portal { tags, .. } => tags.clone(),
         _ => TagChange::default(),
@@ -1516,41 +1565,7 @@ async fn write(
     let now = request.now;
     let table = database.table("dashboard", kind.table);
     let mut transaction = database.pool().begin().await?;
-    // Lisk saves every column: the serialized one is encoded again.
-    if !sets.iter().any(|(column, _)| *column == kind.serialized) {
-        let serialized = phab_db::sqlx::query(&format!(
-            "SELECT {} AS serialized FROM {table} WHERE id = ? FOR UPDATE",
-            kind.serialized
-        ))
-        .bind(object.id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        sets.push((
-            kind.serialized,
-            ColumnValue::Json(rows::json(&serialized, "serialized")?),
-        ));
-    }
-    let assignments: Vec<String> = sets
-        .iter()
-        .map(|(column, _)| format!("{column} = ?"))
-        .collect();
-    let update = format!(
-        "UPDATE {table} SET {}, dateModified = ? WHERE id = ?",
-        assignments.join(", ")
-    );
-    let mut query = phab_db::sqlx::query(&update);
-    for (_, value) in sets {
-        query = match value {
-            ColumnValue::Text(text) => query.bind(text),
-            ColumnValue::Int(number) => query.bind(number),
-            ColumnValue::Json(value) => query.bind(php::json_encode(&php::round_trip(&value))),
-        };
-    }
-    query
-        .bind(now)
-        .bind(object.id)
-        .execute(&mut *transaction)
-        .await?;
+    update_row(&mut transaction, (kind, &table, object.id), sets, now).await?;
     let transactions = database.table("dashboard", kind.transactions);
     publication
         .write_transactions(&mut transaction, &transactions, now)
