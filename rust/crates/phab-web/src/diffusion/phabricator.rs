@@ -249,6 +249,26 @@ pub(super) fn check(context: &Context, query: Option<&str>) -> Result<(), PageEr
     Ok(())
 }
 
+/// [`check()`] of a directory's browse page
+/// (`DiffusionBrowseController`), whose controller reads only `grep` (a
+/// search, when not empty), the pager's `offset` and `lint` (the
+/// request's lint commit) of the parameters: the others draw the same
+/// page (`view` only shows on an empty listing, which is PHP's), but
+/// `AphrontRequest`'s own (`__…`).
+pub(super) fn check_browse(context: &Context, query: Option<&str>) -> Result<(), PageError> {
+    page::ignored_parameters(query, "query parameters")?;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "grep" if !value.is_empty() => {
+                return Err(PageError::Fallback("code searches (grep)"));
+            }
+            "offset" | "lint" => return Err(PageError::Fallback("query parameters")),
+            _ => {}
+        }
+    }
+    check(context, None)
+}
+
 /// Loads the chrome of a repository's page for the viewer.
 pub(super) async fn chrome<S: WebState>(
     state: &S,

@@ -29,13 +29,14 @@ pub(crate) const APPLICATION: &str = "PhabricatorSpacesApplication";
 const ENGINE: &str = "PhabricatorSpacesNamespaceSearchEngine";
 
 /// A `spaces_namespace` row.
+#[derive(Clone)]
 pub(super) struct Space {
     pub(super) id: i64,
     pub(super) phid: Phid,
     pub(super) name: String,
     pub(super) view_policy: String,
     pub(super) edit_policy: String,
-    is_default: bool,
+    pub(super) is_default: bool,
     pub(super) description: String,
     pub(super) is_archived: bool,
 }

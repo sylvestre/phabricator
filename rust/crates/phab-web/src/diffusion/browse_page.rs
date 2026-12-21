@@ -345,7 +345,7 @@ pub(super) async fn render<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check(&context, query)?;
+    phabricator::check_browse(&context, query)?;
     if context.commit.is_some() {
         return Err(PageError::Fallback("browsing a symbolic commit"));
     }
