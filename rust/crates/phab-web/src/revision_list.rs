@@ -624,7 +624,9 @@ pub(crate) async fn render<S: WebState>(
     // A logged-out visitor: the builtin queries PHP gives them ("All
     // Revisions") and their pages; saved queries, queries built from the
     // parameters and the forms are PHP's.
-    if viewer.is_anonymous() && (key.is_some_and(|key| key != "all") || has_query_data(query)) {
+    if viewer.is_anonymous()
+        && (key.is_some_and(|key| key != "all") || search_page::has_query_data(query))
+    {
         return Err(PageError::Fallback("logged out"));
     }
     if let Some(saved) = key
