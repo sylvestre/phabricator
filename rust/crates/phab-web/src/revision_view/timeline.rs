@@ -1503,7 +1503,7 @@ pub(super) async fn load_page<S: WebState>(
         match found {
             Some(row) if matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") => {
             }
-            _ => return Err(PageError::Fallback("cursors of other transactions")),
+            _ => return Err(PageError::Fallback("a cursor outside the timeline")),
         }
         query = query.bind(after);
     }

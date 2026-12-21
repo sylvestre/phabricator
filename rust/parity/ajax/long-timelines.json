@@ -1,7 +1,7 @@
 [
  {
   "name": "the second page of D2's long timeline (after alice's first page)",
-  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1305&quoteTargetID=UQ0_2&quoteRef=D2",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1304&quoteTargetID=UQ0_2&quoteRef=D2",
   "fields": {
    "__ajax__": "true",
    "__wflow__": "true",
@@ -11,7 +11,7 @@
  },
  {
   "name": "the third page of D2's long timeline",
-  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1205&quoteTargetID=UQ0_2&quoteRef=D2",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1204&quoteTargetID=UQ0_2&quoteRef=D2",
   "fields": {
    "__ajax__": "true",
    "__wflow__": "true",
@@ -21,7 +21,7 @@
  },
  {
   "name": "D2's long timeline before admin's latest comments",
-  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1402&quoteTargetID=UQ0_2&quoteRef=D2",
+  "path": "/transactions/showolder/PHID-DREV-pw4eh5zhfr66pkgngvgf/?after=1401&quoteTargetID=UQ0_2&quoteRef=D2",
   "fields": {
    "__ajax__": "true",
    "__wflow__": "true",

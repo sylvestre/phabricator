@@ -2675,7 +2675,7 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
         ),
         (
             query("after=9999&quoteTargetID=UQ0_2&quoteRef=D2&"),
-            "cursors of other transactions",
+            "a cursor outside the timeline",
         ),
         (
             "/transactions/showolder/PHID-DREV-two/?quoteTargetID=UQ0_2&quoteRef=D2&viewData=x"
@@ -3479,8 +3479,23 @@ async fn herald_rule_timelines_and_change_details() {
     );
     assert!(body.contains("renamed this rule from"), "{body}");
     assert!(!body.contains("the-worlds-end"), "{body}");
+    // A page after a cursor, a transaction of the rule: those before it,
+    // without a link (the timeline fits in a page).
+    let response = get(
+        &test_db,
+        "/transactions/showolder/PHID-HRUL-one/?__ajax__=1&__metablock__=1&after=3",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!body.contains("show-older-link"), "{body}");
     for path in [
-        "/transactions/showolder/PHID-HRUL-one/?__ajax__=1&after=3",
+        // A cursor which isn't a transaction of the rule.
+        "/transactions/showolder/PHID-HRUL-one/?__ajax__=1&after=999",
         "/transactions/showolder/PHID-HRUL-four/?__ajax__=1",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;

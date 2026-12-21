@@ -370,7 +370,7 @@ async fn load_timeline<'a, S: WebState>(
     if let Some(after) = after
         && !visible.iter().any(|transaction| transaction.id == after)
     {
-        return Err(PageError::Fallback("cursors of other transactions"));
+        return Err(PageError::Fallback("a cursor outside the timeline"));
     }
     let (page, next) = page_of(visible, after);
     let groups = shown_groups(page, should_hide, |transaction| {
