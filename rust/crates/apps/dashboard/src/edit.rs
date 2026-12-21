@@ -93,8 +93,9 @@ pub enum Change {
     Panel {
         /// `dashpanel:name`.
         name: String,
-        /// `text.text`, for text panels.
-        text: Option<String>,
+        /// `text.text`, for text panels: null (`None`) when the form was
+        /// posted without it.
+        text: Option<Option<String>>,
         /// The fields of query panels.
         query: Option<QueryFields>,
         /// `core:view-policy` and `core:edit-policy`.
@@ -200,9 +201,9 @@ async fn plan_tags(
         .added
         .iter()
         .chain(&tags.removed)
-        .any(|phid| !phid.starts_with("PHID-PROJ-"))
+        .any(|phid| !phid.starts_with("PHID-PROJ-") && !phid.starts_with("PHID-USER-"))
     {
-        return Err(unsupported("tags which aren't projects"));
+        return Err(unsupported("tags which aren't projects or users"));
     }
     let mut all = match object {
         Some(object) => current_tags(request, object).await?,
@@ -795,17 +796,22 @@ fn plan(
                     .get("text")
                     .cloned()
                     .unwrap_or(Value::Null);
+                let new = json!(text);
                 let mut xaction = Planned::new(
                     kind.phid_type,
                     "text.text",
-                    (php::round_trip(&old), json!(text)),
+                    (php::round_trip(&old), new.clone()),
                 );
-                remarkup_metadata(&mut xaction);
-                planned.push((
-                    xaction,
-                    kind.serialized,
-                    with_key(object, "text", json!(text))?,
-                ));
+                if text.is_some() {
+                    remarkup_metadata(&mut xaction);
+                } else {
+                    // Without `text_metadata`, the control's metadata is
+                    // null.
+                    xaction
+                        .metadata
+                        .insert("remarkup.control".to_owned(), Value::Null);
+                }
+                planned.push((xaction, kind.serialized, with_key(object, "text", new)?));
             }
             if let Some(query) = query {
                 // Each property transaction sets its key on the panel's
@@ -1039,6 +1045,24 @@ fn created(mut planned: Planned, is_default: bool) -> Planned {
     planned
 }
 
+/// The validation errors of the fields of `new` before its policies':
+/// the name's, then a query panel's.
+pub fn field_errors(new: &NewObject) -> Vec<String> {
+    let (kind, name) = match new {
+        NewObject::Dashboard { name, .. } => (&DASHBOARDS, name),
+        NewObject::Panel { name, .. } => (&PANELS, name),
+    };
+    let mut errors = name_errors(kind, name);
+    if let NewObject::Panel {
+        panel_type: NewPanelType::Query(query),
+        ..
+    } = new
+    {
+        errors.extend(query.errors(&Map::new()));
+    }
+    errors
+}
+
 /// Creates `new` as `PhabricatorEditEngine::buildEditResponse()` does on
 /// a create form's post: the object's row, its `core:create` transaction
 /// and the transactions of the fields with an effect (each marked
@@ -1071,14 +1095,7 @@ pub async fn create(
         NewObject::Dashboard { name, policies, .. } => (&DASHBOARDS, name, policies),
         NewObject::Panel { name, policies, .. } => (&PANELS, name, policies),
     };
-    let mut errors = name_errors(kind, name);
-    if let NewObject::Panel {
-        panel_type: NewPanelType::Query(query),
-        ..
-    } = &new
-    {
-        errors.extend(query.errors(&Map::new()));
-    }
+    let errors = field_errors(&new);
     if !errors.is_empty() {
         return Err(edit::validation_error(&errors));
     }
@@ -1516,7 +1533,8 @@ async fn update_row(
 fn panel_text(kind: &Kind, change: &Change) -> Option<String> {
     let text = match change {
         Change::Panel {
-            text: Some(text), ..
+            text: Some(Some(text)),
+            ..
         }
         | Change::PanelText(text)
             if kind.phid_type == PANEL =>

@@ -194,13 +194,19 @@ async fn controls<S: WebState>(
         fields,
         errors,
     } = values;
-    let policies = Policies::load(
+    let policies = Policies::load_with_missing_projects(
         state,
         viewer,
         &[view_policy.as_str(), edit_policy.as_str()],
         &[],
     )
     .await?;
+    // `setControlError()` of the policy fields' validation errors.
+    let policy_invalid = |capability: &str| {
+        let message = crate::web_edit::excluded_policy_message(capability);
+        errors.iter().any(|error| *error == message)
+    };
+    let policy_marks = [policy_invalid("view"), policy_invalid("edit")];
     let view_groups = policies.groups("view", &view_policy)?;
     let edit_groups = policies.groups("edit", &edit_policy)?;
     let tags = match &fields {
@@ -253,7 +259,13 @@ async fn controls<S: WebState>(
     };
     let name_invalid = match &fields {
         Fields::Query { invalid, .. } => invalid.name,
-        _ => !errors.is_empty(),
+        // The name's own errors; the others (policies, the dashboard a
+        // new panel goes on) mark other fields or none.
+        _ => errors.iter().any(|error| {
+            error.ends_with(" must have a name.")
+                || error.ends_with(" must have a title.")
+                || error.contains(" names must not be longer than ")
+        }),
     };
     let invalid = |control: Control, is_invalid: bool| {
         if is_invalid {
@@ -341,7 +353,7 @@ async fn controls<S: WebState>(
         }
         Fields::Portal { tags } => tag_values = tags,
     }
-    for (label, name, capability, value, groups) in [
+    for ((label, name, capability, value, groups), is_invalid) in [
         (
             "Visible To",
             "policy.view",
@@ -356,15 +368,19 @@ async fn controls<S: WebState>(
             edit_policy,
             edit_groups,
         ),
-    ] {
-        controls.push(Control::Policy {
+    ]
+    .into_iter()
+    .zip(policy_marks)
+    {
+        let control = Control::Policy {
             label: label.to_owned(),
             name: name.to_owned(),
             value,
             capability: capability.to_owned(),
             groups,
             edit_uri: form.policy_uri.clone(),
-        });
+        };
+        controls.push(invalid(control, is_invalid));
     }
     if let Some(tokens) = tags {
         controls.push(Control::EditTokenizer {

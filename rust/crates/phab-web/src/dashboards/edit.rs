@@ -655,7 +655,12 @@ fn posted_query(request: &LoginRequest) -> Result<edit::QueryFields, PageError> 
     Ok(edit::QueryFields {
         class: field(request, "class")?,
         key: field(request, "key")?,
-        limit: super::query_panel::php_int(&field(request, "limit")?)?,
+        // `getInt()` of a missing limit is null, which the transaction
+        // writes as it writes 0.
+        limit: match request.str("limit") {
+            Some(limit) => super::query_panel::php_int(limit)?,
+            None => 0,
+        },
     })
 }
 
@@ -755,8 +760,13 @@ pub(crate) async fn panel_edit<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    let text = match text {
-        Some(_) => Some(field(&request, "text")?),
+    // A text missing from the post (with its metadata) is null, as
+    // `readValueFromSubmit()` reads it.
+    let posted_text = match text {
+        Some(_) if request.str("text").is_none() && request.str("text_metadata").is_none() => {
+            Some(None)
+        }
+        Some(_) => Some(Some(field(&request, "text")?)),
         None => None,
     };
     let query = if is_query {
@@ -766,11 +776,16 @@ pub(crate) async fn panel_edit<S: WebState>(
     };
     let change = Change::Panel {
         name: name.clone(),
-        text: text.clone(),
+        text: posted_text.clone(),
         query: query.clone(),
         policies: policies.clone(),
     };
     if let Err(errors) = apply_or_refuse(state, &viewer, (Target::Panel, id), change).await? {
+        let text = match posted_text {
+            Some(None) => return Err(PageError::Fallback("form posts without every field")),
+            Some(Some(text)) => Some(text),
+            None => None,
+        };
         check_metadata(&request, text.as_ref())?;
         let shown = match (&query, text) {
             (Some(query), _) => shown_query(query),
@@ -822,6 +837,31 @@ async fn object_tags<S: WebState>(state: &S, phid: &Phid) -> Result<Vec<Phid>, P
     Ok(projects)
 }
 
+/// The first posted tag `phid_get_type()` doesn't read as a PHID (a
+/// hashtag the web form doesn't resolve), when the other tags are PHIDs
+/// Rust tags objects with: the editor's exception.
+fn unresolved_tag(request: &LoginRequest) -> Option<String> {
+    let posted = token_list(request, "projectPHIDs");
+    let is_phid = |token: &str| {
+        token
+            .strip_prefix("PHID-")
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(kind, _)| kind.chars().count() == 4)
+    };
+    let unresolved = posted.iter().find(|token| !is_phid(token))?;
+    let others_known = posted
+        .iter()
+        .filter(|token| is_phid(token))
+        .all(|token| is_tag_phid(token));
+    (others_known && request.array("projectPHIDs.initial").is_empty()).then(|| unresolved.clone())
+}
+
+/// Tags Rust writes: projects, and users (whose edges PHP writes all the
+/// same, as the field doesn't check the type).
+fn is_tag_phid(phid: &str) -> bool {
+    phid.starts_with("PHID-PROJ-") || phid.starts_with("PHID-USER-")
+}
+
 /// The tags as the Rust form shows and posts them.
 async fn tags<S: WebState>(state: &S, viewer: &WebUser, phids: &[Phid]) -> Result<Tags, PageError> {
     let scope = Scope::new(state, viewer);
@@ -850,11 +890,7 @@ fn posted_tags(request: &LoginRequest, tags: &[Phid]) -> Result<TagChange, PageE
         .map(|(_, value)| value)
         .collect();
     let posted = token_list(request, "projectPHIDs");
-    if posted
-        .iter()
-        .chain(&initial)
-        .any(|phid| !phid.starts_with("PHID-PROJ-"))
-    {
+    if posted.iter().chain(&initial).any(|phid| !is_tag_phid(phid)) {
         return Err(PageError::Fallback("tags which aren't project PHIDs"));
     }
     let mut change = TagChange::default();
@@ -1166,6 +1202,37 @@ fn check_create_policies(viewer: &WebUser, policies: &Policies) -> Result<(), Pa
     }
 }
 
+/// `validatePolicyTransaction()` of a create form's policies when one
+/// names a project which doesn't exist: no one is a member, so the
+/// viewer would lose the capability (PHP's errors, view first). `None`
+/// when no policy names such a project; the other policy must be one
+/// Rust sets.
+async fn missing_project_errors<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    policies: &Policies,
+) -> Result<Option<Vec<String>>, PageError> {
+    let as_viewer = viewer.user.viewer();
+    let mut errors = Vec::new();
+    let mut others_settable = true;
+    for (capability, policy) in [("view", &policies.view), ("edit", &policies.edit)] {
+        if Phid::new(policy.as_str()).phid_type() == phab_core::PhidType::PROJECT
+            && !crate::policy_control::project_exists(state, policy).await?
+        {
+            errors.push(web_edit::excluded_policy_message(capability));
+        } else if !edit::is_settable_policy(policy, &as_viewer) {
+            others_settable = false;
+        }
+    }
+    if errors.is_empty() {
+        return Ok(None);
+    }
+    if !others_settable {
+        return Err(PageError::Fallback("policies Rust doesn't set"));
+    }
+    Ok(Some(errors))
+}
+
 /// The parameters of the request's query, which must all be in `known`:
 /// PHP reads others (`template`...) which Rust doesn't.
 fn check_query(uri: &Uri, known: &[&str]) -> Result<(), PageError> {
@@ -1242,7 +1309,6 @@ pub(crate) async fn dashboard_create<S: WebState>(
         .into_response());
     }
     let (name, policies) = posted_form(state, &viewer, &request)?;
-    let tag_change = posted_tags(&request, &[])?;
     let icon = field(&request, "icon")?;
     // PHP takes any icon its column holds (`varchar(32)`); its form shows
     // only those of the icon set again.
@@ -1251,6 +1317,22 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Err(PageError::Fallback("icons not in the icon set"));
     }
     let layout = field(&request, "layout")?;
+    if let Some(token) = unresolved_tag(&request) {
+        // `checkEdgeList()`'s exception, which the editor raises once the
+        // transactions are valid: nothing is written.
+        if name.is_empty() || name.len() > 255 || !known_icon {
+            return Err(PageError::Fallback("tags which aren't project PHIDs"));
+        }
+        known_layout(&layout)?;
+        check_create_policies(&viewer, &policies)?;
+        return Err(unhandled(
+            "Exception",
+            format!(
+                "Edge transactions must have destination PHIDs as in edge lists (found key \"{token}\" on transaction of type \"41\")."
+            ),
+        ));
+    }
+    let tag_change = posted_tags(&request, &[])?;
     let new = NewObject::Dashboard {
         name: name.clone(),
         icon: icon.clone(),
@@ -1289,12 +1371,14 @@ pub(crate) async fn dashboard_create<S: WebState>(
 }
 
 /// The dashboard a new panel goes on (`contextPHID`), which the viewer
-/// sees and edits, and the column it goes in (`columnKey`, or the first).
+/// sees and edits, and the column it goes in (`columnKey`, or the first;
+/// on a post, the error of a column the dashboard doesn't have, which
+/// the dashboard editor raises once the panel is created).
 async fn panel_context<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
-) -> Result<Option<(Dashboard, &'static str)>, PageError> {
+) -> Result<Option<(Dashboard, Result<&'static str, String>)>, PageError> {
     let Some(phid) = request.nonempty_str("contextPHID") else {
         return Ok(None);
     };
@@ -1315,8 +1399,21 @@ async fn panel_context<S: WebState>(
     let column = match request.str("columnKey") {
         None => columns.first().copied(),
         Some(key) => columns.iter().copied().find(|column| *column == key),
-    }
-    .ok_or(PageError::Fallback("columns the dashboard doesn't have"))?;
+    };
+    let column = match (column, request.str("columnKey")) {
+        (Some(column), _) => Ok(column),
+        (None, Some(key)) if request.is_post() && !columns.is_empty() => {
+            // `PhabricatorDashboardPanelsTransaction::validateTransactions()`
+            // of the new panel, after the dashboard's.
+            let index = super::adjust::panel_refs(&dashboard).len();
+            Err(format!(
+                "Panel specification at index \"{index}\" has bad column key \"{key}\", valid \
+                 column keys are: {}.",
+                columns.join(", ")
+            ))
+        }
+        _ => return Err(PageError::Fallback("columns the dashboard doesn't have")),
+    };
     Ok(Some((dashboard, column)))
 }
 
@@ -1450,14 +1547,15 @@ pub(crate) async fn panel_create<S: WebState>(
     // created: nothing may be left to PHP once it is.
     let panel_key = phab_core::random::random_characters(8);
     let with_panel = |panel_phid: &str| {
-        context.as_ref().map(|(dashboard, column)| {
+        context.as_ref().and_then(|(dashboard, column)| {
+            let column = *column.as_ref().ok()?;
             let mut refs = super::adjust::panel_refs(dashboard);
             refs.push(super::adjust::Placed {
                 panel_phid: panel_phid.to_owned(),
                 panel_key: panel_key.clone(),
                 column_key: column,
             });
-            super::adjust::to_dictionary(&refs)
+            Some(super::adjust::to_dictionary(&refs))
         })
     };
     if let (Some((dashboard, _)), Some(panels)) = (&context, with_panel("PHID-DSHP-new")) {
@@ -1472,10 +1570,35 @@ pub(crate) async fn panel_create<S: WebState>(
         panel_type,
         policies: policies.clone(),
     };
-    let (id, phid) = match create_object(state, &viewer, new).await? {
+    if let Some((_, Err(_))) = &context {
+        // What the form shown after the write needs, checked before it.
+        check_metadata(&request, text.as_ref())?;
+        if has_configured_forms(state, "dashboard.panel").await? {
+            return Err(PageError::Fallback("configured panel forms"));
+        }
+        if !is_phabricator(&request) {
+            return Err(PageError::Fallback("columns the dashboard doesn't have"));
+        }
+    }
+    let missing = missing_project_errors(state, &viewer, &policies).await?;
+    let outcome = match missing {
+        Some(policy_errors) => {
+            // PHP refuses the policies; nothing is written.
+            let mut errors = edit::field_errors(&new);
+            errors.extend(policy_errors);
+            Err(errors)
+        }
+        None => create_object(state, &viewer, new).await?,
+    };
+    let (id, phid) = match outcome {
         Ok(created) => created,
         Err(errors) => {
-            check_create_policies(&viewer, &policies)?;
+            if !errors
+                .iter()
+                .any(|error| error.starts_with("You can not select this"))
+            {
+                check_create_policies(&viewer, &policies)?;
+            }
             check_metadata(&request, text.as_ref())?;
             if has_configured_forms(state, "dashboard.panel").await? {
                 return Err(PageError::Fallback("configured panel forms"));
@@ -1495,6 +1618,28 @@ pub(crate) async fn panel_create<S: WebState>(
             return refused(state, &viewer, &request, form(), values).await;
         }
     };
+    if let Some((_, Err(column_error))) = &context {
+        // The panel stays, and the form shows the dashboard editor's
+        // error, as the edit form of the panel it now is.
+        let shown = match (&query, text) {
+            (Some(query), _) => shown_query(query),
+            (None, Some(text)) => PanelFields::Text(text),
+            (None, None) => PanelFields::Tabs,
+        };
+        let errors = vec![column_error.clone()];
+        let values = edit_page::Values {
+            name,
+            view_policy: policies.view,
+            edit_policy: policies.edit,
+            fields: shown.form_fields(edit_page::QueryInvalid::from_errors(&errors)),
+            errors,
+        };
+        let form = edit_page::Form {
+            policy_uri: format!("/policy/edit/object/{phid}/"),
+            ..form()
+        };
+        return refused(state, &viewer, &request, form, values).await;
+    }
     if let (Some((dashboard, _)), Some(panels)) = (&context, with_panel(phid.as_str())) {
         let change = Change::DashboardPanels(panels);
         apply(state, &viewer, (Target::Dashboard, dashboard.id), change).await?;

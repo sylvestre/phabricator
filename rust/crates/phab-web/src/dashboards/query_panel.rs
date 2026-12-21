@@ -441,34 +441,89 @@ pub(super) fn query_value(
     Ok((name, config))
 }
 
-/// `AphrontRequest::getInt()` of a posted string: PHP's `(int)` cast,
-/// leading whitespace, a sign and digits; what would be read as a float
-/// (a decimal point or an exponent after the digits) or overflow is left
-/// to PHP.
+/// `AphrontRequest::getInt()` of a posted string: PHP's `(int)` cast of
+/// its leading numeric part (leading whitespace, a sign, digits, then a
+/// decimal part or an exponent, which make it a float that the cast
+/// truncates); values beyond 64-bit integers are left to PHP.
 pub(crate) fn php_int(text: &str) -> Result<i64, PageError> {
+    let unsupported = || PageError::Fallback("limits PHP may read as floats");
     let rest = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    let (negative, rest) = match rest.as_bytes().first() {
-        Some(b'-') => (true, &rest[1..]),
-        Some(b'+') => (false, &rest[1..]),
-        _ => (false, rest),
+    let bytes = rest.as_bytes();
+    let mut end = usize::from(matches!(bytes.first(), Some(b'-' | b'+')));
+    let digits_from = |start: usize| {
+        start
+            + bytes[start.min(bytes.len())..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count()
     };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let after = &rest[digits..];
-    if after.starts_with(['.', 'e', 'E']) || digits > 18 {
-        return Err(PageError::Fallback("limits PHP may read as floats"));
+    let integer_end = digits_from(end);
+    let mut has_digits = integer_end > end;
+    let mut is_float = false;
+    end = integer_end;
+    if bytes.get(end) == Some(&b'.') {
+        let fraction_end = digits_from(end + 1);
+        if has_digits || fraction_end > end + 1 {
+            has_digits = true;
+            is_float = true;
+            end = fraction_end;
+        }
     }
-    if digits == 0 {
+    if !has_digits {
         return Ok(0);
     }
-    let value: i64 = rest[..digits]
-        .parse()
-        .map_err(|_| PageError::Fallback("limits PHP may read as floats"))?;
-    Ok(if negative { -value } else { value })
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'-' | b'+')) {
+            exponent += 1;
+        }
+        let exponent_end = digits_from(exponent);
+        if exponent_end > exponent {
+            is_float = true;
+            end = exponent_end;
+        }
+    }
+    let number = &rest[..end];
+    if !is_float {
+        return number.parse().map_err(|_| unsupported());
+    }
+    let value: f64 = number.parse().map_err(|_| unsupported())?;
+    let truncated = value.trunc();
+    // `i64::MAX as f64` rounds up to 2^63, which doesn't fit.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the bounds of the cast, as floats"
+    )]
+    let (low, high) = (i64::MIN as f64, i64::MAX as f64);
+    if !truncated.is_finite() || truncated < low || truncated >= high {
+        return Err(unsupported());
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "checked to be within the range of i64, already truncated"
+    )]
+    Ok(truncated as i64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_ints_like_php() {
+        assert_eq!(php_int("1e2").ok(), Some(100));
+        assert_eq!(php_int(" 12abc").ok(), Some(12));
+        assert_eq!(php_int("1.9").ok(), Some(1));
+        assert_eq!(php_int("-1.9").ok(), Some(-1));
+        assert_eq!(php_int(".5e1").ok(), Some(5));
+        assert_eq!(php_int("1e").ok(), Some(1));
+        assert_eq!(php_int("1.").ok(), Some(1));
+        assert_eq!(php_int("abc").ok(), Some(0));
+        assert_eq!(php_int("-").ok(), Some(0));
+        assert_eq!(php_int("2.5E-1").ok(), Some(0));
+        assert!(php_int("1e30").is_err());
+        assert!(php_int("99999999999999999999").is_err());
+    }
 
     #[test]
     fn engines_are_in_class_order_and_share_the_lists_builtins() {
@@ -490,8 +545,8 @@ mod tests {
         assert_eq!(php_int("12abc").unwrap(), 12);
         assert_eq!(php_int("  -3").unwrap(), -3);
         assert_eq!(php_int("+7").unwrap(), 7);
-        assert!(php_int("1e3").is_err());
-        assert!(php_int("1.5").is_err());
+        assert_eq!(php_int("1e3").unwrap(), 1000);
+        assert_eq!(php_int("1.5").unwrap(), 1);
         assert!(php_int("9999999999999999999").is_err());
     }
 

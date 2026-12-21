@@ -1837,7 +1837,7 @@ async fn query_panels_are_created_and_edited_from_the_web() {
         let response = post(&test_db, "/dashboard/panel/edit/2/", &pairs).await;
         assert_eq!(response.status(), StatusCode::OK, "{pairs:?}");
     }
-    let pairs = fields("Queries", "HeraldRuleSearchEngine", "1e3");
+    let pairs = fields("Queries", "HeraldRuleSearchEngine", "1e30");
     let response = post(&test_db, "/dashboard/panel/edit/2/", &pairs).await;
     assert_eq!(fallback_reason(&response), "limits PHP may read as floats");
     assert_eq!(
