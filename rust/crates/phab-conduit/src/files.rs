@@ -235,7 +235,12 @@ pub async fn attachments(
         .fetch_all(database.pool())
         .await?
         .iter()
-        .map(|row| Ok((rows::text(row, "filePHID")?, rows::text(row, "attachmentMode")?)))
+        .map(|row| {
+            Ok((
+                rows::text(row, "filePHID")?,
+                rows::text(row, "attachmentMode")?,
+            ))
+        })
         .collect()
 }
 

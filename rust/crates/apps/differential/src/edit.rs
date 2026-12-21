@@ -3495,7 +3495,9 @@ async fn plan_remarkup(
     let links = plan_links(request, wanted, revision).await?;
     let object = (revision.phid.as_str(), is_new);
     let file_edit = match &wanted.file_change {
-        Some((file, mode)) => files::plan_explicit(request, revision.phid.as_str(), (file, mode)).await?,
+        Some((file, mode)) => {
+            files::plan_explicit(request, revision.phid.as_str(), (file, mode)).await?
+        }
         None => files::plan(request, finder, object, &new_texts(wanted), attached).await?,
     };
     Ok((links, file_edit))
@@ -4025,13 +4027,8 @@ async fn plan_wanted(
     .await?;
     let custom = plan_custom_fields(request, &wanted, &revision, &actor).await?;
     let attached = source.attached_files();
-    let (links, file_edit) = plan_remarkup(
-        request,
-        finder,
-        (&wanted, &revision, is_new),
-        &attached,
-    )
-    .await?;
+    let (links, file_edit) =
+        plan_remarkup(request, finder, (&wanted, &revision, is_new), &attached).await?;
     let commit_link = close_by_commit::plan_link(request, &revision, commit.as_ref()).await?;
     let mute = mute::plan(&wanted, &mut facts, &actor)?;
     let policy_edits = policies::plan(request, &wanted, (&mut revision, &facts)).await?;

@@ -671,10 +671,7 @@ async fn what_rust_does_not_write_goes_to_php() {
         (vec![("__preview__", "1")], "previews without Ajax"),
         (vec![("__csrf__", "B@nope")], "invalid CSRF tokens"),
         (
-            vec![(
-                "comment_metadata",
-                r#"{"attachedFilePHIDs":[1]}"#,
-            )],
+            vec![("comment_metadata", r#"{"attachedFilePHIDs":[1]}"#)],
             "comments with unusual metadata",
         ),
     ] {

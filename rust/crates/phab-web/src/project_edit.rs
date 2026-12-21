@@ -790,8 +790,9 @@ async fn changes<S: WebState>(
         // editor expanded its remarkup: the files it embeds are referenced
         // when the project doesn't have them (a custom field's blocks have
         // no old value).
-        Some(text) if Some(&text) == stored.as_ref() => remarkup::attaches_files(state.config(), &text)
-            .then_some(Change::Description(text)),
+        Some(text) if Some(&text) == stored.as_ref() => {
+            remarkup::attaches_files(state.config(), &text).then_some(Change::Description(text))
+        }
         same if same == stored => None,
         // Mentions and files are the editor's; an emptied description is
         // null.

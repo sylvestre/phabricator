@@ -10,8 +10,8 @@
 pub mod call;
 mod context;
 pub mod edit;
-pub mod files;
 mod envelope;
+pub mod files;
 pub mod form;
 pub mod json;
 mod method;

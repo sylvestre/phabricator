@@ -293,9 +293,7 @@ async fn panels_and_portals_are_edited_from_the_web() {
     );
 
     // Left to PHP: other changes, missing fields, bad names.
-    for (changes, reason) in [
-        (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
-    ] {
+    for (changes, reason) in [(vec![("policy.edit", "admin")], "policies Rust doesn't set")] {
         let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&changes)).await;
         assert_eq!(fallback_reason(&response), reason, "{changes:?}");
     }

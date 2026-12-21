@@ -137,11 +137,23 @@ async fn references_the_files_comments_name() {
             "core:comment null null"
         ]
     );
-    // A file the revision has already is left to PHP.
-    assert!(matches!(
-        edit(&context, "{F1} once more").await,
-        Response::Fallback(_)
-    ));
+    // A file the revision has already adds nothing (no `core:file`).
+    let Response::Envelope(Envelope {
+        error_code: None, ..
+    }) = edit(&context, "{F1} once more").await
+    else {
+        panic!("expected an answer");
+    };
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT transactionType AS value FROM \
+             `{ns}_differential`.differential_transaction ORDER BY id",
+            "value"
+        )
+        .await,
+        ["core:file", "core:comment", "core:comment"]
+    );
 
     test_db.drop_databases().await;
 }

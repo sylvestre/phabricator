@@ -46,9 +46,11 @@ pub(crate) async fn uri(
             }
         }
     };
-    Ok(phab_app_files::load_by_phids(database, std::slice::from_ref(&phid))
-        .await?
-        .into_iter()
-        .next()
-        .map(|file| file.best_uri(config)))
+    Ok(
+        phab_app_files::load_by_phids(database, std::slice::from_ref(&phid))
+            .await?
+            .into_iter()
+            .next()
+            .map(|file| file.best_uri(config)),
+    )
 }
