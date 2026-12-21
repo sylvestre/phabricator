@@ -670,7 +670,7 @@ async fn plan(
 /// [`MethodError::Unsupported`], before anything is written, for what is
 /// left to PHP, and PHP's validation errors.
 pub async fn apply(request: &ApiRequest<'_>, source: &'static str) -> Result<Value, MethodError> {
-    RepositoryEdit::run(request, source, false).await
+    RepositoryEdit::run(request, source, None).await
 }
 
 /// [`apply`] for the edit form of `DiffusionRepositoryEditEngine`, whose
@@ -685,7 +685,22 @@ pub async fn apply_form(
     request: &ApiRequest<'_>,
     source: &'static str,
 ) -> Result<Value, MethodError> {
-    RepositoryEdit::run(request, source, true).await
+    RepositoryEdit::run(request, source, Some(&json!([]))).await
+}
+
+/// [`apply_form`] with the description's posted remarkup metadata (its
+/// `remarkup.control`), whose `attachedFilePHIDs` the editor attaches when
+/// the description embeds them.
+///
+/// # Errors
+///
+/// As [`apply`].
+pub async fn apply_form_with_metadata(
+    request: &ApiRequest<'_>,
+    source: &'static str,
+    control: &Value,
+) -> Result<Value, MethodError> {
+    RepositoryEdit::run(request, source, Some(control)).await
 }
 
 /// The validation errors [`apply_form()`] would raise for the same
@@ -751,7 +766,7 @@ impl RepositoryEdit {
     async fn run(
         request: &ApiRequest<'_>,
         source: &'static str,
-        form: bool,
+        control: Option<&Value>,
     ) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
         let Some(identifier) = edit::identifier(request)? else {
@@ -787,18 +802,27 @@ impl RepositoryEdit {
             .iter()
             .map(|new| RemarkupChange { old: None, new })
             .collect();
-        let files = phab_conduit::files::plan(request, Some(&row.phid), &changes, &[]).await?;
+        let attached: Vec<String> = control
+            .and_then(|control| control.get("attachedFilePHIDs"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let files =
+            phab_conduit::files::plan(request, Some(&row.phid), &changes, &attached).await?;
         transactions.extend(
             files
                 .as_ref()
                 .map(|edit| edit.planned(PhidType::REPOSITORY)),
         );
-        if form {
+        if let Some(control) = control {
             for planned in &mut transactions {
                 if planned.kind == "repo:description" {
                     planned
                         .metadata
-                        .insert("remarkup.control".to_owned(), json!([]));
+                        .insert("remarkup.control".to_owned(), control.clone());
                 }
             }
         }
@@ -888,7 +912,7 @@ impl Method for RepositoryEdit {
     }
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
-        Box::pin(Self::run(request, CONDUIT_SOURCE, false))
+        Box::pin(Self::run(request, CONDUIT_SOURCE, None))
     }
 }
 

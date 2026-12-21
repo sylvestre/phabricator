@@ -1,0 +1,251 @@
+[
+  {
+    "name": "describe Build Reviewers with F9001",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe Build Reviewers with F9001, which it references already",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT (SELECT 'PHID-PROJ-fw4ppopw3mj73juscyek'), 'PHID-FILE-parity000001', NULL, 'reference', 1700000000, 1700000000"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe Build Reviewers with F9001, which it has attached",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT (SELECT 'PHID-PROJ-fw4ppopw3mj73juscyek'), 'PHID-FILE-parity000001', NULL, 'attach', 1700000000, 1700000000"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe Build Reviewers with F9001 and F9002, which admin can't see",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001} and {F9002}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe Build Reviewers with F9001 quoted",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "> {F9001}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe Build Reviewers with F9001 twice and F1",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "PHID-PROJ-fw4ppopw3mj73juscyek",
+      "transactions": [
+        {
+          "type": "description",
+          "value": "{F9001} {F1} {F9001,size=full}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "create a project whose description embeds F9001",
+    "method": "project.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "transactions": [
+        {
+          "type": "name",
+          "value": "Parity Files"
+        },
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe R2 with F9001",
+    "method": "diffusion.repository.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": 2,
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "describe R2 with F9001, which it has attached",
+    "method": "diffusion.repository.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT (SELECT phid FROM phabricator_repository.repository WHERE id = 2), 'PHID-FILE-parity000001', NULL, 'attach', 1700000000, 1700000000"
+    ],
+    "params": {
+      "objectIdentifier": 2,
+      "transactions": [
+        {
+          "type": "description",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "edit the text of panel 1 to embed F9001",
+    "method": "dashboard.panel.edit",
+    "sql": [
+      "DELETE FROM phabricator_dashboard.dashboard_panel WHERE id IN (1, 2)",
+      "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 1, 'PHID-DSHP-parity000001', 'Parity Notes', 'text', 'users', 'users', 0, '{\"text\":\"Hello\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_dashboard.dashboard_panel (id, phid, name, panelType, viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, authorPHID) SELECT 2, 'PHID-DSHP-parity000002', 'Parity Other Notes', 'text', 'users', 'users', 0, '{\"text\":\"Bye\"}', 1, 1, phid FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": 1,
+      "transactions": [
+        {
+          "type": "text",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "comment on D1 with F9001",
+    "method": "differential.revision.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "comment on D1 with F9001, which D1 references already",
+    "method": "differential.revision.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT (SELECT phid FROM phabricator_differential.differential_revision WHERE id = 1), 'PHID-FILE-parity000001', NULL, 'reference', 1700000000, 1700000000"
+    ],
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "See {F9001}."
+        }
+      ]
+    }
+  },
+  {
+    "name": "comment on D1 with F9001 and F9002, which admin can't see",
+    "method": "differential.revision.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'"
+    ],
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "comment",
+          "value": "{F9001} {F9002}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "embed F9001 in D1's summary, which D1 has attached",
+    "method": "differential.revision.edit",
+    "sql": [
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9001, 'PHID-FILE-parity000001', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009001', NULL, '{}', 'paritymail0000009001', 'users', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'admin'",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) SELECT 9002, 'PHID-FILE-parity000002', 'secret.txt', 'text/plain', 5, 'blob', 'raw', '1', 1700000000, 1700000000, phid, 'paritykey00000009002', NULL, '{}', 'paritymail0000009002', 'no-one', 1, NULL, 0, NULL, 0 FROM phabricator_user.user WHERE userName = 'alice'",
+      "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT (SELECT phid FROM phabricator_differential.differential_revision WHERE id = 1), 'PHID-FILE-parity000001', NULL, 'attach', 1700000000, 1700000000"
+    ],
+    "params": {
+      "objectIdentifier": "D1",
+      "transactions": [
+        {
+          "type": "summary",
+          "value": "As shown:\n\n{F9001}"
+        }
+      ]
+    }
+  }
+]

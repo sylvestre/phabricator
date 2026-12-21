@@ -412,7 +412,15 @@ async fn respond<S: WebState>(
         };
         return Ok(crate::style::unwritten(response));
     }
-    match phab_app_diffusion::repository_edit::apply_form(&api, WEB_SOURCE).await {
+    let control = if page == FormPage::Basics {
+        description_metadata(&request)?
+    } else {
+        json!([])
+    };
+    let applied =
+        phab_app_diffusion::repository_edit::apply_form_with_metadata(&api, WEB_SOURCE, &control)
+            .await;
+    match applied {
         Err(MethodError::Conduit { .. }) if page == FormPage::Basics => {
             // PHP's form again, with the posted values and its errors
             // (`setValidationException()`); nothing is written.
@@ -453,6 +461,29 @@ async fn respond<S: WebState>(
     Ok(request.redirect(state.config(), &panel))
 }
 
+/// The description's remarkup metadata (`AphrontRemarkupHTTPParameterType`,
+/// the transaction's `remarkup.control`): the form's `{}` (an empty PHP
+/// array), or the files the control uploaded (`attachedFilePHIDs`), which
+/// the editor attaches when the description embeds them.
+fn description_metadata(request: &LoginRequest) -> Result<Value, PageError> {
+    let unusual = PageError::Fallback("descriptions with remarkup metadata");
+    match request.str("description_metadata") {
+        None | Some("" | "{}" | "[]") => Ok(json!([])),
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map))
+                if map.len() == 1
+                    && map
+                        .get("attachedFilePHIDs")
+                        .and_then(Value::as_array)
+                        .is_some_and(|phids| phids.iter().all(Value::is_string)) =>
+            {
+                Ok(Value::Object(map))
+            }
+            _ => Err(unusual),
+        },
+    }
+}
+
 /// The editor's transactions for the posted fields, in the order of PHP's
 /// fields, or why PHP must answer.
 fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>, PageError> {
@@ -462,14 +493,7 @@ fn transactions(request: &LoginRequest, current: &[String]) -> Result<Vec<Value>
             .map(str::to_owned)
             .ok_or(PageError::Fallback("a form without one of its fields"))
     };
-    // `AphrontRemarkupHTTPParameterType`: files the control uploaded are
-    // in the metadata, which PHP attaches.
-    if !matches!(
-        request.str("description_metadata"),
-        None | Some("" | "{}" | "[]")
-    ) {
-        return Err(PageError::Fallback("descriptions with remarkup metadata"));
-    }
+    description_metadata(request)?;
     let mut transactions = Vec::new();
     for key in ["name", "callsign", "shortName", "description"] {
         // A callsign or short name missing from the post is `null`, which

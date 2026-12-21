@@ -294,7 +294,6 @@ async fn panels_and_portals_are_edited_from_the_web() {
 
     // Left to PHP: other changes, missing fields, bad names.
     for (changes, reason) in [
-        (vec![("text", "See {F1}")], "texts with files"),
         (vec![("policy.edit", "admin")], "policies Rust doesn't set"),
     ] {
         let response = post(&test_db, "/dashboard/panel/edit/1/", &panel_form(&changes)).await;
@@ -1651,12 +1650,6 @@ async fn dashboards_and_panels_are_created_from_the_web() {
         ("policy.view", "users"),
         ("policy.edit", "PHID-USER-bob"),
     ];
-    let mut referencing = panel.to_vec();
-    referencing[2] = ("text", "See {F1}");
-    assert_eq!(
-        fallback_reason(&post(&test_db, &path, &referencing).await),
-        "texts with files"
-    );
     let response = post(&test_db, &path, &panel).await;
     assert_eq!(
         location(&response),

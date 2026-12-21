@@ -32,9 +32,10 @@
 //! space, `spaces:default` transactions (the empty description has no
 //! effect); each policy must keep its capability for the viewer
 //! (`validatePolicyTransaction()`). Viewers without "Can Create Spaces"
-//! get PHP's policy exception. Left to PHP: descriptions with files, names PHP refuses,
-//! object policies, policies which don't exist or exclude the viewer
-//! (PHP's validation errors), and what the edit form leaves to PHP.
+//! get PHP's policy exception. Descriptions get their mention edges and
+//! file references. Left to PHP: descriptions with Windows newlines, names
+//! PHP refuses, object policies, policies which don't exist or exclude the
+//! viewer (PHP's validation errors), and what the edit form leaves to PHP.
 
 use std::sync::Arc;
 
