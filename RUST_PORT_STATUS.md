@@ -6725,7 +6725,10 @@ already writes:
 - **Profile images PHP must cache** (`phab-web/src/profile_images.rs`): when `user_cache`
   holds no valid entry, the URI `newValueForUsers()` computes for users whose picture is a file
   (custom, or the default avatar of version `v1`): its best URI, the file loaded as the
-  omnipotent viewer. Rust doesn't write the cache. Avatars PHP must compose stay PHP's.
+  omnipotent viewer. Rust doesn't write the cache. Avatars PHP must compose stay PHP's, and so
+  does the viewer's own picture in the page's menu when its row is stale: PHP then reads the row
+  as it is (`requireCacheData()` → `PhabricatorUserCache::readCaches()`, unvalidated), unless
+  the request rewrote it first, which Rust can't tell.
 
 Left to PHP: attaching through other objects' editors (projects, repositories... from the
 curtain), files visible only through objects of other applications ("files attached to other
