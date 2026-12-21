@@ -644,10 +644,16 @@ fn minus(from: &[String], other: &[String]) -> Vec<String> {
 }
 
 /// `getPHIDList()` and `getEdgeTransactionNewValue()`: the old PHIDs a set
-/// keeps, the set's, the added ones (with the mentioned users and the
-/// implicit CC's actor last, `mergePHIDOrEdgeTransactions()`), less the
-/// removed ones.
-fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: &[String]) -> Vec<String> {
+/// keeps, the set's, the added ones, less the removed ones. The additions
+/// merged in by `combineTransactions()` (`array_merge($later, $earlier)`)
+/// are the mentioned users (appended last, so merged first), the edit's,
+/// then the implicit CC's actor (unshifted, so merged into last).
+fn new_list(
+    old: &[String],
+    edit: Option<&ListEdit>,
+    mentions: &[String],
+    implicit: &[String],
+) -> Vec<String> {
     let set = edit
         .filter(|edit| edit.operation == Operation::Set)
         .map(|edit| &edit.phids);
@@ -662,8 +668,14 @@ fn new_list(old: &[String], edit: Option<&ListEdit>, implicit: &[String]) -> Vec
             put(phid);
         }
     }
+    if let Some(set) = set {
+        set.iter().for_each(|phid| put(phid));
+    }
+    for phid in mentions {
+        put(phid);
+    }
     if let Some(edit) = edit
-        && edit.operation != Operation::Remove
+        && edit.operation == Operation::Add
     {
         edit.phids.iter().for_each(|phid| put(phid));
     }
@@ -790,10 +802,11 @@ fn old_recipients(target: &Target, actor: &str) -> (Vec<String>, Vec<String>) {
 fn plan_subscription(
     target: &Target,
     edit: Option<&ListEdit>,
+    mentions: &[String],
     implicit: &[String],
 ) -> Option<(Planned, Vec<String>)> {
     let old = target.subscribers.clone();
-    let new = new_list(&old, edit, implicit);
+    let new = new_list(&old, edit, mentions, implicit);
     let (added, removed) = (minus(&new, &old), minus(&old, &new));
     if added.is_empty() && removed.is_empty() {
         return None;
@@ -818,7 +831,7 @@ async fn plan_projects(
     edit: &ListEdit,
 ) -> Result<(Planned, Vec<String>), MethodError> {
     let old = target.projects.clone();
-    let new = new_list(&old, Some(edit), &[]);
+    let new = new_list(&old, Some(edit), &[], &[]);
     let (added, removed) = (minus(&new, &old), minus(&old, &new));
     if added.is_empty() && removed.is_empty() {
         return Err(unsupported(NO_EFFECT));
@@ -933,13 +946,12 @@ fn refuse_actions(changes: &[Change], refused: &[String]) -> Result<(), MethodEr
 
 /// What a comment implies: whether the actor is subscribed
 /// (`applyImplicitCC()`), the users it mentions, and the subscribers it
-/// adds, mentioned users first. Mentions with an explicit subscriber edit
-/// are left to PHP.
+/// adds (the mentioned users).
 async fn plan_implied(
     request: &ApiRequest<'_>,
     target: &Target,
     changes: &[Change],
-    (actor, explicit): (&str, bool),
+    actor: &str,
 ) -> Result<(bool, Vec<String>, Vec<String>), MethodError> {
     let database = &request.context.database;
     let comment = changes.iter().find_map(|change| match change {
@@ -947,16 +959,10 @@ async fn plan_implied(
         _ => None,
     });
     let implicit = comment.is_some() && implies_subscription(database, target, actor).await?;
-    let (mentioned, mut implied) = match comment {
+    let (mentioned, implied) = match comment {
         Some(text) => plan_mentions(request, target, text, implicit.then_some(actor)).await?,
         None => (Vec::new(), Vec::new()),
     };
-    if !implied.is_empty() && explicit {
-        return Err(unsupported("mentions with subscriber edits"));
-    }
-    if implicit {
-        implied.push(actor.to_owned());
-    }
     Ok((implicit, mentioned, implied))
 }
 
@@ -990,13 +996,7 @@ async fn plan(
     };
 
     let explicit_subscribers = explicit_subscribers(&changes);
-    let (implicit, mentioned, implied) = plan_implied(
-        request,
-        target,
-        &changes,
-        (&actor, explicit_subscribers.is_some()),
-    )
-    .await?;
+    let (implicit, mentioned, implied) = plan_implied(request, target, &changes, &actor).await?;
 
     let mut head: Vec<Planned> = Vec::new();
     let mut tail: Vec<Planned> = Vec::new();
@@ -1009,7 +1009,12 @@ async fn plan(
     // The implicit CC is unshifted, and the explicit subscriber edit merges
     // into it (`combineTransactions()`).
     if implicit
-        && let Some((planned, after)) = plan_subscription(target, explicit_subscribers, &implied)
+        && let Some((planned, after)) = plan_subscription(
+            target,
+            explicit_subscribers,
+            &implied,
+            std::slice::from_ref(&actor),
+        )
     {
         head.push(planned);
         subscribers = after;
@@ -1024,7 +1029,8 @@ async fn plan(
                     return Err(unsupported("subscribers PHP doesn't know"));
                 }
                 if !implicit
-                    && let Some((planned, after)) = plan_subscription(target, Some(edit), &[])
+                    && let Some((planned, after)) =
+                        plan_subscription(target, Some(edit), &implied, &[])
                 {
                     head.push(planned);
                     subscribers = after;
@@ -1066,7 +1072,10 @@ async fn plan(
 
     refuse_actions(&changes, &refused)?;
     // A subscription of mentions alone is appended.
-    if !implicit && let Some((planned, after)) = plan_subscription(target, None, &implied) {
+    if !implicit
+        && explicit_subscribers.is_none()
+        && let Some((planned, after)) = plan_subscription(target, None, &implied, &[])
+    {
         head.push(planned);
         subscribers = after;
     }
@@ -1701,22 +1710,43 @@ mod tests {
         let old = strings(&["bob"]);
         let add = edit(Operation::Add, &["dave"]);
         assert_eq!(
-            new_list(&old, Some(&add), &strings(&["alice"])),
+            new_list(&old, Some(&add), &[], &strings(&["alice"])),
             strings(&["bob", "dave", "alice"])
         );
         let set = edit(Operation::Set, &["dave"]);
         assert_eq!(
-            new_list(&old, Some(&set), &strings(&["alice"])),
+            new_list(&old, Some(&set), &[], &strings(&["alice"])),
             strings(&["dave", "alice"])
         );
         let remove = edit(Operation::Remove, &["bob", "alice"]);
         assert_eq!(
-            new_list(&old, Some(&remove), &strings(&["alice"])),
+            new_list(&old, Some(&remove), &[], &strings(&["alice"])),
             Vec::<String>::new()
         );
         assert_eq!(
-            new_list(&old, None, &strings(&["alice"])),
+            new_list(&old, None, &[], &strings(&["alice"])),
             strings(&["bob", "alice"])
+        );
+    }
+
+    #[test]
+    fn merges_mentions_before_explicit_additions() {
+        let old = strings(&["bob"]);
+        let add = edit(Operation::Add, &["dave"]);
+        let mentions = strings(&["carol"]);
+        assert_eq!(
+            new_list(&old, Some(&add), &mentions, &strings(&["alice"])),
+            strings(&["bob", "carol", "dave", "alice"])
+        );
+        let set = edit(Operation::Set, &["dave"]);
+        assert_eq!(
+            new_list(&old, Some(&set), &mentions, &[]),
+            strings(&["dave", "carol"])
+        );
+        let remove = edit(Operation::Remove, &["carol"]);
+        assert_eq!(
+            new_list(&old, Some(&remove), &mentions, &[]),
+            strings(&["bob"])
         );
     }
 

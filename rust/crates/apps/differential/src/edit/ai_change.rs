@@ -449,6 +449,22 @@ async fn plan_approval(
     Ok(Ok(data))
 }
 
+/// The property of an approval applied after a request of the same edit:
+/// the request's, with the approval's approver and time (`writeApproval()`
+/// on the data `writeRequest()` set).
+pub(super) fn approved(requested: &Value, approval: &Value) -> Value {
+    let mut data = requested.clone();
+    if let (Value::Object(data), Value::Object(approval)) = (&mut data, approval) {
+        for key in [state::KEY_APPROVER_PHID, state::KEY_APPROVAL_EPOCH] {
+            data.insert(
+                key.to_owned(),
+                approval.get(key).cloned().unwrap_or(Value::Null),
+            );
+        }
+    }
+    data
+}
+
 /// The transaction: `null` to the new value.
 pub(super) async fn write(
     request: &ApiRequest<'_>,

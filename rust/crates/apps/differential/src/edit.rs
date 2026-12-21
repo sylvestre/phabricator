@@ -460,8 +460,9 @@ struct Wanted {
     buildable: Option<(String, Option<String>)>,
     /// The stored custom fields set.
     custom_fields: Vec<custom_fields::Wanted>,
-    /// An `ai-change.request` or `ai-change.approve`.
-    ai_change: Option<ai_change::Wanted>,
+    /// An `ai-change.request` or `ai-change.approve`, or a request then
+    /// an approval, next to each other.
+    ai_change: Vec<ai_change::Wanted>,
     /// A new title.
     title: Option<String>,
     /// The new summary or test plan, or both for a new revision.
@@ -883,7 +884,12 @@ fn wanted_field(
         return Ok(());
     }
     if matches!(kind, "ai-change.request" | "ai-change.approve") {
-        if wanted.ai_change.is_some() {
+        // A request directly followed by an approval is Rust's; other
+        // repeats are left to PHP.
+        let follows_request = kind == "ai-change.approve"
+            && matches!(wanted.ai_change.as_slice(), [ai_change::Wanted::Request(_)])
+            && wanted.order.last() == Some(&Action::AiChange);
+        if !wanted.ai_change.is_empty() && !follows_request {
             return Err(MethodError::Unsupported("transactions not ported"));
         }
         let parsed = ai_change::parse(kind, value, typing)?;
@@ -893,8 +899,10 @@ fn wanted_field(
                 of_inline: false,
             });
         }
-        wanted.ai_change = Some(parsed);
-        wanted.order.push(Action::AiChange);
+        wanted.ai_change.push(parsed);
+        if !follows_request {
+            wanted.order.push(Action::AiChange);
+        }
         return Ok(());
     }
     let Some(field) = custom_fields::Field::of_conduit_key(kind) else {
@@ -1848,8 +1856,8 @@ struct Actions {
     inline_state: Option<(usize, inline_state::Planned)>,
     /// The `core:customfield` transactions with an effect.
     custom_fields: Vec<custom_fields::Planned>,
-    /// The `mozilla.ai-change.request` or `.approve` transaction.
-    ai_change: Option<ai_change::Planned>,
+    /// The `mozilla.ai-change.request` and `.approve` transactions.
+    ai_change: Vec<ai_change::Planned>,
     /// The `differential.revision.wrong` transaction and the status.
     wrong: Option<(String, String)>,
     /// The `differential.builds.wrong` transaction and the builds.
@@ -3834,7 +3842,7 @@ type StateEdits = (
     Option<(usize, inline_state::Planned)>,
     Option<String>,
     Option<BuildableStatus>,
-    Option<ai_change::Planned>,
+    Vec<ai_change::Planned>,
     Vec<(String, Value)>,
 );
 
@@ -3915,21 +3923,31 @@ async fn plan_states(
     // can add its errors to the validation exception.
     let explains = matches!(source, Source::Conduit | Source::Web { .. })
         && wanted.order == [Action::AiChange]
+        && wanted.ai_change.len() == 1
         && wanted.inlines.is_empty()
         && wanted.inline_done.is_empty()
         && wanted
             .comment
             .as_deref()
             .is_none_or(|comment| !comment.trim().is_empty());
-    let ai_change = match &wanted.ai_change {
-        Some(edit) => {
-            let (planned, property) =
-                ai_change::plan(request, (revision, facts), edit, (actor, explains)).await?;
-            properties.push(property);
-            Some(planned)
+    // Each is validated against the revision before the edit; a request's
+    // property is then the one the approval writes on
+    // (`applyInternalEffects()` in order).
+    let mut ai_change = Vec::new();
+    let mut requested: Option<Value> = None;
+    for edit in &wanted.ai_change {
+        let (planned, (key, mut data)) =
+            ai_change::plan(request, (revision, facts), edit, (actor, explains)).await?;
+        match (&requested, edit) {
+            (Some(request_data), ai_change::Wanted::Approve(_)) => {
+                data = ai_change::approved(request_data, &data);
+            }
+            (_, ai_change::Wanted::Request(_)) => requested = Some(data.clone()),
+            _ => {}
         }
-        None => None,
-    };
+        properties.push((key, data));
+        ai_change.push(planned);
+    }
     Ok((inline_state, close, buildable, ai_change, properties))
 }
 
@@ -4179,7 +4197,9 @@ async fn plan_wanted(
     wanted.continues = source.continues_on_no_effect() || editor.reports_no_effect;
     let (mut revision, mut facts, old_texts) =
         load_target(request, &mut wanted, (is_new, explains), &actor).await?;
-    ai_change::check_readable(wanted.ai_change.as_ref(), is_new)?;
+    for edit in &wanted.ai_change {
+        ai_change::check_readable(Some(edit), is_new)?;
+    }
     let by = (drafts, source.saves_without_effect(), actor.as_str());
     let inlines = plan_inlines(request, &mut wanted, (&revision, &facts), by).await?;
     let mut subscription = plan_subscription(
@@ -4995,7 +5015,7 @@ async fn write_metadata_action(
             }
         }
         Action::AiChange => {
-            if let Some(edit) = &actions.ai_change {
+            for edit in &actions.ai_change {
                 let metadata = group_metadata(plan, json!({}));
                 ai_change::write(request, plan, edit, &metadata, connection).await?;
             }
