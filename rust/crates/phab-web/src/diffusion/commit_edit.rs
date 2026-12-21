@@ -178,10 +178,31 @@ fn transactions(current: &Lists, posted: &Lists) -> Result<Vec<Value>, PageError
     for ((_, edit_type, ..), (posted, (current, _))) in
         LISTS.iter().zip(posted.iter().zip(current.iter()))
     {
-        if let Some(transaction) =
-            revision_edit::list_change(edit_type, posted, current).map_err(PageError::Fallback)?
-        {
-            transactions.push(transaction);
+        match revision_edit::list_change(edit_type, posted, current) {
+            Ok(Some(transaction)) => transactions.push(transaction),
+            Ok(None) => {}
+            // One transaction with `+` and `-`, which only the web's
+            // auditor edit type says.
+            Err("list changes which add and remove") if *edit_type == "auditors" => {
+                let (value, initial) = posted;
+                let mut added: Vec<&String> = Vec::new();
+                for phid in value.iter().filter(|phid| !initial.contains(phid)) {
+                    if !added.contains(&phid) {
+                        added.push(phid);
+                    }
+                }
+                let mut removed: Vec<&String> = Vec::new();
+                for phid in initial.iter().filter(|phid| !value.contains(phid)) {
+                    if !removed.contains(&phid) {
+                        removed.push(phid);
+                    }
+                }
+                transactions.push(json!({
+                    "type": "auditors.edit",
+                    "value": {"+": added, "-": removed},
+                }));
+            }
+            Err(reason) => return Err(PageError::Fallback(reason)),
         }
     }
     // An edit without effect still saves the commit and publishes the

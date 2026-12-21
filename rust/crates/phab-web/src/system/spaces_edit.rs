@@ -13,8 +13,10 @@
 //! `core:edit-policy`, after the name, as the controller orders them), of
 //! spaces with global or custom policies: each new policy must keep its
 //! capability for the viewer (`validatePolicyTransaction()`). It leaves
-//! the rest to PHP (`421`, before writing): description changes
-//! (remarkup, with its mentions and files), spaces with user or project
+//! the rest to PHP (`421`, before writing): descriptions which embed
+//! files (the revisions and commits a description references get mention
+//! edges; spaces aren't subscribable, so mentioned users have no effect),
+//! spaces with user or project
 //! policies, new object policies and policies which don't exist or
 //! exclude the viewer (PHP's validation errors), view policy changes
 //! which scramble the secrets of attached files, names PHP refuses
@@ -30,7 +32,7 @@
 //! space, `spaces:default` transactions (the empty description has no
 //! effect); each policy must keep its capability for the viewer
 //! (`validatePolicyTransaction()`). Viewers without "Can Create Spaces"
-//! get PHP's policy exception. Left to PHP: descriptions, names PHP refuses,
+//! get PHP's policy exception. Left to PHP: descriptions with files, names PHP refuses,
 //! object policies, policies which don't exist or exclude the viewer
 //! (PHP's validation errors), and what the edit form leaves to PHP.
 
@@ -41,6 +43,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
+use phab_app_differential::edit::mentions::{self, Mentions, Origin};
 use phab_conduit::MethodError;
 use phab_conduit::edit::{Planned, Publication};
 use phab_core::PhidType;
@@ -178,6 +181,12 @@ async fn apply<S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    // The description's remarkup changes, expanded before transactions
+    // without effect are dropped.
+    let description = changes.iter().find_map(|change| match change {
+        Change::Description(text) => Some(text.clone()),
+        _ => None,
+    });
     // The transactions with an effect, and the columns they set.
     let mut planned = Vec::new();
     let mut columns: Vec<(&'static str, Value)> = Vec::new();
@@ -239,11 +248,20 @@ async fn apply<S: WebState>(
     // and a publish task without transactions.
     let database = state.database();
     let now = state.now();
+    let context = crate::web_edit::context(state);
+    let api = crate::web_edit::request(state, &context, viewer, serde_json::Map::new());
     let write = async {
+        let object = space.phid.as_str();
+        let mentions = plan_mentions(
+            &api,
+            (object, viewer.user.phid.as_str()),
+            description.as_deref(),
+            &mut planned,
+        ).await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
-            space.phid.as_str().to_owned(),
+            object.to_owned(),
             planned,
         )
         .await?;
@@ -273,13 +291,61 @@ async fn apply<S: WebState>(
         publication
             .write_transactions(&mut transaction, &table, now)
             .await?;
+        if let Some(mentions) = &mentions {
+            mentions.write_edges(&api, object, &mut transaction).await?;
+        }
         publication
             .schedule(&mut transaction, database, now)
             .await?;
         transaction.commit().await.map_err(phab_db::DbError::from)?;
-        Ok::<(), MethodError>(())
+        write_mentions(&api, mentions.as_ref(), &publication).await
     };
     write.await.map_err(method_error)
+}
+
+/// The mention edges of the description (`expandRemarkupBlockTransactions()`):
+/// their `core:edge` transaction, after the edit's own, in `planned`.
+async fn plan_mentions(
+    api: &phab_conduit::ApiRequest<'_>,
+    (object, actor): (&str, &str),
+    description: Option<&str>,
+    planned: &mut Vec<Planned>,
+) -> Result<Option<Mentions>, MethodError> {
+    let Some(description) = description else {
+        return Ok(None);
+    };
+    let origin = (object, actor, WEB_SOURCE);
+    let Some(mentions) = Mentions::plan(api, origin, &[description]).await? else {
+        return Ok(None);
+    };
+    let mut edge = Planned::new(SPACE, "core:edge", (json!([]), json!(mentions.phids())));
+    edge.metadata
+        .insert("edge:type".to_owned(), json!(mentions::EDGE_TYPE));
+    planned.push(edge);
+    Ok(Some(mentions))
+}
+
+/// The inverse edits of the mentions once the edit is committed, then the
+/// sub-editors' publish tasks, after the space's.
+async fn write_mentions(
+    api: &phab_conduit::ApiRequest<'_>,
+    mentions: Option<&Mentions>,
+    publication: &Publication,
+) -> Result<(), MethodError> {
+    let Some(mentions) = mentions else {
+        return Ok(());
+    };
+    let mut connection = api.context.database.pool().acquire().await?;
+    let origin = Origin {
+        object: &publication.object,
+        actor: &publication.actor,
+        content_source: publication.content_source,
+        group_id: &publication.group_id,
+    };
+    mentions
+        .write_inverse_edits(api, origin, &mut connection)
+        .await?;
+    mentions.queue_publishing(api, &mut connection).await
 }
 
 #[derive(Template)]
@@ -363,7 +429,7 @@ fn posted_description<'a, S: WebState>(
     match request.str("description") {
         Some(text)
             if !text.contains('\r')
-                && !phab_conduit::remarkup::has_object_effects(state.config(), text) =>
+                && !phab_conduit::remarkup::attaches_files(state.config(), text) =>
         {
             Ok(text)
         }
@@ -785,7 +851,11 @@ async fn insert<S: WebState>(
             (Value::Null, json!(1)),
         ));
     }
+    let context = crate::web_edit::context(state);
+    let api = crate::web_edit::request(state, &context, viewer, serde_json::Map::new());
     let write = async {
+        let text = (!description.is_empty()).then_some(description);
+        let mentions = plan_mentions(&api, (&phid, viewer.user.phid.as_str()), text, &mut planned).await?;
         let mut publication = Publication::new(
             database,
             viewer.user.phid.as_str().to_owned(),
@@ -818,10 +888,14 @@ async fn insert<S: WebState>(
         publication
             .write_transactions(&mut transaction, &table, now)
             .await?;
+        if let Some(mentions) = &mentions {
+            mentions.write_edges(&api, &phid, &mut transaction).await?;
+        }
         publication
             .schedule(&mut transaction, database, now)
             .await?;
         transaction.commit().await.map_err(phab_db::DbError::from)?;
+        write_mentions(&api, mentions.as_ref(), &publication).await?;
         i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
     };
     write.await.map_err(method_error)
