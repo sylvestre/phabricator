@@ -476,64 +476,72 @@ fn title(
             "fa-lock"
         }
         "core:edge" => {
-            let noun = match edge_type(transaction) {
-                Some(phab_db::edges::PROJECT_HAS_MEMBER) => ("member", "members"),
-                Some(crate::project_manage::WATCHER) => ("watcher", "watchers"),
-                _ => return Err(PageError::Fallback("a project edge not ported")),
-            };
-            let (Some(old), Some(new)) = (
-                crate::project_manage::edge_phids(old),
-                crate::project_manage::edge_phids(new),
-            ) else {
-                return Err(unusual());
-            };
-            let added = crate::project_manage::minus(&new, &old);
-            let removed = crate::project_manage::minus(&old, &new);
-            // `renderHandleList()`: the links, comma-separated.
-            let list = |pieces: &mut Vec<Piece>, phids: &[String]| {
-                for (index, phid) in phids.iter().enumerate() {
-                    if index > 0 {
-                        pieces.push(html(", "));
-                    }
-                    pieces.push(Piece::Link(Phid::new(phid.as_str())));
-                }
-            };
-            // The edge type's strings, with the plurals of
-            // `PhabricatorUSEnglishTranslation` (none for the edits).
-            let count = |list: &[String], (one, many): (&str, &str)| {
-                if list.len() == 1 {
-                    format!("a {one}")
-                } else {
-                    many.to_owned()
-                }
-            };
-            match (added.is_empty(), removed.is_empty()) {
-                (false, true) => {
-                    pieces.push(Piece::Html(format!(" added {}: ", count(&added, noun))));
-                    list(&mut pieces, &added);
-                }
-                (true, false) => {
-                    pieces.push(Piece::Html(format!(" removed {}: ", count(&removed, noun))));
-                    list(&mut pieces, &removed);
-                }
-                (false, false) => {
-                    pieces.push(Piece::Html(format!(
-                        " edited {}(s), added {}: ",
-                        noun.0,
-                        added.len()
-                    )));
-                    list(&mut pieces, &added);
-                    pieces.push(Piece::Html(format!("; removed {}: ", removed.len())));
-                    list(&mut pieces, &removed);
-                }
-                (true, true) => return Err(PageError::Fallback("an empty edge transaction")),
-            }
-            pieces.push(html("."));
+            edge_title(transaction, &mut pieces)?;
             "fa-link"
         }
         _ => return Err(PageError::Fallback("a project transaction not ported")),
     };
     Ok((icon, None, pieces))
+}
+
+/// The title of a member or watcher edge transaction, after its author:
+/// the edge type's strings, with the plurals of
+/// `PhabricatorUSEnglishTranslation` (none for the edits).
+fn edge_title(transaction: &Transaction, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
+    let html = |text: &str| Piece::Html(text.to_owned());
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    let noun = match edge_type(transaction) {
+        Some(phab_db::edges::PROJECT_HAS_MEMBER) => ("member", "members"),
+        Some(crate::project_manage::WATCHER) => ("watcher", "watchers"),
+        _ => return Err(PageError::Fallback("a project edge not ported")),
+    };
+    let (Some(old), Some(new)) = (
+        crate::project_manage::edge_phids(old),
+        crate::project_manage::edge_phids(new),
+    ) else {
+        return Err(PageError::Fallback("an unusual project transaction"));
+    };
+    let added = crate::project_manage::minus(&new, &old);
+    let removed = crate::project_manage::minus(&old, &new);
+    // `renderHandleList()`: the links, comma-separated.
+    let list = |pieces: &mut Vec<Piece>, phids: &[String]| {
+        for (index, phid) in phids.iter().enumerate() {
+            if index > 0 {
+                pieces.push(html(", "));
+            }
+            pieces.push(Piece::Link(Phid::new(phid.as_str())));
+        }
+    };
+    let count = |list: &[String], (one, many): (&str, &str)| {
+        if list.len() == 1 {
+            format!("a {one}")
+        } else {
+            many.to_owned()
+        }
+    };
+    match (added.is_empty(), removed.is_empty()) {
+        (false, true) => {
+            pieces.push(Piece::Html(format!(" added {}: ", count(&added, noun))));
+            list(pieces, &added);
+        }
+        (true, false) => {
+            pieces.push(Piece::Html(format!(" removed {}: ", count(&removed, noun))));
+            list(pieces, &removed);
+        }
+        (false, false) => {
+            pieces.push(Piece::Html(format!(
+                " edited {}(s), added {}: ",
+                noun.0,
+                added.len()
+            )));
+            list(pieces, &added);
+            pieces.push(Piece::Html(format!("; removed {}: ", removed.len())));
+            list(pieces, &removed);
+        }
+        (true, true) => return Err(PageError::Fallback("an empty edge transaction")),
+    }
+    pieces.push(html("."));
+    Ok(())
 }
 
 /// The edge type of an edge transaction (`head()` of its metadata).

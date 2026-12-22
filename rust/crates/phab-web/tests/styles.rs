@@ -10659,6 +10659,10 @@ async fn logged_out_visitors_see_public_objects_only() {
 /// an object the visitor can't see gives it without the cookie (the
 /// policy exception handler calls the controller).
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each page PHP shows visitors its login page on"
+)]
 async fn logged_out_visitors_get_the_login_page() {
     let Some(test_db) = setup().await else {
         return;
@@ -10686,6 +10690,37 @@ async fn logged_out_visitors_get_the_login_page() {
         ("/settings/", Some("1700000000%2C%2Fsettings%2F")),
         ("/notification/", Some("1700000000%2C%2Fnotification%2F")),
         ("/project/view/1/", None),
+        // `shouldAllowPublic()` is false: the login page comes before
+        // anything is loaded, even for objects which don't exist.
+        ("/feed/123/", Some("1700000000%2C%2Ffeed%2F123%2F")),
+        (
+            "/herald/transcript/",
+            Some("1700000000%2C%2Fherald%2Ftranscript%2F"),
+        ),
+        (
+            "/herald/transcript/9/",
+            Some("1700000000%2C%2Fherald%2Ftranscript%2F9%2F"),
+        ),
+        (
+            "/people/revisions/1/",
+            Some("1700000000%2C%2Fpeople%2Frevisions%2F1%2F"),
+        ),
+        (
+            "/people/commits/1/",
+            Some("1700000000%2C%2Fpeople%2Fcommits%2F1%2F"),
+        ),
+        (
+            "/project/members/1/",
+            Some("1700000000%2C%2Fproject%2Fmembers%2F1%2F"),
+        ),
+        ("/mail/", Some("1700000000%2C%2Fmail%2F")),
+        (
+            "/diffusion/identity/",
+            Some("1700000000%2C%2Fdiffusion%2Fidentity%2F"),
+        ),
+        // The user directory needs "Browse User Directory", "users" by
+        // default: a policy exception.
+        ("/people/", None),
     ] {
         let response = get_logged_out_with(&test_db, path, None, true).await;
         let reason = response.headers().get(FALLBACK_HEADER).cloned();
@@ -10750,7 +10785,13 @@ async fn logged_out_visitors_get_the_login_page() {
     // The advanced search form is drawn in the modern style only.
     let response = get_logged_out(&test_db, "/project/query/advanced/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
-    for path in ["/settings/", "/notification/", "/project/view/1/"] {
+    for path in [
+        "/settings/",
+        "/notification/",
+        "/project/view/1/",
+        "/feed/123/",
+        "/people/",
+    ] {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
         assert!(response.headers().get(header::SET_COOKIE).is_none());

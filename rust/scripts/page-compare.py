@@ -1168,6 +1168,50 @@ REALDATA_ANONYMOUS_PAGES = """
     /D9158/new/ /D9159/new/ /D9160/new/ /D9161/new/
 """.split()
 
+# The pages of `wip/logged-out-3` as a logged-out visitor, after
+# `seed-public-install.sh` (part of `realdata-anonymous`): standalone
+# changesets and diffs, project manage, profile and subproject pages,
+# revision inline lists, file info redirects, the restricted reviewers of
+# D9112 and D9125, and PHP's login page for what it shows only to users
+# (feed stories, people's commits, Herald transcripts, project members,
+# mail, identities).
+VISITOR_PAGES = """
+    /D9112 /D9112?id=9114 /D9112/new/ /D9125 /differential/changeset/?ref=91224
+    /differential/changeset/?ref=91450 /differential/changeset/?ref=91589
+    /differential/changeset/?ref=91613 /differential/changeset/?ref=91624
+    /differential/changeset/?ref=91733 /differential/changeset/?ref=91741
+    /differential/changeset/?ref=91786 /differential/changeset/?ref=91921
+    /differential/changeset/?ref=91962 /differential/diff/9003/ /differential/diff/954/
+    /differential/revision/paths/50/ /differential/revision/paths/51/
+    /differential/revision/paths/52/ /differential/revision/paths/53/
+    /differential/revision/paths/6/ /differential/revision/paths/7/
+    /differential/revision/paths/9155/ /differential/revision/paths/9156/
+    /differential/revision/paths/9157/ /differential/revision/paths/9158/
+    /differential/revision/paths/9159/ /differential/revision/paths/9160/
+    /diffusion/2/manage/ /diffusion/identity/ /F46 /F53 /feed/7707755231825217349/
+    /feed/7710881968825828876/ /feed/7714659477333444900/ /feed/7714659481726231595/
+    /feed/7714659488404203011/ /feed/7714659551332944156/ /feed/7714659561142864412/
+    /feed/7714659585038023575/ /feed/7714659649521414092/ /feed/7714659653348532975/
+    /feed/7714659679852477639/ /feed/7714659707703349157/
+    /file/info/PHID-FILE-jatdmjztrkswwvsdnqrv/ /herald/transcript/
+    /herald/transcript/672/ /herald/transcript/681/ /herald/transcript/682/
+    /herald/transcript/683/ /herald/transcript/698/ /herald/transcript/702/
+    /herald/transcript/707/ /herald/transcript/708/ /herald/transcript/709/
+    /herald/transcript/718/ /herald/transcript/721/ /herald/transcript/722/ /mail/
+    /people/ /people/commits/10/ /people/commits/11/ /people/commits/6/
+    /people/commits/61/ /people/commits/62/ /people/commits/63/ /people/commits/64/
+    /people/commits/65/ /people/commits/66/ /people/commits/7/ /people/commits/8/
+    /people/commits/9/ /people/logs/ /people/query/all/ /project/manage/1/
+    /project/manage/14/ /project/manage/2/ /project/manage/21/ /project/manage/3/
+    /project/manage/4/ /project/manage/5/ /project/members/25/ /project/members/26/
+    /project/members/28/ /project/members/38/ /project/members/5/ /project/members/8/
+    /project/profile/1/ /project/profile/2/ /project/profile/3/ /project/profile/4/
+    /project/profile/5/ /project/subprojects/1/ /project/subprojects/2/
+    /project/subprojects/23/ /project/subprojects/3/ /project/subprojects/34/
+    /project/subprojects/8/ /project/view/1/ /project/view/2/ /project/view/3/
+    /project/view/4/ /project/view/5/ /tag/secure-revision/
+""".split()
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -1247,7 +1291,7 @@ VIEWER_PAGES = {
     # Not a viewer: the pages of `wip/real-data`, as admin, alice or emilio.
     "realdata": REALDATA_PAGES,
     # The pages of `wip/real-data` for a logged-out visitor.
-    "realdata-anonymous": REALDATA_ANONYMOUS_PAGES,
+    "realdata-anonymous": REALDATA_ANONYMOUS_PAGES + VISITOR_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
