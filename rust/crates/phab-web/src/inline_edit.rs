@@ -6,22 +6,26 @@
 //!
 //! Ported: hiding and showing comments (`hide`, `show`), marking one done
 //! (`done`), deleting and restoring a draft (`delete`, `undelete`, and
-//! `refdelete` once confirmed), closing the editor (`cancel`) and saving
-//! the editor's text as a versioned draft (`draft`). Each writes the rows
-//! PHP's does: the comment's row as `DifferentialInlineComment::save()`
-//! saves it, the purge of its versioned drafts, and the "has draft" edge of
-//! the revision as `DifferentialRevisionDraftEngine` synchronizes it.
+//! `refdelete` once confirmed), closing the editor (`cancel`), saving
+//! the editor's text as a versioned draft (`draft`), saving it (`save`),
+//! and opening the editor: a new comment or a reply (`new`, `reply`, and
+//! the operations PHP doesn't know), or a draft (`edit`), answered with
+//! PHP's `PHUIDiffInlineCommentEditView` in its row scaffold. Each writes
+//! the rows PHP's does: the comment's row as `DifferentialInlineComment::
+//! save()` saves it, the purge of its versioned drafts, and the "has
+//! draft" edge of the revision as `DifferentialRevisionDraftEngine`
+//! synchronizes it.
 //!
 //! Left to PHP, before anything is written (421, replayed with the body):
-//! the operations which answer with the editor's or the comment's HTML
-//! (`new`, `reply`, `edit`, `save`), the confirmation dialog of
-//! `refdelete`, replies (`replyToCommentPHID`), requests PHP refuses (a bad
-//! CSRF token, a 404; comments or revisions which don't load or which the
-//! viewer may not edit, exceptions), values Rust doesn't read as PHP
-//! (attributes, draft properties, IDs which are not integers), and comments
-//! whose context PHP would compute and store in its cache
+//! the confirmation dialog of `refdelete`, replies outside `new` and
+//! `reply`, requests PHP refuses (a bad CSRF token, a 404; comments or
+//! revisions which don't load or which the viewer may not edit,
+//! changesets of other revisions, exceptions), values Rust doesn't read as
+//! PHP (attributes, draft properties, IDs which are not integers, editors
+//! without a side), and comments with a context, which the editor shows as
+//! a suggestion table and PHP computes and stores in its cache
 //! (`needInlineContext()`: a changeset with a single hunk at the top of the
-//! file, not cached yet).
+//! file).
 
 use std::sync::Arc;
 
@@ -96,6 +100,52 @@ impl Inline {
         self.transaction_phid.is_none()
     }
 
+    fn is_editing(&self) -> bool {
+        self.attributes.get("editing").is_some_and(php::is_truthy)
+    }
+
+    fn has_document_engine(&self) -> bool {
+        !matches!(
+            self.attributes.get("documentEngineKey"),
+            None | Some(Value::Null)
+        )
+    }
+
+    /// `getContentState()`: the stored state, with the comment's text.
+    fn content_state(&self) -> Result<ContentState, PageError> {
+        let mut state = match self.attributes.get("inline.state") {
+            Some(Value::Object(map)) => ContentState::read(map)?,
+            Some(Value::Array(list)) if list.is_empty() => ContentState::read(&Map::new())?,
+            _ => ContentState {
+                text: String::new(),
+                has_suggestion: false,
+                suggestion: String::new(),
+            },
+        };
+        state.text.clone_from(&self.content);
+        Ok(state)
+    }
+
+    /// `getContentStateForEdit()`: the content state, with the viewer's
+    /// versioned draft over it when one is attached.
+    fn content_state_for_edit(
+        &self,
+        draft: Option<&Map<String, Value>>,
+    ) -> Result<ContentState, PageError> {
+        match draft.and_then(|properties| properties.get("inline.state")) {
+            Some(Value::Object(map)) => ContentState::read(map),
+            Some(Value::Array(list)) if list.is_empty() => ContentState::read(&Map::new()),
+            _ => self.content_state(),
+        }
+    }
+
+    /// `setContentState()`.
+    fn set_content_state(&mut self, state: &ContentState) {
+        self.content.clone_from(&state.text);
+        self.attributes
+            .insert("inline.state".to_owned(), state.storage_map());
+    }
+
     /// The comment as the detail view reads it.
     fn view(&self) -> changeset_inlines::Inline {
         changeset_inlines::Inline {
@@ -129,16 +179,35 @@ async fn load_inline<S: WebState>(
     viewer: &WebUser,
     id: i64,
 ) -> Result<Inline, PageError> {
+    load_inline_where(state, viewer, "id = ?", id.to_string()).await
+}
+
+/// The inline comment with this PHID, if the viewer can see it
+/// (`loadCommentByPHID()`); PHP fails on the others.
+async fn load_inline_by_phid<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<Inline, PageError> {
+    load_inline_where(state, viewer, "phid = ?", phid.to_owned()).await
+}
+
+async fn load_inline_where<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    condition: &str,
+    value: String,
+) -> Result<Inline, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id, phid, authorPHID, viewPolicy, editPolicy, revisionPHID, transactionPHID, \
            changesetID, isNewFile, lineNumber, lineLength, replyToCommentPHID, fixedState, \
            content, isDeleted, attributes FROM {} \
-         WHERE id = ? AND changesetID IS NOT NULL",
+         WHERE {condition} AND changesetID IS NOT NULL",
         database.table("differential", "differential_transaction_comment")
     );
     let row = phab_db::sqlx::query(&sql)
-        .bind(id)
+        .bind(value)
         .fetch_optional(database.pool())
         .await
         .map_err(database_error)?
@@ -710,10 +779,26 @@ pub(crate) async fn edit<S: WebState>(
     // `validateCSRF()`, which throws before its 404: the Ajax error of
     // the editor's requests (other requests are PHP's).
     crate::workflow::validate_csrf(state, &viewer, &request)?;
-    if request.nonempty_str("replyToCommentPHID").is_some() {
+    let op = request.str("op").unwrap_or_default();
+    // readRequestParameters(): the comment replied to, whatever the
+    // operation; only `new` and `reply` (and the operations PHP doesn't
+    // know, which are `new`) read it here.
+    let creates = !matches!(
+        op,
+        "hide"
+            | "show"
+            | "done"
+            | "delete"
+            | "undelete"
+            | "refdelete"
+            | "cancel"
+            | "draft"
+            | "save"
+            | "edit"
+    );
+    if !creates && request.nonempty_str("replyToCommentPHID").is_some() {
         return Err(PageError::Fallback("replies to inline comments"));
     }
-    let op = request.str("op").unwrap_or_default();
     match op {
         "hide" | "show" => hide_or_show(state, &viewer, &request, op == "hide").await,
         "done" => done(state, &viewer, &request).await,
@@ -724,8 +809,345 @@ pub(crate) async fn edit<S: WebState>(
             let headers = request.headers().clone();
             save_op(state, &headers, &viewer, &request, revision_id).await
         }
-        _ => Err(PageError::Fallback("inline comment operations not ported")),
+        "edit" => open_editor(state, &viewer, &request, revision_id).await,
+        _ => create(state, &viewer, &request, op, revision_id).await,
     }
+}
+
+/// Whether PHP's cache holds the context of the comment
+/// (`inline(<phid>).context(v1)`), which the editor shows as a suggestion
+/// table Rust doesn't draw.
+async fn has_cached_context<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    inline: &Inline,
+) -> Result<bool, PageError> {
+    if inline.has_document_engine() {
+        return Ok(false);
+    }
+    let key = format!("inline({}).context(v{CONTEXT_CACHE_VERSION})", inline.phid);
+    let scope = Scope::new(state, viewer);
+    let cached = phab_app_diffusion::cache::read(&scope.request(), std::slice::from_ref(&key))
+        .await
+        .map_err(harbormaster::method_error)?;
+    Ok(cached.first().is_some_and(Option::is_some))
+}
+
+/// `newInlineContextMap()`'s test: a changeset of one hunk from the files'
+/// first lines, whose comments get a context (which PHP caches).
+fn is_simple(changeset: &phab_diff::Changeset) -> bool {
+    changeset.hunks.len() == 1
+        && changeset.hunks[0].old_offset <= 1
+        && changeset.hunks[0].new_offset <= 1
+}
+
+/// The viewer's versioned draft of the comment, attached when they edit it
+/// (`loadAndAttachVersionedDrafts()`).
+async fn attached_draft<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    inline: &Inline,
+) -> Result<Option<Map<String, Value>>, PageError> {
+    if !inline.is_editing() || inline.author_phid != viewer.user.phid {
+        return Ok(None);
+    }
+    Ok(
+        newest_draft(state, inline.phid.as_str(), viewer.user.phid.as_str())
+            .await?
+            .map(|(_, properties)| properties),
+    )
+}
+
+/// The editor's answer: `buildScaffoldForView()` of the edit view
+/// (`PHUIDiffInlineCommentEditView`, without a context), then
+/// `newInlineResponse($inline, $view, true)`.
+fn editor_answer<S: WebState>(
+    state: &S,
+    (viewer, request, setup): (&WebUser, &LoginRequest, &AnswerSetup),
+    (inline, draft): (&Inline, Option<&Map<String, Value>>),
+    (title, revision_id, on_right): (&str, i64, bool),
+) -> Result<Response, PageError> {
+    let renderer = Renderer::of(request.str("renderer"));
+    let edited = inline.content_state_for_edit(draft)?;
+    let view_inline = inline.view();
+    // getContentStateMapForEdit().
+    let mut wire = view_inline.content_state_map();
+    wire["active"] = edited.storage_map();
+    let action = format!("/differential/comment/inline/edit/{revision_id}/");
+    let mut resources = Resources::new(setup.block);
+    let view =
+        crate::diffusion::inline_edit::scaffold(&mut resources, renderer, on_right, |resources| {
+            crate::diffusion::inline_edit::render_editor(
+                resources,
+                viewer,
+                setup,
+                (&view_inline, &action),
+                title,
+                &edited.text,
+                on_right,
+            )
+        });
+    answer(
+        state,
+        request.headers(),
+        &resources,
+        crate::diffusion::inline_edit::editor_payload(inline.id, &wire, &view),
+    )
+}
+
+/// `getBool('on_right')`, which the editor's requests send.
+fn on_right(request: &LoginRequest) -> Result<bool, PageError> {
+    crate::diffusion::inline_edit::php_bool(request, "on_right")
+        .ok_or(PageError::Fallback("editors without a side"))
+}
+
+/// `edit`: the editor of the viewer's draft, saved first when it wasn't
+/// being edited or the post has a content state, with the versioned draft
+/// PHP shows otherwise. Comments with a context (a suggestion table) are
+/// PHP's.
+async fn open_editor<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    revision_id: i64,
+) -> Result<Response, PageError> {
+    let comment_id =
+        int_param(request, "id")?.ok_or(PageError::Fallback("inline comments which don't load"))?;
+    let on_right = on_right(request)?;
+    let setup = answer_setup(state, viewer, request).await?;
+    let actor = viewer.user.phid.clone();
+    let revision = visible_revision(state, viewer, revision_id).await?;
+    let mut inline = load_for_edit(state, viewer, comment_id, &revision).await?;
+    if has_cached_context(state, viewer, &inline).await? {
+        return Err(PageError::Fallback("inline comments with a context"));
+    }
+    let mut dirty = false;
+    if !inline.is_editing() {
+        inline.is_deleted = false;
+        inline.attributes.insert("editing".to_owned(), json!(true));
+        dirty = true;
+    }
+    let mut draft = None;
+    if request.bool("hasContentState") {
+        inline.set_content_state(&ContentState::from_request(request));
+        dirty = true;
+    } else {
+        draft = attached_draft(state, viewer, &inline).await?;
+    }
+    let response = editor_answer(
+        state,
+        (viewer, request, &setup),
+        (&inline, draft.as_ref()),
+        ("Edit Inline Comment", revision_id, on_right),
+    )?;
+    if dirty {
+        has_draft_content(state, &revision, &actor).await?;
+        save(state, inline, &revision, &actor).await?;
+    }
+    Ok(response)
+}
+
+/// `new` and `reply` (and the operations PHP doesn't know): the comment
+/// created on the changeset (a reply where the comment it replies to is),
+/// saved deleted, then undeleted with its initial content state, "Done" as
+/// a draft when the viewer wrote the revision; the answer is the editor.
+/// Comments PHP gives a context (one-hunk changesets from the first
+/// lines, whose context it computes and caches) are PHP's, before
+/// anything is written.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one operation, as PHP's controller runs it"
+)]
+async fn create<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    op: &str,
+    revision_id: i64,
+) -> Result<Response, PageError> {
+    use crate::diffusion::inline_edit::php_int;
+
+    let reply_to = match request.nonempty_str("replyToCommentPHID") {
+        Some(phid) => Some(load_inline_by_phid(state, viewer, phid).await?),
+        None if request.str("replyToCommentPHID").is_some() => {
+            // An empty one is saved as such.
+            return Err(PageError::Fallback("replies to inline comments"));
+        }
+        None => None,
+    };
+    let on_right = on_right(request)?;
+    // A reply takes the location of the comment it replies to.
+    let (changeset_id, is_new, number, length) = if let Some(parent) = &reply_to {
+        (
+            parent.changeset_id,
+            parent.is_new_file,
+            parent.line_number,
+            parent.line_length,
+        )
+    } else {
+        let changeset_id = php_int(request, "changesetID")?
+            .ok_or(PageError::Fallback("changesets which don't load"))?;
+        let number =
+            php_int(request, "number")?.ok_or(PageError::Fallback("comments without a line"))?;
+        let length =
+            php_int(request, "length")?.ok_or(PageError::Fallback("comments without a line"))?;
+        (changeset_id, request.bool("is_new"), number, length)
+    };
+    if number < 0 || length < 0 {
+        return Err(PageError::Fallback("comments on negative lines"));
+    }
+    let start_offset = php_int(request, "startOffset")?;
+    let end_offset = php_int(request, "endOffset")?;
+    let document_engine_key = request.str("documentEngineKey").map(str::to_owned);
+    let setup = answer_setup(state, viewer, request).await?;
+    let actor = viewer.user.phid.clone();
+    // createComment(): the revision, then the changeset, which must be
+    // one of the revision's diffs.
+    let revision = visible_revision(state, viewer, revision_id).await?;
+    let changeset = phab_diff::storage::load_changesets_by_id(state.database(), &[changeset_id])
+        .await
+        .map_err(|error| match error {
+            phab_diff::storage::StorageError::Database(error) => internal(error),
+            _ => PageError::Fallback("hunks Rust can't read"),
+        })?
+        .pop()
+        .ok_or(PageError::Fallback("changesets which don't load"))?;
+    let diff_id = storage::load_changeset_diff_ids(state.database(), &[changeset_id])
+        .await?
+        .remove(&changeset_id)
+        .ok_or(PageError::Fallback("changesets which don't load"))?;
+    let diff = match crate::diff_page::load_diff(state, viewer, diff_id).await {
+        Ok(diff) => diff,
+        Err(PageError::NotFound | PageError::PolicyDenied | PageError::Rejected(_)) => {
+            return Err(PageError::Fallback("changesets which don't load"));
+        }
+        Err(error) => return Err(error),
+    };
+    if diff.revision_id != Some(revision.id) {
+        return Err(PageError::Fallback("changesets of other revisions"));
+    }
+    if document_engine_key.is_none() && is_simple(&changeset) {
+        return Err(PageError::Fallback(
+            "inline comments whose context PHP caches",
+        ));
+    }
+    has_draft_content(state, &revision, &actor).await?;
+
+    let mut attributes = Map::new();
+    attributes.insert("editing".to_owned(), json!(true));
+    attributes.insert("startOffset".to_owned(), json!(start_offset));
+    attributes.insert("endOffset".to_owned(), json!(end_offset));
+    if let Some(key) = &document_engine_key {
+        attributes.insert("documentEngineKey".to_owned(), json!(key));
+    }
+    let mut inline = Inline {
+        id: 0,
+        phid: Phid::generate(phab_core::phid::PhidType::TRANSACTION_COMMENT, None),
+        author_phid: actor.clone(),
+        view_policy: "public".to_owned(),
+        edit_policy: actor.as_str().to_owned(),
+        revision_phid: Some(revision.phid.clone()),
+        transaction_phid: None,
+        changeset_id,
+        is_new_file: is_new,
+        line_number: number,
+        line_length: length,
+        reply_to: reply_to
+            .as_ref()
+            .map(|parent| parent.phid.as_str().to_owned()),
+        // Your own inlines on your own revisions are "Done" by default.
+        fixed_state: (revision.author_phid.as_ref() == Some(&actor)).then(|| "draft".to_owned()),
+        content: String::new(),
+        is_deleted: true,
+        attributes,
+    };
+    if request.bool("hasContentState") {
+        inline.set_content_state(&ContentState::from_request(request));
+    }
+    let initial = inline.content_state()?;
+    let title = if op == "reply" {
+        "Reply to Inline Comment"
+    } else {
+        "New Inline Comment"
+    };
+    // Saved deleted, reloaded, then undeleted with its initial state.
+    inline.id = insert_row(state, &inline).await?;
+    purge_drafts(state, &inline.phid, &actor).await?;
+    synchronize(state, &revision, &actor).await?;
+    // setContentSuggestionText(getDefaultSuggestionText()): null without a
+    // context, which the storage map keeps.
+    let mut initial_map = initial.storage_map();
+    initial_map["suggestionText"] = Value::Null;
+    inline
+        .attributes
+        .insert("inline.state.initial".to_owned(), initial_map.clone());
+    inline.content.clone_from(&initial.text);
+    inline
+        .attributes
+        .insert("inline.state".to_owned(), initial_map);
+    inline.is_deleted = false;
+    let response = editor_answer(
+        state,
+        (viewer, request, &setup),
+        (&inline, None),
+        (title, revision_id, on_right),
+    )?;
+    save(state, inline, &revision, &actor).await?;
+    Ok(response)
+}
+
+/// `PhabricatorVersionedDraft::purgeDrafts()`.
+async fn purge_drafts<S: WebState>(
+    state: &S,
+    object: &Phid,
+    viewer: &Phid,
+) -> Result<(), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "DELETE FROM {} WHERE objectPHID = ? AND authorPHID = ?",
+        database.table("draft", "draft_versioneddraft")
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(object.as_str())
+        .bind(viewer.as_str())
+        .execute(database.pool())
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+/// The `INSERT` of a new comment (`LiskDAO::insert()`), its ID.
+async fn insert_row<S: WebState>(state: &S, inline: &Inline) -> Result<i64, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "INSERT INTO {} (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, \
+         commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, \
+         revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, \
+         replyToCommentPHID, attributes) \
+         VALUES (?, NULL, ?, 'public', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        database.table("differential", "differential_transaction_comment")
+    );
+    let inserted = phab_db::sqlx::query(&sql)
+        .bind(inline.phid.as_str())
+        .bind(inline.author_phid.as_str())
+        .bind(inline.author_phid.as_str())
+        .bind(&inline.content)
+        .bind(LEGACY_SOURCE)
+        .bind(i64::from(inline.is_deleted))
+        .bind(state.now())
+        .bind(state.now())
+        .bind(inline.revision_phid.as_ref().map(Phid::as_str))
+        .bind(inline.changeset_id)
+        .bind(i64::from(inline.is_new_file))
+        .bind(inline.line_number)
+        .bind(inline.line_length)
+        .bind(inline.fixed_state.as_deref())
+        .bind(inline.reply_to.as_deref())
+        .bind(encode_attributes(inline.attributes.clone()))
+        .execute(database.pool())
+        .await
+        .map_err(database_error)?;
+    i64::try_from(inserted.last_insert_id()).map_err(internal)
 }
 
 /// `hide` and `show`: the viewer's hidden comments, by ID

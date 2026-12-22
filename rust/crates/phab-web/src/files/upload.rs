@@ -20,8 +20,10 @@
 //! JPEG files only, `phab_app_files::image`) and storage other than MySQL; posts
 //! of the upload form without a file, with an empty file or one larger
 //! than PHP's `upload_max_filesize` (2 MB), or which aren't plain
-//! multipart forms; the upload dialog itself (its form, which a workflow shows), and files of
-//! the dialog the viewer can't see (PHP's policy exception).
+//! multipart forms; the upload dialog's page outside a workflow, and
+//! files of the dialog the viewer can't see (PHP's policy exception). The
+//! dialog's form, which a workflow shows, and its error when no file was
+//! chosen are Rust's.
 //!
 //! In the Phabricator style, the upload form is PHP's page byte for byte
 //! (the file control marked "Required", the name, the view policy of a

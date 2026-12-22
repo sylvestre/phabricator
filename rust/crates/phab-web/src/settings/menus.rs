@@ -298,8 +298,8 @@ pub(crate) async fn timezone<S: WebState>(
                 dialog.children = Some(crate::phui::views::LazyHtml(Arc::new(move |resources| {
                     crate::phui::form::layout_view(resources, &user_name, &controls)
                 })));
-                dialog.cancel_uri = "Cancel".to_owned();
-                dialog.cancel_text = "Cancel".to_owned();
+                "Cancel".clone_into(&mut dialog.cancel_uri);
+                "Cancel".clone_into(&mut dialog.cancel_text);
                 dialog.submit = Some("Change Timezone".to_owned());
             }
             return crate::workflow::dialog_in(state, &viewer, &request, resources, &dialog);
