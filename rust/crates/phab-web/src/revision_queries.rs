@@ -118,6 +118,39 @@ fn evaluates(values: Values, token: &str) -> bool {
     }
 }
 
+/// `parseDateTime()`'s epochs: digits above 30000000 (smaller numbers
+/// are read as dates by `strtotime()`).
+fn parse_epoch(text: &str) -> Option<i64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) || text.len() > 18 {
+        return None;
+    }
+    text.parse().ok().filter(|value| *value > 30_000_000)
+}
+
+/// `strtotime()` of a `YYYY-MM-DD` date (two-digit month and day, a valid
+/// day of a year after 1970) in `zone`: its midnight.
+fn parse_ymd(text: &str, zone: &jiff::tz::TimeZone) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || ![0..4, 5..7, 8..10]
+            .into_iter()
+            .all(|range| bytes[range].iter().all(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    let year: i16 = text[0..4].parse().ok()?;
+    let month: i8 = text[5..7].parse().ok()?;
+    let day: i8 = text[8..10].parse().ok()?;
+    if year <= 1970 {
+        return None;
+    }
+    let date = jiff::civil::Date::new(year, month, day).ok()?;
+    let zoned = date.to_zoned(zone.clone()).ok()?;
+    Some(zoned.timestamp().as_second()).filter(|epoch| *epoch > 0)
+}
+
 /// A saved revision query which Rust runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RevisionQuery {
@@ -128,6 +161,9 @@ pub(crate) struct RevisionQuery {
     /// `createdStart` and `createdEnd`: `null`, or the empty string the
     /// form posts.
     pub(crate) created: [Option<String>; 2],
+    /// The fulltext `query` (`PhabricatorFulltextEngine`'s field):
+    /// `null`, or the text.
+    pub(crate) query: Option<String>,
     pub(crate) order: Option<String>,
     pub(crate) bucket: Option<String>,
 }
@@ -198,16 +234,24 @@ impl RevisionQuery {
             Some(_) => Err(PageError::Fallback("unusual saved query parameters")),
         };
         let created = [text("createdStart")?, text("createdEnd")?];
-        if created.iter().flatten().any(|date| !date.is_empty())
-            || ["modifiedStart", "modifiedEnd"]
-                .iter()
-                .any(|name| get(name).is_some())
+        // The creation dates are read by [`Self::created_epochs()`]; the
+        // modification dates are hidden fields only Conduit sets.
+        if ["modifiedStart", "modifiedEnd"]
+            .iter()
+            .any(|name| get(name).is_some())
         {
             return Err(PageError::Fallback("saved queries with dates"));
         }
-        if text("query")?.is_some_and(|query| !query.is_empty()) {
-            return Err(PageError::Fallback("fulltext search queries"));
+        // A date PHP can't parse is an error of the form (shown on every
+        // page of the query), and other texts are `strtotime()`'s.
+        if created.iter().flatten().any(|text| {
+            !text.is_empty()
+                && parse_epoch(text).is_none()
+                && parse_ymd(text, &jiff::tz::TimeZone::UTC).is_none()
+        }) {
+            return Err(PageError::Fallback("dates Rust doesn't parse like PHP"));
         }
+        let query = text("query")?;
         for name in ["affectedPaths", "ids", "phids"] {
             match get(name) {
                 None => {}
@@ -231,9 +275,38 @@ impl RevisionQuery {
             key: key.to_owned(),
             tokens,
             created,
+            query,
             order,
             bucket,
         })
+    }
+
+    /// `createdStart` and `createdEnd` as `PhabricatorSearchDateField`
+    /// reads them for the query (`parseDateTime()`): nothing when empty,
+    /// an epoch above 30000000 as it is, and a `YYYY-MM-DD` date at
+    /// midnight in the viewer's time zone (`parseLocalTime()`'s
+    /// `strtotime()`); other texts (`7 days ago`, and the errors PHP shows
+    /// for what it can't parse) are PHP's.
+    pub(crate) async fn created_epochs<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+    ) -> Result<(Option<i64>, Option<i64>), PageError> {
+        let mut epochs = [None, None];
+        for (epoch, text) in epochs.iter_mut().zip(&self.created) {
+            let Some(text) = text.as_deref().filter(|text| !text.is_empty()) else {
+                continue;
+            };
+            *epoch = Some(match parse_epoch(text) {
+                Some(value) => value,
+                None => {
+                    let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+                    parse_ymd(text, &zone)
+                        .ok_or(PageError::Fallback("dates Rust doesn't parse like PHP"))?
+                }
+            });
+        }
+        Ok((epochs[0], epochs[1]))
     }
 
     /// The bucket the results are grouped in (`getResultBucket()`): one
@@ -292,6 +365,8 @@ impl RevisionQuery {
             statuses: evaluate("statuses"),
             subscribers: evaluate("subscriberPHIDs"),
             projects: evaluate("projectPHIDs"),
+            created: (None, None),
+            query: self.query.clone().filter(|query| !query.is_empty()),
         }
     }
 
@@ -670,7 +745,9 @@ pub(crate) async fn save_from_get<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     // What Rust runs and shows like PHP, before saving.
-    RevisionQuery::from_parameters("", &parameters, false)?;
+    RevisionQuery::from_parameters("", &parameters, false)?
+        .created_epochs(state, viewer)
+        .await?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE_CLASS,
@@ -955,6 +1032,32 @@ mod tests {
     }
 
     #[test]
+    fn dates_read_as_php_reads_them() {
+        let paris = jiff::tz::TimeZone::get("Europe/Paris").unwrap_or(jiff::tz::TimeZone::UTC);
+        assert_eq!(parse_epoch("1700000000"), Some(1_700_000_000));
+        assert_eq!(parse_epoch("20160101"), None);
+        assert_eq!(parse_epoch("1700000000x"), None);
+        assert_eq!(parse_ymd("2026-01-15", &paris), Some(1_768_431_600));
+        assert_eq!(
+            parse_ymd("2026-01-15", &jiff::tz::TimeZone::UTC),
+            Some(1_768_435_200)
+        );
+        assert_eq!(parse_ymd("2026-1-15", &paris), None);
+        assert_eq!(parse_ymd("2026-02-29", &paris), None);
+        assert_eq!(parse_ymd("1970-01-01", &paris), None);
+        for parameters in [
+            json!({"createdStart": "2026-01-15", "createdEnd": "1700000000"}),
+            json!({"query": "crash"}),
+            json!({"bucket": "action"}),
+        ] {
+            assert!(
+                RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_ok(),
+                "{parameters}"
+            );
+        }
+    }
+
+    #[test]
     fn saved_queries_evaluate_their_functions() {
         let query = RevisionQuery::from_parameters(
             "k",
@@ -987,10 +1090,11 @@ mod tests {
         for parameters in [
             json!({"authorPHIDs": ["members(PHID-PROJ-a)"]}),
             json!({"createdStart": "7 days ago"}),
-            json!({"query": "crash"}),
+            json!({"createdEnd": "2026-02-30"}),
+            json!({"createdEnd": "1234"}),
+            json!({"modifiedStart": "1700000000"}),
             json!({"order": "relevance"}),
             json!({"order": ""}),
-            json!({"bucket": "action"}),
             json!({"ids": [1]}),
         ] {
             assert!(

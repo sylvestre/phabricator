@@ -790,10 +790,11 @@ async fn render_saved_of<S: WebState>(
     let name = ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = RevisionQuery::load_any(state, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
-    let constraints = saved.constraints(
+    let mut constraints = saved.constraints(
         &viewer.user.phid,
         state.config().truthy("differential.close-on-accept"),
     );
+    constraints.created = saved.created_epochs(state, viewer).await?;
     // A bucketed query pages by the bucket's page size, then groups the
     // page by the responsible users' required action.
     let bucket = saved.result_bucket();
@@ -919,6 +920,7 @@ async fn saved_controls<S: WebState>(
                 let value = match name.as_str() {
                     "createdStart" => saved.created[0].clone(),
                     "createdEnd" => saved.created[1].clone(),
+                    "query" => Some(saved.query.clone().unwrap_or_default()),
                     _ => value,
                 };
                 Control::Text {
