@@ -7759,14 +7759,20 @@ Stays PHP's: revision pages with a restricted reviewer (D9112), `/D…/new/` and
 queries and queries with parameters, `/people/` (the "Browse User Directory" capability isn't
 ported), Diffusion's other views.
 
-Evidence (dump `cebu-20261222.sql`: `/tmp` was emptied by a reboot, so the copies come from a
-new dump of the dev database). Anonymous probe on fresh copies after `seed-public-install.sh`:
-18 / 25 / 0 before, 34 / 9 / 0 after on the same 43 pages; 49 / 12 / 0 on the 61 pages of the
-extended list, with no cookie, an `A/` cookie and an encoded `A%2F` cookie; 67 / 11 / 0 with
-`--imported` (R2's history imported). page-compare on a fresh copy: alice 850 / 10 / 4, admin
-906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail 42 / 0 / 0, leftovers 69 / 20 / 0 as alice
-and admin, timelines 3 / 0 / 0 as alice and admin. Fallback sites 3,464 → 3,474 (common 261 →
-261).
+Evidence. Before the merge of `rust-port` 7d4d9a0e87 (fresh copies of a dump made after `/tmp`
+was emptied by a reboot): anonymous probe 18 / 25 / 0 before, 34 / 9 / 0 after on the same 43
+pages; 49 / 12 / 0 on the 61 pages of the extended list, with no cookie, an `A/` cookie and an
+encoded `A%2F` cookie; 67 / 11 / 0 with `--imported` (R2's history imported). After the merge,
+on a fresh copy: alice 850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail
+42 / 0 / 0, leftovers 69 / 20 / 0 as alice and 68 / 21 / 0 as admin (`/feed/?userPHIDs=viewer()`
+fell back on "setup issues PHP hasn't recorded", unrelated to visitors), timelines 3 / 0 / 0 as
+both; then, on the same copy made public after `seed-long-timelines.sh`, anonymous 47 / 14 / 0
+with each cookie: `/` and `/home/` fall back on "an overheated feed query" because the seeded
+comments on D2 fill the feed with stories a visitor can't see (PHP draws the page). Full
+parity run on two fresh copies (fab60, fab61): writes 1126 / 1 / 0 (1127), web-writes 1897 / 39 / 0
+(1936), verdicts == scenarios, as at `rust-port`. Workspace
+tests 2162 passed / 0 failed. Fallback sites 3,463 at `rust-port` 7d4d9a0e87 → 3,473 (common
+261 → 261).
 
 ## 2026-12-22: image caches (branch `wip/image-cache`)
 
