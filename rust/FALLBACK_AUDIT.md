@@ -272,6 +272,8 @@ Warm, after (fab61): 21 URLs (76 requests) fall back, 36 (109) before; per viewe
 
 Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 104 visitor pages of this branch (`VISITOR_PAGES`); project pages compared as admin and as a visitor (`/project/manage/1-5/`, `/project/view/1-5/`, `/project/profile/1-5/`, `/tag/secure-revision/`: same).
 
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2035 / 52 / 0 (as before); page-compare on a fresh copy alice 851 / 9 / 4, admin 911 / 17 / 4, common 63 / 16 / 0, `realdata` 302 / 0 / 4, `anonymous` 55 / 6 / 0, `realdata-anonymous` 281 / 0 / 5 (D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

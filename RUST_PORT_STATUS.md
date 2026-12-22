@@ -8004,3 +8004,39 @@ Branch `wip/real-data`, from `rust-port` a0654344f4: which fallbacks the Mozilla
   common 63 / 16 / 0, `--imported` 855 / 22 / 4, `realdata` (as admin) 302 / 0 / 4, then
   public: `realdata-anonymous` 177 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with
   MySQL 2173 passed / 0 failed, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-22 (logged-out visitors, project timelines)
+
+Branch `wip/logged-out-3`, from `rust-port` 1450c756b8: what a logged-out visitor of a public
+install sends to PHP, by `scripts/fallback-sweep.py --viewers anonymous`, and the project
+timelines real data has.
+
+- **Users-only controllers** (`shouldAllowPublic()` false, checked one by one): the `UsersOnly`
+  extractor gives PHP's login page (with `next_uri`) before anything loads: feed stories,
+  people's revisions, commits and activity logs, Herald transcripts, project members, revision
+  affected paths, `/mail/`, Diffusion identities and manage pages.
+- **Visitor pages**: standalone changesets (page only: the Ajax answers write view state),
+  diffs, revision inline lists, project Manage and subproject pages, `/file/info/` (an
+  absolute `Location`, as PHP, for users too; files attached to visible objects are visible to
+  visitors, `hasAutomaticCapability()`), the login page for a diff the visitor can't see, the
+  user directory's "Browse User Directory" capability (`people.browse`), "Restricted Project"
+  reviewers with PHP's hovercard (D9112, D9125). The subprojects page's "Create Subproject"
+  action is disabled again when the viewer can't edit (a struct update overrode it).
+- **Project timelines** (`project_manage_page.rs`): creation, icon, color, policies (global, and
+  projects the viewer sees; at creation and changed) and member and watcher edges, grouped as
+  `groupDisplayTransactions()` groups them, titles before events as `buildEvents()` renders.
+- Visitor: Rust draws 2,829 of 2,918 URLs (636 of 2,916 before); what stays PHP's: PHP's 404 and
+  500 pages for visitors (65 changesets and diffs), the application lists visitors open (13),
+  comment histories and buildables (4), the seeded commits (7). Warm, four viewers: 36 URLs (109
+  requests) → 21 (76).
+- page-compare: `realdata-anonymous` gains the branch's 104 visitor pages (`VISITOR_PAGES`).
+- Shared files touched: `viewer.rs` (`UsersOnly`), `changeset_inlines.rs`, `revision_view/mod.rs`
+  (restricted handles), `apps/files` (`File::subject`), `apps/differential/diff_search.rs`,
+  `apps/harbormaster/web.rs` (`TransactionTable::Project`), `project_manage.rs` (helpers made
+  `pub(crate)`), `scripts/page-compare.py` (the `next_uri` cookie's time normalized).
+- Checks: `parity-all.sh` on two fresh copies (fab62, fab63): writes 1194 / 9 / 0 (1203),
+  web-writes 2035 / 52 / 0 (2087), as before. page-compare on a fresh fab64: alice 851 / 9 / 4
+  (850 / 10 / 4 before), admin 911 / 17 / 4 (908 / 20 / 4), common 63 / 16 / 0, `realdata` 302 /
+  0 / 4, then public: `anonymous` 55 / 6 / 0 (49 / 12 / 0), `realdata-anonymous` 281 / 0 / 5
+  (177 / 0 / 5, plus the 104 new pages); every DIFFERENT is D9115's. Workspace tests with MySQL
+  2174 passed / 0 failed, nginx routing ok, fmt and clippy clean.
