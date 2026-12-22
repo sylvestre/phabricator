@@ -92,7 +92,7 @@ pub(crate) fn workflow_request(
 
 /// A refusal answering a workflow request: PHP's error dialogs, which
 /// Rust doesn't draw, so PHP answers.
-fn in_workflow(error: PageError) -> PageError {
+pub(crate) fn in_workflow(error: PageError) -> PageError {
     match error {
         PageError::NotFound
         | PageError::PolicyDenied

@@ -50,7 +50,7 @@ use crate::harbormaster::{Scope, method_error};
 use crate::login::request::LoginRequest;
 use crate::phui::form::Control;
 use crate::phui::page::Chrome;
-use crate::phui::views::{Crumb, ObjectBox};
+use crate::phui::views::{Crumb, Dialog, LazyHtml, ObjectBox};
 use crate::phui::{Attrs, Resources, phutil_tag};
 use crate::policy_control::Policies;
 use crate::project_edit::{self, PolicyField};
@@ -263,10 +263,20 @@ pub(crate) async fn upload_dialog<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
+    let path = uri.path().to_owned();
     let request = LoginRequest::new(method, uri, headers.clone(), &body);
     let is_form_post =
         request.is_post() && request.exists("__form__") && !request.exists("__getmethod__");
-    if !is_form_post || request.nonempty_str("__dialog__").is_none() {
+    if !is_form_post {
+        // The dialog, which the remarkup toolbar's "Upload File" opens
+        // with a workflow; its page is PHP's.
+        if !crate::workflow::is_workflow(&request) {
+            return Err(PageError::Fallback("the upload dialog's page"));
+        }
+        let dialog = upload_form_dialog(state, &path, None)?;
+        return crate::workflow::dialog(state, &viewer, &request, &dialog).await;
+    }
+    if request.nonempty_str("__dialog__").is_none() {
         return Err(PageError::Fallback("the upload dialog"));
     }
     let token = request.str("__csrf__").unwrap_or_default();
@@ -282,20 +292,19 @@ pub(crate) async fn upload_dialog<S: WebState>(
         .map(Phid::new)
         .collect();
     if phids.is_empty() {
-        // PHP's dialog with its error.
-        return Err(PageError::Fallback("the upload dialog"));
+        return missing_file(state, &viewer, &request, &path).await;
     }
     let candidates = files::load_by_phids(state.database(), &phids).await?;
     let found = candidates.len();
+    if found == 0 {
+        return missing_file(state, &viewer, &request, &path).await;
+    }
     let scope = Scope::new(state, &viewer);
     let visible = files::search::visible_files(&scope.request(), candidates)
         .await
         .map_err(method_error)?;
     if visible.len() != found {
         return Err(PageError::Fallback("files the viewer can't see"));
-    }
-    if visible.is_empty() {
-        return Err(PageError::Fallback("the upload dialog"));
     }
     // `PhabricatorFileQuery` returns them by ID, newest first.
     let mut visible = visible;
@@ -311,6 +320,58 @@ pub(crate) async fn upload_dialog<S: WebState>(
         })
         .collect();
     Ok(ajax(state, &headers, &json!({ "files": results })))
+}
+
+/// The upload dialog (`newDialog()` of the controller): the file control
+/// (several files unless `single/`), "Required" until a post without a
+/// file shows `error`.
+fn upload_form_dialog<S: WebState>(
+    state: &S,
+    path: &str,
+    error: Option<&str>,
+) -> Result<Dialog, PageError> {
+    let single = path.ends_with("/single/");
+    let chunk_threshold = storage::Engines::from_config(state.config())
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let control = Control::FileUpload {
+        label: "Upload File".to_owned(),
+        name: "filePHIDs".to_owned(),
+        multiple: !single,
+        chunk_threshold,
+    };
+    let control = match error {
+        None => Control::Required(Box::new(control)),
+        Some(_) => Control::Error(Box::new(control), "Required".to_owned()),
+    };
+    Ok(Dialog {
+        title: "File".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        errors: error.map(str::to_owned).into_iter().collect(),
+        children: Some(LazyHtml(Arc::new(move |resources: &mut Resources| {
+            // `appendForm()`: the form's layout view.
+            crate::phui::form::layout_view(resources, "", std::slice::from_ref(&control))
+        }))),
+        submit: Some("Upload".to_owned()),
+        cancel_uri: "/".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    })
+}
+
+/// The dialog with its error, after a post which chose no file (or files
+/// which don't exist), to a workflow; its page is PHP's.
+async fn missing_file<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    path: &str,
+) -> Result<Response, PageError> {
+    if !crate::workflow::is_ajax(request) || crate::workflow::is_quicksand(request) {
+        return Err(PageError::Fallback("the upload dialog's page"));
+    }
+    let dialog = upload_form_dialog(state, path, Some("You must choose a file to upload."))?;
+    crate::workflow::dialog(state, viewer, request, &dialog).await
 }
 
 /// PHP's `upload_max_filesize` on Mozilla's install: larger files are

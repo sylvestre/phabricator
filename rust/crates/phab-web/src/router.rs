@@ -566,7 +566,8 @@ fn differential<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/differential/revision/closedetails/{phid}/",
-            routing::get(revision_pages::close_details::<S>),
+            routing::get(revision_pages::close_details::<S>)
+                .post(revision_pages::close_details::<S>),
         )
         .route(
             "/differential/revision/inlines/{id}/",

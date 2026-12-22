@@ -1,0 +1,142 @@
+[
+ {
+  "name": "the upload dialog of the remarkup toolbar",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the upload dialog, in metadata block 4",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "4"
+  }
+ },
+ {
+  "name": "the upload dialog of a single file",
+  "path": "/file/uploaddialog/single/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the upload dialog posted without a file (its error)",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "filePHIDs": ""
+  }
+ },
+ {
+  "name": "the upload dialog of a single file posted without a file",
+  "path": "/file/uploaddialog/single/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2"
+  }
+ },
+ {
+  "name": "the upload dialog posted with a file which doesn't exist",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "filePHIDs": "PHID-FILE-nosuchfile0000000"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser two hours ahead",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the time zone dialog with a guess",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "guess": "Africa/Cairo"
+  }
+ },
+ {
+  "name": "the time zone dialog with a guess it doesn't list",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "guess": "America/New_York"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser five and a half hours ahead",
+  "path": "/settings/timezone/-330/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser in agreement",
+  "path": "/settings/timezone/0/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the commit close explanation of a transaction",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the commit close explanation of a transaction which doesn't exist",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-nosuchxact00000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the quote of a comment with links",
+  "path": "/transactions/quote/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "T1"
+  }
+ }
+]

@@ -272,6 +272,16 @@ pub(crate) enum Control {
         label: String,
         name: String,
     },
+    /// `PHUIFormFileControl`: the file input of the `phui-file-upload`
+    /// behavior, which uploads to `/file/dropupload/` and posts the
+    /// files' PHIDs as `name`; several files when `multiple`, and the
+    /// storage's chunk threshold.
+    FileUpload {
+        label: String,
+        name: String,
+        multiple: bool,
+        chunk_threshold: Option<i64>,
+    },
     /// `AphrontFormHandlesControl` without a label: the values as hidden
     /// inputs (`<name>[]`).
     Handles {
@@ -368,6 +378,7 @@ impl Control {
             | Self::FlagColors { label, .. }
             | Self::Radio { label, .. }
             | Self::File { label, .. }
+            | Self::FileUpload { label, .. }
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
             | Self::SubmitButton { .. }
@@ -400,6 +411,7 @@ impl Control {
             Self::Instructions(_) | Self::Html(_) => "",
             Self::Radio { .. } => "aphront-form-control-radio",
             Self::File { .. } => "aphront-form-file-text",
+            Self::FileUpload { .. } => "phui-form-file-upload",
             Self::Handles { .. } => "aphront-form-control-handles",
             Self::Divider => "aphront-form-control-divider",
             Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
@@ -453,6 +465,40 @@ impl Control {
                 &Attrs::new().with("type", "file").with("name", name),
                 None,
             ),
+            Self::FileUpload {
+                name,
+                multiple,
+                chunk_threshold,
+                ..
+            } => {
+                resources.init_behavior_with(
+                    "phui-file-upload",
+                    json!({
+                        "fileInputID": id,
+                        "inputName": name,
+                        "uploadURI": "/file/dropupload/",
+                        "chunkThreshold": chunk_threshold,
+                    }),
+                );
+                // No value: no `<name>_default` input.
+                phutil_tag(
+                    "input",
+                    &Attrs::new()
+                        .with("type", "file")
+                        .with(
+                            "multiple",
+                            if *multiple {
+                                A::from("multiple")
+                            } else {
+                                A::Null
+                            },
+                        )
+                        .with("name", format!("{name}_raw"))
+                        .with("id", id)
+                        .with("disabled", A::Null),
+                    None,
+                )
+            }
             Self::Handles { name, values } => values
                 .iter()
                 .map(|value| {
