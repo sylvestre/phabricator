@@ -4470,6 +4470,10 @@ async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, its fallbacks, then a commit still parsing"
+)]
 async fn commit_pages_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -4537,10 +4541,6 @@ async fn commit_pages_render_in_the_phabricator_style() {
         (format!("/R1:{hash}?diff=1"), "query parameters"),
         ("/R1:20fb56".to_owned(), "abbreviated commit hashes"),
         (
-            "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c".to_owned(),
-            "a commit not imported yet, or unknown",
-        ),
-        (
             "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5".to_owned(),
             "empty commits",
         ),
@@ -4548,6 +4548,14 @@ async fn commit_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, &path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // A commit Git doesn't know: PHP's 404.
+    let response = get(
+        &test_db,
+        "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     commit_revisions_render(&test_db, hash).await;
     test_db
         .execute(
@@ -4558,6 +4566,23 @@ async fn commit_pages_render_in_the_phabricator_style() {
         .await;
     let response = get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "commits with audits");
+    // A commit Git knows which the repository hasn't imported.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.repository_commit \
+             WHERE commitIdentifier = '85948bd7ad4beca2df6fabad0d7f08b90365eff5'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+        &[
+            "<title>Commit Still Parsing</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> 85948bd7ad4b</span> </span>"#,
+            r#"<h1 class="phui-info-view-head">Commit Still Parsing</h1><div class="phui-info-view-body">Failed to load the commit because the commit has not been parsed yet.</div>"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
