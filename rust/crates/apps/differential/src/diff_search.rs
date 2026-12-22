@@ -3,7 +3,8 @@
 //!
 //! Ported: every constraint (`revisionPHIDs`, `ids`, `phids`), the
 //! `newest` and `oldest` orders, paging, the fields and the `commits`
-//! attachment. Left to PHP: saved queries and order vectors.
+//! attachment, saved and builtin queries and the vectors of the builtin
+//! orders.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;

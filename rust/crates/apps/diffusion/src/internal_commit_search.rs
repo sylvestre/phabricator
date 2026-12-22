@@ -7,7 +7,8 @@
 //! past the end). Left to PHP: any commit found (its ref comes from
 //! `git log`), repositories the viewer can't see (`executeOne()` raises a
 //! policy exception) or which are served by a cluster (the call is
-//! proxied), the other constraints, attachments and saved queries.
+//! proxied), the other constraints, attachments and saved queries (the
+//! engine has no builtin query).
 
 use phab_app_differential::repository;
 use phab_conduit::pager::{self, Paging};

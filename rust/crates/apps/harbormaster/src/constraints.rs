@@ -132,7 +132,7 @@ pub(crate) fn in_list(clauses: &mut Clauses, column: &str, values: Option<&Vec<S
 pub(crate) struct Engine {
     pub(crate) class: &'static str,
     pub(crate) fields: &'static [SavedField],
-    pub(crate) builtin: fn(&phab_policy::Viewer, &str) -> Option<Vec<(&'static str, Value)>>,
+    pub(crate) builtin: fn(&phab_policy::Viewer, &str) -> Option<search::BuiltinParameters>,
 }
 
 /// The `all` query of the engines which have no other.

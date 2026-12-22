@@ -6,8 +6,8 @@
 //! and the fields. Visibility follows `PhabricatorFileQuery::loadPage()`
 //! for files attached to revisions and repositories, and thumbnails of
 //! visible files. Left to PHP: the `name` constraint (ngrams), files
-//! attached to other objects or thumbnails of thumbnails, saved queries
-//! and order vectors.
+//! attached to other objects or thumbnails of thumbnails. Saved and
+//! builtin queries and the vectors of the builtin orders are ported.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;

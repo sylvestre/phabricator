@@ -190,7 +190,8 @@ pub fn epoch(key: &str, value: &Value, strict: bool) -> Result<i64, MethodError>
     Ok(epoch)
 }
 
-/// `queryKey`: saved and builtin queries are left to PHP.
+/// `queryKey` of the methods without a ported engine: saved and builtin
+/// queries are left to PHP.
 pub fn check_query_key(request: &ApiRequest<'_>) -> Result<(), MethodError> {
     match request.value("queryKey") {
         None | Some(Value::Null) => Ok(()),
@@ -306,7 +307,7 @@ impl SavedQuery {
     pub async fn load(
         request: &ApiRequest<'_>,
         engine_class: &str,
-        builtin: impl FnOnce(&str) -> Option<Vec<(&'static str, Value)>>,
+        builtin: impl FnOnce(&str) -> Option<BuiltinParameters>,
     ) -> Result<Self, MethodError> {
         Self::load_in(request, &request.params, engine_class, builtin).await
     }
@@ -317,7 +318,7 @@ impl SavedQuery {
         request: &ApiRequest<'_>,
         params: &Map<String, Value>,
         engine_class: &str,
-        builtin: impl FnOnce(&str) -> Option<Vec<(&'static str, Value)>>,
+        builtin: impl FnOnce(&str) -> Option<BuiltinParameters>,
     ) -> Result<Self, MethodError> {
         let key = match params.get("queryKey") {
             None | Some(Value::Null) => return Ok(Self::default()),
@@ -416,7 +417,7 @@ impl SavedQuery {
             // PHP's errors name the request's keys: left as they are.
             Some(other) => return Ok(Some(other.clone())),
         };
-        let viewer = request.viewer.phid.as_ref().map(|phid| phid.as_str());
+        let viewer = request.viewer.phid.as_ref().map(phab_core::Phid::as_str);
         for (field, value) in saved {
             if merged.contains_key(field.conduit) {
                 continue;
@@ -454,6 +455,10 @@ impl SavedQuery {
         response["query"]["queryKey"] = json!(self.key);
     }
 }
+
+/// The parameters of a builtin query (`buildSavedQueryFromBuiltin()`),
+/// by field key.
+pub type BuiltinParameters = Vec<(&'static str, Value)>;
 
 /// A builtin order of a query (`getBuiltinOrders()`): its key, its
 /// aliases and its order vector.
@@ -1083,9 +1088,9 @@ mod tests {
         ],
     };
 
-    fn key(order: Value, fulltext: bool) -> Result<&'static str, MethodError> {
+    fn key(order: &Value, fulltext: bool) -> Result<&'static str, MethodError> {
         REVISIONS
-            .resolve(Some(&order), None, fulltext)
+            .resolve(Some(order), None, fulltext)
             .map(|order| order.key)
     }
 
@@ -1101,17 +1106,17 @@ mod tests {
                 .map(|o| o.key),
             Ok("outdated")
         );
-        assert_eq!(key(json!("order-modified"), false), Ok("updated"));
-        assert_eq!(key(json!(["-id"]), false), Ok("oldest"));
+        assert_eq!(key(&json!("order-modified"), false), Ok("updated"));
+        assert_eq!(key(&json!(["-id"]), false), Ok("oldest"));
         assert_eq!(
-            key(json!({"a": "updated", "b": "id"}), false),
+            key(&json!({"a": "updated", "b": "id"}), false),
             Ok("updated")
         );
-        assert_eq!(key(json!(["-updated", "-id"]), false), Ok("outdated"));
+        assert_eq!(key(&json!(["-updated", "-id"]), false), Ok("outdated"));
         // The Ferret columns are dropped without a fulltext constraint.
-        assert_eq!(key(json!("relevance"), false), Ok("newest"));
+        assert_eq!(key(&json!("relevance"), false), Ok("newest"));
         assert_eq!(
-            key(json!(["fulltext-modified", "-id"]), false),
+            key(&json!(["fulltext-modified", "-id"]), false),
             Ok("oldest")
         );
         for (order, fulltext) in [
@@ -1120,10 +1125,7 @@ mod tests {
             (json!(1.5), false),
         ] {
             assert!(
-                matches!(
-                    key(order.clone(), fulltext),
-                    Err(MethodError::Unsupported(_))
-                ),
+                matches!(key(&order, fulltext), Err(MethodError::Unsupported(_))),
                 "{order}"
             );
         }
@@ -1168,7 +1170,7 @@ mod tests {
                  a column with unique values, but \"updated\" is not unique.",
             ),
         ] {
-            assert_eq!(key(order, false), Err(error(message)));
+            assert_eq!(key(&order, false), Err(error(message)));
         }
     }
 

@@ -7,7 +7,10 @@
 //! by commit date), paging, the fields and the `auditors` attachment of
 //! commits without audits. Left to PHP: `responsible`, `auditors`,
 //! `ancestorsOf`, `query`, `subscribers` and `projects` constraints,
-//! commits with audit requests, saved queries and order vectors.
+//! commits with audit requests, saved values of those constraints and
+//! order vectors which are no builtin order's. Saved and builtin queries
+//! (`active` and `audited` constrain `responsible` and `auditors`) are
+//! ported.
 
 use std::collections::HashMap;
 use std::fmt::Write;

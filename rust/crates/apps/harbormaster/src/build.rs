@@ -4,7 +4,9 @@
 //! Ported: every constraint (typeahead functions aside), the builtin
 //! orders, paging, and the `querybuilds` attachment, for builds of
 //! buildables of diffs and commits. Left to PHP: typeahead functions like
-//! `viewer()`, saved queries and order vectors.
+//! `viewer()` in requests (saved queries' `viewer()` is the viewer).
+//! Saved and builtin queries and the vectors of the builtin orders are
+//! ported.
 
 use std::collections::HashMap;
 
@@ -48,7 +50,7 @@ fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str,
     match key {
         "initiated" => Some(vec![(
             "initiators",
-            json!([viewer.phid.as_ref().map(|phid| phid.as_str())]),
+            json!([viewer.phid.as_ref().map(phab_core::Phid::as_str)]),
         )]),
         "all" => Some(Vec::new()),
         "waiting" => statuses(&["inactive", "pending"]),
@@ -84,12 +86,11 @@ pub(crate) fn status_spec(status: &str) -> (String, &'static str) {
 
 /// The query of a search: its constraints, in field order.
 fn filters(constraints: &search::Constraints, strict: bool) -> Result<Clauses, MethodError> {
-    let constraints = constraints;
-    let plans = constraints::datasource(&constraints, "plans")?;
-    let buildables = constraints::phid_list(&constraints, "buildables")?;
-    let statuses = constraints::datasource(&constraints, "statuses")?;
-    let initiators = constraints::datasource(&constraints, "initiators")?;
-    let ids = Ids::parse(&constraints, strict)?;
+    let plans = constraints::datasource(constraints, "plans")?;
+    let buildables = constraints::phid_list(constraints, "buildables")?;
+    let statuses = constraints::datasource(constraints, "statuses")?;
+    let initiators = constraints::datasource(constraints, "initiators")?;
+    let ids = Ids::parse(constraints, strict)?;
     let mut clauses = Clauses::default();
     ids.add_conditions(&mut clauses, "b");
     constraints::in_list(&mut clauses, "b.buildStatus", statuses.as_ref());

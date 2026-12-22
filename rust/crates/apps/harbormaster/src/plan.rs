@@ -5,8 +5,8 @@
 //! `match`), the builtin orders (`name` for plans), paging, and the
 //! `subscribers` and `projects` attachments of plans. Left to PHP: name
 //! searches (ngrams), the `subscribers` and `projects` constraints, steps
-//! without a name whose implementation is unknown, saved queries and order
-//! vectors.
+//! without a name whose implementation is unknown. Saved and builtin
+//! queries and the vectors of the builtin orders are ported.
 
 use std::collections::HashMap;
 

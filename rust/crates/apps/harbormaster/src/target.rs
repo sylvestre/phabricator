@@ -5,7 +5,8 @@
 //! Ported: every constraint, the builtin orders and paging. Left to PHP:
 //! typeahead functions, dates small enough to be read as `Ymd`, the
 //! `phids` constraint of artifacts (`HarbormasterBuildArtifactQuery` has
-//! no `withPHIDs()`, so PHP fails), saved queries and order vectors.
+//! no `withPHIDs()`, so PHP fails). Saved and builtin queries and the
+//! vectors of the builtin orders are ported.
 
 use phab_conduit::pager::Paging;
 use phab_conduit::search::{self, Clauses, SavedField, SavedQuery};

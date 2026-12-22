@@ -7,8 +7,11 @@
 //! functions like `viewer()`; projects without subprojects or
 //! milestones), the builtin orders but `relevance`, paging, every field
 //! (Mozilla's `aiChange` too), every attachment and the fulltext `query`
-//! (`phab_app_search::fulltext`). `affectedPaths`, order vectors and saved
-//! queries are left to PHP (`MethodError::Unsupported`).
+//! (`phab_app_search::fulltext`), saved and builtin queries (with
+//! `viewer()`, `open()` and `closed()` as saved values) and the vectors of
+//! the builtin orders. `affectedPaths`, saved dates, other order vectors
+//! and the `relevance` order of fulltext queries are left to PHP
+//! (`MethodError::Unsupported`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;

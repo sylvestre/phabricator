@@ -5,9 +5,9 @@
 //! fields are only those of the engine extensions: `dateCreated` and
 //! `dateModified` (Lisk), then `policy`. Ported: the `ids` and `phids`
 //! constraints, the `newest` and `oldest` orders, paging and the
-//! `projects` attachment. Left to PHP: the `query` (fulltext) and
-//! `projects` constraints, the `relevance` order, saved queries and order
-//! vectors.
+//! `projects` attachment, saved and builtin queries, the `relevance` order
+//! without fulltext query. Left to PHP: the `query` (fulltext) and
+//! `projects` constraints.
 
 use std::collections::HashMap;
 use std::fmt::Write;

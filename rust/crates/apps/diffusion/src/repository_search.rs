@@ -6,8 +6,9 @@
 //! (`phab_app_search::fulltext`), every builtin order but `relevance` (the
 //! default is `committed`, by the date of the latest commit), paging, the
 //! fields and the `projects` attachment. Left to PHP: `uris` and
-//! `projects` constraints, the `uris` and `metrics` attachments, saved
-//! queries and order vectors.
+//! `projects` constraints, the `uris` and `metrics` attachments and order
+//! vectors which are no builtin order's. Saved and builtin queries (with
+//! the saved `status`) are ported.
 
 use std::collections::HashMap;
 use std::fmt::Write;

@@ -3,8 +3,8 @@
 //!
 //! Ported: every constraint, the builtin orders and paging, for buildables
 //! of diffs and commits. Left to PHP: buildables of other objects, objects
-//! and containers named by monograms or of other types, saved queries and
-//! order vectors.
+//! and containers named by monograms or of other types. Saved and builtin
+//! queries and the vectors of the builtin orders are ported.
 
 use phab_conduit::pager::{Cursor, PageSize, Paging};
 use phab_conduit::search::{self, Clauses, SavedField};

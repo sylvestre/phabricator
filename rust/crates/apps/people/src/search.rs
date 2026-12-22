@@ -3,9 +3,10 @@
 //!
 //! Ported: every constraint, the fulltext `query` with
 //! `phab_app_search::fulltext`, the `newest` and `oldest` orders, paging,
-//! the fields and the `external-accounts` attachment (moz-extensions).
-//! Left to PHP: the `relevance` order, saved queries and the
-//! `availability` attachment, which needs the calendar.
+//! the fields and the `external-accounts` attachment (moz-extensions),
+//! saved and builtin queries (saved `mfa` aside) and the vectors of the
+//! builtin orders. Left to PHP: the `relevance` order of fulltext
+//! queries and the `availability` attachment, which needs the calendar.
 
 use std::collections::HashMap;
 use std::fmt::Write;

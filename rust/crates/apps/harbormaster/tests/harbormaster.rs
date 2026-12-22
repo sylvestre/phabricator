@@ -363,7 +363,15 @@ async fn buildables(context: &Context) {
                 .to_owned()
         )
     );
-    assert!(is_fallback(context, method, json!({"queryKey": "all"})).await);
+    let all = answer(context, method, json!({"queryKey": "all"})).await;
+    assert_eq!(all["query"], json!({"queryKey": "all"}));
+    assert_eq!(
+        error(context, method, json!({"queryKey": "mine"})).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Query key \"mine\" does not correspond to a valid query.".to_owned()
+        )
+    );
 }
 
 async fn query_buildables(context: &Context) {

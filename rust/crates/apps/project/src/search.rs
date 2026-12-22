@@ -6,7 +6,9 @@
 //! (`phab_app_search::fulltext`), the `name` (default), `newest` and
 //! `oldest` orders, paging, the fields with the description, the slug map
 //! and the `members`, `watchers` and `ancestors` attachments. Left to
-//! PHP: `relevance`, saved queries.
+//! PHP: `relevance` with a fulltext query. Saved and builtin queries
+//! (with the saved `status`) and the vectors of the builtin orders are
+//! ported.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -1008,6 +1010,20 @@ async fn ancestor_paths(
 /// `project.search`.
 pub struct ProjectSearch;
 
+/// The saved `status` field, which Conduit doesn't set:
+/// `PhabricatorProjectQuery`'s statuses.
+fn saved_statuses(saved: &SavedQuery) -> Result<Option<Vec<String>>, MethodError> {
+    Ok(match saved.parameter("status") {
+        None => None,
+        Some(Value::String(status)) => match status.as_str() {
+            "active" => Some(vec!["0".to_owned()]),
+            "archived" => Some(vec!["100".to_owned()]),
+            _ => None,
+        },
+        Some(_) => return Err(MethodError::Unsupported("unusual saved project statuses")),
+    })
+}
+
 impl Method for ProjectSearch {
     fn name(&self) -> &'static str {
         "project.search"
@@ -1040,15 +1056,7 @@ impl Method for ProjectSearch {
             let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
             filters.active_spaces = true;
             // The status field, which Conduit doesn't set.
-            filters.statuses = match saved.parameter("status") {
-                None => None,
-                Some(Value::String(status)) => match status.as_str() {
-                    "active" => Some(vec!["0".to_owned()]),
-                    "archived" => Some(vec!["100".to_owned()]),
-                    _ => None,
-                },
-                Some(_) => return Err(MethodError::Unsupported("unusual saved project statuses")),
-            };
+            filters.statuses = saved_statuses(&saved)?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
             let order = ORDERS.resolve(

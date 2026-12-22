@@ -306,7 +306,8 @@ async fn leaves_the_rest_to_php() {
     };
 
     for params in [
-        json!({"order": "relevance"}),
+        json!({"order": "relevance", "constraints": {"query": "fix"}}),
+        json!({"queryKey": "audited"}),
         json!({"constraints": {"authors": ["alice"]}}),
         json!({"constraints": {"query": "fix"}}),
         json!({"constraints": {"ancestorsOf": ["default"]}}),

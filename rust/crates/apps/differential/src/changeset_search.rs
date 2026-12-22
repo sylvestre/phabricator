@@ -2,9 +2,9 @@
 //! through `buildConduitResponse()`.
 //!
 //! Ported: the `diffPHIDs`, `ids` and `phids` constraints, the `newest`
-//! and `oldest` orders, paging and the fields. Left to PHP: changesets of
-//! diffs without a revision (PHP fails on them) and of diffs with a
-//! source control path, saved queries and order vectors.
+//! and `oldest` orders and their order vectors, paging, the fields and
+//! saved and builtin queries. Left to PHP: changesets of diffs without a
+//! revision (PHP fails on them) and of diffs with a source control path.
 
 use std::collections::HashMap;
 use std::fmt::Write;

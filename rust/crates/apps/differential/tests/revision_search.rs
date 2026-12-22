@@ -1,5 +1,6 @@
 //! The reviewer, responsible, subscriber and project constraints of
-//! `differential.revision.search` against a test database.
+//! `differential.revision.search`, its saved and builtin queries, orders
+//! and cursors, against a test database.
 
 use phab_conduit::{Context, Envelope, HttpRequest, Mode, Registry, Response, call};
 use phab_core::Config;
@@ -17,12 +18,18 @@ const DATABASES: &[&str] = &[
     "spaces",
     "conduit",
     "auth",
+    "search",
 ];
 
 async fn query(context: &Context, constraints: Value) -> Response {
+    search(context, json!({"constraints": constraints})).await
+}
+
+/// A call with `params`.
+async fn search(context: &Context, mut params: Value) -> Response {
     let mut registry = Registry::default();
     phab_app_differential::register(&mut registry);
-    let params = json!({"constraints": constraints, "__conduit__": {"token": TOKEN}});
+    params["__conduit__"] = json!({"token": TOKEN});
     let body: String = form_urlencoded::Serializer::new(String::new())
         .append_pair("params", &params.to_string())
         .finish();
@@ -384,5 +391,119 @@ async fn returns_the_ai_change() {
             (1, none),
         ]
     );
+    test_db.drop_databases().await;
+}
+
+/// The result of a call, or its error.
+async fn result(context: &Context, params: Value) -> Result<Value, String> {
+    match search(context, params.clone()).await {
+        Response::Envelope(Envelope {
+            result,
+            error_code: None,
+            ..
+        }) => Ok(result),
+        Response::Envelope(Envelope {
+            error_info: Some(info),
+            ..
+        }) => Err(info),
+        other => panic!("{params}: expected an envelope, got {other:?}"),
+    }
+}
+
+fn found(result: &Value) -> Vec<i64> {
+    result["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .map(|revision| revision["id"].as_i64().expect("id"))
+        .collect()
+}
+
+#[tokio::test]
+async fn saved_and_builtin_queries_orders_and_cursors() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('DifferentialRevisionSearchEngine', \
+               '{\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"query\":\"\",\"order\":\"oldest\"}', \
+               1, 1, 'savedsaved01'), \
+             ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\"}', 1, 1, \
+               'savedsaved02'), \
+             ('PhabricatorProjectSearchEngine', '[]', 1, 1, 'savedsaved03')",
+        )
+        .await;
+
+    // A saved query: bob's open revisions, its order and its key echoed.
+    let saved = result(&context, json!({"queryKey": "savedsaved01"}))
+        .await
+        .expect("saved");
+    assert_eq!(found(&saved), [2]);
+    assert_eq!(saved["query"], json!({"queryKey": "savedsaved01"}));
+    // The request's constraints replace the saved ones.
+    let replaced = result(
+        &context,
+        json!({"queryKey": "savedsaved01", "constraints": {"authorPHIDs": []}}),
+    )
+    .await
+    .expect("replaced");
+    assert_eq!(found(&replaced), [1, 2, 3, 4, 5]);
+    // Builtin queries.
+    let authored = result(&context, json!({"queryKey": "authored"}))
+        .await
+        .expect("authored");
+    assert_eq!(found(&authored), [2]);
+    assert_eq!(authored["query"], json!({"queryKey": "authored"}));
+    // `-id` is the ascending order.
+    let all = result(&context, json!({"queryKey": "all", "order": ["-id"]}))
+        .await
+        .expect("all");
+    assert_eq!(found(&all), [1, 2, 3, 4, 5]);
+    assert_eq!(all["cursor"]["order"], json!(["-id"]));
+    // Relevance without a fulltext query is the ID order, cursors too.
+    let relevance = result(&context, json!({"order": "relevance", "after": " 3"}))
+        .await
+        .expect("relevance");
+    assert_eq!(found(&relevance), [2, 1]);
+
+    for (params, message) in [
+        (
+            json!({"queryKey": "nosuchkey"}),
+            "Query key \"nosuchkey\" does not correspond to a valid query.",
+        ),
+        (
+            json!({"after": "2abc"}),
+            "Expected a numeric scalar or null for %Ld conversion. Query: r.id IN (%Ld)",
+        ),
+        (
+            json!({"order": ["id", "id"]}),
+            "Order vector \"id, id\" specifies order \"id\" twice. Each component of an \
+             ordering must be unique.",
+        ),
+    ] {
+        assert_eq!(
+            result(&context, params.clone()).await,
+            Err(message.to_owned()),
+            "{params}"
+        );
+    }
+    // Saved dates, other engines' keys and fulltext relevance are PHP's.
+    for params in [
+        json!({"queryKey": "savedsaved02"}),
+        json!({"queryKey": "savedsaved03"}),
+        json!({"order": "relevance", "constraints": {"query": "R1"}}),
+    ] {
+        assert!(
+            matches!(
+                search(&context, params.clone()).await,
+                Response::Fallback(_)
+            ),
+            "{params}"
+        );
+    }
+
     test_db.drop_databases().await;
 }
