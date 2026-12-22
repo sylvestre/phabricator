@@ -7820,3 +7820,12 @@ and the feed.
   Harbormaster, dashboards...); the advanced search of a named query; the new user view; the
   repository home page's pager.
 - Fallback sites: 3,463 → 3,456 (common 261 → 249: saved queries 99 → 87 web).
+- **Checks** (deployed 72ae5c8257, tests and docs since): full `parity-all.sh` on two fresh copies
+  (fab71, fab72) from `cebu-20261216.sql`: writes 1126 / 1 / 0 (1127 scenarios, as before),
+  web-writes 2003 / 49 / 0 (2052: 1897 / 39 / 0 before, plus `named-queries` and
+  `named-queries-alice` 44 / 1 each, `saved-query-parameters` and `-alice` 9 / 4 each), verdicts
+  == scenarios. page-compare on a fresh fab73: alice 850 / 10 / 4, admin 906 / 22 / 4 (D9115's
+  4), common 63 / 16 / 0 (the three new revision pages the same), tail 42 / 0 / 0, leftovers 69 /
+  20 / 0 as alice and as admin, timelines (after `seed-long-timelines.sh`) 3 / 0 / 0 as alice and
+  admin, then refs (after `seed-wide-refs.sh`) 9 / 0 / 0. Workspace tests with MySQL 2162 passed
+  / 0 failed (three tests of removed fallbacks updated), nginx routing ok, fmt and clippy clean.
