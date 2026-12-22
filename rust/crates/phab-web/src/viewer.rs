@@ -404,31 +404,7 @@ impl WebUser {
         state: &S,
         classes: &[&str],
     ) -> Result<Vec<bool>, PageError> {
-        let config = state.config();
-        let applications = ApplicationPolicies::from_config(config);
-        let viewer = self.user.viewer();
-        let subjects: Vec<_> = classes
-            .iter()
-            .map(|class| applications.subject(class, config.allow_public()))
-            .collect();
-        let subject_refs: Vec<_> = subjects.iter().collect();
-        let facts = loader::load_facts(
-            state.database(),
-            config,
-            &viewer,
-            &subject_refs,
-            &NoExtendedObjects,
-            state.now(),
-        )
-        .await
-        .map_err(|error| PageError::Internal(Box::new(error)))?;
-        classes
-            .iter()
-            .map(|class| {
-                phab_policy::filter::can_see_application(&viewer, class, &facts)
-                    .map_err(|error| PageError::Internal(Box::new(error)))
-            })
-            .collect()
+        can_view_applications(state, &self.user.viewer(), classes).await
     }
 
     /// `PhabricatorUser::validateCSRFToken()`.
@@ -549,6 +525,39 @@ impl WebUser {
             login_next: None,
         })
     }
+}
+
+/// Whether `viewer` passes the view policy of each of `classes`, installed
+/// or not (the policy filter of `PhabricatorApplicationQuery`).
+pub(crate) async fn can_view_applications<S: WebState>(
+    state: &S,
+    viewer: &phab_policy::Viewer,
+    classes: &[&str],
+) -> Result<Vec<bool>, PageError> {
+    let config = state.config();
+    let applications = ApplicationPolicies::from_config(config);
+    let subjects: Vec<_> = classes
+        .iter()
+        .map(|class| applications.subject(class, config.allow_public()))
+        .collect();
+    let subject_refs: Vec<_> = subjects.iter().collect();
+    let facts = loader::load_facts(
+        state.database(),
+        config,
+        viewer,
+        &subject_refs,
+        &NoExtendedObjects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    classes
+        .iter()
+        .map(|class| {
+            phab_policy::filter::can_see_application(viewer, class, &facts)
+                .map_err(|error| PageError::Internal(Box::new(error)))
+        })
+        .collect()
 }
 
 #[cfg(test)]

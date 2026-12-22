@@ -793,3 +793,10 @@ Fichiers : `rust/crates/phab-web/src/{viewer,changeset_view,changeset_inlines,di
 - **Annuaire des personnes** : la capacité « Browse User Directory » (`people.browse`, défaut `users`) est lue dans la configuration de politique de l'application ; un visiteur sans elle reçoit la page de connexion (exception de politique), un utilisateur sans elle reste à PHP ; un visiteur qui l'a (politique `public`) reste aussi à PHP.
 - **Relecteurs restreints** : sur la page d'une révision, un projet relecteur invisible est dessiné « Restricted Project » avec le cadenas et la carte de survol de PHP (PHID et contexte seulement, jamais le nom).
 - Les `404` et `500` de PHP pour un visiteur (changesets et diffs inexistants) restent à PHP.
+
+**Relecture de `wip/logged-out-3`** (fusion `708c5588e9`, relecture indépendante du 22 décembre) : rien de sérieux. Visiteurs (fichiers attachés, changesets, diffs, commentaires en ligne, relecteurs « Restricted Project », chronologies de projets, `people.browse`, `UsersOnly`, `next_uri`, `Location` de `/file/info/` tiré de `phabricator.base-uri`) conformes à PHP. Deux écarts faibles, antérieurs à la branche mais désormais atteints par les visiteurs, corrigés après la fusion :
+
+- **Lint et couverture d'un changeset** (`changeset_view.rs`, `build_results()`) : lus sans spectateur ; PHP charge le buildable par `HarbormasterBuildableQuery` avec le spectateur, donc rien pour qui ne voit pas Harbormaster. Rust ne les montre plus qu'aux spectateurs qui voient l'application.
+- **Fichiers du remarkup** (`remarkup.rs`, `visible_files()`) : `PhabricatorFileQuery` ne rend rien à qui ne voit pas l'application Files ; Rust non plus désormais (`viewer::can_view_applications`).
+
+Sans effet sur l'installation de Mozilla (Harbormaster et Files publics).

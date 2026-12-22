@@ -1310,12 +1310,22 @@ async fn resolve_commits<S: WebState>(
 
 /// The files of `candidates` the viewer may see: those whose policy lets
 /// them, those they uploaded, those attached to a revision they can see,
-/// and thumbnails of files they can see (`PhabricatorFileQuery`).
+/// and thumbnails of files they can see (`PhabricatorFileQuery`). None for a
+/// viewer who can't see the Files application (the query's application
+/// check).
 pub(crate) async fn visible_files<S: WebState>(
     state: &S,
     viewer: &Viewer,
     candidates: Vec<files::File>,
 ) -> Result<Vec<files::File>, PageError> {
+    if candidates.is_empty()
+        || !crate::viewer::can_view_applications(state, viewer, &["PhabricatorFilesApplication"])
+            .await?
+            .into_iter()
+            .all(|visible| visible)
+    {
+        return Ok(Vec::new());
+    }
     let database = state.database();
     let attachments = files::attached_objects(database, &candidates).await?;
     let attached: Vec<Phid> = attachments

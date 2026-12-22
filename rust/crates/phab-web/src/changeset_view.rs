@@ -288,7 +288,7 @@ async fn phabricator_page<S: WebState>(
     }
     // No device: the viewer's renderer, or the side by side one.
     let one_up = is_one_up(state, viewer, &view_state, None).await?;
-    let results = build_results(state, &diff, &changeset).await?;
+    let results = build_results(state, viewer, &diff, &changeset).await?;
     let mut resources = crate::phui::Resources::new(0);
     // The controller marks the comments up before the page renders: their
     // views' metadata are the page's first.
@@ -992,12 +992,23 @@ struct BuildResults {
 }
 
 /// The results of the build targets of the diff's buildable
-/// (`getBuildTargetPHIDs()`) on the changeset's file.
+/// (`getBuildTargetPHIDs()`) on the changeset's file. PHP loads the
+/// buildable through `HarbormasterBuildableQuery` with the viewer: none for
+/// a viewer who can't see Harbormaster.
 async fn build_results<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     diff: &VisibleDiff,
     changeset: &Changeset,
 ) -> Result<BuildResults, PageError> {
+    if !viewer
+        .can_see_applications(state, &["PhabricatorHarbormasterApplication"])
+        .await?
+        .into_iter()
+        .all(|visible| visible)
+    {
+        return Ok(BuildResults::default());
+    }
     let database = state.database();
     let sql = format!(
         "SELECT t.phid FROM {} t JOIN {} b ON b.phid = t.buildPHID JOIN {} a ON a.phid = \
@@ -1208,7 +1219,7 @@ async fn ajax<S: WebState>(
         .as_deref()
         .filter(|encoding| !encoding.is_empty() && *encoding != "0");
     let one_up = is_one_up(state, viewer, &view_state, request.str("device")).await?;
-    let results = build_results(state, &diff, &changeset).await?;
+    let results = build_results(state, viewer, &diff, &changeset).await?;
     let mut resources = crate::phui::Resources::new(block);
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
@@ -1653,15 +1664,16 @@ async fn spawn_comparison<S: WebState>(
 /// and the right side's coverage.
 async fn comparison_results<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     (left, left_diff): (&Changeset, &VisibleDiff),
     right: Option<(&Changeset, &VisibleDiff)>,
 ) -> Result<(Vec<changeset_inlines::Inline>, Option<String>), PageError> {
-    let results = build_results(state, left_diff, left).await?;
+    let results = build_results(state, viewer, left_diff, left).await?;
     let mut lint = lint_inlines(left, &results, 0)?;
     let Some((right, right_diff)) = right else {
         return Ok((lint, None));
     };
-    let results = build_results(state, right_diff, right).await?;
+    let results = build_results(state, viewer, right_diff, right).await?;
     lint.extend(lint_inlines(right, &results, lint.len())?);
     Ok((lint, results.coverage))
 }
@@ -1780,6 +1792,7 @@ async fn comparison_ajax<S: WebState>(
     }
     let (lint, coverage) = comparison_results(
         state,
+        viewer,
         (&left, &left_diff),
         right.as_ref().map(|(right, diff)| (right, diff)),
     )
