@@ -23,7 +23,8 @@ pub(crate) use forms::{
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_core::{Config, Phid};
 use phab_db::rows;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -166,11 +167,125 @@ async fn engines_page<S: WebState>(
 pub(crate) async fn engines<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == crate::style::Style::Phabricator {
+        return engines_phabricator(state.as_ref(), &viewer, &headers, None, query.as_deref())
+            .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
-    engines_page(state.as_ref(), &viewer, query.as_deref(), &uri).await
+    engines_page(state.as_ref(), &viewer, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
+}
+
+/// `PhabricatorTransactionsApplication`, which has no URI: its crumb is a
+/// `span`.
+const TRANSACTIONS: crate::phui::page::Application = crate::phui::page::Application {
+    name: "Transactions",
+    ..crate::transactions::TRANSACTIONS_DIALOG
+};
+
+/// `PhabricatorEditEngineSearchEngine`, whose controller adds the "Edit
+/// Engines" crumb (`PhabricatorEditEngineController`).
+const ENGINE_SEARCH: crate::search_page::Engine = crate::search_page::Engine {
+    class: "PhabricatorEditEngineSearchEngine",
+    base: "/transactions/editengine/",
+    application_uri: "",
+    parent_crumbs: &[("Edit Engines", "/transactions/editengine/")],
+    application: &TRANSACTIONS,
+    builtins: &[("all", "All Edit Engines")],
+    can_export: false,
+    can_use_in_panel: false,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `/transactions/editengine/` (`key` is `None`) or
+/// `/transactions/editengine/query/<key>/` in the Phabricator style: the
+/// configurable engines of applications the viewer can use, with their
+/// application's icon (`renderResultList()`).
+async fn engines_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::form::Control;
+    use crate::phui::views::{Attribute, ObjectItem, ObjectList};
+    use crate::search_page::{self, Frame};
+
+    let path = match key {
+        None => "/transactions/editengine/".to_owned(),
+        Some(key) => format!("/transactions/editengine/query/{key}/"),
+    };
+    let (key, title) = ENGINE_SEARCH.check(state, viewer, key, query).await?;
+    let mut items = Vec::new();
+    for engine in &ENGINES {
+        // `willFilterPage()`.
+        if !harbormaster::can_use(state, viewer, engine.application).await? {
+            continue;
+        }
+        let icon = system::catalog::application(engine.application)
+            .and_then(|application| application.icon.clone())
+            .unwrap_or_else(|| "application".to_owned());
+        items.push(ObjectItem {
+            header: engine.header.to_owned(),
+            href: Some(format!("/transactions/editengine/{}/", engine.key)),
+            status_icon: Some((icon, String::new())),
+            attributes: vec![Attribute::Html(crate::diff_html::escape(engine.text))],
+            ..ObjectItem::default()
+        });
+    }
+    if items.is_empty() {
+        return Err(PageError::Fallback("no edit engine the viewer can use"));
+    }
+    let list = ObjectList {
+        items,
+        ..ObjectList::default()
+    };
+    let frame = Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            Control::Select {
+                label: "Order By".to_owned(),
+                name: "order".to_owned(),
+                value: None,
+                options: vec![
+                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+                ],
+            },
+            Control::Submit {
+                value: "Search".to_owned(),
+            },
+        ],
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| list.render(resources)),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        &path,
+        &ENGINE_SEARCH,
+        &frame,
+        Resources::new(0),
+        query,
+    )
 }
 
 /// `GET /transactions/editengine/{engineKey}/`: the forms of an engine.
@@ -218,15 +333,29 @@ pub(crate) async fn forms_query<S: WebState>(
 pub(crate) async fn engines_query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
+    if style == crate::style::Style::Phabricator {
+        return engines_phabricator(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            Some(&key),
+            query.as_deref(),
+        )
+        .await;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if key != "all" {
         return Err(PageError::Fallback("a saved search query"));
     }
-    engines_page(state.as_ref(), &viewer, query.as_deref(), &uri).await
+    engines_page(state.as_ref(), &viewer, query.as_deref(), &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// The columns of `search_editengineconfiguration` the forms read.

@@ -20,7 +20,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
+use axum::response::{IntoResponse, Response};
 use phab_app_harbormaster::web::has_named_queries;
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -32,10 +33,13 @@ use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::page_handles::PageHandles;
 use crate::phui::Resources;
+use crate::phui::form::Control;
 use crate::phui::layout::Table as TableView;
 use crate::phui::page::Chrome;
 use crate::response::Page;
+use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{self, Body, Link, PageBuilder, Property, Section, SystemPage, Table};
 use crate::time;
 use crate::viewer::WebUser;
@@ -164,23 +168,183 @@ async fn load_logs(database: &Database, limit: usize) -> Result<Vec<Log>, PageEr
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    logs_page(state.as_ref(), &viewer, &uri).await
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return logs_phabricator(state.as_ref(), &viewer, &headers, None, uri.query()).await;
+    }
+    logs_page(state.as_ref(), &viewer, &uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /people/logs/query/{key}/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
+) -> Result<Response, PageError> {
+    if style == Style::Phabricator {
+        return logs_phabricator(state.as_ref(), &viewer, &headers, Some(&key), uri.query()).await;
+    }
+    query_page(state.as_ref(), &viewer, &key, &uri)
+        .await
+        .map(IntoResponse::into_response)
+}
+
+/// `PhabricatorPeopleLogSearchEngine`: its URIs are under `/people/logs/`,
+/// its controller's application URI is People's.
+const LOG_ENGINE: Engine = Engine {
+    class: ENGINE,
+    base: "/people/logs/",
+    application_uri: "/people/",
+    parent_crumbs: &[],
+    application: &crate::people_search::PEOPLE,
+    builtins: &[("all", "All")],
+    can_export: true,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `buildSearchForm()` of the engine for its builtin query.
+fn log_controls() -> Vec<Control> {
+    let tokenizer =
+        |label: &str, name: &str, datasource: &str, placeholder: &str| Control::Tokenizer {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            datasource: datasource.to_owned(),
+            placeholder: placeholder.to_owned(),
+            tokens: Vec::new(),
+        };
+    let text = |label: &str, name: &str, value: Option<String>, placeholder: Option<String>| {
+        Control::Text {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value,
+            placeholder,
+        }
+    };
+    let date = "\"2022-12-25\" or \"7 days ago\"...".to_owned();
+    vec![
+        tokenizer(
+            "Users",
+            "userPHIDs",
+            "PhabricatorPeopleUserFunctionDatasource",
+            "Type a username or function...",
+        ),
+        tokenizer(
+            "Actors",
+            "actorPHIDs",
+            "PhabricatorPeopleUserFunctionDatasource",
+            "Type a username or function...",
+        ),
+        tokenizer(
+            "Actions",
+            "actions",
+            "PhabricatorUserLogTypeDatasource",
+            "Type a log type name...",
+        ),
+        text("Filter IP", "ip", Some(String::new()), None),
+        text("Sessions", "sessions", Some(String::new()), None),
+        text("Created After", "createdStart", None, Some(date.clone())),
+        text("Created Before", "createdEnd", None, Some(date)),
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// `/people/logs/` (`key` is `None`) or `/people/logs/query/<key>/` in
+/// the Phabricator style, for administrators (`shouldRequireAdmin()`):
+/// every entry, newest first, in `PhabricatorUserLogView` with the
+/// addresses as links to their search. More than a page goes to PHP.
+async fn logs_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    system::require_admin(state, viewer, application::PEOPLE).await?;
+    let path = match key {
+        None => "/people/logs/".to_owned(),
+        Some(key) => format!("/people/logs/query/{key}/"),
+    };
+    let (key, title) = LOG_ENGINE.check(state, viewer, key, query).await?;
+    let logs = load_logs(state.database(), PAGE_SIZE + 1).await?;
+    if logs.len() > PAGE_SIZE {
+        return Err(PageError::Fallback("more than a page of activity logs"));
+    }
+    if logs.is_empty() {
+        return Err(PageError::Fallback("no activity logs"));
+    }
+    let phids: Vec<Phid> = logs.iter().flat_map(Log::phids).collect();
+    let handles = PageHandles::load(state, viewer, &phids).await?;
+    let logs = RelatedLogs { logs, handles };
+    let frame = Frame::load(state, viewer, headers).await?;
+    // Rendered once first, so that what it can't render goes to PHP.
+    logs.table(
+        &mut Resources::new(0),
+        &frame.chrome,
+        viewer,
+        Some("/people/logs/"),
+    )?;
+    let chrome = &frame.chrome;
+    let query = search_page::Query {
+        key,
+        title,
+        controls: log_controls(),
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: true,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            logs.table(resources, chrome, viewer, Some("/people/logs/"))
+                .unwrap_or_default()
+        }),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        &path,
+        &LOG_ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+    )
+}
+
+/// The modern page of `/people/logs/query/{key}/`.
+async fn query_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+    uri: &Uri,
 ) -> Result<Page<SystemPage>, PageError> {
     if key != "all" {
-        system::require_admin(state.as_ref(), &viewer, application::PEOPLE).await?;
+        system::require_admin(state, viewer, application::PEOPLE).await?;
         return Err(PageError::Fallback("a saved activity log query"));
     }
-    logs_page(state.as_ref(), &viewer, &uri).await
+    logs_page(state, viewer, uri).await
 }
 
 /// `PhabricatorUserLogView`, for an administrator: every log, newest first.
@@ -294,13 +458,14 @@ impl RelatedLogs {
         Ok(Self { logs, handles })
     }
 
-    /// `PhabricatorUserLogView::render()` without a search URI: the
-    /// addresses as text.
+    /// `PhabricatorUserLogView::render()`: the addresses as text, or as
+    /// links to their search under `search_uri` (`setSearchBaseURI()`).
     pub(crate) fn table(
         &self,
         resources: &mut Resources,
         chrome: &Chrome,
         viewer: &WebUser,
+        search_uri: Option<&str>,
     ) -> Result<String, PageError> {
         let mut rows = Vec::with_capacity(self.logs.len());
         for log in &self.logs {
@@ -327,7 +492,15 @@ impl RelatedLogs {
                 )),
                 actor,
                 user,
-                log.remote_address_for(viewer).map(escape),
+                log.remote_address_for(viewer)
+                    .map(|address| match search_uri {
+                        Some(base) => format!(
+                            "<a href=\"{}\">{}</a>",
+                            escape(&format!("{base}?ip={address}#R")),
+                            escape(address)
+                        ),
+                        None => escape(address),
+                    }),
                 Some(escape(&session)),
                 Some(escape(&chrome.date(log.date_created))),
                 Some(escape(&chrome.time(log.date_created))),
