@@ -18,6 +18,7 @@ const TOKEN: &str = "api-hhhhhhhhhhhhhhhhhhhhhhhhhhhh";
 
 const DATABASES: &[&str] = &[
     "harbormaster",
+    "search",
     "differential",
     "repository",
     "project",
@@ -579,7 +580,13 @@ async fn query_builds(context: &Context) {
 
 async fn plans_and_steps(context: &Context) {
     let method = "harbormaster.buildplan.search";
-    assert_eq!(ids(context, method, json!({})).await, [4, 2, 1]);
+    // Without an order, the first builtin order (`name`), as
+    // `buildQueryFromSavedQuery()` picks it.
+    assert_eq!(ids(context, method, json!({})).await, [4, 1, 2]);
+    assert_eq!(
+        ids(context, method, json!({"order": "newest"})).await,
+        [4, 2, 1]
+    );
     assert_eq!(
         ids(context, method, json!({"order": "name"})).await,
         [4, 1, 2]
@@ -599,7 +606,7 @@ async fn plans_and_steps(context: &Context) {
     );
     assert_eq!(
         ids(context, method, json!({"constraints": {"match": ""}})).await,
-        [4, 2, 1]
+        [4, 1, 2]
     );
     assert!(is_fallback(context, method, json!({"constraints": {"match": "Try"}})).await);
     assert!(
@@ -618,6 +625,7 @@ async fn plans_and_steps(context: &Context) {
         json!({
             "constraints": {"ids": [1, 2]},
             "attachments": {"projects": true, "subscribers": true},
+            "order": "newest",
         }),
     )
     .await;
