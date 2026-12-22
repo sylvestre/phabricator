@@ -813,12 +813,16 @@ async fn advanced<S: WebState>(
 /// ("Joined") unless they saved or reordered queries.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees these pages in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return crate::project_search::render(
             state.as_ref(),
@@ -849,13 +853,17 @@ pub(crate) async fn list<S: WebState>(
 /// form.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees these pages in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator && key != "advanced" {
         return crate::project_search::render(
             state.as_ref(),
@@ -883,13 +891,17 @@ pub(crate) async fn query<S: WebState>(
 /// `GET /project/view/{id}/` and `/project/profile/{id}/`.
 pub(crate) async fn by_id<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<i64>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees these pages in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator && uri.path().starts_with("/project/profile/") {
         return crate::project_profile::profile(
             state.as_ref(),
@@ -928,5 +940,13 @@ pub(crate) async fn filter<S: WebState>(
     query: RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    list(state, viewer, style, headers, query, uri).await
+    list(
+        state,
+        crate::viewer::PublicViewer(viewer),
+        style,
+        headers,
+        query,
+        uri,
+    )
+    .await
 }

@@ -633,8 +633,9 @@ pub(crate) async fn profile<S: WebState>(
             .remove(0),
         )
     };
-    let policy_name = match project.view_policy.as_str() {
-        "users" => "All Users",
+    let (policy_icon, policy_name) = match project.view_policy.as_str() {
+        "users" => ("fa-users", "All Users"),
+        "public" => ("fa-globe", "Public"),
         _ => return Err(PageError::Fallback("view policies Rust can't describe")),
     };
     let viewer_phid = &viewer.user.phid;
@@ -788,7 +789,7 @@ pub(crate) async fn profile<S: WebState>(
             view: TagView::default(),
             ..Tag::default()
         }),
-        policy: Some((phid.clone(), "fa-users".to_owned(), policy_name.to_owned())),
+        policy: Some((phid.clone(), policy_icon.to_owned(), policy_name.to_owned())),
         ..Header::new(project.name.clone())
     }
     .render(&mut resources);

@@ -69,6 +69,12 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorFeedSearchEngine", &["projects"]),
     ("PhabricatorFileSearchEngine", &["authored"]),
     ("HeraldRuleSearchEngine", &["authored"]),
+    ("PhabricatorProjectSearchEngine", &["joined", "watching"]),
+    ("PhabricatorRepositorySearchEngine", &[]),
+    (
+        "PhabricatorCommitSearchEngine",
+        &["active", "authored", "audited"],
+    ),
     (
         "DifferentialRevisionSearchEngine",
         &[
@@ -360,7 +366,9 @@ impl CreateForm {
                 href: format!("{}nocreate/", self.edit_uri),
                 icon: Some("fa-plus-square".to_owned()),
                 workflow: true,
-                disabled: true,
+                // PHP leaves it enabled for logged-out visitors, who may
+                // create objects once logged in.
+                disabled: !viewer.is_anonymous(),
             });
         }
         let database = state.database();
