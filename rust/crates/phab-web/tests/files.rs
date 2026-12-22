@@ -462,7 +462,10 @@ async fn file_pages(test_db: &TestDatabase) {
 
     let response = get(test_db, "/file/info/PHID-FILE-1/", &[("cookie", ALICE)]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
-    assert_eq!(header_value(&response, "location"), Some("/F1"));
+    assert_eq!(
+        header_value(&response, "location"),
+        Some("http://phab.test/F1")
+    );
     let response = get(test_db, "/F5", &[("cookie", ALICE)]).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
