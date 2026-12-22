@@ -679,6 +679,10 @@ async fn parameters_from_form<S: WebState>(
 /// `after` and `before` are left out, other parameters the form doesn't
 /// read, lists given both ways and queries Rust doesn't run are PHP's
 /// (before anything is written).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the parameters read as PHP reads them, then the query saved"
+)]
 pub(crate) async fn save_from_get<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -711,13 +715,13 @@ pub(crate) async fn save_from_get<S: WebState>(
         if let Some((name, index)) = indexed_key(&key)
             && known(name)
         {
-            let entries = match indexed.iter_mut().find(|(list, _)| list == name) {
-                Some((_, entries)) => entries,
-                None => {
-                    indexed.push((name.to_owned(), Vec::new()));
-                    &mut indexed.last_mut().expect("just pushed").1
-                }
+            let at = if let Some(at) = indexed.iter().position(|(list, _)| list == name) {
+                at
+            } else {
+                indexed.push((name.to_owned(), Vec::new()));
+                indexed.len() - 1
             };
+            let entries = &mut indexed[at].1;
             match entries.iter_mut().find(|(at, _)| at == index) {
                 Some((_, old)) => *old = value.into_owned(),
                 None => entries.push((index.to_owned(), value.into_owned())),

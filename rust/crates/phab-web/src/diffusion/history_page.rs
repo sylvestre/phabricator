@@ -132,6 +132,10 @@ async fn author_handles<S: WebState>(
 /// `DiffusionCommitGraphView::newObjectItemViews()` of these commits:
 /// their items with the menu, the author and the revisions, which render
 /// with their list; commits Rust can't show go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the items of known commits, then of those Diffusion hasn't discovered"
+)]
 pub(super) async fn graph_items<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -273,7 +277,7 @@ fn graph_table(
     result: &Value,
     (changes, items): (&[(String, Option<i64>)], Vec<ObjectItem>),
     (graph_kind, is_head, is_tail): (Graph, bool, bool),
-) -> Result<String, PageError> {
+) -> String {
     // A commit Diffusion hasn't discovered has no date:
     // `phabricator_date()` is empty, and so is its header.
     let epochs: Vec<Option<i64>> = changes.iter().map(|(_, epoch)| *epoch).collect();
@@ -333,11 +337,11 @@ fn graph_table(
         ));
         rows.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
     }
-    Ok(phutil_tag(
+    phutil_tag(
         "table",
         &Attrs::new().with("class", "diffusion-commit-graph-table"),
         Some(&rows),
-    ))
+    )
 }
 
 /// The comparison of `head` and `against` in the Phabricator style
@@ -409,7 +413,7 @@ pub(super) async fn compare<S: WebState>(
             &result,
             shown,
             (Graph::Filtered, true, true),
-        )?
+        )
     };
     let actions = vec![
         crate::phui::views::Action {
@@ -528,7 +532,7 @@ pub(super) async fn render<S: WebState>(
         &result,
         (&changes, items),
         (graph_kind, offset == 0, !has_more),
-    )?;
+    );
     // The pager, in its box.
     resources.require("phui-box-css");
     let pager = {

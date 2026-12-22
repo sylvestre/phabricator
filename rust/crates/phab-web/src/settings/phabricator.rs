@@ -772,43 +772,6 @@ pub(super) async fn render<S: WebState>(
     Ok(panel.request.finish(response))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::settings::NavItem;
-
-    #[test]
-    fn navigation_selects_the_panel_once() {
-        let groups = vec![NavGroup {
-            label: "Account",
-            items: vec![
-                NavItem {
-                    name: "Date and Time",
-                    icon: "fa-calendar",
-                    uri: "/settings/user/alice/page/datetime/".to_owned(),
-                    selected: true,
-                },
-                NavItem {
-                    name: "Language",
-                    icon: "fa-globe",
-                    uri: "/settings/user/alice/page/language/".to_owned(),
-                    selected: false,
-                },
-            ],
-        }];
-        let items = navigation(&groups, true);
-        assert_eq!(items.len(), 3);
-        assert_eq!(items[0].kind, "type-label");
-        assert_eq!(items[1].view.classes, ["phui-list-item-selected"]);
-        assert_eq!(items[2].view.classes, Vec::<String>::new());
-        assert!(
-            navigation(&groups, false)
-                .iter()
-                .all(|item| item.view.classes.is_empty())
-        );
-    }
-}
-
 /// `PhabricatorUserPreferencesSearchEngine`.
 const PREFERENCES_ENGINE: crate::search_page::Engine = crate::search_page::Engine {
     class: "PhabricatorUserPreferencesSearchEngine",
@@ -905,4 +868,41 @@ pub(super) async fn admin_list<S: WebState>(
         Resources::new(0),
         query,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::NavItem;
+
+    #[test]
+    fn navigation_selects_the_panel_once() {
+        let groups = vec![NavGroup {
+            label: "Account",
+            items: vec![
+                NavItem {
+                    name: "Date and Time",
+                    icon: "fa-calendar",
+                    uri: "/settings/user/alice/page/datetime/".to_owned(),
+                    selected: true,
+                },
+                NavItem {
+                    name: "Language",
+                    icon: "fa-globe",
+                    uri: "/settings/user/alice/page/language/".to_owned(),
+                    selected: false,
+                },
+            ],
+        }];
+        let items = navigation(&groups, true);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].kind, "type-label");
+        assert_eq!(items[1].view.classes, ["phui-list-item-selected"]);
+        assert_eq!(items[2].view.classes, Vec::<String>::new());
+        assert!(
+            navigation(&groups, false)
+                .iter()
+                .all(|item| item.view.classes.is_empty())
+        );
+    }
 }

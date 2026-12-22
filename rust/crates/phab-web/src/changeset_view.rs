@@ -154,6 +154,10 @@ async fn revision<S: WebState>(
 }
 
 /// `GET|POST /differential/changeset/`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's branches, in PHP's order"
+)]
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -211,22 +215,18 @@ pub(crate) async fn view<S: WebState>(
         .await;
     }
     if vs != 0 && !is_ajax {
-        if style == crate::style::Style::Phabricator
-            && crate::phui::page::unsupported_request(uri.query()).is_none()
-            && form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-                .all(|(key, _)| key == "ref")
-        {
-            let reference = reference.to_owned();
-            return phabricator_comparison_page(
-                state,
-                &viewer,
-                &headers,
-                (changeset, diff),
-                (vs, reference),
-            )
-            .await;
+        if !is_plain_comparison(style, uri.query()) {
+            return Err(PageError::Fallback("the standalone page of comparisons"));
         }
-        return Err(PageError::Fallback("the standalone page of comparisons"));
+        let reference = reference.to_owned();
+        return phabricator_comparison_page(
+            state,
+            &viewer,
+            &headers,
+            (changeset, diff),
+            (vs, reference),
+        )
+        .await;
     }
     if is_ajax && vs != 0 {
         let reference = reference.to_owned();
@@ -351,6 +351,14 @@ async fn phabricator_page<S: WebState>(
         (&diff, &changeset),
     )
     .await
+}
+
+/// Whether Rust draws the standalone page of a comparison: in the
+/// Phabricator style, with only `ref` in the query string.
+fn is_plain_comparison(style: crate::style::Style, query: Option<&str>) -> bool {
+    style == crate::style::Style::Phabricator
+        && crate::phui::page::unsupported_request(query).is_none()
+        && form_urlencoded::parse(query.unwrap_or_default().as_bytes()).all(|(key, _)| key == "ref")
 }
 
 /// The standalone page of a comparison (`ref=<id>/<vs>`) in the

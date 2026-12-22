@@ -4208,6 +4208,10 @@ async fn repository_comparisons_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the history in both styles, then with a commit not discovered"
+)]
 async fn repository_history_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -8954,7 +8958,7 @@ async fn the_activity_logs_settings_and_edit_engine_lists_render_in_the_phabrica
             "phui-box-blue-property",
             r#"<dt class="phui-property-list-key">Acting User </dt><dd class="phui-property-list-value"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a> </dd>"#,
             r#"<dt class="phui-property-list-key">Remote Address </dt><dd class="phui-property-list-value">10.0.0.2 </dd>"#,
-            r#"class=\&quot;phabricator-action-view-item\&quot;\u003eEmail Invitations\u003c"#,
+            r"class=\&quot;phabricator-action-view-item\&quot;\u003eEmail Invitations\u003c",
         ],
     )
     .await;
