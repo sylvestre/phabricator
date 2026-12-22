@@ -313,7 +313,7 @@ async fn pages_linked_from_mail() {
             BOB
         )
         .await,
-        "the refusals of a transaction dialog"
+        "workflow requests PHP answers with an error"
     );
     assert_eq!(
         fallback(&test_db, "/transactions/raw/PHID-XACT-TASK-1/", BOB).await,

@@ -9448,17 +9448,14 @@ async fn project_policy_explanations_render_in_the_phabricator_style() {
             "{path}: {answer}"
         );
     }
-    // Unknown capabilities are PHP's 404 dialog in a workflow.
+    // Unknown capabilities are PHP's 404 page, in a workflow too.
     let response = get(
         &test_db,
         "/policy/explain/PHID-PROJ-alpha/nope/?__wflow__=true&__ajax__=true&__metablock__=2",
         Some(ALICE),
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the refusals of a policy dialog"
-    );
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(
         &test_db,
         "/policy/explain/PHID-PROJ-alpha/nope/",

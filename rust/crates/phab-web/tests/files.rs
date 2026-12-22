@@ -1375,7 +1375,7 @@ async fn uploads(test_db: &TestDatabase) {
     .await;
     assert_eq!(
         header_value(&response, FALLBACK_HEADER),
-        Some("the upload dialog")
+        Some("the upload dialog's page")
     );
 }
 

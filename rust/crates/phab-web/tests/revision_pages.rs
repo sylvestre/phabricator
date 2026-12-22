@@ -242,14 +242,17 @@ async fn small_revision_pages() {
         .await,
         "unusual revision match data"
     );
-    assert_eq!(
-        fallback(
-            &test_db,
-            "/differential/revision/closedetails/PHID-XACT-DREV-close/?__ajax__=1",
-            BOB
-        )
-        .await,
-        "a transaction dialog"
+    // In Ajax, the dialog.
+    let dialog = page(
+        &test_db,
+        "/differential/revision/closedetails/PHID-XACT-DREV-close/?__ajax__=1",
+        BOB,
+    )
+    .await;
+    assert!(
+        dialog.starts_with("for (;;);{\"error\":null,\"payload\":{\"dialog\":")
+            && dialog.contains("Commit Close Explanation"),
+        "{dialog}"
     );
     assert_eq!(
         fallback(
