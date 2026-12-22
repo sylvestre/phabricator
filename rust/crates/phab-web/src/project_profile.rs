@@ -421,10 +421,9 @@ pub(crate) async fn members<S: WebState>(
             ("project.can.lock", phab_policy::POLICY_ADMIN),
         )
         .await?;
-    let joinable_by = match project.join_policy.as_str() {
-        "users" => "All Users",
-        _ => return Err(PageError::Fallback("join policies Rust can't describe")),
-    };
+    let joinable = project_policy(state, viewer, &project.join_policy)
+        .await?
+        .ok_or(PageError::Fallback("join policies Rust can't describe"))?;
     let member_rows = user_rows(state, viewer, &members, false).await?;
     let watcher_rows = user_rows(state, viewer, &watchers, false).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -519,8 +518,14 @@ pub(crate) async fn members<S: WebState>(
         panels.push((
             "Joinable By".to_owned(),
             format!(
-                "<a href=\"/policy/explain/{}/join/\" data-sigil=\"workflow\">{joinable_by}</a>",
-                project.phid.as_str()
+                "<a href=\"/policy/explain/{}/join/\" data-sigil=\"workflow\">{}</a>{}",
+                project.phid.as_str(),
+                escape(&joinable.name),
+                if joinable.is_project {
+                    " (Project)"
+                } else {
+                    ""
+                }
             ),
         ));
     }
@@ -582,6 +587,76 @@ pub(crate) async fn members<S: WebState>(
     ))
 }
 
+/// A policy of a project, as `PhabricatorPolicyQuery` loads it for the
+/// project's pages (`newFromPolicyAndHandle()`).
+pub(crate) struct ProjectPolicy {
+    /// `getIcon()`.
+    pub(crate) icon: String,
+    /// `getName()`.
+    pub(crate) name: String,
+    /// `isProjectPolicy()`: the curtain adds "(Project)" to its link.
+    pub(crate) is_project: bool,
+}
+
+/// The policy `policy` of a project's page: the global policies "All
+/// Users" and "Public", or a project the viewer sees (its handle's name
+/// and icon: `getDisplayName()`, `getDisplayIconIcon()`); `None` for the
+/// others (other global and object policies, users, custom policies,
+/// milestones, projects the viewer can't see), which go to PHP.
+pub(crate) async fn project_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    policy: &str,
+) -> Result<Option<ProjectPolicy>, PageError> {
+    let global = |icon: &str, name: &str| ProjectPolicy {
+        icon: icon.to_owned(),
+        name: name.to_owned(),
+        is_project: false,
+    };
+    match policy {
+        "users" => return Ok(Some(global("fa-users", "All Users"))),
+        "public" => return Ok(Some(global("fa-globe", "Public"))),
+        _ => {}
+    }
+    let phid = Phid::from(policy.to_owned());
+    if phid.phid_type() != phab_core::phid::PhidType::PROJECT {
+        return Ok(None);
+    }
+    let database = state.database();
+    let Some(project) = phab_app_project::storage::load_by_phid(database, &[phid])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    if project.is_milestone() {
+        return Ok(None);
+    }
+    let visible = phab_app_project::policy::has_capability(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &project,
+        phab_policy::Capability::VIEW,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if !visible {
+        return Ok(None);
+    }
+    let icons = phab_app_project::typeahead::Icons::load(state.config());
+    let Some(serde_json::Value::String(icon)) = icons.display_icon(&project) else {
+        return Ok(None);
+    };
+    Ok(Some(ProjectPolicy {
+        icon,
+        name: project.name.clone(),
+        is_project: true,
+    }))
+}
+
 /// `GET /project/profile/<id>/` in the Phabricator style
 /// (`PhabricatorProjectProfileController`), for projects without custom
 /// fields, milestones or subprojects.
@@ -633,11 +708,9 @@ pub(crate) async fn profile<S: WebState>(
             .remove(0),
         )
     };
-    let (policy_icon, policy_name) = match project.view_policy.as_str() {
-        "users" => ("fa-users", "All Users"),
-        "public" => ("fa-globe", "Public"),
-        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
-    };
+    let view_policy = project_policy(state, viewer, &project.view_policy)
+        .await?
+        .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
     let viewer_phid = &viewer.user.phid;
     let members = phab_app_project::storage::load_edge_destinations(
         database,
@@ -789,7 +862,7 @@ pub(crate) async fn profile<S: WebState>(
             view: TagView::default(),
             ..Tag::default()
         }),
-        policy: Some((phid.clone(), policy_icon.to_owned(), policy_name.to_owned())),
+        policy: Some((phid.clone(), view_policy.icon, view_policy.name)),
         ..Header::new(project.name.clone())
     }
     .render(&mut resources);
