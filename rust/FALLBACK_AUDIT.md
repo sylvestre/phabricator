@@ -245,6 +245,60 @@ Evidence: `page-compare.py --viewer-pages realdata` (306 pages: the 12 changeset
 
 Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2003 / 49 / 0 (as before); page-compare on a fresh copy alice 850 / 10 / 4, admin 908 / 20 / 4 (906 / 22 / 4 before), common 63 / 16 / 0, `--imported` 855 / 22 / 4, `realdata` 302 / 0 / 4, `realdata-anonymous` 177 / 0 / 5 (D9115's).
 
+## The sweep's tail and the widened census (`wip/sweep-tail`)
+
+From `rust-port` 01cb4112a4. The 36 URLs `wip/real-data` left (warm and `--cold-caches` alike on fresh copies fab80 and fab81: 36 URLs, 109 requests; alice 25, admin 36, emilio and valentin 24), then the URLs real users reach which the sweep didn't ask.
+
+Ported from the first sweep:
+
+1. **`/people/logs/`** (`people_logs.rs`): `PhabricatorPeopleLogSearchEngine` in the Phabricator style for administrators (the form, the table, addresses linking to `?ip=`); search parameters, saved queries and more than 500 entries stay PHP's.
+2. **`/transactions/editengine/`** (`edit_engines/mod.rs`): the builtin "All Edit Engines" list in the Phabricator style.
+3. **`/settings/`** for administrators (`settings/phabricator.rs`): the list with "Personal Account Settings" and "Create Global Defaults"; installs with global default settings stay PHP's.
+4. **A removed comment** (`transactions.rs`, `revision_view/timeline.rs`): the comment was emptied (`isDeleted` 1), which PHP draws as "This comment has been deleted."; a removed version (`isDeleted` 2) is PHP's `Aphront400Response`, which Rust draws too.
+5. **`/diffusion/2/history/`** (`diffusion/history_page.rs`): commits Git lists which Diffusion hasn't imported, as `DiffusionCommitGraphView` draws them ("Discovering…", disabled, "No Audit", no date header).
+
+Widened census (`fallback-sweep.py`, every run now): the comparisons of each file's first and last changesets (`?ref=<last>/<first>`), raw files (`?view=old|new`), the history and browse pages of each branch and of each path at HEAD, the working copy's commits (`/R<id>:<hash>`, `?diff=1`) and their changes (`change/` and `browse/` at `<path>;<hash>`), the latest transcript of each object under its four views, users' activity (`/people/logs/<id>/`, `/people/manage/<uid>/`) and the lists profiles link (the review queue, `/feed/?userPHIDs=`, `/project/?member=`, `/calendar/?invited=`): 5,697 URLs, 22,788 requests. Before (first-step build): 2,100 of the 2,779 new URLs fell back:
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| raw files, which PHP may store | 1715 | 6720 | `/differential/changeset/?view=new&ref=1` |
+| the standalone page of comparisons | 200 | 800 | `/differential/changeset/?ref=91140/91133` |
+| search parameters Rust doesn't read | 92 | 368 | the review queue, `responsiblePHIDs%5B0%5D=…` |
+| a page without its Phabricator style | 42 | 79 | `/people/logs/58/`, `/diffusion/2/change/master/README;…` |
+| a transcript of an adapter not ported | 32 | 128 | `/herald/transcript/178/xactions/` (projects) |
+| browsing a symbolic commit | 6 | 24 | `/diffusion/2/browse/master/README;…` |
+| a commit not imported yet, or unknown | 5 | 20 | `/R2:81bcc2f65c2b…` |
+| a query string the pages don't read | 5 | 20 | `/diffusion/2/commit/…/?diff=1` |
+| files (the document engines) | 3 | 12 | `/diffusion/2/browse/master/README` |
+
+Ported from the widened census:
+
+1. **The standalone page of comparisons** (`changeset_view.rs`): the ephemeral comparison changeset (`newComparisonChangeset()`, no ID on either side), built, parsed and highlighted as for its Ajax answer, with both sides' comments and lint, on the page of the left side's diff; 200 / 200 same as alice and admin. Other parameters stay PHP's.
+2. **Indexed list parameters** of the revision list (`revision_queries.rs`, `statuses[0]=open()`: the review queue link of every profile), saved as PHP saves them (a repeated index keeps its place); indexes that skip (PHP's array, a JSON object) and lists given both ways stay PHP's. `parity/web-writes/saved-query-parameters-alice.json` has the four cases.
+3. **`/people/logs/<id>/`** in the Phabricator style (`PhabricatorPeopleLogViewController`).
+4. **Commits still parsing** (`diffusion/commit_page.rs`): a commit Git knows which the repository hasn't imported, "Commit Still Parsing" (`getCommitExists()`), and PHP's 404 for one Git doesn't know.
+
+After (fresh fab80 warm, fresh fab81 `--cold-caches`, the same both ways):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| raw files, which PHP may store | 1715 | 6720 | `/differential/changeset/?view=new&ref=1` |
+| a transcript of an adapter not ported | 32 | 128 | `/herald/transcript/178/xactions/` |
+| project timelines with other transactions than the creation | 15 | 33 | `/project/manage/1/` |
+| Mercurial repositories | 10 | 40 | `/R1:53c316589a07…` |
+| a page without its Phabricator style | 6 | 24 | `/diffusion/2/change/master/README;…` |
+| browsing a symbolic commit | 6 | 24 | `/diffusion/2/browse/master/README;…` |
+| a query string the pages don't read | 5 | 20 | `/diffusion/2/commit/…/?diff=1` |
+| a commit Git can't read | 4 | 16 | `/R2:9f1c2e3d4b5a…` (seeded) |
+| files (the document engines) | 3 | 12 | `/diffusion/2/browse/master/README` |
+| unpublished commits | 2 | 8 | `/R2:b1c2d3e4f5a6…` (seeded) |
+
+The first sweep's URLs: 36 → 31 (97 requests; alice, emilio and valentin 22, admin 31), the five ported, the rest out of scope. The widened census: 2,100 → 1,767 URLs, 52 once the raw files are set aside.
+
+What stays PHP's, and why: raw files (`?view=old|new`: PHP stores the file, a write, then redirects to it) and `?diff=1` (the same for the raw diff); Herald's transactions view of project transcripts and project timelines (the project timelines are `wip/logged-out-3`'s); Mercurial commits (PHP fails too); the seeded commits (unpublished, or unknown to Git: PHP's "no longer exists" page is not ported); files in Diffusion (the document engines) and therefore files at a commit (`browse/<path>;<hash>`); `/diffusion/<id>/change/` in the Phabricator style (a changeset list of its own, `rendering-ref` loaded by Ajax).
+
+Evidence: `page-compare.py --viewer-pages realdata`, which now adds the ported URLs (the administrators' lists, two log entries, the histories, commits still parsing, 40 comparisons and two `-1` ones).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
