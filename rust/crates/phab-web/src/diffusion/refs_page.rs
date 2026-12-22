@@ -5,7 +5,7 @@
 //! commit and its "Compare" and "Browse" buttons.
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: more than a page of refs, the branches of a commit, refs
+//! leaves it: query strings but `?offset=`, the branches of a commit, refs
 //! whose commits have builds, tags of imported commits whose authors
 //! aren't users, and lists without refs.
 
@@ -43,8 +43,82 @@ fn buttons(compare: Option<String>, browse: String) -> Vec<Button> {
     buttons
 }
 
-/// The list in its box (`setTable()`), titled `title`.
-fn list_box(resources: &mut Resources, title: &str, list: &ObjectList, mobile: bool) -> String {
+/// `PHUIPagerView` of a list of refs (`readFromRequest()`: `?offset=`,
+/// the only parameter the pages read): the offset, or a fallback.
+fn read_offset(context: &Context, query: Option<&str>) -> Result<i64, PageError> {
+    let offset = super::offset(query)?;
+    if offset > i64::from(i32::MAX) {
+        return Err(PageError::Fallback("a huge offset"));
+    }
+    phabricator::check(context, None)?;
+    Ok(offset)
+}
+
+/// The pager of a list of refs (`setPager()`): the page's offset and
+/// whether there are more, which shows the pager when either is set
+/// (`willShowPagingControls()`), with the links of the request's path.
+#[derive(Debug, Clone)]
+struct RefPager {
+    path: String,
+    offset: i64,
+    has_more: bool,
+}
+
+impl RefPager {
+    fn render(&self, resources: &mut Resources) -> String {
+        pager_html(resources, &self.path, self.offset, self.has_more)
+    }
+}
+
+/// `PHUIPagerView::render()` of a page of `PAGE_SIZE` at `offset` of the
+/// request's `path`, in a box's `phui-object-box-pager`, or nothing when
+/// the pager doesn't show.
+pub(super) fn pager_html(
+    resources: &mut Resources,
+    path: &str,
+    offset: i64,
+    has_more: bool,
+) -> String {
+    if !has_more && offset == 0 {
+        return String::new();
+    }
+    resources.require("phui-pager-css");
+    let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let links = crate::system::fulltext::pager_links(
+        path,
+        usize::try_from(offset).unwrap_or_default(),
+        page_size,
+        has_more,
+    );
+    let mut buttons = String::new();
+    for (label, href, current) in links {
+        // Without an icon, `iconFirst` is unset: "icon-last"; the
+        // link's class is empty but for the current page.
+        buttons.push_str(
+            &Button {
+                text: Some(label),
+                color: Some("grey"),
+                icon_last: true,
+                ..Button::link(href)
+            }
+            .class("mml")
+            .class(if current { "current" } else { "" })
+            .render(resources),
+        );
+    }
+    format!(
+        "<div class=\"phui-object-box-pager\"><div class=\"phui-pager-view\">{buttons}</div></div>"
+    )
+}
+
+/// The list in its box (`setTable()`), titled `title`, and its pager.
+fn list_box(
+    resources: &mut Resources,
+    title: &str,
+    list: &ObjectList,
+    mobile: bool,
+    pager: &RefPager,
+) -> String {
     let mut list_box = crate::phui::views::ObjectBox::new();
     list_box.header = Some(Header::new(title));
     list_box.background = Some("phui-box-blue-property".to_owned());
@@ -53,7 +127,12 @@ fn list_box(resources: &mut Resources, title: &str, list: &ObjectList, mobile: b
         list_box.classes.push("diffusion-mobile-view".to_owned());
     }
     let list = list.clone();
-    list_box.children = Box::new(move |resources: &mut Resources| list.render(resources));
+    let pager = pager.clone();
+    list_box.children = Box::new(move |resources: &mut Resources| {
+        let mut html = list.render(resources);
+        html.push_str(&pager.render(resources));
+        html
+    });
     list_box.render(resources)
 }
 
@@ -69,7 +148,7 @@ pub(super) async fn branches<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check(&context, query)?;
+    let offset = read_offset(&context, query)?;
     if context
         .commit
         .as_deref()
@@ -80,13 +159,24 @@ pub(super) async fn branches<S: WebState>(
     let found = context
         .call(
             &Query(BranchQuery),
-            json!({"offset": 0, "limit": PAGE_SIZE + 1, "branch": null}),
+            json!({"offset": offset, "limit": PAGE_SIZE + 1, "branch": null}),
         )
         .await?;
-    let found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
-    if found.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
-        return Err(PageError::Fallback("more than a page of branches"));
-    }
+    let mut found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
+    // `sliceResults()`.
+    let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let has_more = found.len() > page_size;
+    found.truncate(page_size);
+    let pager = RefPager {
+        path: context
+            .current
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        offset,
+        has_more,
+    };
     let repository = &context.repository;
     let default_branch = context.default_branch();
     let mut branches: Vec<(String, String)> = found
@@ -113,14 +203,17 @@ pub(super) async fn branches<S: WebState>(
                 .map_err(crate::harbormaster::method_error)?;
         permanent.insert(name.clone(), is);
     }
-    // `sortBranches()`: the default branch, the permanent ones, the rest.
-    branches.sort_by_key(|(name, _)| {
-        (
-            *name != default_branch,
-            !permanent.get(name).copied().unwrap_or(false),
-            name.clone(),
-        )
-    });
+    // `sortBranches()`, on a single page: the default branch, the
+    // permanent ones, the rest.
+    if offset == 0 && !has_more {
+        branches.sort_by_key(|(name, _)| {
+            (
+                *name != default_branch,
+                !permanent.get(name).copied().unwrap_or(false),
+                name.clone(),
+            )
+        });
+    }
     let hashes: Vec<String> = branches.iter().map(|(_, hash)| hash.clone()).collect();
     let (commits, builds) =
         super::refs::commits_and_builds(state, viewer, &context, &hashes).await?;
@@ -182,7 +275,7 @@ pub(super) async fn branches<S: WebState>(
         ..ObjectList::default()
     };
     resources.require("diffusion-css");
-    let footer = list_box(&mut resources, &repository.name, &list, true);
+    let footer = list_box(&mut resources, &repository.name, &list, true, &pager);
     // The two-column view renders its header before its tabs.
     let header = phabricator::header(&context, "Branches", "fa-code-fork").render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "branch");
@@ -210,7 +303,7 @@ pub(super) async fn tags<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check(&context, query)?;
+    let offset = read_offset(&context, query)?;
     if context
         .commit
         .as_deref()
@@ -221,13 +314,24 @@ pub(super) async fn tags<S: WebState>(
     let found = context
         .call(
             &Query(TagsQuery),
-            json!({"limit": PAGE_SIZE + 1, "offset": 0}),
+            json!({"limit": PAGE_SIZE + 1, "offset": offset}),
         )
         .await?;
-    let found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
-    if found.len() > usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX) {
-        return Err(PageError::Fallback("more than a page of tags"));
-    }
+    let mut found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
+    // `sliceResults()`.
+    let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let has_more = found.len() > page_size;
+    found.truncate(page_size);
+    let pager = RefPager {
+        path: context
+            .current
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        offset,
+        has_more,
+    };
     if found.is_empty() {
         return Err(PageError::Fallback("a repository without tags"));
     }
@@ -326,7 +430,13 @@ pub(super) async fn tags<S: WebState>(
         },
         ..ObjectList::default()
     };
-    let footer = list_box(&mut resources, &repository.display_name(), &list, false);
+    let footer = list_box(
+        &mut resources,
+        &repository.display_name(),
+        &list,
+        false,
+        &pager,
+    );
     // The two-column view renders its header before its tabs.
     let header = phabricator::header(&context, "Tags", "fa-tags").render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "tags");

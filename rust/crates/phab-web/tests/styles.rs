@@ -4371,7 +4371,13 @@ World</p></div></div></div>"#;
             "a Git failure PHP rethrows",
         ),
         ("/diffusion/1/browse/master/?grep=x", "code searches (grep)"),
-        ("/diffusion/1/browse/master/?offset=100", "query parameters"),
+        // An offset is the pager's (an empty page here); with other
+        // parameters, which the pager's links would keep, PHP's.
+        ("/diffusion/1/browse/master/?offset=100", "an empty listing"),
+        (
+            "/diffusion/1/browse/master/?offset=1&x=1",
+            "query parameters",
+        ),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -4534,7 +4540,16 @@ async fn repository_refs_render_in_both_styles() {
     )
     .await;
     for (path, reason) in [
-        ("/diffusion/1/branches/?offset=100", "query parameters"),
+        // An offset is the pager's (past the branches here); other
+        // parameters are PHP's.
+        (
+            "/diffusion/1/branches/?offset=100",
+            "a repository without branches",
+        ),
+        (
+            "/diffusion/1/branches/?offset=1&x=1",
+            "a query string the pages don't read",
+        ),
         ("/diffusion/1/tags/master/;v1", "the tags of a commit"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;

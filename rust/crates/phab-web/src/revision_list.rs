@@ -670,13 +670,14 @@ pub(crate) async fn render<S: WebState>(
         // what Rust leaves to PHP is checked before writing.
         ENGINE.check_saved(state, viewer, None).await?;
         search_page::request_cursor(path, query)?;
-        if ENGINE.has_pinned_queries(state, viewer).await? {
-            return Err(PageError::Fallback("saved search queries"));
-        }
         let saved =
             crate::revision_queries::save_from_get(state, viewer, query.unwrap_or_default())
                 .await?;
         return render_saved_of(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    // The default query is one the viewer saved (pinned, or first).
+    if let Some(saved) = ENGINE.saved_default(state, viewer, key).await? {
+        return render_saved_of(state, viewer, headers, (path, &saved, false), query).await;
     }
     if key == Some("advanced") {
         return render_advanced(state, viewer, headers, path, query).await;
@@ -810,23 +811,49 @@ async fn render_saved_of<S: WebState>(
 ) -> Result<Response, PageError> {
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
+    // The default page of a query the viewer saved reads only cursors.
+    let is_default = !from_request && path == ENGINE.base;
     let (cursor, base) = if from_request {
         search_page::request_cursor(path, query)?
     } else {
-        search_page::PageCursor::parse_on(path, Some(key), query)?
+        search_page::PageCursor::parse_on(path, (!is_default).then_some(key), query)?
     };
-    ENGINE.check_saved(state, viewer, Some(key)).await?;
-    let saved = RevisionQuery::load(state, viewer, key).await?;
+    let name = ENGINE.check_saved(state, viewer, Some(key)).await?;
+    let saved = RevisionQuery::load_any(state, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
-    let constraints = saved.constraints(
+    let mut constraints = saved.constraints(
         &viewer.user.phid,
         state.config().truthy("differential.close-on-accept"),
     );
+    constraints.created = saved.created_epochs(state, viewer).await?;
+    // A bucketed query pages by the bucket's page size, then groups the
+    // page by the responsible users' required action.
+    let bucket = saved.result_bucket();
+    let responsible = match bucket {
+        Some(_) => {
+            let phids =
+                queue::evaluated_responsibles(state, viewer, saved.tokens_of("responsiblePHIDs"))
+                    .await?;
+            if phids.is_empty() {
+                // `buildResultGroups()`' exception.
+                return Err(PageError::Fallback(
+                    "bucketed saved queries without responsible users",
+                ));
+            }
+            phids
+        }
+        None => Vec::new(),
+    };
+    let size = if bucket.is_some() {
+        queue::BUCKET_PAGE_SIZE
+    } else {
+        100
+    };
     let page = phab_app_differential::search::saved_query_paged(
         &scope.request(),
         constraints,
         saved.order.as_deref(),
-        &search_page::PageCursor::paging(cursor, 100),
+        &search_page::PageCursor::paging(cursor, size),
     )
     .await
     .map_err(crate::harbormaster::method_error)?;
@@ -842,6 +869,30 @@ async fn render_saved_of<S: WebState>(
         return Err(PageError::Fallback("pager links Rust can't write"));
     }
     let revisions = page.items;
+    if is_default && revisions.is_empty() {
+        search_page::require_objects(state, ("differential", "differential_revision")).await?;
+    }
+    let results = match bucket {
+        Some(bucket) => {
+            let sticky_accept = state
+                .config()
+                .value("differential.sticky-accept")
+                .is_none_or(phab_core::php::is_truthy);
+            Results::Groups(
+                phab_app_differential::buckets::group(
+                    revisions,
+                    &responsible,
+                    &viewer.user.phid,
+                    bucket,
+                    sticky_accept,
+                )
+                .into_iter()
+                .map(|group| (group.name, group.no_data, group.revisions))
+                .collect(),
+            )
+        }
+        None => Results::List(revisions),
+    };
     let filled = saved_controls(state, viewer, &saved, true).await?;
     render_results(
         state,
@@ -853,12 +904,13 @@ async fn render_saved_of<S: WebState>(
             "Advanced Search",
             Saved {
                 key: Some(key.to_owned()),
+                name,
                 from_request,
                 ..Saved::default()
             },
         ),
         filled,
-        (Results::List(revisions), pager),
+        (results, pager),
     )
     .await
 }
@@ -899,6 +951,7 @@ async fn saved_controls<S: WebState>(
                 let value = match name.as_str() {
                     "createdStart" => saved.created[0].clone(),
                     "createdEnd" => saved.created[1].clone(),
+                    "query" => Some(saved.query.clone().unwrap_or_default()),
                     _ => value,
                 };
                 Control::Text {

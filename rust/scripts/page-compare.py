@@ -910,6 +910,9 @@ COMMON_PAGES = [
     "/differential/?authors%5B%5D=alice&statuses=needs-review,accepted",
     "/differential/?responsibles=viewer()&order=updated",
     "/D1?large=true&id=1", "/project/profile/1/?x=1",
+    # `wip/common-tail`: the revision page with parameters its controller
+    # doesn't read (kept in the download link).
+    "/D1?utm_source=bugzilla", "/D2?id=2&utm_medium=email", "/D3?x=1&large=true",
 ]
 
 # `wip/fallback-tail`: cursors which name no object (PHP's "Query Errors"
@@ -988,6 +991,17 @@ ANONYMOUS_PAGES = [
     "/tag/secure-revision/",
 ]
 
+# `wip/common-tail`: Diffusion's lists longer than a page, on a copy
+# seeded by `seed-wide-refs.sh` once the other lists are compared: R2's
+# tags and branches, and a directory of 130 files, with PHP's offset pager
+# (`PHUIPagerView`). As alice: `--viewer-pages refs <phsid>`.
+REF_PAGES = [
+    "/diffusion/2/tags/", "/diffusion/2/tags/?offset=100", "/diffusion/2/tags/?offset=1",
+    "/diffusion/2/branches/", "/diffusion/2/branches/?offset=100",
+    "/diffusion/2/browse/wide/wide/", "/diffusion/2/browse/wide/wide/?offset=100",
+    "/diffusion/2/browse/wide/wide/?offset=30", "/diffusion/2/browse/master/?offset=",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -1062,6 +1076,8 @@ VIEWER_PAGES = {
     "anonymous": ANONYMOUS_PAGES,
     # Not a viewer: the pages of `wip/ranking-leftovers`, as alice or admin.
     "leftovers": LEFTOVER_PAGES,
+    # Not a viewer: Diffusion's long lists, after `seed-wide-refs.sh`.
+    "refs": REF_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

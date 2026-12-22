@@ -881,8 +881,6 @@ async fn the_revision_search_form_saves_its_query() {
             &[("authorPHIDs", "alice")][..],
             "search form parameters Rust doesn't read",
         ),
-        // The "Saved Queries" page of a viewer who saved queries.
-        ("/differential/query/edit/", &[][..], "saved search queries"),
     ] {
         assert_eq!(
             fallback(&post_phabricator_style(&test_db, path, pairs).await),
