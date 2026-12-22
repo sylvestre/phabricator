@@ -7767,3 +7767,54 @@ extended list, with no cookie, an `A/` cookie and an encoded `A%2F` cookie; 67 /
 906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail 42 / 0 / 0, leftovers 69 / 20 / 0 as alice
 and admin, timelines 3 / 0 / 0 as alice and admin. Fallback sites 3,464 → 3,474 (common 261 →
 261).
+
+## 2026-12-22: image caches (branch `wip/image-cache`)
+
+Row #8 of `rust/FALLBACK_AUDIT.md`'s ranking, "Profile images and favicons PHP must cache" (from
+`rust-port` cdf54741b4).
+
+- **Profile image cache rows** (`phab-web/src/profile_images.rs`): when the `user_cache` row of
+  a picture is missing or stale, Rust computes the URI as before (a custom picture, a default
+  avatar of version `v1`, PHP's default image when the file is gone) and now writes the row as
+  `PhabricatorUserProfileImageCacheType` / `fillUserCaches()` do: `cacheIndex`
+  `digestForIndex('user.profile.image.uri.v1')`, `cacheData` `<version>,<uri>` (the version from
+  the CDN URI, `cluster.instance` and the image PHID), `cacheType` `user.profile`,
+  `INSERT … ON DUPLICATE KEY UPDATE`, nothing on a read-only install. A page writes the rows of
+  the pictures it draws in one statement. `user.whoami` and `user.query` do the same through
+  `phab_app_people::profile_image::ProfileImages` (implemented by `phab_web::ProfileImageUris`
+  and injected by `phab-server`, as `phab-app-people` can't depend on `phab-app-files`), and only
+  write when the call may write (not in shadow traffic).
+- **Favicon cache rows** (`phui::page::favicon_uris()`, shared by every page and
+  `/favicon.ico`): a favicon missing from `cache_general` (the general cache collects the rows
+  after 30 days; PHP, which reads APC first, writes them again only from a PHP-FPM which just
+  started, so every page fell back until then) is found as PHP's `PhabricatorFaviconRef` finds
+  it: the template builtin of the closest size (larger preferred), its stored transform, the
+  transform's view URI; the misses are written as `PhabricatorKeyValueDatabaseCache::setKeys()`
+  writes them (`raw`, `cacheCreated` now, no expiry). If one favicon misses its template or its
+  transform, nothing is written and the page is PHP's.
+- **Left to PHP, and why**: avatars PHP composes (`PhabricatorFilesComposeAvatarBuiltinFile`) and
+  favicons it draws (`imagecopyresampled`): the PNGs are GD's (libpng, zlib 1.4 of Alpine 3.23,
+  PHP 8.4's bundled GD), which Rust can't reproduce byte for byte (and unsafe code, needed to call
+  the system zlib, is forbidden in the workspace); moreover the avatar's glyph pack comes from
+  `FileFinder`'s listing of `resources/builtin/alphanumeric/` in the file system's order: on the
+  dev copy, 62 of the 92 users' stored avatars are of another pack than the copy's PHP picks now
+  (the 30 others matched byte for byte). Also PHP's: templates PHP must create, custom
+  `ui.favicons`, the viewer's stale row on a page which doesn't draw their picture first (PHP
+  shows the stale value), and the rows of user handles PHP loads without drawing their pictures
+  (PHP's handle query always fills them; the value is the same whenever either side writes it).
+- **Scripts**: `write-parity.py` and `web-write-parity.py` compare the cache tables a corpus
+  names in `compare` (`<db.table>:<text>` keeps only the rows containing the text; cache row IDs
+  are left out) and reload PHP-FPM around scenarios with `"reload_php": true` (empty APC, as on a
+  PHP-FPM which just started, and nothing left in APC after the restore). New corpora:
+  `parity/web-writes/image-cache.json` (12 scenarios as admin), `image-cache-alice.json` (3) and
+  `parity/writes/image-cache.json` (5).
+- `dashboard_edit`'s test deletes the form items' transactions through a subquery: MySQL 5.7
+  sometimes refuses the aliased multi-table `DELETE` without a default database (1046).
+- **Checks** (deployed 8d6c4a3d46, docs since): full `parity-all.sh` on two fresh copies (fab66,
+  fab67) from `cebu-20261216.sql`: writes 1126 / 1 / 0 (1127 scenarios: 1122 / 0 / 0 before, plus
+  `image-cache` 4 / 1), web-writes 1897 / 39 / 0 (1936: 1885 / 36 / 0 before, plus `image-cache`
+  9 / 3 and `image-cache-alice` 3 / 0), verdicts == scenarios. page-compare on a fresh fab68: alice
+  850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail 42 / 0 / 0, leftovers
+  69 / 20 / 0 as alice and as admin, timelines (after `seed-long-timelines.sh`) 3 / 0 / 0 as
+  alice and as admin. Workspace tests with MySQL 2161 passed / 0 failed, nginx routing ok, fmt
+  and clippy clean.

@@ -1,0 +1,5 @@
+[
+  {"name": "image cache: alice's picture without its cache row (home page)", "path": "/", "method": "GET", "compare": ["phabricator_user.user_cache:'user.profile'", "phabricator_cache.cache_general:favicon("], "sql": ["DELETE FROM phabricator_user.user_cache WHERE cacheType = 'user.profile' AND userPHID IN (SELECT phid FROM phabricator_user.user WHERE userName IN ('alice'))"]},
+  {"name": "image cache: bob's profile without its cache row, as alice", "path": "/p/bob/", "method": "GET", "compare": ["phabricator_user.user_cache:'user.profile'", "phabricator_cache.cache_general:favicon("], "sql": ["DELETE FROM phabricator_user.user_cache WHERE cacheType = 'user.profile' AND userPHID IN (SELECT phid FROM phabricator_user.user WHERE userName IN ('bob'))"]},
+  {"name": "image cache: favicons the general cache lost (alice's home page, PHP-FPM just started)", "path": "/", "method": "GET", "compare": ["phabricator_user.user_cache:'user.profile'", "phabricator_cache.cache_general:favicon("], "reload_php": true, "sql": ["DELETE FROM phabricator_cache.cache_general WHERE cacheKey LIKE 'phabricator:favicon(%'"]}
+]

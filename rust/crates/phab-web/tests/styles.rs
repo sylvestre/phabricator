@@ -896,7 +896,142 @@ async fn the_revision_list_renders_in_both_styles() {
         .execute("DELETE FROM `{ns}_cache`.cache_general")
         .await;
     let response = get(&test_db, "/differential/query/active/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "favicons PHP must cache");
+    assert_eq!(fallback_reason(&response), "a favicon template PHP creates");
+    test_db.drop_databases().await;
+}
+
+/// Once PHP composed bob's avatar, Rust computes the URI the cache lacks
+/// (on the people list) and caches it as PHP does (`fillUserCaches()`).
+async fn bob_avatar_is_cached(test_db: &TestDatabase) {
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) \
+             VALUES (300, 'PHID-FILE-bobavatar', 'b.png', 'image/png', 10, 'blob', 'raw', '1', \
+               1, 1, NULL, 'bobsecretxxxxxxxxxxx', '{{\"canCDN\":1,\"profile\":true}}', 'k', 'users', 0, \
+               0, NULL, 0); \
+             UPDATE `{{ns}}_user`.user SET defaultProfileImagePHID = 'PHID-FILE-bobavatar', \
+               defaultProfileImageVersion = 'v1' WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let response = get(test_db, "/people/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let uri = format!("{BASE}file/data/bobsecretxxxxxxxxxxx/PHID-FILE-bobavatar/b.png");
+    let page = text(response).await;
+    assert!(page.contains(&uri), "{uri}: {page}");
+    let cached = rows(
+        test_db,
+        &format!(
+            "SELECT CAST(CONCAT_WS(' ', cacheIndex, cacheKey, cacheData, cacheType) AS CHAR) \
+               AS line FROM `{{ns}}_user`.user_cache WHERE userPHID = '{BOB_PHID}'"
+        ),
+    )
+    .await;
+    // PhabricatorHash::digestForIndex(serialize(array(
+    //   'http://phab-rust-1.tail153c3.ts.net/', null, null)))
+    let version = phab_core::hash::digest_for_index(
+        format!("a:3:{{i:0;s:{}:\"{BASE}\";i:1;N;i:2;N;}}", BASE.len()).as_bytes(),
+    );
+    assert_eq!(
+        cached,
+        [format!(
+            "y_FPXujT93U3 user.profile.image.uri.v1 {version},{uri} user.profile"
+        )]
+    );
+}
+
+/// The favicons the general cache lost (collected after 30 days) but PHP
+/// stored before: their templates' transforms give their URIs, which are
+/// cached again as PHP caches them (`PhabricatorFaviconRefQuery`).
+#[tokio::test]
+async fn favicons_php_stored_are_cached_again() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Each favicon's template: the 76x76 icon for the 64x64 ones.
+    let templates = ["76x76", "120x120", "152x152", "76x76", "76x76"];
+    let mut files = Vec::new();
+    let mut transforms = Vec::new();
+    for (index, ((digest, file), template)) in FAVICONS.iter().zip(templates).enumerate() {
+        let (secret, phid) = file.split_once('/').unwrap();
+        files.push(format!(
+            "({id}, '{phid}', 'favicon', 'image/png', 10, 'blob', 'raw', '{id}', 1, 1, NULL, \
+              '{secret}', '{{\"canCDN\":1}}', 'k', 'users', 0, 0, NULL, 0, NULL)",
+            id = 100 + index,
+        ));
+        transforms.push(format!(
+            "('PHID-FILE-tpl{template}', 'favicon(oHV60zx87RP0,{digest},8)', '{phid}', 1, 1)"
+        ));
+    }
+    for template in ["76x76", "120x120", "152x152"] {
+        let key = phab_app_project::typeahead::builtin_file_key(&format!(
+            "favicon/default-{template}.png"
+        ))
+        .unwrap();
+        files.push(format!(
+            "({id}, 'PHID-FILE-tpl{template}', 'default-{template}.png', 'image/png', 10, \
+              'blob', 'raw', '1', 1, 1, NULL, 'tplsecret{template}', '{{}}', 'k', 'public', \
+              0, 0, NULL, 0, '{key}')",
+            id = 200 + files.len(),
+        ));
+    }
+    test_db
+        .execute(&format!(
+            "DELETE FROM `{{ns}}_cache`.cache_general; \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload, \
+               builtinKey) VALUES {}; \
+             INSERT INTO `{{ns}}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES {}",
+            files.join(", "),
+            transforms.join(", ")
+        ))
+        .await;
+    let response = get(&test_db, "/differential/query/active/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    let mut expected = Vec::new();
+    for (index, (digest, file)) in FAVICONS.into_iter().enumerate() {
+        let uri = format!("{BASE}file/data/{file}/favicon");
+        // The one with the unread dot is in the menu's data, escaped.
+        if index < 4 {
+            assert!(page.contains(&uri), "{uri}: {page}");
+        }
+        let key = format!("phabricator:favicon(oHV60zx87RP0,{digest},8)");
+        expected.push(format!(
+            "{}\t{key}\traw\t{uri}\t{NOW}\tNULL",
+            hash::digest_for_index(key.as_bytes())
+        ));
+    }
+    expected.sort();
+    let mut found = rows(
+        &test_db,
+        "SELECT CAST(CONCAT_WS('\t', cacheKeyHash, cacheKey, cacheFormat, cacheData, \
+           cacheCreated, IFNULL(cacheExpires, 'NULL')) AS CHAR) AS line \
+         FROM `{ns}_cache`.cache_general",
+    )
+    .await;
+    found.sort();
+    assert_eq!(found, expected);
+    // A favicon PHP must compose (no transform) is PHP's, before anything is
+    // written.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_cache`.cache_general; \
+             DELETE FROM `{ns}_file`.file_transformedfile WHERE transformedPHID = \
+               'PHID-FILE-4namtmkuazl6ee44a4ws'",
+        )
+        .await;
+    let response = get(&test_db, "/differential/query/active/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a favicon PHP composes");
+    let found = rows(
+        &test_db,
+        "SELECT cacheKey AS line FROM `{ns}_cache`.cache_general",
+    )
+    .await;
+    assert!(found.is_empty(), "{found:?}");
     test_db.drop_databases().await;
 }
 
@@ -1164,6 +1299,7 @@ async fn the_people_and_project_lists_render_in_both_styles() {
         .await;
     let response = get(&test_db, "/people/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "profile images PHP must cache");
+    bob_avatar_is_cached(&test_db).await;
     // The approval queue is an administrator's query: for others, a key
     // which names no query (PHP's 404).
     let response = get(&test_db, "/people/query/approval/", Some(ALICE)).await;
