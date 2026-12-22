@@ -1138,9 +1138,7 @@ async fn project_profiles_render_in_both_styles() {
     assert_page_contains(
         &test_db,
         "/project/view/1/",
-        &[concat!(
-            r#"<div class="phui-property-list-section-header">Description</div><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Hello <a href="/p/alice/" class="phui-tag-view phui-tag-type-person " data-sigil="hovercard" data-meta="#,
-        )],
+        &[r#"<div class="phui-property-list-section-header">Description</div><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Hello <a href="/p/alice/" class="phui-tag-view phui-tag-type-person " data-sigil="hovercard" data-meta="#],
     )
     .await;
     test_db.drop_databases().await;

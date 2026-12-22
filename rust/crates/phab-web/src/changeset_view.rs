@@ -296,10 +296,7 @@ async fn phabricator_page<S: WebState>(
     .await
     {
         Ok(found) => found,
-        Err(PageError::Fallback(reason)) if reason == changeset_inlines::DELETED_FILE_CONTEXT => {
-            return Ok(changeset_inlines::deleted_file_context_error());
-        }
-        Err(error) => return Err(error),
+        Err(error) => return changeset_inlines::page_answer(error),
     };
     check_rendering(&changeset, &cache)?;
     let encoding = first_hunk_encoding(state, &changeset).await?;

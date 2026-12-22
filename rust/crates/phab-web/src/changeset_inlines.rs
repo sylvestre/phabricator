@@ -66,6 +66,18 @@ pub(crate) fn deleted_file_context_error() -> axum::response::Response {
     response
 }
 
+/// The answer of a changeset page whose comments failed with `error`:
+/// [`deleted_file_context_error()`] for [`DELETED_FILE_CONTEXT`], the
+/// error otherwise.
+pub(crate) fn page_answer(error: PageError) -> Result<axum::response::Response, PageError> {
+    match error {
+        PageError::Fallback(reason) if reason == DELETED_FILE_CONTEXT => {
+            Ok(deleted_file_context_error())
+        }
+        error => Err(error),
+    }
+}
+
 fn unsupported(reason: &'static str) -> PageError {
     PageError::Fallback(reason)
 }
