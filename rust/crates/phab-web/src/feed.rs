@@ -547,7 +547,7 @@ pub(crate) struct FeedStory {
 /// chronological key.
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,

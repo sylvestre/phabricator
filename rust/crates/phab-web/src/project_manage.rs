@@ -40,7 +40,7 @@ const DESCRIPTION: &str = "std:project:internal:description";
 /// `PhabricatorProjectSilencedEdgeType`.
 const SILENCED: i64 = 61;
 /// `PhabricatorObjectHasWatcherEdgeType`.
-const WATCHER: i64 = 47;
+pub(crate) const WATCHER: i64 = 47;
 /// `PhabricatorMutedEdgeType`, `PhabricatorObjectMentionsObjectEdgeType`
 /// and `PhabricatorMutedByEdgeType`, which every timeline hides.
 const HIDDEN_EDGES: [i64; 3] = [52, 67, 68];
@@ -87,7 +87,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// The PHIDs of an edge list, old (`[phid, ...]`) or not (`{phid: edge}`).
-fn edge_phids(value: &Value) -> Option<Vec<String>> {
+pub(crate) fn edge_phids(value: &Value) -> Option<Vec<String>> {
     match value {
         Value::Array(items) => items
             .iter()
@@ -113,14 +113,14 @@ fn strings(value: &Value) -> Option<Vec<String>> {
     }
 }
 
-fn minus(from: &[String], other: &[String]) -> Vec<String> {
+pub(crate) fn minus(from: &[String], other: &[String]) -> Vec<String> {
     from.iter()
         .filter(|item| !other.contains(item))
         .cloned()
         .collect()
 }
 
-fn edge_type(transaction: &Transaction) -> Option<i64> {
+pub(crate) fn edge_type(transaction: &Transaction) -> Option<i64> {
     let int = |value: &Value| match value {
         Value::Number(number) => number.as_i64(),
         Value::String(text) => text.parse().ok(),
@@ -134,7 +134,7 @@ fn edge_type(transaction: &Transaction) -> Option<i64> {
     }
 }
 
-fn is_policy(kind: &str) -> bool {
+pub(crate) fn is_policy(kind: &str) -> bool {
     matches!(
         kind,
         "core:view-policy" | "core:edit-policy" | "core:join-policy"
@@ -207,7 +207,7 @@ fn policy_name(value: &Value, handles: &HashMap<Phid, Handle>) -> Result<String,
 }
 
 /// `PHUITagView::getShadeName()`.
-fn shade_name(shade: &str) -> &str {
+pub(crate) fn shade_name(shade: &str) -> &str {
     match shade {
         "red" => "Red",
         "orange" => "Orange",
@@ -593,7 +593,7 @@ fn actions(id: i64, archived: bool, can_edit: bool) -> Vec<Action> {
 /// `GET /project/manage/{id}/`.
 pub(crate) async fn manage<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<i64>,
     style: crate::style::Style,
     headers: axum::http::HeaderMap,
@@ -601,6 +601,7 @@ pub(crate) async fn manage<S: WebState>(
 ) -> Result<axum::response::Response, PageError> {
     use axum::response::IntoResponse;
 
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
     if style == crate::style::Style::Phabricator {
         return crate::project_manage_page::manage(
             state.as_ref(),
@@ -611,6 +612,7 @@ pub(crate) async fn manage<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::PROJECT)
         .await?;

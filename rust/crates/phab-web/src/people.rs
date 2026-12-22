@@ -19,7 +19,6 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
 use crate::{remarkup, time};
 
 /// How many projects the side column lists.
@@ -252,7 +251,7 @@ pub(crate) async fn authored_revisions<S: WebState>(
 /// `GET /people/revisions/{id}/` (`PhabricatorPeopleProfileRevisionsController`).
 pub(crate) async fn revisions<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<i64>,

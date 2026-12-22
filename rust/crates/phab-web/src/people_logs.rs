@@ -163,7 +163,7 @@ async fn load_logs(database: &Database, limit: usize) -> Result<Vec<Log>, PageEr
 /// `GET /people/logs/`: the "All" query, the only builtin one.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     uri: Uri,
 ) -> Result<Page<SystemPage>, PageError> {
     logs_page(state.as_ref(), &viewer, &uri).await
@@ -172,7 +172,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /people/logs/query/{key}/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(key): Path<String>,
     uri: Uri,
 ) -> Result<Page<SystemPage>, PageError> {
@@ -395,7 +395,7 @@ impl RelatedLogs {
 /// `GET /people/logs/{id}/`: one entry, for the users who may see it.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     uri: Uri,
 ) -> Result<Page<SystemPage>, PageError> {

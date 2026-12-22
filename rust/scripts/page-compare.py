@@ -1289,6 +1289,9 @@ COOKIE_DATE = re.compile(r"expires=[^;]+")
 # The random anonymous session a logged-out visitor gets on their first
 # page (`establishSession()` without a user).
 ANONYMOUS_TOKEN = re.compile(r"phsid=A%2F[a-z0-9]+")
+# When the login page PHP delegates to set the `next_uri` cookie (its
+# value starts with the time), which moves with the time of the answer.
+NEXT_URI_TIME = re.compile(r"next_uri=[0-9]+%2C")
 # The random client ID of the login page (`setClientIDCookie()`), and the
 # OAuth state its BMO button derives from it.
 CLIENT_ID = re.compile(r"phcid=[a-z0-9]{16}")
@@ -1323,9 +1326,9 @@ def fetch_phabricator(path, phsid, rust):
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
         body = f"Location: {location}\n{body}"
-    cookies = [CLIENT_ID.sub("phcid=<client>", ANONYMOUS_TOKEN.sub(
+    cookies = [NEXT_URI_TIME.sub("next_uri=<time>%2C", CLIENT_ID.sub("phcid=<client>", ANONYMOUS_TOKEN.sub(
                    "phsid=<anonymous>",
-                   COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip())))
+                   COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip()))))
                for line in head.split("\r\n") if line.lower().startswith("set-cookie:")]
     if cookies:
         body = "".join(f"Set-Cookie: {cookie}\n" for cookie in cookies) + body

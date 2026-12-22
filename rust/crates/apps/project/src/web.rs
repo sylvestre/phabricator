@@ -327,6 +327,17 @@ pub fn icon_label(config: &phab_core::Config, key: &str) -> String {
         .to_owned()
 }
 
+/// `PhabricatorProjectIconSet::getIconIcon()`: the icon of the icon
+/// `key` of `projects.icons`, if it has one.
+pub fn icon_icon(config: &phab_core::Config, key: &str) -> Option<String> {
+    IconSet::load(config)
+        .icons()
+        .iter()
+        .find(|icon| icon["key"].as_str() == Some(key))
+        .and_then(|icon| icon["icon"].as_str())
+        .map(str::to_owned)
+}
+
 /// Every hashtag of the project, in ID order (`needSlugs()`).
 pub async fn slugs(database: &Database, project: &Project) -> Result<Vec<String>, DbError> {
     let sql = format!(

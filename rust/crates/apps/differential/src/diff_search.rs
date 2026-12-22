@@ -526,8 +526,14 @@ async fn rejected_policy(
     let context = request.context;
     let database = &context.database;
     let viewer = &request.viewer;
+    // A logged-out visitor gets the login page whichever policy refused
+    // them (`PhabricatorPolicyRequestExceptionHandler`): the exception's
+    // explanation is never shown to them.
     if viewer.phid.is_none() {
-        return Err(hidden());
+        return Ok(RejectedPolicy {
+            policy: row.view_policy.clone(),
+            by_repository: false,
+        });
     }
     let mut subject = row.subject();
     subject.extended.clear();

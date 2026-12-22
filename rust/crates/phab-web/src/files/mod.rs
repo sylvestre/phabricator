@@ -291,13 +291,18 @@ impl FileDialog {
 /// `GET /file/info/<phid>/`: a redirect to the file's page.
 pub(crate) async fn info<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(phid): Path<String>,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`) is redirected too, to
+    // a file they see.
     viewer.require_application(&*state, APPLICATION).await?;
     let file = load_visible(state.as_ref(), &viewer, &Phid::new(phid)).await?;
+    // `AphrontRedirectResponse` makes the URI absolute.
+    let path = format!("/{}", file.monogram());
+    let location = state.config().uri(&path).unwrap_or(path);
     let mut response = StatusCode::FOUND.into_response();
-    if let Ok(location) = HeaderValue::from_str(&format!("/{}", file.monogram())) {
+    if let Ok(location) = HeaderValue::from_str(&location) {
         response.headers_mut().insert(header::LOCATION, location);
     }
     Ok(response)

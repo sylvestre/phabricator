@@ -429,16 +429,18 @@ async fn inline_rows<S: WebState>(
 /// `GET /differential/revision/inlines/<id>/`.
 pub(crate) async fn inlines<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<i64>,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
     if style == Style::Phabricator {
         return inlines_page(state, &viewer, id, &headers, uri.query()).await;
     }
+    viewer.require_logged_in()?;
     let revision = visible_revision(state, &viewer, id).await?;
     let rows = inline_rows(state, &viewer, &revision).await?;
     let monogram = format!("D{}", revision.id);
@@ -579,7 +581,7 @@ pub(crate) struct PathsPage {
 /// `GET /differential/revision/paths/<id>/`.
 pub(crate) async fn paths<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     uri: Uri,
     style: Style,

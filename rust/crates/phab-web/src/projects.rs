@@ -339,7 +339,7 @@ pub(crate) struct MembersPage {
 /// every member and watcher, and the actions of the curtain.
 pub(crate) async fn members<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<i64>,
@@ -412,7 +412,7 @@ pub(crate) struct SubprojectsPage {
 /// the subprojects by name and the milestones by number.
 pub(crate) async fn subprojects<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<i64>,
     (uri, style, headers): (Uri, Style, HeaderMap),
 ) -> Result<Response, PageError> {
@@ -426,6 +426,7 @@ pub(crate) async fn subprojects<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     let (project, graph) = visible_by_id(state.as_ref(), &viewer, id).await?;
     let lists = if project.is_milestone() {
         None
