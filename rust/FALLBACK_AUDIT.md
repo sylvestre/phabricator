@@ -175,6 +175,55 @@ Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203: 1126 / 1
 
 Fallback sites: 3,466 at `rust-port` 3c2ece3bca, 3,478 with `wip/conduit-queries` (Conduit 1,033 → 1,045; saved queries 1 → 3, order 11 → 13, pagers 12 → 15). The count grows because the broad guards were replaced by narrow ones: "saved or builtin queries" in every engine, "saved revision queries", "order vectors" on each method, "an invalid edge cursor" and the cursor checks are now the cases listed above (saved dates, another engine, huge saved limits, unusual saved statuses and orders, vectors not ported, the relevance order of fulltext queries, hidden cursors, fractions and huge edge cursors).
 
+## What real data hits (`wip/real-data`)
+
+From `rust-port` a0654344f4. `scripts/fallback-sweep.py` walks every object of a parity copy Rust draws in the Phabricator style (revisions with each `?id=`, `?vs=` first against last and `/new/`, their inline and path lists, diffs, every changeset, commits by their three spellings, users' profiles and lists, projects' six pages, files, Herald rules and the last 60 transcripts, repositories' six pages, buildables, transaction details and comment histories, feed stories, and the main lists), asks Rust directly from the copy's nginx container (GET only) as alice, admin, emilio and valentin (or `anonymous`, an `A/` session, on a public copy after `seed-public-install.sh`), and ranks the `X-Phab-Fallback` reasons by pages. `--cold-caches` empties the line maps, inline contexts and markup PHP caches first (never on `phabricator-phabdb-1`). Copies from `cebu-20261216.sql`; 2,918 URLs, 11,672 requests (four viewers).
+
+Before (a0654344f4, fab60, caches warmed by PHP's earlier visits):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| inline comments PHP can't read the context of | 12 | 48 | `/differential/changeset/?ref=91284` … `91295` |
+| view policies Rust can't describe | 12 | 12 | `/project/profile/3/`, `/project/members/4/` (admin) |
+| Mercurial repositories | 10 | 40 | `/R1:53c316589a07…` |
+| projects with a description | 6 | 24 | `/project/manage/1/` |
+| a commit Git can't read | 4 | 16 | `/R2:9f1c2e3d4b5a…` (seeded) |
+| join policies Rust can't describe | 3 | 3 | `/project/members/3/` (admin) |
+| unpublished commits | 2 | 8 | `/R2:b1c2d3e4f5a6…` (seeded) |
+| a page without its Phabricator style | 2 | 5 | `/people/logs/`, `/transactions/editengine/` |
+| commits Diffusion hasn't imported | 1 | 4 | `/diffusion/2/history/` |
+| line maps PHP must cache | 1 | 4 | `/D9124?id=9138` |
+| a removed comment | 1 | 2 | `/transactions/history/PHID-XACT-DREV-…` |
+| the settings of every user | 1 | 1 | `/settings/` |
+
+55 URLs (167 requests) fell back. With cold caches (`--cold-caches`, as after a cache flush or for the pages nobody opened in PHP), 342 URLs (1,315 requests), of which "line maps PHP must cache" 288 pages (1,152 requests: every revision, `?id=` and changeset page with a ghost inline comment). As a logged-out visitor (fab61, public): Rust drew 454 of the 2,916 URLs; "logged out" 2,330 (changesets 914, feed stories 553, diffs 165, the people lists 184, …), "a logged-out visitor's query string" 121.
+
+Ported, most pages first:
+
+1. **Line maps** (`revision_view/adjust.rs`, `DifferentialLineAdjustmentMap::loadMaps()`): when a pair isn't cached, Rust loads the revision's changesets, builds every pair as `buildMaps()` does (the same file, `newFromHunks()`; files with one hunk from line 1 on both sides, re-diffed with `PHAB_DIFF_COMMAND` as `generateChangesetFromFileContent()` does, `phab_diff::realign`), and writes the `diffadjust.v1(u,v)` rows as `PhabricatorKeyValueDatabaseCache::setKeys()` does (`json_encode()`'s lists and objects, `maybeDeflateData()`). The 329 rows Rust wrote on a cold copy are byte for byte those PHP writes. Numeric old file names (PHP's array keys) stay PHP's.
+2. **Comments on the new side of a deleted file** (`changeset_inlines.rs`): PHP's standalone changeset page fails (`TypeError` in `last()`, `DifferentialDiffInlineCommentQuery.php` line 107); Rust draws the same unhandled-exception page (no CSRF check: it is a GET). The Ajax answers stay PHP's.
+3. **Project policies** (`project_profile.rs`, `project_manage_page.rs`): a view or join policy that is a project the viewer sees (the BMO security groups) shows its name and icon (`newFromPolicyAndHandle()`), with " (Project)" on the members page's "Joinable By"; the Manage page shows the description (remarkup, PHP's property section).
+4. **Logged-out visitors** (`revision_view/mod.rs`, `revision.rs`): revisions with `?id=` and `?vs=`, and `/D<id>/new/`; the "Log In to Comment" link's `next` is `getRequestURI()` (`rawurlencode()`d pairs, without `__path__`).
+
+After (fab64, fresh, warm):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| project timelines with other transactions than the creation | 15 | 33 | `/project/manage/1/`, `/project/view/2/` |
+| Mercurial repositories | 10 | 40 | `/R1:53c316589a07…` |
+| a commit Git can't read | 4 | 16 | `/R2:9f1c2e3d4b5a…` |
+| unpublished commits | 2 | 8 | `/R2:b1c2d3e4f5a6…` |
+| a page without its Phabricator style | 2 | 5 | `/people/logs/`, `/transactions/editengine/` |
+| commits Diffusion hasn't imported | 1 | 4 | `/diffusion/2/history/` |
+| a removed comment | 1 | 2 | `/transactions/history/PHID-XACT-DREV-…` |
+| the settings of every user | 1 | 1 | `/settings/` |
+
+36 URLs (109 requests) fall back; per viewer alice 25, admin 36, emilio and valentin 24 of 2,918. Cold caches: the line maps are gone (342 → 54 URLs once ported). Logged out: Rust draws 636 of 2,916 ("logged out" 2,263; the query strings 0; "handles Rust can't render" 8: D9112 and D9125, whose reviewer is a project the visitor can't see, "Restricted Project").
+
+The project timelines took over the pages the policy and description guards stopped first (manage pages 1-5, their views for admin: policy, icon and color transactions at creation). What stays PHP's, and why: Mercurial commits (PHP fails too: the copy has no working copy), the seeded commits (unpublished, or unknown to Git), `/people/logs/` and `/transactions/editengine/` (Rust has only their modern pages), a removed comment's history, `/settings/` (every user's settings), `/diffusion/2/history/` (commits Diffusion hasn't imported); for logged-out visitors, the pages PHP draws only after a policy check Rust doesn't do for them (changesets, diffs, feed stories, people lists, transcripts, project subpages) and the restricted-project handles.
+
+Evidence: `page-compare.py --viewer-pages realdata` (306 pages: the 12 changesets, the six project pages, the 288 line-map pages; with `PAGE_COMPARE_RUST_FIRST=1` after `fallback-sweep.py --cold-caches` Rust builds the maps first) and `--viewer-pages realdata-anonymous` (182 pages on a public copy: 177 same, D9115's 5 differ as its pages do for users: its comment's emoji is "?" in the dump while PHP draws its markup cache).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

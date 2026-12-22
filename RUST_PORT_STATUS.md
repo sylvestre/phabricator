@@ -7920,3 +7920,36 @@ fab60:
   different each; the other read corpora 1554 ok, 0 different. Workspace tests with MySQL 2169
   passed / 0 failed (the tests of removed fallbacks updated), nginx routing ok, fmt and clippy
   clean.
+
+## 2026-12-22 (real data)
+
+Branch `wip/real-data`, from `rust-port` a0654344f4: which fallbacks the Mozilla sample
+(`cebu-20261216.sql`) triggers, ranked by pages, and the top ones ported.
+
+- **`scripts/fallback-sweep.py`**: on a parity copy, every object Rust draws in the Phabricator
+  style (revisions with each `?id=`, `?vs=` and `/new/`, diffs, every changeset, commits,
+  people, projects, files, Herald rules and transcripts, repositories, buildables, transaction
+  details, comment histories, feed stories, the lists) asked of Rust directly from the copy's
+  nginx container (GET only) as alice, admin, emilio and valentin, or `anonymous` on a public
+  copy; `--cold-caches` empties the caches PHP fills. Ranked table in `FALLBACK_AUDIT.md`
+  ("What real data hits").
+- **Line maps** (`revision_view/adjust.rs`): `DifferentialLineAdjustmentMap::loadMaps()`, maps
+  built from the hunks or re-diffed (`phab_diff::realign`) and cached as PHP caches them
+  (`diffadjust.v1`, deflated as `maybeDeflateData()`); the 329 rows of a cold copy byte for byte
+  PHP's. Cold caches: 342 → 54 URLs falling back.
+- **Comments on the new side of a deleted file**: PHP's `TypeError` page on the standalone
+  changeset (12 changesets).
+- **Project policies** that are projects the viewer sees (BMO security groups: profile and
+  members pages, "Joinable By"), the description on the Manage page.
+- **Logged-out visitors**: revisions with `?id=`, `?vs=` and `/D{id}/new/` ("Log In to Comment"
+  with `getRequestURI()`); Rust draws 636 of 2,916 URLs for a visitor (454 before).
+- Warm caches, four viewers: 55 URLs (167 requests) fell back, 36 (109) now: project
+  timelines with creation-time policy/icon/color transactions (15), Mercurial commits (PHP fails
+  too), seeded commits, `/people/logs/` and `/transactions/editengine/`, a removed comment,
+  `/settings/`, `/diffusion/2/history/`.
+- page-compare lists `--viewer-pages realdata` (306 pages, as admin) and `realdata-anonymous`
+  (182, on a public copy).
+- Shared files touched: `error_pages.rs` (`RaisedOnPage`: unhandled-exception pages drawn on a
+  GET skip the CSRF check), `phui/comment.rs` (`login_to_comment()` encodes `next` with
+  `rawurlencode()`), `changeset_view.rs`, `changeset_inlines.rs`, `revision_view/mod.rs`,
+  `revision.rs`, `project_profile.rs`, `project_manage_page.rs`, `tests/styles.rs`.

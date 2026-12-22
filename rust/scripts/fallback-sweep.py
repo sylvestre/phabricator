@@ -187,12 +187,14 @@ def pages():
 
 
 # Run in the copy's nginx container for each request (`id cookie path`):
-# prints the id, the status and the reason of Rust's answer.
+# prints the id, the status, the reason of Rust's answer and whether it is
+# in the Phabricator style (`X-Phab-Style`).
 ASK = (
     'h=$(curl -s -o /dev/null -D - --max-time 120 -H "Host: %s" -b "$2" "%s$3"); '
     's=$(printf "%%s" "$h" | head -n 1 | cut -d " " -f 2); '
     'r=$(printf "%%s" "$h" | grep -i "^x-phab-fallback:" | cut -d : -f 2- | tr -d "\\r" '
-    '| sed "s/^ //"); printf "%%s\\t%%s\\t%%s\\n" "$1" "${s:-000}" "$r"'
+    '| sed "s/^ //"); y=$(printf "%%s" "$h" | grep -ic "^x-phab-style:"); '
+    'printf "%%s\\t%%s\\t%%s\\t%%s\\n" "$1" "${s:-000}" "$r" "$y"'
 )
 
 
@@ -210,13 +212,15 @@ def ask_rust(requests, jobs):
         input=lines, capture_output=True, text=True, errors="replace", check=True)
     answers = {}
     for line in done.stdout.splitlines():
-        index, status, reason = (line.split("\t") + ["", ""])[:3]
+        index, status, reason, styled = (line.split("\t") + ["", "", ""])[:4]
         reason = reason or None
         if status == "421" and reason is None:
             reason = "(421 without a reason)"
         if status == "000":
             reason = "(no answer)"
-        elif status.startswith("5") and reason is None:
+        elif status.startswith("5") and reason is None and styled in ("", "0"):
+            # A 5xx in the Phabricator style is PHP's error page, drawn by
+            # Rust (an exception PHP doesn't handle).
             reason = f"(Rust failed: {status})"
         answers[int(index)] = (status, reason)
     return [answers.get(index, ("000", "(no answer)")) for index in range(len(requests))]
