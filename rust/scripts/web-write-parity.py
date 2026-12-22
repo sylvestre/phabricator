@@ -68,7 +68,7 @@ they load the user.
 
 As in `write-parity.py`, a corpus compares the caches its scenarios name
 in `compare`, and `"reload_php": true` reloads PHP-FPM (empties APC)
-before the PHP side's request.
+before each side's request and after the scenario.
 
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the
 Rust service itself, from inside the PHP container, without following
@@ -625,7 +625,7 @@ def run_side(side, scenario, phsid, token, state):
     for statement in scenario.get("sql", []):
         WP.sh(["docker", "exec", "-i", WP.DB, "sh", "-c",
                f"{WP.MYSQL} 2>/dev/null"], stdin=expand(statement).encode())
-    if scenario.get("reload_php") and side == "php":
+    if scenario.get("reload_php"):
         WP.reload_php()
     result = post(side, scenario, phsid, token)
     finished = int(time.time())
@@ -672,6 +672,12 @@ def main():
                     results = [run_side(side, scenario, args.phsid,
                                         scenario_token, state)
                                for side in sides]
+                    if scenario.get("reload_php"):
+                        # Empty APC again, and undo what PHP writes on its first
+                        # request.
+                        state.begin()
+                        WP.reload_php()
+                        state.finish(False)
                     if None in results:
                         print(f"left to PHP: {scenario['name']} "
                               f"({WP.last_fallback})")
