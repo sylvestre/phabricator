@@ -3,15 +3,18 @@
 //!
 //! Ported: every constraint, the fulltext `query` with
 //! `phab_app_search::fulltext`, the `newest` and `oldest` orders, paging,
-//! the fields and the `external-accounts` attachment (moz-extensions).
-//! Left to PHP: the `relevance` order, saved queries and the
-//! `availability` attachment, which needs the calendar.
+//! the fields and the `external-accounts` attachment (moz-extensions),
+//! saved and builtin queries (saved `mfa` aside) and the vectors of the
+//! builtin orders. Left to PHP: the `relevance` order of fulltext
+//! queries and the `availability` attachment, which needs the calendar.
 
 use std::collections::HashMap;
 use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
+use phab_conduit::search::{
+    self, Clauses, Constraints, IdOrder, Orderable, Orders, SavedField, SavedQuery,
+};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -42,7 +45,56 @@ const VALID_CONSTRAINTS: &[&str] = &[
     "phids",
 ];
 
-const ORDERS: &[&str] = &["newest", "created", "oldest", "relevance"];
+/// The orders of `PhabricatorPeopleQuery`.
+const ORDERS: Orders = Orders {
+    query_class: QUERY_CLASS,
+    builtins: search::ID_FERRET_ORDERS,
+    orderable: &[
+        search::ID_COLUMN,
+        search::FERRET_COLUMNS[0],
+        search::FERRET_COLUMNS[1],
+        search::FERRET_COLUMNS[2],
+        Orderable {
+            key: "username",
+            unique: true,
+            ferret: false,
+        },
+    ],
+};
+
+/// `PhabricatorPeopleSearchEngine`.
+const ENGINE: &str = "PhabricatorPeopleSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("usernames"),
+    SavedField::new("nameLike"),
+    SavedField::new("isAdmin"),
+    SavedField::new("isDisabled"),
+    SavedField::new("isBot"),
+    SavedField::new("isMailingList"),
+    SavedField::new("needsApproval"),
+    // Administrators only.
+    SavedField::new("mfa").unported("saved queries of users with MFA"),
+    SavedField::new("createdStart").dates(),
+    SavedField::new("createdEnd").dates(),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    match key {
+        "all" => Some(Vec::new()),
+        "active" => Some(vec![("isDisabled", json!(false))]),
+        "approval" if viewer.is_admin => Some(vec![
+            ("needsApproval", json!(true)),
+            ("isDisabled", json!(false)),
+        ]),
+        _ => None,
+    }
+}
 
 const ATTACHMENTS: &[&str] = &["availability", "external-accounts"];
 
@@ -216,6 +268,8 @@ struct Users<'a> {
 
 impl PolicyAwareQuery for Users<'_> {
     type Row = UserRow;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("user.id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -414,8 +468,12 @@ impl Method for UserSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
             if let Some(query) = &filters.query {
                 filters.fulltext = phab_app_search::fulltext::search_condition(
@@ -431,7 +489,7 @@ impl Method for UserSearch {
             if requested.contains(&"availability") {
                 return Err(MethodError::Unsupported("the availability attachment"));
             }
-            let order = IdOrder::parse(request.value("order"), QUERY_CLASS, ORDERS)?;
+            let order = IdOrder::resolve(request, &saved, &ORDERS, filters.query.is_some())?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -497,9 +555,14 @@ impl Method for UserSearch {
                     })
                 })
                 .collect();
-            Ok(search::response(request, &data, &paging, &page, |user| {
-                user.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |user| user.id.to_string(),
+            ))
         })
     }
 }

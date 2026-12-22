@@ -183,11 +183,18 @@ async fn portal_search_answers_like_php() {
     for params in [
         json!({"constraints": {"query": "open"}}),
         json!({"constraints": {"projects": ["PHID-PROJ-a"]}}),
-        json!({"order": "relevance"}),
-        json!({"queryKey": "all"}),
+        json!({"order": "relevance", "constraints": {"query": "open"}}),
     ] {
         assert!(is_fallback(&context, params.clone()).await, "{params}");
     }
+    // The builtin query, echoed; relevance without a fulltext query is the
+    // ID order.
+    let all = answer(&context, json!({"queryKey": "all"})).await;
+    assert_eq!(all["query"], json!({"queryKey": "all"}));
+    assert_eq!(
+        ids(&context, json!({"order": "relevance"})).await,
+        ids(&context, json!({})).await
+    );
 
     test_db.drop_databases().await;
 }

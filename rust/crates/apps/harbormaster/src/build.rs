@@ -4,12 +4,14 @@
 //! Ported: every constraint (typeahead functions aside), the builtin
 //! orders, paging, and the `querybuilds` attachment, for builds of
 //! buildables of diffs and commits. Left to PHP: typeahead functions like
-//! `viewer()`, saved queries and order vectors.
+//! `viewer()` in requests (saved queries' `viewer()` is the viewer).
+//! Saved and builtin queries and the vectors of the builtin orders are
+//! ported.
 
 use std::collections::HashMap;
 
 use phab_conduit::pager::Paging;
-use phab_conduit::search::{self, Clauses};
+use phab_conduit::search::{self, Clauses, SavedField};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, php};
 use serde_json::{Map, Value, json};
@@ -27,6 +29,36 @@ const VALID_CONSTRAINTS: &[&str] = &[
     "ids",
     "phids",
 ];
+
+/// `HarbormasterBuildSearchEngine`.
+const ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildSearchEngine",
+    fields: &[
+        SavedField::new("plans"),
+        SavedField::new("buildables"),
+        SavedField::new("statuses"),
+        SavedField::new("initiators").users(),
+        SavedField::new("ids"),
+        SavedField::new("phids"),
+    ],
+    builtin,
+};
+
+/// `buildSavedQueryFromBuiltin()` of `HarbormasterBuildSearchEngine`.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    let statuses = |statuses: &[&str]| Some(vec![("statuses", json!(statuses))]);
+    match key {
+        "initiated" => Some(vec![(
+            "initiators",
+            json!([viewer.phid.as_ref().map(phab_core::Phid::as_str)]),
+        )]),
+        "all" => Some(Vec::new()),
+        "waiting" => statuses(&["inactive", "pending"]),
+        "active" => statuses(&["building", "paused"]),
+        "completed" => statuses(&["passed", "failed", "aborted", "error", "deadlocked"]),
+        _ => None,
+    }
+}
 
 const ATTACHMENTS: &[&str] = &["querybuilds"];
 
@@ -53,13 +85,12 @@ pub(crate) fn status_spec(status: &str) -> (String, &'static str) {
 }
 
 /// The query of a search: its constraints, in field order.
-fn filters(params: &Map<String, Value>, strict: bool) -> Result<Clauses, MethodError> {
-    let constraints = search::Constraints::parse(params.get("constraints"), VALID_CONSTRAINTS)?;
-    let plans = constraints::datasource(&constraints, "plans")?;
-    let buildables = constraints::phid_list(&constraints, "buildables")?;
-    let statuses = constraints::datasource(&constraints, "statuses")?;
-    let initiators = constraints::datasource(&constraints, "initiators")?;
-    let ids = Ids::parse(&constraints, strict)?;
+fn filters(constraints: &search::Constraints, strict: bool) -> Result<Clauses, MethodError> {
+    let plans = constraints::datasource(constraints, "plans")?;
+    let buildables = constraints::phid_list(constraints, "buildables")?;
+    let statuses = constraints::datasource(constraints, "statuses")?;
+    let initiators = constraints::datasource(constraints, "initiators")?;
+    let ids = Ids::parse(constraints, strict)?;
     let mut clauses = Clauses::default();
     ids.add_conditions(&mut clauses, "b");
     constraints::in_list(&mut clauses, "b.buildStatus", statuses.as_ref());
@@ -135,14 +166,11 @@ async fn search(
     params: &Map<String, Value>,
     strict: bool,
 ) -> Result<Value, MethodError> {
-    match params.get("queryKey") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(key)) if key.is_empty() => {}
-        Some(_) => return Err(MethodError::Unsupported("saved or builtin queries")),
-    }
-    let clauses = filters(params, strict)?;
+    let (constraints, saved) =
+        constraints::parse_in(request, params, VALID_CONSTRAINTS, &ENGINE).await?;
+    let clauses = filters(&constraints, strict)?;
     let requested = search::requested_attachments(params.get("attachments"), ATTACHMENTS)?;
-    let order = Order::parse(params.get("order"), "HarbormasterBuildQuery", false)?;
+    let order = Order::resolve(params, &saved, "HarbormasterBuildQuery", false)?;
     let paging = Paging::for_search(
         params.get("limit"),
         params.get("after"),
@@ -165,7 +193,7 @@ async fn search(
     Ok(json!({
         "data": data,
         "maps": {},
-        "query": {"queryKey": null},
+        "query": {"queryKey": saved.key},
         "cursor": {
             "limit": paging.size.shown,
             "after": cursor(&page.next),

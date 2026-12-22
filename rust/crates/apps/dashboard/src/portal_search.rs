@@ -5,15 +5,15 @@
 //! fields are only those of the engine extensions: `dateCreated` and
 //! `dateModified` (Lisk), then `policy`. Ported: the `ids` and `phids`
 //! constraints, the `newest` and `oldest` orders, paging and the
-//! `projects` attachment. Left to PHP: the `query` (fulltext) and
-//! `projects` constraints, the `relevance` order, saved queries and order
-//! vectors.
+//! `projects` attachment, saved and builtin queries, the `relevance` order
+//! without fulltext query. Left to PHP: the `query` (fulltext) and
+//! `projects` constraints.
 
 use std::collections::HashMap;
 use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
+use phab_conduit::search::{self, Clauses, Constraints, IdOrder, Orders, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::rows;
@@ -29,7 +29,24 @@ const VALID_CONSTRAINTS: &[&str] = &["query", "ids", "phids", "projects"];
 
 const ATTACHMENTS: &[&str] = &["projects"];
 
-const ORDERS: &[&str] = &["newest", "created", "oldest", "relevance"];
+const ORDERS: Orders = Orders::ids_and_relevance(QUERY_CLASS);
+
+/// `PhabricatorDashboardPortalSearchEngine`.
+const ENGINE: &str = "PhabricatorDashboardPortalSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+    SavedField::conduit("projectPHIDs", "projects"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    let _ = viewer;
+    (key == "all").then(Vec::new)
+}
 
 /// The ported constraints.
 #[derive(Debug, Default)]
@@ -77,6 +94,8 @@ struct Portals<'a> {
 
 impl PolicyAwareQuery for Portals<'_> {
     type Row = Portal;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("portal.id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -198,12 +217,16 @@ impl Method for PortalSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let filters = Filters::parse(&constraints, request.strictly_typed)?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = IdOrder::parse(request.value("order"), QUERY_CLASS, ORDERS)?;
+            let order = IdOrder::resolve(request, &saved, &ORDERS, false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -236,9 +259,14 @@ impl Method for PortalSearch {
                     result(portal, projects)
                 })
                 .collect();
-            Ok(search::response(request, &data, &paging, &page, |portal| {
-                portal.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |portal| portal.id.to_string(),
+            ))
         })
     }
 }

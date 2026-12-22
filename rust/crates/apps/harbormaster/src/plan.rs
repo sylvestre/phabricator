@@ -5,13 +5,13 @@
 //! `match`), the builtin orders (`name` for plans), paging, and the
 //! `subscribers` and `projects` attachments of plans. Left to PHP: name
 //! searches (ngrams), the `subscribers` and `projects` constraints, steps
-//! without a name whose implementation is unknown, saved queries and order
-//! vectors.
+//! without a name whose implementation is unknown. Saved and builtin
+//! queries and the vectors of the builtin orders are ported.
 
 use std::collections::HashMap;
 
 use phab_conduit::pager::Paging;
-use phab_conduit::search::{self, Clauses};
+use phab_conduit::search::{self, Clauses, SavedField};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::edges;
@@ -22,6 +22,31 @@ use crate::query::{Order, Query};
 use crate::storage::{self, Plan, Step};
 
 const PLAN_CONSTRAINTS: &[&str] = &["match", "status", "ids", "phids", "subscribers", "projects"];
+
+/// `HarbormasterBuildPlanSearchEngine`.
+const PLAN_ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildPlanSearchEngine",
+    fields: &[
+        SavedField::new("match"),
+        SavedField::new("status"),
+        SavedField::new("ids"),
+        SavedField::new("phids"),
+        SavedField::conduit("subscriberPHIDs", "subscribers").users(),
+        SavedField::conduit("projectPHIDs", "projects"),
+    ],
+    builtin: |_, key| match key {
+        "active" => Some(vec![("status", json!(["active"]))]),
+        "all" => Some(Vec::new()),
+        _ => None,
+    },
+};
+
+/// `HarbormasterBuildStepSearchEngine`.
+const STEP_ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildStepSearchEngine",
+    fields: &[SavedField::new("ids"), SavedField::new("phids")],
+    builtin: constraints::only_all,
+};
 
 const PLAN_ATTACHMENTS: &[&str] = &["subscribers", "projects"];
 
@@ -173,7 +198,8 @@ impl Method for BuildPlanSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let constraints = constraints::parse(request, PLAN_CONSTRAINTS)?;
+            let (constraints, saved) =
+                constraints::parse(request, PLAN_CONSTRAINTS, &PLAN_ENGINE).await?;
             let strict = request.strictly_typed;
             // withNameNgrams() ignores an empty string.
             if constraints::text(&constraints, "match")?.is_some_and(|text| !text.is_empty()) {
@@ -191,7 +217,8 @@ impl Method for BuildPlanSearch {
             constraints::in_list(&mut clauses, "plan.planStatus", statuses.as_ref());
             let requested =
                 search::requested_attachments(request.value("attachments"), PLAN_ATTACHMENTS)?;
-            let order = Order::parse(request.value("order"), "HarbormasterBuildPlanQuery", true)?;
+            let order =
+                Order::resolve(&request.params, &saved, "HarbormasterBuildPlanQuery", true)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -239,9 +266,14 @@ impl Method for BuildPlanSearch {
                     ))
                 })
                 .collect::<Result<_, MethodError>>()?;
-            Ok(search::response(request, &data, &paging, &page, |plan| {
-                plan.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |plan| plan.id.to_string(),
+            ))
         })
     }
 }
@@ -274,12 +306,14 @@ impl Method for StepSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let constraints = constraints::parse(request, &["ids", "phids"])?;
+            let (constraints, saved) =
+                constraints::parse(request, &["ids", "phids"], &STEP_ENGINE).await?;
             let ids = Ids::parse(&constraints, request.strictly_typed)?;
             let mut clauses = Clauses::default();
             ids.add_conditions(&mut clauses, "step");
             search::requested_attachments(request.value("attachments"), &[])?;
-            let order = Order::parse(request.value("order"), "HarbormasterBuildStepQuery", false)?;
+            let order =
+                Order::resolve(&request.params, &saved, "HarbormasterBuildStepQuery", false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -307,9 +341,14 @@ impl Method for StepSearch {
                     ))
                 })
                 .collect::<Result<_, MethodError>>()?;
-            Ok(search::response(request, &data, &paging, &page, |step| {
-                step.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |step| step.id.to_string(),
+            ))
         })
     }
 }

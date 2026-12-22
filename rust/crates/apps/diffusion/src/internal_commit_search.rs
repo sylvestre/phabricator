@@ -7,20 +7,24 @@
 //! past the end). Left to PHP: any commit found (its ref comes from
 //! `git log`), repositories the viewer can't see (`executeOne()` raises a
 //! policy exception) or which are served by a cluster (the call is
-//! proxied), the other constraints, attachments and saved queries.
+//! proxied), the other constraints, attachments and saved queries (the
+//! engine has no builtin query).
 
 use phab_app_differential::repository;
 use phab_conduit::pager::{self, Paging};
-use phab_conduit::search::{self, Constraints};
+use phab_conduit::search::{self, Constraints, SavedQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::rows;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::commit_search::{Commits, Filters, Order};
 
 /// The constraint keys of the engine's fields: its repositories, then the
 /// engine extensions' fields of commits.
+/// `DiffusionInternalCommitSearchEngine`.
+const ENGINE: &str = "DiffusionInternalCommitSearchEngine";
+
 const VALID_CONSTRAINTS: &[&str] = &[
     "repositoryPHIDs",
     "ids",
@@ -129,8 +133,11 @@ impl Method for InternalCommitSearch {
                 }
             }
 
-            // buildConduitResponse().
-            search::check_query_key(request)?;
+            // buildConduitResponse(): the engine has no builtin query.
+            let saved = SavedQuery::load(request, ENGINE, |_| None).await?;
+            if saved.key.is_some() {
+                return Err(MethodError::Unsupported("saved internal commit queries"));
+            }
             let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
             if VALID_CONSTRAINTS[1..]
                 .iter()
@@ -153,7 +160,9 @@ impl Method for InternalCommitSearch {
             if !attachments {
                 return Err(MethodError::Unsupported("attachments"));
             }
-            let order = Order::parse(request.value("order"))?;
+            let order =
+                crate::commit_search::ORDERS.resolve(request.value("order"), None, false)?;
+            let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -172,9 +181,14 @@ impl Method for InternalCommitSearch {
                     "commits, whose refs are read from the working copy",
                 ));
             }
-            Ok(search::response(request, &[], &paging, &page, |commit| {
-                commit.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &[],
+                &paging,
+                &page,
+                |commit| commit.id.to_string(),
+            ))
         })
     }
 }

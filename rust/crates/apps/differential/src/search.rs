@@ -7,13 +7,17 @@
 //! functions like `viewer()`; projects without subprojects or
 //! milestones), the builtin orders but `relevance`, paging, every field
 //! (Mozilla's `aiChange` too), every attachment and the fulltext `query`
-//! (`phab_app_search::fulltext`). `affectedPaths`, order vectors and saved
-//! queries are left to PHP (`MethodError::Unsupported`).
+//! (`phab_app_search::fulltext`), saved and builtin queries (with
+//! `viewer()`, `open()` and `closed()` as saved values) and the vectors of
+//! the builtin orders. `affectedPaths`, saved dates, other order vectors
+//! and the `relevance` order of fulltext queries are left to PHP
+//! (`MethodError::Unsupported`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
+use phab_conduit::search::{self, BuiltinOrder, Orderable, Orders, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::{Database, rows};
@@ -150,7 +154,9 @@ impl Constraints {
                         .map(|status| {
                             status
                                 .as_str()
-                                .filter(|status| !status.contains('('))
+                                .filter(|status| {
+                                    !status.contains('(') || STATUS_FUNCTIONS.contains(status)
+                                })
                                 .map(str::to_owned)
                         })
                         .collect::<Option<Vec<_>>>()
@@ -227,6 +233,10 @@ impl Constraints {
     async fn resolve(&mut self, request: &ApiRequest<'_>) -> Result<(), MethodError> {
         let context = request.context;
         let database = &context.database;
+        if let Some(statuses) = &mut self.statuses {
+            let close_on_accept = context.config.truthy("differential.close-on-accept");
+            *statuses = evaluate_statuses(statuses, close_on_accept);
+        }
         if let Some(projects) = &self.projects {
             let sql = format!(
                 "SELECT phid FROM {} WHERE parentProjectPHID IN ({}) LIMIT 1",
@@ -494,15 +504,122 @@ fn epoch(key: &str, value: &Value) -> Result<i64, MethodError> {
     }
 }
 
-/// The other parameters, which only take the values ported.
-fn check_unported(request: &ApiRequest<'_>) -> Result<(), MethodError> {
-    match request.value("queryKey") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(key)) if key.is_empty() => {}
-        Some(_) => return Err(MethodError::Unsupported("saved revision queries")),
+/// The functions of `DifferentialRevisionStatusFunctionDatasource`.
+const STATUS_FUNCTIONS: &[&str] = &["open()", "closed()"];
+
+/// The keys of `DifferentialRevisionStatus::getMap()`, in its order.
+const STATUS_KEYS: &[&str] = &[
+    "needs-review",
+    "needs-revision",
+    "changes-planned",
+    "accepted",
+    "published",
+    "abandoned",
+    "draft",
+];
+
+/// The statuses once the datasource evaluated `open()` and `closed()`
+/// (the keys of the statuses which are open, or closed: accepted
+/// revisions are closed with `differential.close-on-accept`).
+fn evaluate_statuses(statuses: &[String], close_on_accept: bool) -> Vec<String> {
+    let mut evaluated = Vec::new();
+    for status in statuses {
+        let closed = match status.as_str() {
+            "open()" => false,
+            "closed()" => true,
+            other => {
+                evaluated.push(other.to_owned());
+                continue;
+            }
+        };
+        evaluated.extend(
+            STATUS_KEYS
+                .iter()
+                .filter(|key| {
+                    let is_closed = matches!(**key, "published" | "abandoned")
+                        || (**key == "accepted" && close_on_accept);
+                    is_closed == closed
+                })
+                .map(|key| (*key).to_owned()),
+        );
     }
-    Ok(())
+    evaluated
 }
+
+/// `DifferentialRevisionSearchEngine`.
+const ENGINE: &str = "DifferentialRevisionSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("responsiblePHIDs").users(),
+    SavedField::new("authorPHIDs").users(),
+    SavedField::new("reviewerPHIDs").users(),
+    SavedField::new("repositoryPHIDs"),
+    SavedField::new("statuses"),
+    SavedField::new("createdStart").dates(),
+    SavedField::new("createdEnd").dates(),
+    SavedField::new("modifiedStart").dates(),
+    SavedField::new("modifiedEnd").dates(),
+    SavedField::new("affectedPaths"),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+    SavedField::conduit("subscriberPHIDs", "subscribers").users(),
+    SavedField::conduit("projectPHIDs", "projects"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has
+/// (`getBuiltinQueryNames()`: all but `all` need a logged-in viewer). The
+/// buckets of the `active` queries don't change what Conduit returns.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    if key == "all" {
+        return Some(Vec::new());
+    }
+    let phid = viewer.phid.as_ref()?.as_str();
+    match key {
+        "active" | "action-with-needs-changes" | "action-not-accepted" => Some(vec![
+            ("responsiblePHIDs", json!([phid])),
+            ("statuses", json!(["open()"])),
+        ]),
+        "authored" => Some(vec![("authorPHIDs", json!([phid]))]),
+        _ => None,
+    }
+}
+
+/// The orders of `DifferentialRevisionQuery`.
+pub(crate) const ORDERS: Orders = Orders {
+    query_class: QUERY_CLASS,
+    builtins: &[
+        BuiltinOrder {
+            key: "newest",
+            aliases: &["created", "order-created"],
+            vector: &["id"],
+        },
+        search::ID_ORDERS[1],
+        search::RELEVANCE,
+        BuiltinOrder {
+            key: "updated",
+            aliases: &["order-modified"],
+            vector: &["updated", "id"],
+        },
+        BuiltinOrder {
+            key: "outdated",
+            aliases: &[],
+            vector: &["-updated", "-id"],
+        },
+    ],
+    orderable: &[
+        Orderable {
+            key: "updated",
+            unique: false,
+            ferret: false,
+        },
+        search::ID_COLUMN,
+        search::FERRET_COLUMNS[0],
+        search::FERRET_COLUMNS[1],
+        search::FERRET_COLUMNS[2],
+    ],
+};
 
 /// The builtin orders of `DifferentialRevisionQuery`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -796,6 +913,36 @@ impl PolicyAwareQuery for Revisions<'_> {
     }
 
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = true;
+
+    /// `executeOne()` of the cursor's query: the revision's view policy
+    /// (also when its repository hides it, as `didRejectResult()` rejects
+    /// it) and its special rules.
+    async fn cursor_policy_exception(&self, id: u64) -> Result<MethodError, MethodError> {
+        let request = self.request;
+        let id = i64::try_from(id).map_err(MethodError::internal)?;
+        let revisions = storage::load_revisions_by_id(&request.context.database, &[id]).await?;
+        let revision = revisions
+            .first()
+            .ok_or_else(|| MethodError::internal("the cursor's revision vanished"))?;
+        let explanation = crate::diff_search::opaque_explanation(request, &revision.view_policy)
+            .await
+            .map_err(|_| MethodError::Unsupported("a cursor the viewer can't see"))?;
+        Ok(phab_conduit::edit::policy_exception(
+            &request.context.config,
+            "Restricted Differential Revision",
+            (
+                "Can View",
+                "You do not have permission to view this object.",
+            ),
+            &[
+                &explanation,
+                "The owner of a revision can always view and edit it.",
+                "If a revision belongs to a repository, other users must be able to view the \
+                 repository in order to view the revision.",
+            ],
+        ))
+    }
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("r.id IN (%Ld)");
 
     async fn load(
         &self,
@@ -1461,10 +1608,17 @@ impl Method for RevisionSearch {
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
             // In the order buildConduitResponse() reads them.
-            check_unported(request)?;
-            let mut constraints = Constraints::parse(request.value("constraints"))?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let mut constraints =
+                Constraints::parse(saved.constraints(request, SAVED_FIELDS)?.as_ref())?;
             let requested = requested_attachments(request.value("attachments"))?;
-            let order = Order::parse(request.value("order"))?;
+            let order = ORDERS.resolve(
+                request.value("order"),
+                saved.order(&ORDERS),
+                constraints.query.is_some(),
+            )?;
+            let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -1491,7 +1645,7 @@ impl Method for RevisionSearch {
             Ok(json!({
                 "data": data,
                 "maps": {},
-                "query": {"queryKey": null},
+                "query": {"queryKey": saved.key},
                 "cursor": {
                     "limit": paging.size.shown,
                     "after": cursor(page.next),
@@ -1566,7 +1720,7 @@ mod tests {
             );
         }
         for unported in [
-            json!({"statuses": ["open()"]}),
+            json!({"statuses": ["open(1)"]}),
             json!({"authorPHIDs": ["alice"]}),
             json!({"responsiblePHIDs": ["viewer()"]}),
             json!({"reviewerPHIDs": ["none()"]}),

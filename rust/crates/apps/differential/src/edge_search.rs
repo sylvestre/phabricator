@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use phab_conduit::order::{self, Column};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, pager};
-use phab_core::{Phid, PhidType};
+use phab_core::{Phid, PhidType, php};
 use phab_db::{edges, rows};
 use serde_json::{Value, json};
 
@@ -44,23 +44,34 @@ pub(crate) fn limit(value: Option<&Value>) -> Result<usize, MethodError> {
     }
 }
 
-/// An edge cursor, `<dateCreated>_<seq>`.
-fn parse_cursor(value: Option<&Value>) -> Result<Option<(i64, i64)>, MethodError> {
-    let text = match value {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(text)) => text,
-        Some(_) => return Err(MethodError::Unsupported("an unusual cursor")),
-    };
-    let parsed = text.split_once('_').and_then(|(epoch, sequence)| {
-        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-        (digits(epoch) && digits(sequence))
-            .then(|| Some((epoch.parse().ok()?, sequence.parse().ok()?)))
-            .flatten()
-    });
-    // PhabricatorInvalidQueryCursorException is left to PHP.
-    parsed
-        .map(Some)
-        .ok_or(MethodError::Unsupported("an invalid edge cursor"))
+/// An `after` or `before` value as `executeWithCursorPager()` reads it
+/// (`phutil_string_cast()`, then `phutil_nonempty_string()`).
+fn cursor_text(value: Option<&Value>) -> Result<Option<String>, MethodError> {
+    match value {
+        None | Some(Value::Null | Value::Bool(false)) => Ok(None),
+        Some(Value::String(text)) if text.is_empty() => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(Value::Bool(true)) => Ok(Some("1".to_owned())),
+        Some(Value::Number(number)) if !number.is_f64() => Ok(Some(number.to_string())),
+        Some(_) => Err(MethodError::Unsupported("an unusual cursor")),
+    }
+}
+
+/// An edge cursor, `<dateCreated>_<seq>` (`parseCursor()`): anything else
+/// is PHP's `PhabricatorInvalidQueryCursorException`.
+fn parse_cursor(text: &str) -> Result<(i64, i64), MethodError> {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    match text.split_once('_') {
+        Some((epoch, sequence)) if digits(epoch) && digits(sequence) => {
+            match (epoch.parse(), sequence.parse()) {
+                (Ok(epoch), Ok(sequence)) => Ok((epoch, sequence)),
+                _ => Err(MethodError::Unsupported("a huge edge cursor")),
+            }
+        }
+        _ => Err(pager::core_error(format!(
+            "Expected edge cursor in the form \"0123_6789\", got \"{text}\"."
+        ))),
+    }
 }
 
 /// A list parameter of PHIDs or edge types.
@@ -276,8 +287,8 @@ impl Method for EdgeSearch {
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
             let page_size = limit(request.value("limit"))?;
-            let before = parse_cursor(request.value("before"))?;
-            let after = parse_cursor(request.value("after"))?;
+            let before = cursor_text(request.value("before"))?;
+            let after = cursor_text(request.value("after"))?;
             let names = strings(request.value("sourcePHIDs"))?;
             let types = strings(request.value("types"))?;
             let destinations = strings(request.value("destinationPHIDs"))?;
@@ -296,9 +307,9 @@ impl Method for EdgeSearch {
             }
             // "after" wins over "before"; paging backwards reverses the
             // order, then the results.
-            let (cursor, reversed) = match (after, before) {
-                (Some(after), _) => (Some(after), false),
-                (None, Some(before)) => (Some(before), true),
+            let (cursor, reversed) = match (&after, &before) {
+                (Some(after), _) => (Some(parse_cursor(after)?), false),
+                (None, Some(before)) => (Some(parse_cursor(before)?), true),
                 (None, None) => (None, false),
             };
             let query = EdgeQuery {
@@ -315,13 +326,13 @@ impl Method for EdgeSearch {
                     shown: json!(page_size),
                     value: page_size,
                 },
-                after: after.map(|_| pager::Cursor {
-                    text: String::new(),
-                    truthy: true,
+                after: after.map(|text| pager::Cursor {
+                    truthy: php::is_truthy_str(&text),
+                    text,
                 }),
-                before: before.map(|_| pager::Cursor {
-                    text: String::new(),
-                    truthy: true,
+                before: before.map(|text| pager::Cursor {
+                    truthy: php::is_truthy_str(&text),
+                    text,
                 }),
             }
             .pager();
@@ -358,8 +369,15 @@ mod tests {
         assert_eq!(limit(None), Ok(100));
         assert_eq!(limit(Some(&json!(0))), Ok(1));
         assert_eq!(limit(Some(&json!(5000))), Ok(1000));
-        assert_eq!(parse_cursor(Some(&json!("12_3"))), Ok(Some((12, 3))));
-        assert!(parse_cursor(Some(&json!("12"))).is_err());
-        assert_eq!(parse_cursor(None), Ok(None));
+        assert_eq!(parse_cursor("12_3"), Ok((12, 3)));
+        assert_eq!(
+            parse_cursor("12"),
+            Err(pager::core_error(
+                "Expected edge cursor in the form \"0123_6789\", got \"12\".".to_owned()
+            ))
+        );
+        assert_eq!(cursor_text(None), Ok(None));
+        assert_eq!(cursor_text(Some(&json!(""))), Ok(None));
+        assert_eq!(cursor_text(Some(&json!(12))), Ok(Some("12".to_owned())));
     }
 }

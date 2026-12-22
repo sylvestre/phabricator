@@ -3,13 +3,14 @@
 //!
 //! Ported: every constraint (`revisionPHIDs`, `ids`, `phids`), the
 //! `newest` and `oldest` orders, paging, the fields and the `commits`
-//! attachment. Left to PHP: saved queries and order vectors.
+//! attachment, saved and builtin queries and the vectors of the builtin
+//! orders.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
+use phab_conduit::search::{self, Clauses, Constraints, IdOrder, Orders, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, edit};
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -26,7 +27,23 @@ const QUERY_CLASS: &str = "DifferentialDiffQuery";
 
 const VALID_CONSTRAINTS: &[&str] = &["revisionPHIDs", "ids", "phids"];
 
-const ORDERS: &[&str] = &["newest", "created", "oldest"];
+const ORDERS: Orders = Orders::ids(QUERY_CLASS);
+
+/// `DifferentialDiffSearchEngine`.
+const ENGINE: &str = "DifferentialDiffSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("revisionPHIDs"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    let _ = viewer;
+    (key == "all").then(Vec::new)
+}
 
 const ATTACHMENTS: &[&str] = &["commits"];
 
@@ -103,6 +120,8 @@ struct Diffs<'a> {
 
 impl PolicyAwareQuery for Diffs<'_> {
     type Row = DiffRow;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -478,30 +497,13 @@ async fn diff_exception(
 /// `PhabricatorPolicy::getOpaquePolicyExplanation()` for the view policy
 /// of a diff the viewer can't see. Policies of other kinds are left to
 /// PHP.
-async fn opaque_explanation(request: &ApiRequest<'_>, policy: &str) -> Result<String, MethodError> {
-    let hidden = || MethodError::Unsupported("a diff the viewer can't see");
-    let database = &request.context.database;
-    Ok(match edit::global_policy_explanation(policy) {
-        Some(explanation) => explanation.to_owned(),
-        None if policy.starts_with("PHID-USER-") => {
-            let users = phab_auth::user::load_users_by_phid(database, &[Phid::new(policy)]).await?;
-            let user = users.first().ok_or_else(hidden)?;
-            let full_name = if user.real_name.is_empty() {
-                user.user_name.clone()
-            } else {
-                format!("{} ({})", user.user_name, user.real_name)
-            };
-            format!("{full_name} can take this action.")
-        }
-        None if policy.starts_with("PHID-PROJ-") => "Members of a particular project can take \
-                                                    this action. (You can not see this object, \
-                                                    so the name of this project is restricted.)"
-            .to_owned(),
-        None if policy.starts_with("PHID-PLCY-") => {
-            "This object has a custom policy controlling who can take this action.".to_owned()
-        }
-        None => return Err(hidden()),
-    })
+pub(crate) async fn opaque_explanation(
+    request: &ApiRequest<'_>,
+    policy: &str,
+) -> Result<String, MethodError> {
+    edit::opaque_policy_explanation(&request.context.database, policy)
+        .await?
+        .ok_or(MethodError::Unsupported("a diff the viewer can't see"))
 }
 
 /// The view policy a hidden diff without a revision is refused on.
@@ -932,8 +934,12 @@ impl Method for DiffSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let strict = request.strictly_typed;
             let revision_phids = constraints
                 .get(&["revisionPHIDs"])
@@ -949,7 +955,7 @@ impl Method for DiffSearch {
                 .transpose()?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = IdOrder::parse(request.value("order"), QUERY_CLASS, ORDERS)?;
+            let order = IdOrder::resolve(request, &saved, &ORDERS, false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -1006,9 +1012,14 @@ impl Method for DiffSearch {
                     )
                 })
                 .collect();
-            Ok(search::response(request, &data, &paging, &page, |diff| {
-                diff.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |diff| diff.id.to_string(),
+            ))
         })
     }
 }

@@ -340,6 +340,40 @@ pub fn global_policy_explanation(policy: &str) -> Option<&'static str> {
     })
 }
 
+/// `PhabricatorPolicy::getOpaquePolicyExplanation()` of a policy, for an
+/// object the viewer can't see: the global policies, users, projects and
+/// custom policies; `None` for the others (and for unknown users).
+pub async fn opaque_policy_explanation(
+    database: &phab_db::Database,
+    policy: &str,
+) -> Result<Option<String>, MethodError> {
+    if let Some(explanation) = global_policy_explanation(policy) {
+        return Ok(Some(explanation.to_owned()));
+    }
+    Ok(if policy.starts_with("PHID-USER-") {
+        let users =
+            phab_auth::user::load_users_by_phid(database, &[phab_core::Phid::new(policy)]).await?;
+        users.first().map(|user| {
+            let full_name = if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            };
+            format!("{full_name} can take this action.")
+        })
+    } else if policy.starts_with("PHID-PROJ-") {
+        Some(
+            "Members of a particular project can take this action. (You can not see this \
+             object, so the name of this project is restricted.)"
+                .to_owned(),
+        )
+    } else if policy.starts_with("PHID-PLCY-") {
+        Some("This object has a custom policy controlling who can take this action.".to_owned())
+    } else {
+        None
+    })
+}
+
 /// `isEmptyTextTransaction()`: whether the field is empty once the
 /// transactions apply (the last one wins).
 pub fn is_empty_text(current: Option<&str>, new_values: &[&str]) -> bool {

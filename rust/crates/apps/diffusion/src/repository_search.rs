@@ -6,8 +6,9 @@
 //! (`phab_app_search::fulltext`), every builtin order but `relevance` (the
 //! default is `committed`, by the date of the latest commit), paging, the
 //! fields and the `projects` attachment. Left to PHP: `uris` and
-//! `projects` constraints, the `uris` and `metrics` attachments, saved
-//! queries and order vectors.
+//! `projects` constraints, the `uris` and `metrics` attachments and order
+//! vectors which are no builtin order's. Saved and builtin queries (with
+//! the saved `status`) are ported.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -15,7 +16,9 @@ use std::fmt::Write;
 use phab_app_differential::repository::{self, Repository};
 use phab_conduit::order::{self, Column, Nulls};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints};
+use phab_conduit::search::{
+    self, BuiltinOrder, Clauses, Constraints, Orderable, Orders, SavedField, SavedQuery,
+};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::{Database, DbError, edges, rows};
@@ -38,11 +41,94 @@ const VALID_CONSTRAINTS: &[&str] = &[
 
 const ATTACHMENTS: &[&str] = &["uris", "metrics", "projects"];
 
+/// `PhabricatorRepositorySearchEngine`.
+const ENGINE: &str = "PhabricatorRepositorySearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("callsigns"),
+    SavedField::new("shortNames"),
+    SavedField::new("types"),
+    SavedField::new("uris"),
+    SavedField::new("almanacServicePHIDs"),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+    SavedField::conduit("projectPHIDs", "projects"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    let _ = viewer;
+    match key {
+        "active" => Some(vec![("status", json!("open"))]),
+        "all" => Some(Vec::new()),
+        _ => None,
+    }
+}
+
 const ID: Column = Column::new("r.id");
 const EPOCH: Column = Column::new("s.epoch").nulls(Nulls::Tail);
 const SIZE: Column = Column::new("s.size").nulls(Nulls::Tail);
 const NAME: Column = Column::new("r.name").ascending();
 const CALLSIGN: Column = Column::new("r.callsign").ascending().nulls(Nulls::Tail);
+
+/// `getBuiltinOrders()` and `getOrderableColumns()` of
+/// `PhabricatorRepositoryQuery`.
+const ORDERS: Orders = Orders {
+    query_class: QUERY_CLASS,
+    builtins: &[
+        BuiltinOrder {
+            key: "committed",
+            aliases: &[],
+            vector: &["committed", "id"],
+        },
+        BuiltinOrder {
+            key: "name",
+            aliases: &[],
+            vector: &["name", "id"],
+        },
+        BuiltinOrder {
+            key: "callsign",
+            aliases: &[],
+            vector: &["callsign"],
+        },
+        BuiltinOrder {
+            key: "size",
+            aliases: &[],
+            vector: &["size", "id"],
+        },
+        search::ID_ORDERS[0],
+        search::ID_ORDERS[1],
+        search::RELEVANCE,
+    ],
+    orderable: &[
+        search::ID_COLUMN,
+        search::FERRET_COLUMNS[0],
+        search::FERRET_COLUMNS[1],
+        search::FERRET_COLUMNS[2],
+        Orderable {
+            key: "committed",
+            unique: false,
+            ferret: false,
+        },
+        Orderable {
+            key: "callsign",
+            unique: true,
+            ferret: false,
+        },
+        Orderable {
+            key: "name",
+            unique: false,
+            ferret: false,
+        },
+        Orderable {
+            key: "size",
+            unique: false,
+            ferret: false,
+        },
+    ],
+};
 
 /// The builtin orders of `PhabricatorRepositoryQuery`, in their order:
 /// the first is the default.
@@ -178,6 +264,9 @@ pub(crate) struct Repositories<'a> {
     pub(crate) request: &'a ApiRequest<'a>,
     pub(crate) filters: Filters,
     pub(crate) order: Order,
+    /// `withStatus()`: only the repositories which are tracked, or not
+    /// (`willFilterPage()`, which the cursor's own query doesn't do).
+    pub(crate) tracked: Option<bool>,
 }
 
 impl Repositories<'_> {
@@ -224,6 +313,8 @@ impl Repositories<'_> {
 
 impl PolicyAwareQuery for Repositories<'_> {
     type Row = Repository;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("r.id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -297,6 +388,24 @@ impl PolicyAwareQuery for Repositories<'_> {
     }
 
     async fn filter(&self, rows: Vec<Repository>) -> Result<Vec<Repository>, MethodError> {
+        let rows = match self.tracked {
+            Some(tracked) => rows
+                .into_iter()
+                .filter(|repository| repository.is_tracked() == tracked)
+                .collect(),
+            None => rows,
+        };
+        self.visible(rows).await
+    }
+
+    async fn filter_cursor(&self, rows: Vec<Repository>) -> Result<Vec<Repository>, MethodError> {
+        self.visible(rows).await
+    }
+}
+
+impl Repositories<'_> {
+    /// The repositories the viewer sees.
+    async fn visible(&self, rows: Vec<Repository>) -> Result<Vec<Repository>, MethodError> {
         let context = self.request.context;
         repository::visible(
             &context.database,
@@ -462,15 +571,39 @@ impl Method for RepositorySearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let filters = Filters::parse(&constraints, request.strictly_typed)?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
             if requested.iter().any(|key| *key != "projects") {
                 return Err(MethodError::Unsupported("the uris and metrics attachments"));
             }
-            let order = Order::parse(request.value("order"))?;
+            let order = ORDERS.resolve(
+                request.value("order"),
+                saved.order(&ORDERS),
+                filters.query.is_some(),
+            )?;
+            let order = Order::parse(Some(&json!(order.key)))?;
+            // The status field, which Conduit doesn't set
+            // (`willFilterPage()`): whether the repositories are tracked.
+            let tracked = match saved.parameter("status") {
+                None => None,
+                Some(Value::String(status)) => match status.as_str() {
+                    "open" => Some(true),
+                    "closed" => Some(false),
+                    _ => None,
+                },
+                Some(_) => {
+                    return Err(MethodError::Unsupported(
+                        "unusual saved repository statuses",
+                    ));
+                }
+            };
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -481,6 +614,7 @@ impl Method for RepositorySearch {
                 request,
                 filters,
                 order,
+                tracked,
             };
             let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;
             let page = paging.pager().slice(found);
@@ -516,6 +650,7 @@ impl Method for RepositorySearch {
                 .collect::<Result<_, MethodError>>()?;
             Ok(search::response(
                 request,
+                &saved,
                 &data,
                 &paging,
                 &page,

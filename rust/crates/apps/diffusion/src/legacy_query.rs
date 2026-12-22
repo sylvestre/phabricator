@@ -224,6 +224,7 @@ impl Method for LegacyQuery {
                 request,
                 filters,
                 order,
+                tracked: None,
             };
             let (start, direction) = paging.start();
             let found = pager::execute(&query, start, direction, size + 1).await?;

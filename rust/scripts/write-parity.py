@@ -44,6 +44,9 @@ reads the immutable cache from APC first, and only writes the database's
 when APC lacks a key), and again after the scenario, so that what PHP put
 in APC during it (URIs of files the restore deleted) is gone.
 
+A scenario with `"result": true` (a read, like a `*.search` call with
+the saved query its `sql` writes) compares the answers' `result` too.
+
 A scenario with `races` (saying why PHP's rows depend on timing, like
 rows ordered by a date which an edit crossing a second changes) runs
 again while the sides differ, up to `RACE_RUNS` times in all: it is the
@@ -690,9 +693,14 @@ def main():
                                   answer_b.get("error_code"))
                         infos = (answer_a.get("error_info"),
                                  answer_b.get("error_info"))
+                        # A read compares its answer too.
+                        results_differ = (scenario.get("result") and
+                                          answer_a.get("result")
+                                          != answer_b.get("result"))
                         same = (added_a == added_b and removed_a == removed_b
                                 and errors[0] == errors[1]
-                                and infos[0] == infos[1])
+                                and infos[0] == infos[1]
+                                and not results_differ)
                         if same:
                             break
                     if None in results:
@@ -713,6 +721,11 @@ def main():
                         if infos[0] != infos[1]:
                             for side, info in zip(sides, infos):
                                 print(f"    {side} error: {info!r}"[:WIDTH])
+                        if results_differ:
+                            for side, answer in zip(sides, (answer_a, answer_b)):
+                                result = json.dumps(answer.get("result"),
+                                                    sort_keys=True)
+                                print(f"    {side} result: {result}"[:WIDTH * 4])
                         show(f"only {sides[0]} added", added_a - added_b)
                         show(f"only {sides[1]} added", added_b - added_a)
                         show(f"only {sides[0]} removed", removed_a - removed_b)
