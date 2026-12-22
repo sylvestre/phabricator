@@ -7904,3 +7904,13 @@ only reached by hand; probed as alice on a copy, four dialogs real pages open we
   too (brand and CSRF masked).
 - Fallback sites: 3,466 → 3,477 (broad guards replaced by narrow ones: Ajax / workflow 104 → 104,
   not ported 363 → 368).
+- **Checks** (release build of `ed8a6dc0a6`'s tree with the `load_for_edit` change, tests and docs
+  since): full `parity-all.sh` on two fresh copies (fab81, fab82) from `cebu-20261216.sql`: writes
+  1126 / 1 / 0 (1127 scenarios, as before), web-writes 2035 / 52 / 0 (2087: 2003 / 49 / 0 before,
+  plus `workflow-dialogs-alice` 7 / 0 and `differential-inline-new-alice` 25 / 3), verdicts ==
+  scenarios. page-compare on a fresh fab83: alice 850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4),
+  common 63 / 16 / 0, tail 42 / 0 / 0, leftovers 69 / 20 / 0 as alice and as admin. Ajax corpora
+  on fab83 (all but `dashboard-panels`, as alice and admin): 4916 / 280 / 2, the 2 in
+  `remarkup-previews` as alice on the copy's first run (38 / 6 / 0 on the rerun, as seen before
+  this branch); `workflow-dialogs` 28 / 0 / 0 as both. Workspace tests with MySQL 2164 passed / 0
+  failed (five tests of removed fallbacks updated), nginx routing ok, fmt and clippy clean.
