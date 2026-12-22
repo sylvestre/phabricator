@@ -312,9 +312,11 @@ pub(crate) async fn manage<S: WebState>(
     if project.is_archived() {
         return Err(PageError::Fallback("archived projects"));
     }
-    if project.view_policy != "users" {
-        return Err(PageError::Fallback("view policies Rust can't describe"));
-    }
+    let (policy_icon, policy_name) = match project.view_policy.as_str() {
+        "users" => ("fa-users", "All Users"),
+        "public" => ("fa-globe", "Public"),
+        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
+    };
     if !storage::load_description(database, &project.phid)
         .await?
         .is_empty()
@@ -468,6 +470,8 @@ pub(crate) async fn manage<S: WebState>(
         Action {
             icon: Some("fa-flag".to_owned()),
             workflow: true,
+            // No flags for a logged-out visitor.
+            disabled: viewer.is_anonymous(),
             ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
         },
     ];
@@ -487,7 +491,7 @@ pub(crate) async fn manage<S: WebState>(
             view: TagView::default(),
             ..Tag::default()
         }),
-        policy: Some((phid, "fa-users".to_owned(), "All Users".to_owned())),
+        policy: Some((phid, policy_icon.to_owned(), policy_name.to_owned())),
         ..Header::new("Project History")
     }
     .render(&mut resources);

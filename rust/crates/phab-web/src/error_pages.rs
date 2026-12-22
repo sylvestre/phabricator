@@ -55,6 +55,12 @@ pub(crate) enum ErrorPage {
     InvalidCsrf(Option<Arc<Controller>>),
     /// An exception PHP doesn't handle, raised in this controller.
     Unhandled(Arc<Unhandled>),
+    /// A policy exception Rust doesn't explain ([`PageError::PolicyDenied`]):
+    /// the login page of a logged-out visitor, PHP's dialog otherwise.
+    Denied,
+    /// [`PageError::LoginRequired`]: the login page `willBeginExecution()`
+    /// delegates to.
+    LoginRequired,
 }
 
 /// An exception PHP doesn't handle (`PhabricatorDefaultRequestExceptionHandler`
@@ -678,6 +684,11 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         .copied()
         .unwrap_or_default();
     let headers = request.headers().clone();
+    let (method, uri) = (request.method().clone(), request.uri().clone());
+    let pending = request
+        .extensions()
+        .get::<crate::viewer::PendingAnonymousSession>()
+        .cloned();
     let (request, read) = match &state {
         Some(_) => match read_request(request).await {
             Ok(read) => read,
@@ -705,7 +716,35 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     let Read::Request(request) = read else {
         return response;
     };
-    let drawn = draw_for(state.as_ref(), &headers, &error_page, &request).await;
+    let mut drawn = draw_for(state.as_ref(), &headers, &error_page, &request).await;
+    // A logged-out visitor of a public install gets the login page for an
+    // object they can't see (`PhabricatorPolicyRequestExceptionHandler`),
+    // when Rust login is on; PHP answers the others.
+    // So does a page PHP shows only to users, the login page being
+    // delegated to then (`next_uri` is the page's).
+    let login = match &error_page {
+        ErrorPage::Rejected(rejection) => Some((rejection.required, false)),
+        ErrorPage::Denied => Some((&[][..], false)),
+        ErrorPage::LoginRequired => Some((&[][..], true)),
+        _ => None,
+    };
+    if let (Err(PageError::Fallback("logged out")), Some((required, delegated))) = (&drawn, login)
+        && state.login().is_some()
+        && state.config().allow_public()
+        && matches!(method, Method::GET | Method::HEAD)
+        && request_kind(&request) == Ok(RequestKind::Page)
+    {
+        let pending = pending
+            .as_ref()
+            .and_then(|pending| pending.used_token().map(str::to_owned));
+        drawn = crate::login::policy_exception(
+            state.as_ref(),
+            (method, uri, headers.clone()),
+            pending,
+            (required, delegated),
+        )
+        .await;
+    }
     match drawn {
         Ok(response) => response,
         // A page which can't be drawn goes to PHP, or fails.
@@ -848,6 +887,10 @@ async fn draw<S: WebState>(
         // Drawn by `draw_for()`, which knows the request.
         ErrorPage::InvalidCsrf(_) => Err(PageError::Fallback("invalid CSRF tokens")),
         ErrorPage::Unhandled(_) => Err(PageError::Fallback("PHP's unhandled exceptions")),
+        ErrorPage::Denied => Err(PageError::Fallback(
+            "policy exceptions Rust doesn't explain",
+        )),
+        ErrorPage::LoginRequired => Err(PageError::Fallback("logged out")),
     }
 }
 

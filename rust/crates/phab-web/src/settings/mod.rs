@@ -371,12 +371,14 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
 /// the list of every user's settings, which PHP shows.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // `PhabricatorSettingsMainController` requires a login.
+    viewer.require_login()?;
     viewer.require_application(&*state, APPLICATION).await?;
     if viewer.user.is_admin {
         return Err(PageError::Fallback("the settings of every user"));

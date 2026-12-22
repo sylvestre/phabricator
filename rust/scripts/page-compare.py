@@ -975,6 +975,17 @@ ANONYMOUS_PAGES = [
     "/H3", "/H9",
     # Pages which require a login: PHP's login page.
     "/people/", "/settings/", "/notification/", "/flag/", "/conduit/",
+    # Diffusion (`wip/logged-out-2`): R2 is public, rVCT and Fabrique
+    # Contract are `users` (PHP's login page for the policy exception);
+    # `--imported` adds R2's history and commits.
+    "/diffusion/", "/diffusion/query/all/", "/diffusion/2/", "/diffusion/2/browse/master/",
+    "/diffusion/2/browse/master/dir/", "/diffusion/2/history/master/",
+    "/diffusion/2/branches/", "/diffusion/2/tags/", "/diffusion/commit/",
+    "/diffusion/commit/query/all/", "/diffusion/commit/query/active/", "/diffusion/1/",
+    "/source/fabrique-contract/", "/rVCT152e0f67805823d528a774e975b081de4f64d19a",
+    # Projects' other pages and lists (`wip/logged-out-2`).
+    "/project/profile/8/", "/project/view/9/", "/project/profile/3/",
+    "/tag/secure-revision/",
 ]
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
@@ -1092,6 +1103,10 @@ COOKIE_DATE = re.compile(r"expires=[^;]+")
 # The random anonymous session a logged-out visitor gets on their first
 # page (`establishSession()` without a user).
 ANONYMOUS_TOKEN = re.compile(r"phsid=A%2F[a-z0-9]+")
+# The random client ID of the login page (`setClientIDCookie()`), and the
+# OAuth state its BMO button derives from it.
+CLIENT_ID = re.compile(r"phcid=[a-z0-9]{16}")
+OAUTH_STATE = re.compile(r'name="state" value="[0-9a-f]{40}"')
 # The session argument of a logged-out visitor: no `phsid` cookie.
 ANONYMOUS = "none"
 
@@ -1116,13 +1131,15 @@ def fetch_phabricator(path, phsid, rust):
                        if line.lower().startswith("x-phab-fallback:")), None)
         served = reason
     body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
+    body = OAUTH_STATE.sub('name="state" value="STATE"', body)
     if status.startswith("3"):
         # A redirect's body is empty: compare where it goes.
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
         body = f"Location: {location}\n{body}"
-    cookies = [ANONYMOUS_TOKEN.sub("phsid=<anonymous>",
-                                   COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip()))
+    cookies = [CLIENT_ID.sub("phcid=<client>", ANONYMOUS_TOKEN.sub(
+                   "phsid=<anonymous>",
+                   COOKIE_DATE.sub("expires=<date>", line.split(":", 1)[1].strip())))
                for line in head.split("\r\n") if line.lower().startswith("set-cookie:")]
     if cookies:
         body = "".join(f"Set-Cookie: {cookie}\n" for cookie in cookies) + body

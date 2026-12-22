@@ -209,6 +209,15 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the builtin queries PHP gives them ("Active",
+    // "All") and their pages; saved queries and queries built from the
+    // parameters are PHP's.
+    if viewer.is_anonymous()
+        && ((key.is_none() && search_page::has_query_data(query))
+            || key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()))
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.
@@ -287,7 +296,7 @@ pub(crate) async fn render<S: WebState>(
         key,
         title,
         controls,
-        crumb_actions: crumb_actions(),
+        crumb_actions: crumb_actions(viewer),
         table: false,
         new_user: false,
         application_menu: None,
@@ -336,14 +345,26 @@ async fn page_checks<S: WebState>(
         form.capability,
     )
     .await?
+        && !viewer.is_anonymous()
     {
         return Err(PageError::Fallback("a viewer who can't create projects"));
     }
     Ok(spaces)
 }
 
-/// `buildApplicationCrumbs()`: the builtin create form.
-fn crumb_actions() -> Vec<CrumbAction> {
+/// `buildApplicationCrumbs()`: the builtin create form; for a logged-out
+/// visitor, who can't create projects, the `nocreate/` workflow, enabled
+/// as PHP leaves it for them (`newCreateActionSpecifications()`).
+fn crumb_actions(viewer: &WebUser) -> Vec<CrumbAction> {
+    if viewer.is_anonymous() {
+        return vec![CrumbAction {
+            name: "Create Project".to_owned(),
+            href: "/project/edit/nocreate/".to_owned(),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: true,
+            disabled: false,
+        }];
+    }
     let form = &crate::favorites::QUICK_CREATE[0];
     vec![CrumbAction {
         name: form.name.to_owned(),
@@ -694,7 +715,7 @@ async fn render_saved<S: WebState>(
         key: "advanced",
         title: "Advanced Search",
         controls,
-        crumb_actions: crumb_actions(),
+        crumb_actions: crumb_actions(viewer),
         table: false,
         new_user: false,
         application_menu: None,

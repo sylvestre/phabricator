@@ -179,12 +179,14 @@ async fn render<S: WebState>(
 /// `GET /notification/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // `PhabricatorNotificationListController` requires a login.
+    viewer.require_login()?;
     if style == Style::Phabricator {
         return crate::notification_search::render(
             state.as_ref(),

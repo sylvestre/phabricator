@@ -163,12 +163,16 @@ async fn people_list<S: WebState>(
 /// reordered queries.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the application's policy exception, or PHP.
+    viewer
+        .require_logged_in_for(&*state, application::PEOPLE)
+        .await?;
     if style == Style::Phabricator {
         return crate::people_search::render(
             state.as_ref(),

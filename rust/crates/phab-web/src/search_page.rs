@@ -69,6 +69,12 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorFeedSearchEngine", &["projects"]),
     ("PhabricatorFileSearchEngine", &["authored"]),
     ("HeraldRuleSearchEngine", &["authored"]),
+    ("PhabricatorProjectSearchEngine", &["joined", "watching"]),
+    ("PhabricatorRepositorySearchEngine", &[]),
+    (
+        "PhabricatorCommitSearchEngine",
+        &["active", "authored", "audited"],
+    ),
     (
         "DifferentialRevisionSearchEngine",
         &[
@@ -360,7 +366,9 @@ impl CreateForm {
                 href: format!("{}nocreate/", self.edit_uri),
                 icon: Some("fa-plus-square".to_owned()),
                 workflow: true,
-                disabled: true,
+                // PHP leaves it enabled for logged-out visitors, who may
+                // create objects once logged in.
+                disabled: !viewer.is_anonymous(),
             });
         }
         let database = state.database();
@@ -1055,7 +1063,8 @@ pub(crate) fn render_saved<S: WebState>(
             )
         });
     }
-    if run && engine.can_export && !new_user {
+    // `canExport()`: never for a logged-out visitor.
+    if run && engine.can_export && !new_user && !frame.logged_out {
         use_actions.push(Action {
             icon: Some("fa-download".to_owned()),
             workflow: true,

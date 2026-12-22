@@ -487,11 +487,15 @@ async fn query_page<S: WebState>(
 /// `GET /diffusion/commit/`: the viewer's default query, "Active Audits".
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     (style, headers): (Style, HeaderMap),
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees the lists in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return phabricator(
             state.as_ref(),
@@ -512,12 +516,16 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /diffusion/commit/query/{key}/`: a builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     (style, headers): (Style, HeaderMap),
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees the lists in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return phabricator(
             state.as_ref(),
@@ -1153,6 +1161,15 @@ pub(crate) async fn phabricator<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the builtin query PHP gives them ("All
+    // Commits") and its pages; saved queries and queries built from the
+    // parameters are PHP's.
+    if viewer.is_anonymous()
+        && ((key.is_none() && search_page::has_query_data(query))
+            || key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()))
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.

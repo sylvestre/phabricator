@@ -457,6 +457,9 @@ pub(crate) async fn render<S: WebState>(
         Action {
             icon: Some("fa-flag".to_owned()),
             workflow: true,
+            // `PhabricatorFlagsUIEventListener`: no flags for a
+            // logged-out visitor.
+            disabled: viewer.is_anonymous(),
             ..Action::link(
                 "Flag For Later",
                 format!("/flag/edit/{}/", repository.phid.as_str()),

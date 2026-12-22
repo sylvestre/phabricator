@@ -28,6 +28,8 @@ struct State {
     database: Database,
     config: Config,
     remarkup: phab_remarkup::Engine,
+    /// Rust login, on for [`get_logged_out_with()`] only.
+    login: Option<phab_web::login::LoginSettings>,
 }
 
 impl WebState for State {
@@ -49,6 +51,10 @@ impl WebState for State {
 
     fn php(&self) -> Option<&phab_web::php::PhpConduit> {
         None
+    }
+
+    fn login(&self) -> Option<&phab_web::login::LoginSettings> {
+        self.login.as_ref()
     }
 
     fn searchfox_trees(&self) -> &Trees {
@@ -196,6 +202,7 @@ async fn get_configured(
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
         config,
     });
     let mut request = Request::get(path);
@@ -228,6 +235,7 @@ async fn get_with_host(test_db: &TestDatabase, path: &str, cookie: &str) -> Resp
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
         config,
     });
     let request = Request::get(path)
@@ -582,6 +590,7 @@ async fn post_as(
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
         config,
     });
     let body = form_urlencoded::Serializer::new(String::new())
@@ -8979,6 +8988,7 @@ async fn post_as_alice_in(
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
         config,
     });
     phab_web::router::<State>()
@@ -10455,6 +10465,16 @@ async fn refused_revision_forms_render_dialogs_in_the_modern_style() {
 /// [`get()`] by a logged-out visitor of a public install, with the `Host`
 /// on which PHP sets their session cookie.
 async fn get_logged_out(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
+    get_logged_out_with(test_db, path, cookie, false).await
+}
+
+/// [`get_logged_out()`], with Rust login on if `login`.
+async fn get_logged_out_with(
+    test_db: &TestDatabase,
+    path: &str,
+    cookie: Option<&str>,
+    login: bool,
+) -> Response {
     let mut config = Config::default();
     config.push_layer(
         "test",
@@ -10471,6 +10491,7 @@ async fn get_logged_out(test_db: &TestDatabase, path: &str, cookie: Option<&str>
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
+        login: login.then(|| phab_web::login::LoginSettings::new(reqwest::Client::new(), "web-1")),
         config,
     });
     let mut request = Request::get(path).header(header::HOST, "phab-rust-1.tail153c3.ts.net");
@@ -10588,5 +10609,108 @@ async fn logged_out_visitors_see_public_objects_only() {
     );
     let response = get_logged_out(&test_db, "/F4", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::OK);
+    test_db.drop_databases().await;
+}
+
+/// A logged-out visitor of a public install, with Rust login on: the
+/// pages PHP shows only to users (`shouldAllowPublic()` false) give PHP's
+/// login page at the page's URI, with the `next_uri` cookie
+/// `willBeginExecution()` sets when it delegates to the login controller;
+/// an object the visitor can't see gives it without the cookie (the
+/// policy exception handler calls the controller).
+#[tokio::test]
+async fn logged_out_visitors_get_the_login_page() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}', \
+               1, 1, 0); \
+             INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               isMembershipLocked, projectPath, projectDepth, projectPathKey, hasWorkboard, \
+               hasMilestones, hasSubprojects, properties, subtype) VALUES \
+             (1, 'team', 'PHID-PROJ-team', 'PHID-USER-x', 1, 1, 0, 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 'team', 0, 'aaaa', 0, 0, 0, '{}', 'default')",
+        )
+        .await;
+    for (path, next) in [
+        ("/settings/", Some("1700000000%2C%2Fsettings%2F")),
+        ("/notification/", Some("1700000000%2C%2Fnotification%2F")),
+        ("/project/view/1/", None),
+    ] {
+        let response = get_logged_out_with(&test_db, path, None, true).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let cookies: Vec<String> = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            cookies.iter().any(|line| line.starts_with("phsid=A%2F")),
+            "{path}: {cookies:?}"
+        );
+        let next_uri = cookies
+            .iter()
+            .find_map(|line| line.strip_prefix("next_uri="))
+            .and_then(|rest| rest.split(';').next());
+        assert_eq!(next_uri, next, "{path}: {cookies:?}");
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+        assert!(
+            page.contains(r#"<input type="hidden" name="client_id" value="client" />"#),
+            "{path}"
+        );
+        assert!(!page.contains("s3cret"), "{path}");
+    }
+    // A visitor who has a cookie keeps it.
+    let response = get_logged_out_with(
+        &test_db,
+        "/settings/",
+        Some("phsid=A/abcdefghijklmnopqrst"),
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .all(|line| !line.to_str().unwrap().starts_with("phsid="))
+    );
+    // A request URI with a query string is PHP's to write; the modern
+    // style, and every page without Rust login, too.
+    let response = get_logged_out_with(&test_db, "/notification/?a=b", None, true).await;
+    assert_eq!(fallback_reason(&response), "a next URI Rust can't write");
+    let response =
+        get_logged_out_with(&test_db, "/settings/", Some("phab_style=modern"), true).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    // The project list, which Rust draws for visitors, hides the project
+    // only users may see.
+    let response = get_logged_out(&test_db, "/project/query/all/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("auth/start/?next=%2Fproject%2Fquery%2Fall%2F"),
+        "{page}"
+    );
+    assert!(!page.contains("/project/view/1/"), "{page}");
+    for path in ["/settings/", "/notification/", "/project/view/1/"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
     test_db.drop_databases().await;
 }

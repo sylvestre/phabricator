@@ -59,12 +59,16 @@ pub(crate) struct FlagList {
 /// `GET /flag/`.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the application's policy exception, or PHP.
+    viewer
+        .require_logged_in_for(&*state, "PhabricatorFlagsApplication")
+        .await?;
     if style == Style::Phabricator {
         return crate::flag_search::render(
             state.as_ref(),
@@ -181,7 +185,15 @@ pub(crate) async fn view<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    list(State(state), viewer, style, headers, RawQuery(query), uri).await
+    list(
+        State(state),
+        crate::viewer::PublicViewer(viewer),
+        style,
+        headers,
+        RawQuery(query),
+        uri,
+    )
+    .await
 }
 
 /// `PhabricatorFlagColor::getColorNameMap()`, in order.

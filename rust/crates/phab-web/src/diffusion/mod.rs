@@ -765,6 +765,7 @@ async fn dispatch<S: WebState>(
     request: RepositoryRequest,
 ) -> Result<Response, PageError> {
     if default::is_catch_all(Some(rest)) {
+        viewer.require_logged_in()?;
         return default::redirect_to_repository(state, viewer, prefix, identifier, &request).await;
     }
     let uri = &request.uri;
@@ -780,6 +781,18 @@ async fn dispatch<S: WebState>(
         | "diff" | "uri" | "edit" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
+    // A logged-out visitor of a public install: the repository home,
+    // browse, history, branches, tags and commit pages Rust draws in the
+    // Phabricator style; the other pages are PHP's for them.
+    if viewer.is_anonymous()
+        && (request.style != Style::Phabricator
+            || !matches!(
+                action,
+                "repository" | "browse" | "history" | "branches" | "tags" | "commit"
+            ))
+    {
+        viewer.require_logged_in()?;
+    }
     if request.body.is_some()
         && !matches!(
             action,
@@ -810,6 +823,7 @@ async fn dispatch<S: WebState>(
             return Err(PageError::Fallback("a Diffusion page not ported"));
         }
         if let Some(fragment) = fragment {
+            viewer.require_logged_in()?;
             if !matches!(fragment, "branches" | "tags") {
                 return Err(PageError::Fallback("a Diffusion page not ported"));
             }
@@ -1142,7 +1156,7 @@ pub(crate) fn repository_routes<S: WebState>() -> axum::Router<Arc<S>> {
 /// `GET /source/{short}/`.
 pub(crate) async fn source_root<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(short): Path<String>,
     uri: Uri,
@@ -1169,7 +1183,7 @@ pub(crate) async fn source_root<S: WebState>(
 /// `GET /source/{short}/{rest}`.
 pub(crate) async fn source<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path((short, rest)): Path<(String, String)>,
     uri: Uri,
@@ -1196,7 +1210,7 @@ pub(crate) async fn source<S: WebState>(
 /// `GET /diffusion/{identifier}/`.
 pub(crate) async fn diffusion_root<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(identifier): Path<String>,
     uri: Uri,
@@ -1223,7 +1237,7 @@ pub(crate) async fn diffusion_root<S: WebState>(
 /// `GET /diffusion/{identifier}/{rest}`.
 pub(crate) async fn diffusion<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path((identifier, rest)): Path<(String, String)>,
     uri: Uri,

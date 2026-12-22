@@ -1533,6 +1533,9 @@ pub(crate) enum DeferredPiece {
     Icon(Box<Icon>),
     /// A hovercard link of a handle.
     Handle(crate::hovercard::Handle),
+    /// The hovercard link of an object the viewer can't see, and its name
+    /// ("Restricted Project").
+    Restricted(phab_core::Phid, String),
     /// A tag.
     Tag(Box<Tag>),
 }
@@ -1681,6 +1684,9 @@ impl ObjectItem {
                             DeferredPiece::Icon(icon) => icon.render(resources),
                             DeferredPiece::Handle(handle) => {
                                 crate::hovercard::handle_link(resources, handle, true)
+                            }
+                            DeferredPiece::Restricted(phid, name) => {
+                                crate::page_handles::restricted_link(resources, phid, name, true)
                             }
                             DeferredPiece::Tag(tag) => tag.render(resources),
                         })

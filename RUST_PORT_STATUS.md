@@ -7734,6 +7734,46 @@ The last rows of `rust/FALLBACK_AUDIT.md`'s "what real users hit" ranking (from 
   `test-nginx-routing.sh` (0 failures) are clean.
 - Fallback sites: 3,380 → 3,446 (common 226 → 260, medium 116 → 117); see FALLBACK_AUDIT.md.
 
+## 2026-12-22: logged-out viewers, continued (branch `wip/logged-out-2`)
+
+FALLBACK_AUDIT.md row #4, after `wip/logged-out`. More of what a visitor of a public install
+(`policy.allow-public`) reads is drawn by Rust, byte for byte, in the Phabricator style:
+
+- **Diffusion**: `/diffusion/` and its builtin queries; a repository's home, `browse`,
+  `history`, `branches` and `tags`; commit pages (`r<CALLSIGN><hash>`, `R<n>:<hash>`) with
+  "Edit Commit", "Edit Related Objects..." and "Edit Revisions" disabled, no "Configure Editor"
+  link, and "Log In to Comment" (or nothing) in place of the comment form; `/diffusion/commit/`
+  with "All Commits". Every other action of Diffusion's dispatcher, the branch switcher's Ajax
+  and the modern style stay PHP's.
+- **Projects**: `/project/`, "Active" and "All" ("Create Project" to PHP's `nocreate` dialog;
+  "Joined" and "Watching" are PHP's 404), profiles (`/project/profile/`, `/project/view/`,
+  `/tag/`) and manage pages, with the policies "Public" and "All Users".
+- **The login page** (when Rust login is on): for an object the visitor can't see (a policy
+  exception: the resources the controller required, no `next_uri` cookie), and for `/settings/`
+  and `/notification/`, which PHP shows only to users (`next_uri` is the path). `/people/`,
+  `/flag/` and `/conduit/` stay PHP's unless their application is hidden.
+- **Revision lists**: reviewers the visitor can't see as PHP's restricted handles, so
+  `/differential/` and "All Revisions" are Rust's; no "Export Data" for visitors on any list.
+
+Stays PHP's: revision pages with a restricted reviewer (D9112), `/D…/new/` and `?id=`, saved
+queries and queries with parameters, `/people/` (the "Browse User Directory" capability isn't
+ported), Diffusion's other views.
+
+Evidence. Before the merge of `rust-port` 7d4d9a0e87 (fresh copies of a dump made after `/tmp`
+was emptied by a reboot): anonymous probe 18 / 25 / 0 before, 34 / 9 / 0 after on the same 43
+pages; 49 / 12 / 0 on the 61 pages of the extended list, with no cookie, an `A/` cookie and an
+encoded `A%2F` cookie; 67 / 11 / 0 with `--imported` (R2's history imported). After the merge,
+on a fresh copy: alice 850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail
+42 / 0 / 0, leftovers 69 / 20 / 0 as alice and 68 / 21 / 0 as admin (`/feed/?userPHIDs=viewer()`
+fell back on "setup issues PHP hasn't recorded", unrelated to visitors), timelines 3 / 0 / 0 as
+both; then, on the same copy made public after `seed-long-timelines.sh`, anonymous 47 / 14 / 0
+with each cookie: `/` and `/home/` fall back on "an overheated feed query" because the seeded
+comments on D2 fill the feed with stories a visitor can't see (PHP draws the page). Full
+parity run on two fresh copies (fab60, fab61): writes 1126 / 1 / 0 (1127), web-writes 1897 / 39 / 0
+(1936), verdicts == scenarios, as at `rust-port`. Workspace
+tests 2162 passed / 0 failed. Fallback sites 3,463 at `rust-port` 7d4d9a0e87 → 3,473 (common
+261 → 261).
+
 ## 2026-12-22: image caches (branch `wip/image-cache`)
 
 Row #8 of `rust/FALLBACK_AUDIT.md`'s ranking, "Profile images and favicons PHP must cache" (from

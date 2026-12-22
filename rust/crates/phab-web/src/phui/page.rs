@@ -104,6 +104,10 @@ pub(crate) struct Chrome {
     /// login page with the page's path as `next`. `None` on the pages of
     /// `PhabricatorAuthController`s, which show only the brand.
     login_uri: Option<String>,
+    /// A logged-out viewer of a public install: the main menu has the
+    /// application and search menus (`render()` with `policy.allow-public`),
+    /// and the "Log In" button when [`Self::login_uri`] is set.
+    public_menu: bool,
     /// Whether the install is in read-only mode (`cluster.read-only`).
     read_only: bool,
     /// 76, 120 and 152 pixel icons, the 64 pixel favicon and the one
@@ -680,6 +684,7 @@ impl Chrome {
             unverified: !user.is_email_verified,
             anonymous: false,
             login_uri: None,
+            public_menu: false,
             read_only,
             favicons: favicons(state, true).await?,
             favorites,
@@ -724,7 +729,22 @@ impl Chrome {
                 "the logged-out chrome of public installs",
             ));
         }
-        Self::logged_out_with(state, headers, csrf_token, None).await
+        Self::logged_out_with(state, headers, csrf_token, (None, false)).await
+    }
+
+    /// The chrome of the login page (`PhabricatorAuthStartController`):
+    /// [`Self::logged_out()`], and on a public install the public menu
+    /// without the "Log In" button (`PhabricatorAuthMainMenuBarExtension`
+    /// shows none on the pages of `PhabricatorAuthController`s).
+    pub(crate) async fn login_page<S: WebState>(
+        state: &S,
+        headers: &HeaderMap,
+        csrf_token: String,
+    ) -> Result<Self, PageError> {
+        if !state.config().allow_public() {
+            return Self::logged_out(state, headers, csrf_token).await;
+        }
+        Self::logged_out_with(state, headers, csrf_token, (None, true)).await
     }
 
     /// The chrome of a logged-out viewer on the other pages of a public
@@ -749,16 +769,22 @@ impl Chrome {
         let login_uri = format!(
             "{}?next={}",
             config.uri("/auth/start/").map_err(internal)?,
-            next.replace('/', "%2F")
+            next.replace('/', "%2F").replace(':', "%3A")
         );
-        Self::logged_out_with(state, headers, viewer.csrf_token.clone(), Some(login_uri)).await
+        Self::logged_out_with(
+            state,
+            headers,
+            viewer.csrf_token.clone(),
+            (Some(login_uri), true),
+        )
+        .await
     }
 
     async fn logged_out_with<S: WebState>(
         state: &S,
         headers: &HeaderMap,
         csrf_token: String,
-        login_uri: Option<String>,
+        (login_uri, public_menu): (Option<String>, bool),
     ) -> Result<Self, PageError> {
         let config = state.config();
         if config.is_read_only()
@@ -809,7 +835,7 @@ impl Chrome {
         };
         let motd =
             crate::shell::Motd::from_config(config).map(|motd| (motd.title, motd.message_html));
-        let logged_out_favicons = favicons(state, login_uri.is_none()).await?;
+        let logged_out_favicons = favicons(state, !public_menu).await?;
         Ok(Self {
             user_name: String::new(),
             real_name: String::new(),
@@ -823,6 +849,7 @@ impl Chrome {
             unverified: false,
             anonymous: true,
             login_uri,
+            public_menu,
             read_only: config.is_read_only(),
             favicons: logged_out_favicons,
             favorites: None,
@@ -1719,7 +1746,7 @@ impl Chrome {
 
         // A logged-out viewer of a public install: the "Log In" button is
         // the only bar extension (`PhabricatorAuthMainMenuBarExtension`).
-        if let (true, Some(login_uri)) = (self.anonymous, &self.login_uri) {
+        if self.anonymous && self.public_menu {
             let app_button = app_button.map(|button| button.render(resources));
             let logo = self.logo(resources);
             let search = self.search_view(resources, application, &search_id);
@@ -1741,13 +1768,18 @@ impl Chrome {
                 },
                 None,
             );
-            let login = Button {
-                text: Some("Log In".to_owned()),
-                no_css: true,
-                ..Button::link(login_uri.clone())
-            }
-            .class("phabricator-core-login-button")
-            .render(resources);
+            let login = self
+                .login_uri
+                .as_ref()
+                .map_or_else(String::new, |login_uri| {
+                    Button {
+                        text: Some("Log In".to_owned()),
+                        no_css: true,
+                        ..Button::link(login_uri.clone())
+                    }
+                    .class("phabricator-core-login-button")
+                    .render(resources)
+                });
             return phutil_tag(
                 "div",
                 &Attrs::new()
@@ -1951,7 +1983,7 @@ impl Chrome {
                 }),
             );
         }
-        let menu = if self.anonymous && self.login_uri.is_none() {
+        let menu = if self.anonymous && !self.public_menu {
             self.logged_out_menu(resources)
         } else {
             self.main_menu(resources, page.application, &page.application_menu)

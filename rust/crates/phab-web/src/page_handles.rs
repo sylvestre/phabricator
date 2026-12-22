@@ -35,6 +35,30 @@ enum PageHandle {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageHandles(HashMap<Phid, PageHandle>);
 
+/// `renderLink()` (`hovercard` false) or `renderHovercardLink()` of an
+/// object the viewer can't see, named `name`: its lock icon and name.
+pub(crate) fn restricted_link(
+    resources: &mut Resources,
+    phid: &Phid,
+    name: &str,
+    hovercard: bool,
+) -> String {
+    let mut attributes = Attrs::new();
+    if hovercard {
+        resources.init_behavior("phui-hovercards");
+        attributes.set("sigil", "hovercard");
+        attributes.set(
+            "meta",
+            json!({"hovercardSpec": {"objectPHID": phid.as_str()}}),
+        );
+    }
+    attributes.set("class", "phui-handle");
+    javelin_tag_lazy(resources, "span", attributes, |resources| {
+        let icon = Icon::new("fa-lock lightgreytext").render(resources);
+        Some(format!("{icon}{}", crate::diff_html::escape(name)))
+    })
+}
+
 /// `getTypeName()` of the PHID types [`PageHandles`] loads.
 fn type_name(phid: &Phid) -> Option<&'static str> {
     Some(match phid.phid_type() {
@@ -162,23 +186,25 @@ impl PageHandles {
     ) -> Result<String, PageError> {
         Ok(match self.get(phid)? {
             PageHandle::Visible(handle) => hovercard::handle_link(resources, handle, hovercard),
-            PageHandle::Restricted(name) => {
-                let mut attributes = Attrs::new();
-                if hovercard {
-                    resources.init_behavior("phui-hovercards");
-                    attributes.set("sigil", "hovercard");
-                    attributes.set(
-                        "meta",
-                        json!({"hovercardSpec": {"objectPHID": phid.as_str()}}),
-                    );
-                }
-                attributes.set("class", "phui-handle");
-                javelin_tag_lazy(resources, "span", attributes, |resources| {
-                    let icon = Icon::new("fa-lock lightgreytext").render(resources);
-                    Some(format!("{icon}{}", crate::diff_html::escape(name)))
-                })
-            }
+            PageHandle::Restricted(name) => restricted_link(resources, phid, name, hovercard),
         })
+    }
+
+    /// The handle of an object the viewer sees, if it is one.
+    pub(crate) fn visible(&self, phid: &Phid) -> Option<&Handle> {
+        match self.0.get(phid) {
+            Some(PageHandle::Visible(handle)) => Some(handle),
+            _ => None,
+        }
+    }
+
+    /// The name of an object the viewer can't see ("Restricted Project"),
+    /// if it is one.
+    pub(crate) fn restricted_name(&self, phid: &Phid) -> Option<&str> {
+        match self.0.get(phid) {
+            Some(PageHandle::Restricted(name)) => Some(name),
+            _ => None,
+        }
     }
 
     /// `PHUIHandleListView` of `phids` with hovercards, inline (separated
