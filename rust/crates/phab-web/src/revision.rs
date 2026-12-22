@@ -1155,10 +1155,9 @@ pub(crate) async fn show<S: WebState>(
             "/differential/",
         )
     };
-    // A logged-out visitor: the revision page in the Phabricator style,
-    // without the changes since their last action (they have none) or
-    // the raw diff.
-    if viewer.is_anonymous() && (style != Style::Phabricator || filter_new) {
+    // A logged-out visitor: the revision page in the Phabricator style
+    // (with `/new/`, all the changes: they never took an action).
+    if viewer.is_anonymous() && style != Style::Phabricator {
         return Err(PageError::Fallback("logged out"));
     }
     viewer
@@ -1264,7 +1263,7 @@ pub(crate) async fn show<S: WebState>(
 /// `GET /D{id}/new/`.
 pub(crate) async fn show_new<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(monogram): Path<String>,
     uri: Uri,

@@ -15,14 +15,16 @@ commits), project (its pages and its tag), file, Herald rule and
 transcript, repository (home, browse, history, branches, tags, manage),
 Harbormaster buildable, the change details of edited summaries and test
 plans, the history of edited comments, every feed story, and the main
-lists. Each is asked of the Rust
-service directly (`PHAB_COMPARE_RUST`, through the copy's proxy, as nginx
-would with `phab_ui=rust`), so PHP isn't needed: an answer with
+lists. Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
+from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
+with `phab_ui=rust`, so PHP isn't needed: an answer with
 `X-Phab-Style: phabricator` is Rust's page; a `421` names its reason in
 `X-Phab-Fallback`; anything else (a redirect, a raw download) is Rust's
 answer too.
 
-Only GET requests are sent. The sessions of the viewers are minted on the
+`--viewers` takes user names, and `anonymous` for a logged-out visitor
+(of a public install: `seed-public-install.sh` first). Only GET requests
+are sent. The sessions of the viewers are minted on the
 copy (`PHAB_COMPARE_PHP`, as `parity-copy.sh` does for alice and admin),
 and PHP draws one page first, so the favicon PHP composes once per install
 is cached (`cache_general`), as it is in production: without it, every
@@ -42,9 +44,10 @@ viewer; `--tsv` writes every request (viewer, URL, status, reason).
 
 import argparse
 import collections
-import concurrent.futures
 import os
+import random
 import re
+import string
 import subprocess
 import sys
 
@@ -52,6 +55,7 @@ PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 DB = os.environ.get("PHAB_COMPARE_DB", "phabricator-phabdb-1")
 PHP = os.environ.get("PHAB_COMPARE_PHP", "phabricator-phabricator-1")
 RUST = os.environ.get("PHAB_COMPARE_RUST", "phab-rust")
+NGINX = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
 RUST_URL = RUST if RUST.startswith("http") else f"http://{RUST}:8080"
 STACK = "http://phabricator.test"
 HOST = "phabricator.test"
@@ -77,11 +81,19 @@ def query(sql):
 
 
 def sessions(names):
+    """Web sessions of the users `names`; `anonymous` is a logged-out
+    visitor, with the anonymous token PHP gave them on their first page
+    (`A/<token>`, as their later pages send it)."""
+    token = "A/" + "".join(random.choice(string.ascii_lowercase) for _ in range(20))
+    minted = {"anonymous": token} if "anonymous" in names else {}
+    names = [name for name in names if name != "anonymous"]
+    if not names:
+        return minted
     done = subprocess.run(
         ["docker", "exec", "-i", PHP, "sh", "-c",
          "cat > /tmp/sweep-mint.php && php /tmp/sweep-mint.php " + " ".join(names)],
         input=MINT, capture_output=True, text=True, check=True)
-    minted = dict(line.split("\t") for line in done.stdout.splitlines() if "\t" in line)
+    minted.update(line.split("\t") for line in done.stdout.splitlines() if "\t" in line)
     missing = [name for name in names if name not in minted]
     if missing:
         raise SystemExit(f"no session for {', '.join(missing)}: {done.stderr}")
@@ -174,24 +186,40 @@ def pages():
     return kinds
 
 
-def ask_rust(path, phsid):
-    """The status and the reason of Rust's answer: `None` when Rust drew
-    the page (or answered without falling back)."""
+# Run in the copy's nginx container for each request (`id cookie path`):
+# prints the id, the status and the reason of Rust's answer.
+ASK = (
+    'h=$(curl -s -o /dev/null -D - --max-time 120 -H "Host: %s" -b "$2" "%s$3"); '
+    's=$(printf "%%s" "$h" | head -n 1 | cut -d " " -f 2); '
+    'r=$(printf "%%s" "$h" | grep -i "^x-phab-fallback:" | cut -d : -f 2- | tr -d "\\r" '
+    '| sed "s/^ //"); printf "%%s\\t%%s\\t%%s\\n" "$1" "${s:-000}" "$r"'
+)
+
+
+def ask_rust(requests, jobs):
+    """The status and the reason of Rust's answer to each `(path, phsid)`
+    of `requests`: no reason when Rust drew the page (or answered without
+    falling back). The requests are sent from the copy's nginx container,
+    as nginx sends them (through the proxy, the `Host` header would be
+    the service's)."""
+    lines = "".join(f"{index} phsid={phsid} {path}\n"
+                    for index, (path, phsid) in enumerate(requests))
     done = subprocess.run(
-        ["curl", "-s", "-o", "/dev/null", "-D", "-", "--max-time", "120", "-x", PROXY,
-         "-H", f"Host: {HOST}", "-b", f"phsid={phsid}", RUST_URL + path],
-        capture_output=True, text=True, errors="replace")
-    head = done.stdout
-    status = head.split(" ")[1] if head.startswith("HTTP/") else "000"
-    reason = next((line.split(":", 1)[1].strip() for line in head.splitlines()
-                   if line.lower().startswith("x-phab-fallback:")), None)
-    if status == "421" and reason is None:
-        reason = "(421 without a reason)"
-    if status == "000":
-        reason = "(no answer)"
-    elif status.startswith("5"):
-        reason = f"(Rust failed: {status})"
-    return status, reason
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         ASK % (HOST, RUST_URL), "_"],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    answers = {}
+    for line in done.stdout.splitlines():
+        index, status, reason = (line.split("\t") + ["", ""])[:3]
+        reason = reason or None
+        if status == "421" and reason is None:
+            reason = "(421 without a reason)"
+        if status == "000":
+            reason = "(no answer)"
+        elif status.startswith("5") and reason is None:
+            reason = f"(Rust failed: {status})"
+        answers[int(index)] = (status, reason)
+    return [answers.get(index, ("000", "(no answer)")) for index in range(len(requests))]
 
 
 def cold_caches():
@@ -203,8 +231,9 @@ def cold_caches():
 
 
 def warm_favicon(phsid):
-    subprocess.run(["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
-                    "-b", f"phsid={phsid}", STACK + "/"], check=False)
+    cookie = ["-b", f"phsid={phsid}"] if phsid else []
+    subprocess.run(["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1"]
+                   + cookie + [STACK + "/"], check=False)
 
 
 def main():
@@ -220,14 +249,13 @@ def main():
     minted = sessions(viewers)
     if args.cold_caches:
         cold_caches()
-    warm_favicon(minted[viewers[0]])
+    warm_favicon(next(iter(minted.values())))
     kinds = pages()
     urls = [(kind, url) for kind, listed in kinds.items() for url in listed
             if not args.only or re.search(args.only, url)]
     jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
     print(f"{len(urls)} URLs, {len(jobs)} requests", file=sys.stderr)
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        answers = list(pool.map(lambda job: ask_rust(job[2], minted[job[0]]), jobs))
+    answers = ask_rust([(url, minted[viewer]) for viewer, _, url in jobs], args.jobs)
     results = [(viewer, kind, url, status, reason)
                for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
     if args.tsv:
