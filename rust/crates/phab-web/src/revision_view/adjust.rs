@@ -4,8 +4,8 @@
 //! (`DifferentialLineAdjustmentMap`).
 //!
 //! The line maps come from PHP's cache (`diffadjust.v1(<u>,<v>)` in
-//! `cache_general`), which PHP fills when it first renders the page: a map
-//! missing from the cache is left to PHP, which builds and stores it.
+//! `cache_general`), which PHP fills when it first renders the page; when
+//! one is missing, Rust builds them all as PHP does and stores them.
 
 use std::collections::HashMap;
 
@@ -32,6 +32,36 @@ impl OrderedMap {
             self.entries.len() - 1
         };
         &mut self.entries[at].1
+    }
+
+    /// `json_encode()` of the map: a list when its keys are `0` to
+    /// `n - 1` in order (an empty map too), an object otherwise.
+    fn to_json(&self) -> String {
+        let lines = |values: &[i64]| {
+            let values: Vec<String> = values.iter().map(i64::to_string).collect();
+            format!("[{}]", values.join(","))
+        };
+        let is_list = self
+            .entries
+            .iter()
+            .enumerate()
+            .all(|(index, (key, _))| i64::try_from(index).is_ok_and(|index| index == *key));
+        let items: Vec<String> = self
+            .entries
+            .iter()
+            .map(|(key, values)| {
+                if is_list {
+                    lines(values)
+                } else {
+                    format!("\"{key}\":{}", lines(values))
+                }
+            })
+            .collect();
+        if is_list {
+            format!("[{}]", items.join(","))
+        } else {
+            format!("{{{}}}", items.join(","))
+        }
     }
 
     #[cfg(test)]
@@ -235,56 +265,209 @@ impl LineMap {
     }
 }
 
-/// The maps of `pairs`, as `loadMaps()` finds them: PHP's cached maps,
-/// and for the pairs it hasn't cached, what `buildMaps()` would do. A map
-/// of two changesets with the same old file is empty; one of changesets
-/// with several hunks, or one not starting at the first line, is never
-/// built (`None`: PHP doesn't adjust the lines); the others are left to
-/// PHP.
+/// The maps of `pairs`, as `loadMaps()` finds them: PHP's cached maps
+/// when the cache holds every one; otherwise every map built again as
+/// `buildMaps()` builds it (PHP rebuilds them all when one is missing) and
+/// written to the cache as `setKeys()` writes it. A map of a changeset with
+/// itself follows its hunks; one of two changesets with the same old file is
+/// empty; one of changesets with several hunks, or one not starting at the
+/// first line, is never built (`None`, or the cached map: PHP doesn't
+/// adjust the lines); the others follow the `diff` of the two old files
+/// (`generateChangesetFromFileContent()`).
 pub(crate) async fn load_maps<S: WebState>(
     state: &S,
     pairs: &[(i64, i64)],
 ) -> Result<HashMap<(i64, i64), Option<LineMap>>, PageError> {
     let cached = load_cached_maps(state, pairs).await?;
-    let missing: Vec<i64> = pairs
+    if pairs.iter().all(|pair| cached.contains_key(pair)) {
+        return Ok(pairs
+            .iter()
+            .map(|pair| (*pair, cached.get(pair).cloned()))
+            .collect());
+    }
+    let mut ids: Vec<i64> = pairs.iter().flat_map(|(u, v)| [*u, *v]).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let changesets = phab_diff::storage::load_changesets_by_id(state.database(), &ids)
+        .await
+        .map_err(super::internal)?;
+    let wanted = pairs.to_vec();
+    let command = crate::revision::diff_command();
+    let built = tokio::task::spawn_blocking(move || {
+        let mut built: Vec<((i64, i64), OrderedMap)> = Vec::new();
+        for pair in wanted {
+            if built.iter().any(|(done, _)| *done == pair) {
+                continue;
+            }
+            let (u, v) = pair;
+            let find = |id: i64| changesets.iter().find(|changeset| changeset.id == id);
+            let (Some(u_set), Some(v_set)) = (find(u), find(v)) else {
+                continue;
+            };
+            let v_hunks = (u != v).then_some(v_set.hunks.as_slice());
+            if let Some(map) = build_map(&u_set.hunks, v_hunks, &command)? {
+                built.push((pair, map));
+            }
+        }
+        Ok::<_, PageError>(built)
+    })
+    .await
+    .map_err(|_| PageError::Fallback("line maps whose diff fails"))??;
+    store_maps(state, &built).await?;
+    let mut maps: HashMap<(i64, i64), Option<LineMap>> = pairs
         .iter()
-        .filter(|pair| !cached.contains_key(pair))
-        .flat_map(|(u, v)| [*u, *v])
+        .map(|pair| (*pair, cached.get(pair).cloned()))
         .collect();
-    let changesets = if missing.is_empty() {
-        Vec::new()
-    } else {
-        phab_diff::storage::load_changesets_by_id(state.database(), &missing)
-            .await
-            .map_err(super::internal)?
-    };
-    let mut maps = HashMap::new();
-    for pair in pairs {
-        if let Some(map) = cached.get(pair) {
-            maps.insert(*pair, Some(map.clone()));
-            continue;
-        }
-        let (u, v) = *pair;
-        let find = |id: i64| changesets.iter().find(|changeset| changeset.id == id);
-        let (Some(u_set), Some(v_set)) = (find(u), find(v)) else {
-            maps.insert(*pair, None);
-            continue;
-        };
-        if u == v {
-            return Err(PageError::Fallback("line maps PHP must cache"));
-        }
-        if u_set.make_old_file() == v_set.make_old_file() {
-            maps.insert(*pair, Some(LineMap::default()));
-            continue;
-        }
-        let starts_at_one = |changeset: &phab_diff::Changeset| matches!(changeset.hunks.as_slice(), [hunk] if hunk.old_offset == 1 && hunk.new_offset == 1);
-        if !starts_at_one(u_set) || !starts_at_one(v_set) {
-            maps.insert(*pair, None);
-            continue;
-        }
-        return Err(PageError::Fallback("line maps PHP must cache"));
+    for (pair, map) in built {
+        maps.insert(pair, Some(LineMap::new(map)));
     }
     Ok(maps)
+}
+
+/// `buildMaps()` for one pair: the map of a changeset with itself
+/// (`v_hunks` `None`) follows its hunks; that of two changesets with the
+/// same old file is empty; changesets with several hunks, or one not
+/// starting at the first line, have none; the others follow the `diff` of
+/// the two old files (`generateChangesetFromFileContent()`). Runs a process
+/// and waits for it: call it from a blocking task.
+fn build_map(
+    u_hunks: &[phab_diff::Hunk],
+    v_hunks: Option<&[phab_diff::Hunk]>,
+    command: &phab_diff::realign::DiffCommand,
+) -> Result<Option<OrderedMap>, PageError> {
+    let Some(v_hunks) = v_hunks else {
+        return Ok(Some(map_from_hunks(u_hunks)));
+    };
+    let old_file = |hunks: &[phab_diff::Hunk]| -> String {
+        hunks.iter().map(phab_diff::Hunk::make_old_file).collect()
+    };
+    let (u_old, v_old) = (old_file(u_hunks), old_file(v_hunks));
+    if u_old == v_old {
+        return Ok(Some(OrderedMap::default()));
+    }
+    if php_numeric(&u_old) && php_numeric(&v_old) {
+        // `$u_old == $v_old` compares numeric strings as numbers.
+        return Err(PageError::Fallback("line maps of numeric files"));
+    }
+    let starts_at_one = |hunks: &[phab_diff::Hunk]| matches!(hunks, [hunk] if hunk.old_offset == 1 && hunk.new_offset == 1);
+    if !starts_at_one(u_hunks) || !starts_at_one(v_hunks) {
+        return Ok(None);
+    }
+    let hunks = phab_diff::realign::changeset_hunks(&u_old, &v_old, command)
+        .map_err(|_| PageError::Fallback("line maps whose diff fails"))?;
+    Ok(Some(map_from_hunks(&hunks)))
+}
+
+/// `DifferentialLineAdjustmentMap::newFromHunks()`: each old line to the
+/// new lines it became, the hunks in the order of their old offsets.
+pub(crate) fn map_from_hunks(hunks: &[phab_diff::Hunk]) -> OrderedMap {
+    let mut sorted: Vec<&phab_diff::Hunk> = hunks.iter().collect();
+    sorted.sort_by_key(|hunk| hunk.old_offset);
+    let mut map = OrderedMap::default();
+    let (mut o, mut n) = (0, 0);
+    for hunk in sorted {
+        // The lines between disjoint hunks, where nothing changed.
+        while o < hunk.old_offset - 1 {
+            o += 1;
+            n += 1;
+            map.entry(o).push(n);
+        }
+        // `getStructuredLines()`: the type is the first character.
+        for line in hunk.split_lines() {
+            match line.as_bytes().first() {
+                Some(b'-') => {
+                    o += 1;
+                    *map.entry(o) = Vec::new();
+                }
+                Some(b'+') => {
+                    n += 1;
+                    map.entry(o).push(n);
+                }
+                Some(b' ') => {
+                    o += 1;
+                    n += 1;
+                    map.entry(o).push(n);
+                }
+                _ => {}
+            }
+        }
+    }
+    // `reduceMapRanges()`.
+    for (_, values) in &mut map.entries {
+        if values.len() > 2 {
+            *values = vec![values[0], values[values.len() - 1]];
+        }
+    }
+    map
+}
+
+/// PHP's `is_numeric()` of a string, broadly: whitespace, a sign, digits
+/// with a point or an exponent. Two such strings compare as numbers with
+/// `==`.
+fn php_numeric(text: &str) -> bool {
+    let trimmed = text.trim_matches([' ', '\t', '\n', '\r', '\x0B', '\x0C']);
+    trimmed
+        .trim_start_matches(['+', '-'])
+        .starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && trimmed.parse::<f64>().is_ok()
+}
+
+/// `setKeys()` of the maps `loadMaps()` built: their `json_encode()`,
+/// deflated when that halves them (`maybeDeflateData()`), without an
+/// expiry. Nothing is written in read-only mode.
+async fn store_maps<S: WebState>(
+    state: &S,
+    built: &[((i64, i64), OrderedMap)],
+) -> Result<(), PageError> {
+    if built.is_empty() || state.config().is_read_only() {
+        return Ok(());
+    }
+    let database = state.database();
+    for chunk in built.chunks(100) {
+        let sql = format!(
+            "INSERT INTO {} (cacheKeyHash, cacheKey, cacheFormat, cacheData, cacheCreated, \
+             cacheExpires) VALUES {} ON DUPLICATE KEY UPDATE cacheKey = VALUES(cacheKey), \
+             cacheFormat = VALUES(cacheFormat), cacheData = VALUES(cacheData), \
+             cacheCreated = VALUES(cacheCreated), cacheExpires = VALUES(cacheExpires)",
+            database.table("cache", "cache_general"),
+            vec!["(?, ?, ?, ?, ?, NULL)"; chunk.len()].join(", ")
+        );
+        let rows: Vec<(String, &str, Vec<u8>)> = chunk
+            .iter()
+            .map(|((u, v), map)| {
+                let value = map.to_json().into_bytes();
+                let (format, data) = match phab_diff::deflate::maybe_deflate(&value) {
+                    Some(deflated) => ("deflate", deflated),
+                    None => ("raw", value),
+                };
+                (format!("diffadjust.v1({u},{v})"), format, data)
+            })
+            .collect();
+        // Two pages building the same maps at once can deadlock on the
+        // rows: the write is the same either way, so it is tried again.
+        let mut attempts = 0;
+        loop {
+            let mut query = phab_db::sqlx::query(&sql);
+            for (key, format, data) in &rows {
+                query = query
+                    .bind(phab_core::hash::digest_for_index(key.as_bytes()))
+                    .bind(key)
+                    .bind(*format)
+                    .bind(data)
+                    .bind(state.now());
+            }
+            match query.execute(database.pool()).await {
+                Ok(_) => break,
+                Err(phab_db::sqlx::Error::Database(error))
+                    if attempts < 3 && error.code().as_deref() == Some("40001") =>
+                {
+                    attempts += 1;
+                }
+                Err(error) => return Err(DbError::from(error).into()),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The maps of `pairs` PHP cached.
@@ -362,6 +545,91 @@ mod tests {
             inverse.map.entries,
             vec![(1, vec![1, 2]), (2, vec![3]), (3, vec![]), (4, vec![4])]
         );
+    }
+
+    fn hunk(old_offset: i64, new_offset: i64, changes: &str) -> phab_diff::Hunk {
+        phab_diff::Hunk {
+            old_offset,
+            old_len: 0,
+            new_offset,
+            new_len: 0,
+            changes: changes.to_owned(),
+        }
+    }
+
+    #[test]
+    fn maps_follow_hunks_like_new_from_hunks() {
+        // Line 2 deleted, two lines added after line 3, then a later hunk.
+        let hunks = [
+            hunk(8, 9, " h\n-i\n+I\n"),
+            hunk(
+                1,
+                1,
+                " a\n-b\n c\n+x\n+y\n+z\n d\n\\ No newline at end of file\n",
+            ),
+        ];
+        let map = map_from_hunks(&hunks);
+        assert_eq!(
+            map.entries,
+            vec![
+                (1, vec![1]),
+                (2, vec![]),
+                (3, vec![2, 5]),
+                (4, vec![6]),
+                (5, vec![7]),
+                (6, vec![8]),
+                (7, vec![9]),
+                (8, vec![10]),
+                (9, vec![11]),
+            ]
+        );
+        assert_eq!(
+            map.to_json(),
+            r#"{"1":[1],"2":[],"3":[2,5],"4":[6],"5":[7],"6":[8],"7":[9],"8":[10],"9":[11]}"#
+        );
+        // Lines added before the first line: key 0, a JSON list.
+        let map = map_from_hunks(&[hunk(1, 1, "+a\n b\n")]);
+        assert_eq!(map.to_json(), "[[1],[2]]");
+        assert_eq!(OrderedMap::default().to_json(), "[]");
+        let decoded = OrderedMap::from_json(&serde_json::from_str(&map.to_json()).unwrap());
+        assert_eq!(decoded, Some(map));
+    }
+
+    #[test]
+    fn maps_are_built_like_build_maps() {
+        let command = phab_diff::realign::DiffCommand::default();
+        let u = [hunk(1, 1, " a\n-b\n+B\n c\n")];
+        let v = [hunk(1, 1, " a\n x\n b\n-c\n")];
+        // A changeset with itself follows its hunks.
+        assert_eq!(
+            build_map(&u, None, &command).unwrap().unwrap().to_json(),
+            r#"{"1":[1],"2":[2],"3":[3]}"#
+        );
+        // The same old file: empty.
+        assert_eq!(
+            build_map(&u, Some(&u), &command).unwrap(),
+            Some(OrderedMap::default())
+        );
+        // Old files `a b c` and `a x b c`: a line was inserted after `a`.
+        assert_eq!(
+            build_map(&u, Some(&v), &command)
+                .unwrap()
+                .unwrap()
+                .to_json(),
+            r#"{"1":[1,2],"2":[3],"3":[4]}"#
+        );
+        // Without the whole files, PHP builds no map.
+        let partial = [hunk(5, 5, " a\n-b\n+c\n")];
+        assert_eq!(build_map(&u, Some(&partial), &command).unwrap(), None);
+    }
+
+    #[test]
+    fn numeric_files_are_recognized() {
+        assert!(php_numeric("12\n"));
+        assert!(php_numeric(" -1e3"));
+        assert!(!php_numeric("abc\n"));
+        assert!(!php_numeric("inf"));
+        assert!(!php_numeric(""));
     }
 
     #[test]
