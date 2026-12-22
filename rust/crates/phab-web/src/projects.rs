@@ -883,6 +883,9 @@ pub(crate) async fn query<S: WebState>(
         .require_application(&*state, application::PROJECT)
         .await?;
     if key == "advanced" {
+        // The advanced form is drawn in the modern style only: a visitor
+        // gets PHP's page.
+        viewer.require_logged_in()?;
         return advanced(state.as_ref(), &viewer, query.as_deref(), &uri).await;
     }
     Ok(

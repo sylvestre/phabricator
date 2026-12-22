@@ -10707,6 +10707,9 @@ async fn logged_out_visitors_get_the_login_page() {
         "{page}"
     );
     assert!(!page.contains("/project/view/1/"), "{page}");
+    // The advanced search form is drawn in the modern style only.
+    let response = get_logged_out(&test_db, "/project/query/advanced/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
     for path in ["/settings/", "/notification/", "/project/view/1/"] {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
