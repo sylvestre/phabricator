@@ -639,13 +639,14 @@ pub(crate) async fn render<S: WebState>(
         // what Rust leaves to PHP is checked before writing.
         ENGINE.check_saved(state, viewer, None).await?;
         search_page::request_cursor(path, query)?;
-        if ENGINE.has_pinned_queries(state, viewer).await? {
-            return Err(PageError::Fallback("saved search queries"));
-        }
         let saved =
             crate::revision_queries::save_from_get(state, viewer, query.unwrap_or_default())
                 .await?;
         return render_saved_of(state, viewer, headers, (path, &saved, true), query).await;
+    }
+    // The default query is one the viewer saved (pinned, or first).
+    if let Some(saved) = ENGINE.saved_default(state, viewer, key).await? {
+        return render_saved_of(state, viewer, headers, (path, &saved, false), query).await;
     }
     if key == Some("advanced") {
         return render_advanced(state, viewer, headers, path, query).await;
@@ -779,13 +780,15 @@ async fn render_saved_of<S: WebState>(
 ) -> Result<Response, PageError> {
     // The checks of the builtin queries, but the key's, and the pager's
     // pages.
+    // The default page of a query the viewer saved reads only cursors.
+    let is_default = !from_request && path == ENGINE.base;
     let (cursor, base) = if from_request {
         search_page::request_cursor(path, query)?
     } else {
-        search_page::PageCursor::parse_on(path, Some(key), query)?
+        search_page::PageCursor::parse_on(path, (!is_default).then_some(key), query)?
     };
-    ENGINE.check_saved(state, viewer, Some(key)).await?;
-    let saved = RevisionQuery::load(state, viewer, key).await?;
+    let name = ENGINE.check_saved(state, viewer, Some(key)).await?;
+    let saved = RevisionQuery::load_any(state, key).await?;
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let constraints = saved.constraints(
         &viewer.user.phid,
@@ -811,6 +814,9 @@ async fn render_saved_of<S: WebState>(
         return Err(PageError::Fallback("pager links Rust can't write"));
     }
     let revisions = page.items;
+    if is_default && revisions.is_empty() {
+        search_page::require_objects(state, ("differential", "differential_revision")).await?;
+    }
     let filled = saved_controls(state, viewer, &saved, true).await?;
     render_results(
         state,
@@ -822,6 +828,7 @@ async fn render_saved_of<S: WebState>(
             "Advanced Search",
             Saved {
                 key: Some(key.to_owned()),
+                name,
                 from_request,
                 ..Saved::default()
             },

@@ -145,6 +145,14 @@ impl RevisionQuery {
         Self::from_parameters(key, &saved.parameters, false)
     }
 
+    /// [`Self::load()`] of a query the viewer may have named, for its
+    /// results page, which titles it with its name.
+    pub(crate) async fn load_any<S: WebState>(state: &S, key: &str) -> Result<Self, PageError> {
+        let saved = SavedQuery::load_any(state, ENGINE_CLASS, key).await?;
+        saved.only(&PARAMETERS)?;
+        Self::from_parameters(key, &saved.parameters, false)
+    }
+
     /// The saved query `key` for its search form only, which shows an
     /// empty order (the form's own value) as no order.
     pub(crate) async fn load_for_form<S: WebState>(

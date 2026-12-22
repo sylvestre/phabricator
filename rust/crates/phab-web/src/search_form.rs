@@ -61,10 +61,26 @@ impl SavedQuery {
     }
 
     /// Loads the query `key` of `engine` for `viewer`: PHP answers 404 for
-    /// a key nobody saved.
+    /// a key nobody saved. A query the viewer named is PHP's (the pages
+    /// which call this don't title it with its name).
     pub(crate) async fn load<S: WebState>(
         state: &S,
         viewer: &WebUser,
+        engine: &str,
+        key: &str,
+    ) -> Result<Self, PageError> {
+        if is_named(state, &viewer.user.phid, engine, key).await? {
+            // A missing row is still PHP's 404.
+            Self::load_any(state, engine, key).await?;
+            return Err(PageError::Fallback("named saved queries"));
+        }
+        Self::load_any(state, engine, key).await
+    }
+
+    /// [`Self::load()`] for a page which titles a named query with its
+    /// name (`processSearchRequest()`'s results page).
+    pub(crate) async fn load_any<S: WebState>(
+        state: &S,
         engine: &str,
         key: &str,
     ) -> Result<Self, PageError> {
@@ -83,9 +99,6 @@ impl SavedQuery {
             return Err(PageError::Fallback(
                 "saved queries of another search engine",
             ));
-        }
-        if is_named(state, &viewer.user.phid, engine, key).await? {
-            return Err(PageError::Fallback("named saved queries"));
         }
         let parameters = match serde_json::from_str(&rows::text(&row, "parameters")?) {
             Ok(Value::Object(map)) => map,
