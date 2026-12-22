@@ -7784,3 +7784,39 @@ Row #8 of `rust/FALLBACK_AUDIT.md`'s ranking, "Profile images and favicons PHP m
   69 / 20 / 0 as alice and as admin, timelines (after `seed-long-timelines.sh`) 3 / 0 / 0 as
   alice and as admin. Workspace tests with MySQL 2161 passed / 0 failed, nginx routing ok, fmt
   and clippy clean.
+
+## 2026-12-22: common tail (branch `wip/common-tail`)
+
+The "common" fallback sites of `rust/FALLBACK_AUDIT.md` (from `rust-port` 7d4d9a0e87), by
+production frequency: Differential's lists first, then people, Diffusion, projects, Herald, files
+and the feed.
+
+- **Named and pinned saved queries** (`search_page.rs`, the seven engines whose saved queries
+  Rust runs: Differential, people, projects, Herald, files, the feed, commits): a query the viewer
+  named is drawn as PHP draws it (`Query: <name>` and its crumb, the form hidden, no "Save Query",
+  its navigation item selected); the default page follows `getDefaultQueryKey()`
+  (`search_namedqueryconfig` pins, personal before global, else the first enabled query) to a
+  builtin or to the viewer's saved query; pins no longer send the pages with parameters or the
+  saved pages to PHP; the "Saved Queries" page lists `loadAllNamedQueries()` (personal and global
+  groups, Delete/Disable/Enable, Edit/Builtin, the default's pin). A default page with no object
+  at all is PHP's new user view, and stays PHP's.
+- **Differential's saved parameters** (`revision_queries.rs`, `phab_app_differential::search`):
+  required-action buckets with the evaluated responsible users (`queue::evaluated_responsibles()`,
+  pages of 1,000; none is PHP's exception, left to PHP), creation dates (epochs and `YYYY-MM-DD`
+  at midnight in the viewer's time zone, as `parseDateTime()`; texts only `strtotime()` reads stay
+  PHP's, checked before the default page writes) and fulltext `query`.
+- **The revision page with parameters** it doesn't read (plain names and values, each once): the
+  same page, kept in the download link.
+- **Diffusion's offset pagers**: tags, branches and directories past 100 entries, and `?offset=`
+  (`PHUIPagerView` in the box); other parameters with an offset stay PHP's.
+- **Scripts and corpora**: `parity/web-writes/named-queries.json` and `-alice.json` (45 GET pages
+  each, with their `search_named*` and `search_savedquery` rows), `saved-query-parameters.json`
+  and `-alice.json` (13 each); `page-compare.py`'s `COMMON_PAGES` gains three revision pages with
+  parameters and `--viewer-pages refs` (after `seed-wide-refs.sh`, which gives R2 120 tags, 110
+  branches and a 130-file directory) Diffusion's long lists.
+- **Left to PHP, and why**: relative or loose dates (`strtotime()`), IDs and PHIDs, spaces,
+  function tokens other than `viewer()`, the relevance order, buckets without responsible users;
+  named defaults of engines whose saved pages Rust doesn't draw (repositories, identities,
+  Harbormaster, dashboards...); the advanced search of a named query; the new user view; the
+  repository home page's pager.
+- Fallback sites: 3,463 → 3,456 (common 261 → 249: saved queries 99 → 87 web).
