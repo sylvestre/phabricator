@@ -5,7 +5,9 @@
 //! and answers its PHID and name as an `AphrontAjaxResponse`.
 //!
 //! The dialog is a page of the modern style, whose form posts the rules as
-//! PHP's rule editor does (a JSON list in `rules`, and `default`). The
+//! PHP's rule editor does (a JSON list in `rules`, and `default`); to the
+//! workflow requests of PHP's policy controls ("Custom Policy"), it is
+//! PHP's dialog, from the default policy. The
 //! post is answered as PHP answers it, for the Rust page and for the
 //! workflow requests of PHP's policy controls alike: the answer is the same
 //! JSON.
@@ -19,7 +21,8 @@
 //! to start from which aren't custom ones, unknown rule types (the lunar
 //! phase), what PHP refuses (rules which aren't JSON, unknown rule
 //! classes: exceptions; no rule with an effect: the dialog with its
-//! error), the dialog of workflow requests (PHP's Ajax markup), posts with
+//! error), the dialog of workflow requests which starts from a custom
+//! policy (its values as tokens), posts with
 //! an invalid CSRF token and read-only installs. An invalid action is
 //! PHP's exception (`Invalid action '...'!`), which Rust draws in the
 //! Phabricator style, nothing written.
@@ -197,6 +200,9 @@ struct Shown<'a> {
     /// The default action of the policy the dialog started from (PHP keeps
     /// it: the posted one is only saved).
     default: &'a str,
+    /// Whether the dialog shows its error (after a post): none when it
+    /// opens.
+    error: bool,
 }
 
 /// `PhabricatorLunarPhasePolicyRule`, which applies to every object and
@@ -232,11 +238,12 @@ fn template(resources: &mut crate::phui::Resources, class: &str, kind: &str) -> 
     }
 }
 
-/// `PhabricatorPolicyEditController`'s dialog with "None of these policy
-/// rules have any effect.", to a workflow request (PHP's JSON): the rule
-/// editor's root (its ID made first) around the error, the rules' table and the default action, and
-/// the `policy-rule-editor` behavior with the posted rules (their values
-/// for display: none).
+/// `PhabricatorPolicyEditController`'s dialog to a workflow request (PHP's
+/// JSON), when it opens or after a post with "None of these policy rules
+/// have any effect.": the rule editor's root (its ID made first) around
+/// the error, the rules' table and the default action, and the
+/// `policy-rule-editor` behavior with the rules (their values for
+/// display: none).
 async fn error_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -250,10 +257,14 @@ async fn error_dialog<S: WebState>(
 
     let mut resources = crate::workflow::resources(state, viewer, request).await?;
     let root_id = resources.unique_id();
-    let errors = crate::phui::layout::info_errors(
-        &mut resources,
-        &["None of these policy rules have any effect.".to_owned()],
-    );
+    let errors = if shown.error {
+        crate::phui::layout::info_errors(
+            &mut resources,
+            &["None of these policy rules have any effect.".to_owned()],
+        )
+    } else {
+        String::new()
+    };
     let hidden = javelin_tag(
         &mut resources,
         "input",
@@ -515,7 +526,22 @@ async fn edit<S: WebState>(
         request.is_post() && request.exists("__form__") && !request.exists("__hisec__");
     if !is_form_post {
         if is_workflow {
-            return Err(PageError::Fallback("the dialog of a workflow request"));
+            // The dialog of the policy controls' "Custom Policy", from the
+            // default policy: its rule's value is empty (`getValueForDisplay()`
+            // of `null`). A custom policy to start from shows its values,
+            // which PHP renders as tokens.
+            let (Some(given), None) = (rule_data.as_array(), phid) else {
+                return Err(PageError::Fallback("the dialog of a workflow request"));
+            };
+            let title = dialog_title(request.str("capability"))?;
+            let shown = Shown {
+                title,
+                rules: &rules,
+                given,
+                default: &default,
+                error: false,
+            };
+            return error_dialog(state, viewer, &request, shown).await;
         }
         let title = dialog_title(request.str("capability"))?;
         let current = uri.path_and_query().map_or("/", |path| path.as_str());
@@ -559,6 +585,7 @@ async fn edit<S: WebState>(
             rules: &rules,
             given: &given,
             default: &default,
+            error: true,
         };
         return error_dialog(state, viewer, &request, shown).await;
     }

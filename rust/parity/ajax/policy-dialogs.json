@@ -189,7 +189,7 @@
   }
  },
  {
-  "name": "an unknown capability of a project (PHP's 404 dialog, left to PHP)",
+  "name": "an unknown capability of a project (PHP's 404 page)",
   "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/nope/",
   "fields": {
    "__wflow__": "true",

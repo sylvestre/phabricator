@@ -32,6 +32,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -57,6 +58,9 @@ NGINX = os.environ.get("PHAB_COMPARE_NGINX", "phabricator-phabricator.test-1")
 
 
 TOKENS = {}
+
+# The main menu's brand: Fabrique's on Rust's pages.
+BRAND = re.compile(r'<a class="phabricator-main-menu-brand" href="/">.*?</a>')
 
 
 def csrf(phsid):
@@ -93,13 +97,15 @@ def php(path, data, phsid):
         ["curl", "-s", "-D", "-", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
          "-b", f"phsid={phsid}", "--data", data, STACK + path],
         capture_output=True)
-    _, body, cookies = split(done.stdout, phsid)
-    return body, cookies
+    status, body, cookies = split(done.stdout, phsid)
+    return BRAND.sub("BRAND", body), cookies, status
 
 
 def rust(path, data, phsid):
-    """The body and cookies, or None for a 421 or another error status
-    (which `wget` reported as failures before)."""
+    """The body, cookies and status, or None for a 421 (which nginx
+    replays against PHP) or a failure. Error pages Rust draws (a 404 to a
+    workflow request, which nginx doesn't replay) are compared, the main
+    menu's brand masked as `page-compare.py` masks it."""
     done = subprocess.run(
         ["docker", "exec", NGINX, "curl", "-s", "-D", "-",
          "-H", f"Cookie: phsid={phsid}; phab_ui=rust",
@@ -107,9 +113,9 @@ def rust(path, data, phsid):
          "--data", data, RUST_URL + path],
         capture_output=True)
     status, body, cookies = split(done.stdout, phsid)
-    if done.returncode != 0 or not 200 <= status < 400:
+    if done.returncode != 0 or status in (0, 421, 418, 502, 504):
         return None
-    return body, cookies
+    return BRAND.sub("BRAND", body), cookies, status
 
 
 def main():
@@ -137,7 +143,7 @@ def main():
                     verdict = "left to PHP"
                 elif (WWP.CSRF_TOKEN.sub("CSRF", actual[0])
                       == WWP.CSRF_TOKEN.sub("CSRF", expected[0])
-                      and actual[1] == expected[1]):
+                      and actual[1:] == expected[1:]):
                     verdict = "same"
                 else:
                     verdict = "DIFFERENT"

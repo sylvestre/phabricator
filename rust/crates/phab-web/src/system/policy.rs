@@ -351,18 +351,16 @@ impl Answer<'_> {
         }
     }
 
-    /// A refusal: in a workflow, PHP's error dialogs, which Rust doesn't
-    /// draw, so PHP answers.
+    /// A refusal: in a workflow, PHP's 404 page and explained policy
+    /// exceptions in the Phabricator style are Rust's, as on other
+    /// workflows ([`crate::transactions::in_workflow()`]); PHP answers the
+    /// others.
     fn refusal(&self, error: PageError) -> PageError {
         match (self.workflow, error) {
-            (
-                Some(_),
-                PageError::NotFound
-                | PageError::PolicyDenied
-                | PageError::Forbidden
-                | PageError::Rejected(_)
-                | PageError::BadRequest(_),
-            ) => PageError::Fallback("the refusals of a policy dialog"),
+            (Some(_), PageError::PolicyDenied | PageError::BadRequest(_)) => {
+                PageError::Fallback("the refusals of a policy dialog")
+            }
+            (Some(request), other) => crate::transactions::in_workflow(request, other),
             (_, other) => other,
         }
     }

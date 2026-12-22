@@ -199,17 +199,40 @@ async fn phabricator_list<S: WebState>(
     .await
 }
 
-/// The refusals of a workflow request, whose dialogs PHP draws (`421`).
+/// The refusals of a post: PHP's 404 page and explained policy exceptions
+/// of a workflow request in the Phabricator style are Rust's
+/// ([`crate::error_pages::workflow_result()`]); PHP draws the others
+/// (`421`).
 fn workflow_refusals(
-    method: &Method,
+    (method, headers): (&Method, &HeaderMap),
+    workflow: bool,
     result: Result<Response, PageError>,
 ) -> Result<Response, PageError> {
     match result {
+        Err(
+            error
+            @ (PageError::NotFound | PageError::NotFoundRequiring(_) | PageError::Rejected(_)),
+        ) if *method == Method::POST
+            && workflow
+            && crate::style::Style::from_headers(headers) == crate::style::Style::Phabricator =>
+        {
+            Err(error)
+        }
         Err(error) if *method == Method::POST && !matches!(error, PageError::Fallback(_)) => {
             Err(PageError::Fallback("refusals of workflow requests"))
         }
         result => result,
     }
+}
+
+/// Whether a request is a workflow request, from its parts.
+fn is_workflow_request(method: &Method, uri: &Uri, headers: &HeaderMap, body: &Bytes) -> bool {
+    crate::workflow::is_workflow(&LoginRequest::new(
+        method.clone(),
+        uri.clone(),
+        headers.clone(),
+        body,
+    ))
 }
 
 /// `GET /subscriptions/list/<phid>/`, and the workflow requests of the
@@ -223,17 +246,18 @@ pub(crate) async fn list<S: WebState>(
     (method, headers, uri): (Method, HeaderMap, Uri),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let workflow = is_workflow_request(&method, &uri, &headers, &body);
     let result = list_page(
         state,
         viewer,
         phid,
         query,
         style,
-        (method.clone(), headers, uri),
+        (method.clone(), headers.clone(), uri),
         body,
     )
     .await;
-    workflow_refusals(&method, result)
+    workflow_refusals((&method, &headers), workflow, result)
 }
 
 async fn list_page<S: WebState>(
@@ -392,17 +416,18 @@ pub(crate) async fn transaction<S: WebState>(
     query: RawQuery,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    let workflow = is_workflow_request(&method, &uri, &headers, &body);
     let result = transaction_page(
         state,
         viewer,
         style,
         path,
-        (method.clone(), uri, headers),
+        (method.clone(), uri, headers.clone()),
         query,
         body,
     )
     .await;
-    workflow_refusals(&method, result)
+    workflow_refusals((&method, &headers), workflow, result)
 }
 
 async fn transaction_page<S: WebState>(

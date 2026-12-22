@@ -334,7 +334,7 @@
   }
  },
  {
-  "name": "the old policy of an application, not a custom one (a 404, left to PHP)",
+  "name": "the old policy of an application, not a custom one (PHP's 404 page)",
   "path": "/transactions/old/PHID-XACT-APPS-cxtyouf3bdhuewp/",
   "fields": {
    "__wflow__": "true",
@@ -343,7 +343,7 @@
   }
  },
  {
-  "name": "a transaction which doesn't exist (left to PHP)",
+  "name": "a transaction which doesn't exist (PHP's 404 page)",
   "path": "/transactions/detail/PHID-XACT-DREV-nosuchxact00000/",
   "fields": {
    "__wflow__": "true",

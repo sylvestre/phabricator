@@ -198,7 +198,7 @@
   }
  },
  {
-  "name": "the reorder dialog of an unknown form (left to PHP)",
+  "name": "the reorder dialog of an unknown form (PHP's 404 page)",
   "path": "/transactions/editengine/differential.revision/reorder/999/",
   "fields": {
    "__wflow__": "true",
@@ -261,7 +261,7 @@
   }
  },
  {
-  "name": "the lock dialog of an unknown form (left to PHP)",
+  "name": "the lock dialog of an unknown form (PHP's 404 page)",
   "path": "/transactions/editengine/differential.revision/lock/999/",
   "fields": {
    "__wflow__": "true",
@@ -279,7 +279,7 @@
   }
  },
  {
-  "name": "the disable dialog of a form not loaded (left to PHP)",
+  "name": "the disable dialog of a form not loaded (PHP's 404 page)",
   "path": "/transactions/editengine/differential.revision/disable/999/",
   "fields": {
    "__wflow__": "true",
@@ -297,7 +297,7 @@
   }
  },
  {
-  "name": "the subtype dialog of a revision form (left to PHP)",
+  "name": "the subtype dialog of a revision form (PHP's 404 page)",
   "path": "/transactions/editengine/differential.revision/subtype/2/",
   "fields": {
    "__wflow__": "true",

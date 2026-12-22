@@ -305,11 +305,15 @@ pub(crate) async fn edit<S: WebState>(
         .map_err(method_error)?
         .remove(&object)
         // `isComplete()`: hidden and unknown objects.
-        .ok_or(if is_workflow {
-            PageError::Fallback("a workflow request about an object the viewer can't see")
-        } else {
-            PageError::NotFound
-        })?;
+        // A workflow gets the 404 page too, which Rust draws in the
+        // Phabricator style.
+        .ok_or(
+            if is_workflow && Style::from_headers(request.headers()) != Style::Phabricator {
+                PageError::Fallback("a workflow request about an object the viewer can't see")
+            } else {
+                PageError::NotFound
+            },
+        )?;
     let mut flags = load_flags(
         state.database(),
         "objectPHID = ? AND ownerPHID = ?",

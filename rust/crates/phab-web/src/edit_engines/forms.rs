@@ -304,12 +304,16 @@ async fn redirect<S: WebState>(
     Ok(request.redirect(state.config(), path))
 }
 
-/// The refusals of a workflow request (404, policy exceptions) are PHP's
-/// Ajax answers.
+/// The refusals of a workflow request: PHP's 404 page is Rust's in the
+/// Phabricator style ([`crate::transactions::in_workflow()`]); policy
+/// exceptions Rust doesn't explain are PHP's.
 fn in_workflow<T>(request: &LoginRequest, result: Result<T, PageError>) -> Result<T, PageError> {
     match result {
-        Err(PageError::NotFound | PageError::PolicyDenied) if workflow::is_workflow(request) => {
+        Err(PageError::PolicyDenied) if workflow::is_workflow(request) => {
             Err(PageError::Fallback("the refusals of an edit engine dialog"))
+        }
+        Err(error @ PageError::NotFound) if workflow::is_workflow(request) => {
+            Err(crate::transactions::in_workflow(request, error))
         }
         result => result,
     }

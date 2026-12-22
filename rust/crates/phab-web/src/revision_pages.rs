@@ -181,7 +181,7 @@ pub(crate) async fn close_details<S: WebState>(
     {
         return close_details_dialog(state.as_ref(), &viewer, &request, &phid)
             .await
-            .map_err(transactions::in_workflow);
+            .map_err(|error| transactions::in_workflow(&request, error));
     }
     if method != Method::GET {
         return Err(PageError::Fallback("posts which aren't workflow requests"));
