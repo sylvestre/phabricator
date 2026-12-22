@@ -910,6 +910,9 @@ COMMON_PAGES = [
     "/differential/?authors%5B%5D=alice&statuses=needs-review,accepted",
     "/differential/?responsibles=viewer()&order=updated",
     "/D1?large=true&id=1", "/project/profile/1/?x=1",
+    # `wip/common-tail`: the revision page with parameters its controller
+    # doesn't read (kept in the download link).
+    "/D1?utm_source=bugzilla", "/D2?id=2&utm_medium=email", "/D3?x=1&large=true",
 ]
 
 # `wip/fallback-tail`: cursors which name no object (PHP's "Query Errors"
