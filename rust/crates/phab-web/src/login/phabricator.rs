@@ -77,7 +77,7 @@ pub(crate) struct LoggedOutPage {
     pub(crate) crumbs_border: bool,
 }
 
-/// A page of a logged-out viewer, whose body `body` renders in the
+/// The login page of a logged-out viewer, whose body `body` renders in the
 /// page's resources (before the chrome, as PHP renders the content
 /// first). `csrf_token` is the visitor's.
 pub(crate) async fn logged_out_page<S: WebState>(
@@ -87,7 +87,7 @@ pub(crate) async fn logged_out_page<S: WebState>(
     page: LoggedOutPage,
     body: impl FnOnce(&mut Resources) -> String,
 ) -> Result<String, PageError> {
-    let chrome = Chrome::logged_out(state, headers, csrf_token).await?;
+    let chrome = Chrome::login_page(state, headers, csrf_token).await?;
     render_page(&chrome, state.config(), headers, page, body)
 }
 

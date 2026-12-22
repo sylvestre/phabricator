@@ -65,6 +65,16 @@ pub(crate) struct PendingAnonymousSession {
     used: Arc<AtomicBool>,
 }
 
+impl PendingAnonymousSession {
+    /// The token, once a page served the visitor with it (the answer sets
+    /// it as the session cookie).
+    pub(crate) fn used_token(&self) -> Option<&str> {
+        self.used
+            .load(Ordering::SeqCst)
+            .then_some(self.token.as_str())
+    }
+}
+
 /// The middleware of [`PendingAnonymousSession`]: on a public install, a
 /// request without a session cookie gets a fresh anonymous token; when a
 /// page served the visitor anonymously with it (any answer but a `421`,
@@ -152,6 +162,31 @@ impl WebUser {
         Ok(())
     }
 
+    /// A page PHP shows only to logged-in users (`shouldAllowPublic()`
+    /// false): a logged-out visitor gets the login page
+    /// `willBeginExecution()` delegates to ([`PageError::LoginRequired`]).
+    pub(crate) fn require_login(&self) -> Result<(), PageError> {
+        if self.anonymous {
+            return Err(PageError::LoginRequired);
+        }
+        Ok(())
+    }
+
+    /// A public page of application `class` which Rust draws only for
+    /// users: a logged-out visitor who can't see the application gets its
+    /// policy exception (the login page), PHP's page otherwise.
+    pub(crate) async fn require_logged_in_for<S: WebState>(
+        &self,
+        state: &S,
+        class: &'static str,
+    ) -> Result<(), PageError> {
+        if self.anonymous {
+            self.require_application(state, class).await?;
+            return Err(PageError::Fallback("logged out"));
+        }
+        Ok(())
+    }
+
     /// The viewer of a page which allows logged-out visitors
     /// ([`PublicViewer`]).
     pub(crate) async fn public_from_parts<S: WebState>(
@@ -187,10 +222,11 @@ impl WebUser {
         let mut viewer = Self::anonymous(state, token).await?;
         let path = parts.uri.path();
         // `getPath()`, which `replaceQueryParam()` encodes: Rust writes
-        // the paths whose only escaped character is the slash.
+        // the paths whose only escaped characters are the slash and the
+        // colon (of commit monograms, `/R2:<hash>`).
         viewer.login_next = path
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.:".contains(&byte))
             .then(|| path.to_owned());
         Ok(viewer)
     }

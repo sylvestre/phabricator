@@ -248,12 +248,16 @@ fn current(uri: &Uri) -> &str {
 /// primary one, like PHP, once the viewer is known to see the project.
 pub(crate) async fn by_slug<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(slug): Path<String>,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor sees the project in the Phabricator style.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer
         .require_application(&*state, application::PROJECT)
         .await?;

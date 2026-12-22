@@ -792,6 +792,17 @@ pub(crate) async fn render<S: WebState>(
     let can_author_close = config
         .value("audit.can-author-close-audit")
         .is_some_and(phab_core::php::is_truthy);
+    // A logged-out visitor: commits' edit policy is "users"
+    // (`PhabricatorRepositoryCommit::getPolicy()`), so nothing is
+    // editable; the comment area is "Log In to Comment" when they can see
+    // an edit form of commits, nothing otherwise and the timeline ends
+    // (`buildEditEngineCommentView()`).
+    let logged_out = viewer.is_anonymous();
+    let logged_out_form = if logged_out {
+        Some(crate::web_edit::logged_out_sees_edit_form(state, "diffusion.commit").await?)
+    } else {
+        None
+    };
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     // The controller.
@@ -852,15 +863,20 @@ pub(crate) async fn render<S: WebState>(
         visible: false,
         min_width: 150,
         max_width: 512,
-        expander_tooltip: Some("Show Paths Panel"),
-        visible_key: Some("nav-collapsed"),
-        width_key: Some("filetree.width"),
+        // `DifferentialFileTreeEngine`: a logged-out visitor's panel has no
+        // settings and no "Add Comment".
+        expander_tooltip: (!logged_out).then_some("Show Paths Panel"),
+        visible_key: (!logged_out).then_some("nav-collapsed"),
+        width_key: (!logged_out).then_some("filetree.width"),
         head: vec![key_item("Table of Contents", "fa-list", "t")],
-        tail: vec![
-            key_item("Add Comment", "fa-comment-o", "x"),
-            key_item("Hide Panel", "fa-chevron-left", "f"),
-            key_item("Keyboard Reference", "fa-keyboard-o", "?"),
-        ],
+        tail: (!logged_out)
+            .then(|| key_item("Add Comment", "fa-comment-o", "x"))
+            .into_iter()
+            .chain([
+                key_item("Hide Panel", "fa-chevron-left", "f"),
+                key_item("Keyboard Reference", "fa-keyboard-o", "?"),
+            ])
+            .collect(),
         footer: chrome.footer().to_owned(),
     };
     let name = local_name(repository, &commit.identifier);
@@ -952,7 +968,7 @@ pub(crate) async fn render<S: WebState>(
             &chrome,
             &events,
             &json!([]),
-            false,
+            logged_out_form == Some(false),
         ));
         if !facts.merges.is_empty() {
             let mut merges = ObjectBox::new();
@@ -969,6 +985,8 @@ pub(crate) async fn render<S: WebState>(
         let mut actions = vec![
             Action {
                 icon: Some("fa-pencil".to_owned()),
+                disabled: logged_out,
+                workflow: logged_out,
                 ..Action::link(
                     "Edit Commit",
                     format!("/diffusion/commit/edit/{}/", commit.id),
@@ -980,9 +998,11 @@ pub(crate) async fn render<S: WebState>(
             },
             Action {
                 icon: Some("fa-link".to_owned()),
+                disabled: logged_out,
                 submenu: vec![Action {
                     icon: Some("fa-cog".to_owned()),
                     workflow: true,
+                    disabled: logged_out,
                     ..Action::link(
                         "Edit Revisions",
                         format!("/search/rel/commit.has-revision/{}/", commit.phid.as_str()),
@@ -1020,15 +1040,20 @@ pub(crate) async fn render<S: WebState>(
             None,
             &listed,
             formation_id,
-            false,
+            logged_out,
         ));
-        footer.push_str(&comment_form(
-            resources,
-            &facts,
-            (viewer, &comment_id, &draft),
-            (&curtain, chunk_threshold, can_author_close),
-            chrome.profile_image(),
-        ));
+        match logged_out_form {
+            // The commit controller sets no request URI.
+            Some(true) => footer.push_str(&comment::login_to_comment(resources, "")),
+            Some(false) => {}
+            None => footer.push_str(&comment_form(
+                resources,
+                &facts,
+                (viewer, &comment_id, &draft),
+                (&curtain, chunk_threshold, can_author_close),
+                chrome.profile_image(),
+            )),
+        }
 
         // The header, then the two columns.
         let header = Header {

@@ -37,7 +37,7 @@ pub async fn start<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    respond(show(state.as_ref(), method, uri, headers, &body, false).await)
+    respond(show(state.as_ref(), method, uri, headers, &body, Entry::Start).await)
 }
 
 /// `GET /auth/loggedout/`: the login page without automatic login, so a
@@ -49,7 +49,68 @@ pub async fn logged_out<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    respond(show(state.as_ref(), method, uri, headers, &body, true).await)
+    respond(
+        show(
+            state.as_ref(),
+            method,
+            uri,
+            headers,
+            &body,
+            Entry::LoggedOut,
+        )
+        .await,
+    )
+}
+
+/// How the login page was reached.
+enum Entry {
+    /// `/auth/start/` or `/login/`.
+    Start,
+    /// `/auth/loggedout/`: no automatic login.
+    LoggedOut,
+    /// A page whose object a logged-out visitor can't see:
+    /// `PhabricatorPolicyRequestExceptionHandler` hands the request to
+    /// the controller, not delegated (no `next_uri` cookie from the path).
+    /// `pending` is the anonymous session token the page's answer sets
+    /// (`willBeginExecution()` set it before the exception), when the
+    /// request had no session cookie. `required` are the resources the
+    /// page's controller required before raising the exception.
+    /// `delegated` for a page PHP shows only to users, which
+    /// `willBeginExecution()` delegates to the login page: its path is the
+    /// `next_uri` cookie.
+    PolicyException {
+        pending: Option<String>,
+        required: &'static [&'static str],
+        delegated: bool,
+    },
+}
+
+/// The login page a logged-out visitor of a public install gets for a page
+/// whose object they can't see (`PhabricatorPolicyRequestExceptionHandler`),
+/// or (`delegated`) for a page PHP shows only to users
+/// (`willBeginExecution()`), when Rust login is on: what `/auth/start/`
+/// shows at the page's URI. `pending` is the anonymous session token the
+/// answer sets, if the request had no session cookie; `required` the
+/// resources the page's controller required before raising the exception.
+pub(crate) async fn policy_exception<S: WebState>(
+    state: &S,
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    pending: Option<String>,
+    (required, delegated): (&'static [&'static str], bool),
+) -> Result<Response, PageError> {
+    show(
+        state,
+        method,
+        uri,
+        headers,
+        &Bytes::new(),
+        Entry::PolicyException {
+            pending,
+            required,
+            delegated,
+        },
+    )
+    .await
 }
 
 /// `parseNextURICookie()`: when the cookie was set, `0` for old cookies.
@@ -60,11 +121,39 @@ fn next_uri_cookie_time(cookie: &str) -> i64 {
     }
 }
 
+/// A delegating controller's request URI, the next URI when the request
+/// has no `next` (`getRequestURI()`: Rust writes the paths without a query
+/// string or characters to escape).
+fn delegated_next(request: &LoginRequest, delegated: bool) -> Result<Option<String>, PageError> {
+    if !delegated || request.nonempty_str("next").is_some() {
+        return Ok(None);
+    }
+    let uri = &request.uri;
+    if uri.query().is_some_and(|query| !query.is_empty())
+        || !uri
+            .path()
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte))
+    {
+        return Err(PageError::Fallback("a next URI Rust can't write"));
+    }
+    Ok(Some(uri.path().to_owned()))
+}
+
 /// The `next_uri` cookie of a `next` parameter (unless one was set within
 /// the grace period) and the client ID cookie, if there is none; returns
 /// the client ID.
-fn set_login_cookies(request: &mut LoginRequest, config: &Config, now: i64) -> String {
-    if let Some(next) = request.nonempty_str("next").map(str::to_owned) {
+fn set_login_cookies(
+    request: &mut LoginRequest,
+    config: &Config,
+    now: i64,
+    delegated_next: Option<String>,
+) -> String {
+    if let Some(next) = request
+        .nonempty_str("next")
+        .map(str::to_owned)
+        .or(delegated_next)
+    {
         let set_at = request
             .nonempty_cookie(NEXT_URI_COOKIE)
             .map_or(0, next_uri_cookie_time);
@@ -88,9 +177,26 @@ async fn show<S: WebState>(
     uri: Uri,
     headers: HeaderMap,
     body: &Bytes,
-    logged_out: bool,
+    entry: Entry,
 ) -> Result<Response, PageError> {
+    let logged_out = matches!(entry, Entry::LoggedOut);
+    let (required, delegated) = match &entry {
+        Entry::PolicyException {
+            required,
+            delegated,
+            ..
+        } => (*required, *delegated),
+        _ => (&[][..], false),
+    };
     let mut context = Context::new(state, method, uri, headers, body).await?;
+    if let Entry::PolicyException { pending, .. } = entry {
+        match (&context.visitor, pending) {
+            // The token the page's answer sets.
+            (Visitor::New, Some(token)) => context.visitor = Visitor::LoggedOut { token },
+            (Visitor::LoggedOut { .. }, None) => {}
+            _ => return Err(PageError::Fallback("a policy exception of this visitor")),
+        }
+    }
     context.refuse_restricted_parameters()?;
     if let Visitor::LoggedIn { found } = &context.visitor {
         // `willBeginExecution()` sends partial sessions, disabled users and
@@ -156,7 +262,8 @@ async fn show<S: WebState>(
         return Ok(context.request.redirect(config, &target));
     }
 
-    let client_id = set_login_cookies(&mut context.request, config, now);
+    let delegated_next = delegated_next(&context.request, delegated)?;
+    let client_id = set_login_cookies(&mut context.request, config, now, delegated_next);
     let client_state = oauth::client_state(config, &client_id)?;
 
     // `tryAutoLogin()`.
@@ -171,7 +278,7 @@ async fn show<S: WebState>(
     }
 
     let page = if Style::from_headers(context.request.headers()) == Style::Phabricator {
-        render_phabricator(&context, &providers, &client_state).await?
+        render_phabricator(&context, &providers, &client_state, required).await?
     } else {
         render(&context, &providers, &client_state).await?
     };
@@ -244,6 +351,7 @@ async fn render_phabricator<S: WebState>(
     context: &Context<'_, S>,
     providers: &[ProviderConfig],
     client_state: &str,
+    required: &[&str],
 ) -> Result<Response, PageError> {
     use super::phabricator::{self as phab, LoggedOutPage, LoginButtonForm, PasswordDialog};
 
@@ -315,7 +423,13 @@ async fn render_phabricator<S: WebState>(
             crumbs,
             crumbs_border: true,
         },
-        |resources| phab::login_body(resources, &token, password.as_ref(), &buttons),
+        |resources| {
+            // The page's controller required these first.
+            for name in required {
+                resources.require(name);
+            }
+            phab::login_body(resources, &token, password.as_ref(), &buttons)
+        },
     )
     .await?;
     let mut response =

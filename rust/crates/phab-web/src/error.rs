@@ -40,6 +40,12 @@ pub enum PageError {
     /// A policy exception, with what PHP's dialog explains
     /// ([`crate::error_pages`]).
     Rejected(Box<crate::error_pages::Rejection>),
+    /// A page PHP shows only to logged-in users (`shouldAllowPublic()`
+    /// false), asked by a logged-out visitor of a public install:
+    /// `willBeginExecution()` delegates to the login page, which
+    /// [`crate::error_pages::render`] draws when Rust login is on; PHP
+    /// answers otherwise.
+    LoginRequired,
     /// `validateCSRF()` threw `AphrontMalformedRequestException` (the
     /// request's CSRF token isn't the viewer's): PHP's "Invalid Request
     /// (CSRF)" exception, which [`crate::error_pages::render`] draws in
@@ -193,11 +199,21 @@ impl IntoResponse for PageError {
             // PHP explains which policy stops the viewer, in a dialog named
             // after the object ("You Shall Not Pass: …"); the modern style
             // says it shortly.
-            Self::PolicyDenied => (
-                StatusCode::FORBIDDEN,
-                "Access Denied",
-                "You do not have permission to see this page.".to_owned(),
-            ),
+            Self::PolicyDenied => {
+                // A logged-out visitor's is the login page; PHP's
+                // otherwise, in the Phabricator style.
+                error_page = Some(ErrorPage::Denied);
+                (
+                    StatusCode::FORBIDDEN,
+                    "Access Denied",
+                    "You do not have permission to see this page.".to_owned(),
+                )
+            }
+            Self::LoginRequired => {
+                let mut response = fallback_response("logged out");
+                response.extensions_mut().insert(ErrorPage::LoginRequired);
+                return response;
+            }
             Self::Rejected(rejection) => {
                 let message = rejection.reason.clone();
                 title = Some(rejection.title.clone());

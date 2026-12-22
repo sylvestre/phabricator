@@ -1063,7 +1063,8 @@ pub(crate) fn render_saved<S: WebState>(
             )
         });
     }
-    if run && engine.can_export && !new_user {
+    // `canExport()`: never for a logged-out visitor.
+    if run && engine.can_export && !new_user && !frame.logged_out {
         use_actions.push(Action {
             icon: Some("fa-download".to_owned()),
             workflow: true,

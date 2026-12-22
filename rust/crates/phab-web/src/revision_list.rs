@@ -104,6 +104,9 @@ struct Facts {
     unlanded: HashSet<Phid>,
     conflicts: HashSet<Phid>,
     handles: HashMap<Phid, Handle>,
+    /// The reviewers the viewer can't see, with the names their handles
+    /// show.
+    restricted: HashMap<Phid, String>,
 }
 
 /// `getRevisionScaleGlyphs()`.
@@ -271,6 +274,8 @@ fn build_items(
                 }
                 if let Some(handle) = facts.handles.get(*phid) {
                     pieces.push(DeferredPiece::Handle(handle.clone()));
+                } else if let Some(name) = facts.restricted.get(*phid) {
+                    pieces.push(DeferredPiece::Restricted((*phid).clone(), name.clone()));
                 }
             }
             pieces.push(DeferredPiece::Html("</span>".to_owned()));
@@ -418,12 +423,37 @@ async fn load_facts<S: WebState>(
                 .map(|reviewer| reviewer.phid.clone()),
         );
     }
-    let handles = crate::hovercard::load_handles(state, viewer, &handle_phids).await?;
-    if handle_phids.iter().any(|phid| !handles.contains_key(phid))
-        || revisions
-            .iter()
-            .any(|revision| revision.author_phid.is_none())
-    {
+    let mut handles = crate::hovercard::load_handles(state, viewer, &handle_phids).await?;
+    // The objects the viewer can't see: "Restricted Project" and the like
+    // (users are always visible).
+    let mut missing: Vec<Phid> = handle_phids
+        .iter()
+        .filter(|phid| !handles.contains_key(*phid))
+        .cloned()
+        .collect();
+    missing.sort();
+    missing.dedup();
+    let mut restricted = HashMap::new();
+    if !missing.is_empty() {
+        let page = crate::page_handles::PageHandles::load(state, viewer, &missing).await?;
+        for phid in missing {
+            if let Some(handle) = page.visible(&phid) {
+                handles.insert(phid, handle.clone());
+            } else {
+                let name = page
+                    .restricted_name(&phid)
+                    .ok_or(PageError::Fallback("handles Rust can't render"))?
+                    .to_owned();
+                restricted.insert(phid, name);
+            }
+        }
+    }
+    if revisions.iter().any(|revision| {
+        revision
+            .author_phid
+            .as_ref()
+            .is_none_or(|author| !handles.contains_key(author))
+    }) {
         return Err(PageError::Fallback("handles Rust can't render"));
     }
     Ok(Facts {
@@ -433,6 +463,7 @@ async fn load_facts<S: WebState>(
         unlanded,
         conflicts,
         handles,
+        restricted,
     })
 }
 

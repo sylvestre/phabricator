@@ -45,6 +45,7 @@ pub use logout::logout;
 pub use once::{once, once_with_email};
 pub use provider::login as provider_login;
 pub use register::register;
+pub(crate) use start::policy_exception;
 pub use start::{logged_out, start};
 
 use crate::error::PageError;
