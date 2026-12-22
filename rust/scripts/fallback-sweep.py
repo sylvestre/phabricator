@@ -15,7 +15,10 @@ commits), project (its pages and its tag), file, Herald rule and
 transcript, repository (home, browse, history, branches, tags, manage),
 Harbormaster buildable, the change details of edited summaries and test
 plans, the history of edited comments, every feed story, and the main
-lists. Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
+lists; then the pages real users reach from those (`widened()`: changeset
+comparisons and raw files, the pages of Git working copies and of their
+commits and paths, Herald transcripts' side pages, users' activity log
+entries, "Manage" pages and profile links). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
 from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
 with `phab_ui=rust`, so PHP isn't needed: an answer with
 `X-Phab-Style: phabricator` is Rust's page; a `421` names its reason in
@@ -183,7 +186,91 @@ def pages():
         "WHERE commentVersion > 1 AND transactionPHID IS NOT NULL")]
     kinds["feed story"] = [f"/feed/{key}/" for (key,) in query(
         "SELECT chronologicalKey FROM phabricator_feed.feed_storydata ORDER BY id")]
+    widened(kinds, revisions, users)
     return kinds
+
+
+def git(path, *args):
+    """The lines `git` prints in the working copy `path` of PHP's
+    container, none when it fails (no working copy)."""
+    done = subprocess.run(["docker", "exec", PHP, "git", "-C", path, *args],
+                          capture_output=True, text=True, check=False)
+    return [line for line in done.stdout.splitlines() if line] if done.returncode == 0 else []
+
+
+def widened(kinds, revisions, users):
+    """The pages real users reach from the census's pages: comparisons of
+    changesets and their raw files (the revision's "View Options"), the
+    pages of each Git working copy (every branch's history and browse
+    pages, the history and browse page of every path, each commit by its
+    hash, its raw diff, and the change and browse pages of the files it
+    changed), the side pages of Herald transcripts (the latest of each
+    object, whose rules are the install's), the activity log entries and
+    "Manage" pages of users, and what a user's profile links to (their
+    review queue, feed, projects and calendar)."""
+    # `DifferentialRevisionViewController` pairs the changesets of `?vs=`
+    # by path: `<id>/<vs id>` (approximated by file name).
+    kinds["changeset comparison"] = []
+    for _, diffs in revisions:
+        diffs = [d for d in (diffs or "").split(",") if d and d != "NULL"]
+        if len(diffs) < 2:
+            continue
+        kinds["changeset comparison"] += [
+            f"/differential/changeset/?ref={right}/{left}" for right, left in query(
+                "SELECT r.id, l.id FROM phabricator_differential.differential_changeset r "
+                "JOIN phabricator_differential.differential_changeset l "
+                f"ON l.filename = r.filename AND l.diffID = {int(diffs[0])} "
+                f"WHERE r.diffID = {int(diffs[-1])} ORDER BY r.id")]
+    kinds["changeset raw file"] = [
+        f"/differential/changeset/?view={side}&ref={c}"
+        for c, change in query(
+            "SELECT id, changeType FROM phabricator_differential.differential_changeset "
+            "ORDER BY id")
+        for side, skipped in (("old", ("1",)), ("new", ("3", "7")))
+        if change not in skipped]
+    kinds["working copy"] = []
+    kinds["working copy commit"] = []
+    kinds["path history, browse"] = []
+    kinds["commit change"] = []
+    for repo, path in query(
+            "SELECT id, localPath FROM phabricator_repository.repository "
+            "WHERE versionControlSystem = 'git' ORDER BY id"):
+        head = git(path, "symbolic-ref", "--short", "HEAD")
+        if not head:
+            continue
+        head = head[0]
+        branches = [b.lstrip("* ").strip() for b in git(path, "branch")]
+        kinds["working copy"] += [
+            f"/diffusion/{repo}/{page}/{branch}/" for branch in branches
+            for page in ("history", "browse")]
+        kinds["path history, browse"] += [
+            f"/diffusion/{repo}/{page}/{head}/{name}" for name in git(
+                path, "ls-tree", "-r", "-t", "--name-only", "HEAD")
+            for page in ("history", "browse")]
+        for commit in git(path, "log", "--all", "--format=%H"):
+            kinds["working copy commit"] += [
+                f"/R{repo}:{commit}", f"/diffusion/{repo}/commit/{commit}/?diff=1"]
+            kinds["commit change"] += [
+                f"/diffusion/{repo}/{page}/{head}/{name};{commit}"
+                for name in git(path, "show", "--name-only", "--format=", commit)
+                for page in ("change", "browse")]
+    # `HeraldTranscriptController`'s side navigation.
+    kinds["herald transcript views"] = [
+        f"/herald/transcript/{t}/{view}" for (t,) in query(
+            "SELECT MAX(id) FROM phabricator_herald.herald_transcript "
+            "WHERE garbageCollected = 0 GROUP BY objectPHID ORDER BY 1")
+        for view in ("", "fields/", "xactions/", "profile/")]
+    kinds["user activity"] = [f"/people/logs/{log}/" for (log,) in query(
+        "SELECT id FROM phabricator_user.user_log ORDER BY id")]
+    kinds["user activity"] += [f"/people/manage/{uid}/" for uid, _ in users]
+    phids = dict(query("SELECT id, phid FROM phabricator_user.user"))
+    # `PhabricatorUserReviewQueueField` and the profile's links.
+    kinds["user links"] = [page for uid, name in users for page in (
+        f"/differential/?responsiblePHIDs%5B0%5D={phids[uid]}"
+        "&statuses%5B0%5D=open()&order=newest&bucket=action",
+        f"/feed/?userPHIDs={phids[uid]}",
+        f"/project/?member={phids[uid]}",
+        f"/calendar/?invited={name}")]
 
 
 # Run in the copy's nginx container for each request (`id cookie path`):

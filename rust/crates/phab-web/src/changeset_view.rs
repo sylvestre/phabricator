@@ -211,6 +211,21 @@ pub(crate) async fn view<S: WebState>(
         .await;
     }
     if vs != 0 && !is_ajax {
+        if style == crate::style::Style::Phabricator
+            && crate::phui::page::unsupported_request(uri.query()).is_none()
+            && form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                .all(|(key, _)| key == "ref")
+        {
+            let reference = reference.to_owned();
+            return phabricator_comparison_page(
+                state,
+                &viewer,
+                &headers,
+                (changeset, diff),
+                (vs, reference),
+            )
+            .await;
+        }
         return Err(PageError::Fallback("the standalone page of comparisons"));
     }
     if is_ajax && vs != 0 {
@@ -264,8 +279,7 @@ async fn phabricator_page<S: WebState>(
     (changeset, diff): (Changeset, VisibleDiff),
     reference: String,
 ) -> Result<Response, PageError> {
-    use crate::phui::page::{self, Chrome, DIFFERENTIAL};
-    use crate::phui::views::Header;
+    use crate::phui::page::Chrome;
 
     crate::revision_view::contents::check_changeset(&changeset)?;
     if !is_text(&changeset, true) || !is_text(&changeset, false) {
@@ -328,6 +342,145 @@ async fn phabricator_page<S: WebState>(
     // parser first: its metadata come after the comments' views'.
     Chrome::will_render(&mut resources);
     let (rendered, view_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
+    standalone_layout(
+        state,
+        viewer,
+        headers,
+        resources,
+        (rendered, view_state, None),
+        (&diff, &changeset),
+    )
+    .await
+}
+
+/// The standalone page of a comparison (`ref=<id>/<vs>`) in the
+/// Phabricator style: the comparison changeset of the left side (`vs`,
+/// or the changeset's own new file against its old one with `-1`) and
+/// the right one, built, parsed and highlighted as for its Ajax answer,
+/// with the inline comments of both sides, on the page of the left
+/// side's diff (`newComparisonChangeset()` attaches it).
+async fn phabricator_comparison_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (changeset, diff): (Changeset, VisibleDiff),
+    (vs, reference): (i64, String),
+) -> Result<Response, PageError> {
+    use crate::phui::page::Chrome;
+
+    if state.config().truthy("events.listeners") {
+        return Err(PageError::Fallback("event listeners"));
+    }
+    let (left, left_diff, right) = comparison_sides(state, viewer, (changeset, diff), vs).await?;
+    let revision = revision(state, viewer, &left_diff).await?;
+    let container = revision
+        .as_ref()
+        .map_or_else(|| left_diff.phid.clone(), |revision| revision.phid.clone());
+    let filename = right
+        .as_ref()
+        .map_or(&left, |(right, _)| right)
+        .filename
+        .clone();
+    let view_state = view_state(state, viewer, &container, ViewKey::comparison(&filename)).await?;
+    if view_state.encoding.is_some() {
+        return Err(PageError::Fallback("comparisons in a forced encoding"));
+    }
+    let (lint, coverage) = comparison_results(
+        state,
+        (&left, &left_diff),
+        right.as_ref().map(|(right, diff)| (right, diff)),
+    )
+    .await?;
+    let mut resources = crate::phui::Resources::new(0);
+    // The controller marks the comments up before the page renders.
+    let comments = if let Some(revision) = &revision {
+        let found = comparison_comments(
+            state,
+            viewer,
+            (revision, lint),
+            (&left, right.as_ref().map(|(right, _)| right)),
+            &mut resources,
+        )
+        .await;
+        match found {
+            Ok(found) => Some(found),
+            Err(error) => return changeset_inlines::page_answer(error),
+        }
+    } else {
+        lint_without_revision(&lint)?;
+        None
+    };
+    let has_comments = comments
+        .as_ref()
+        .is_some_and(|(inlines, _)| !inlines.is_empty());
+    let prefixes = match &right {
+        Some((right, _)) => (format!("C{}NL", left.id), format!("C{}NL", right.id)),
+        None => (format!("C{}NL", left.id), format!("C{}OL", left.id)),
+    };
+    let (comparison, cache, highlights) = spawn_comparison(
+        state,
+        (&left, right.as_ref().map(|(right, _)| right)),
+        (!has_comments, view_state.highlight.as_deref()),
+    )
+    .await?;
+    // No device: the viewer's renderer, or the side by side one.
+    let one_up = is_one_up(state, viewer, &view_state, None).await?;
+    check_rendering(&comparison, &cache)?;
+    let request = changeset_ajax::Request {
+        reference: reference.clone(),
+        range: (None, None, Vec::new()),
+    };
+    let comparison_view = changeset_ajax::Comparison {
+        prefixes,
+        highlights,
+    };
+    let shown = comments
+        .as_ref()
+        .map(|(inlines, context)| changeset_ajax::Comments {
+            inlines: inlines.clone(),
+            context,
+        });
+    let rendering = Rendering {
+        changeset: &comparison,
+        cache: &cache,
+        request: &request,
+        encoding: None,
+        is_hidden: view_state.is_hidden,
+        comparison: Some(&comparison_view),
+        comments: shown.as_ref(),
+        one_up,
+        coverage: coverage.as_deref(),
+        notebook: None,
+        highlight: view_state.highlight.as_deref(),
+        character_encoding: view_state.encoding.as_deref(),
+    };
+    Chrome::will_render(&mut resources);
+    let (rendered, list_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
+    standalone_layout(
+        state,
+        viewer,
+        headers,
+        resources,
+        (rendered, list_state, Some(reference)),
+        (&left_diff, &comparison),
+    )
+    .await
+}
+
+/// The page around a changeset rendered alone (`rendered`, with its
+/// state): `DifferentialChangesetListView` of the one changeset under the
+/// "Changeset View" header, with the crumbs of `diff`.
+async fn standalone_layout<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    mut resources: crate::phui::Resources,
+    (rendered, view_state, comparison): (String, Value, Option<String>),
+    (diff, changeset): (&VisibleDiff, &Changeset),
+) -> Result<Response, PageError> {
+    use crate::phui::page::{self, Chrome, DIFFERENTIAL};
+    use crate::phui::views::Header;
+
     let chrome = Chrome::load(state, viewer, headers).await?;
     let application_menu = crate::revision_list::application_menu(state, viewer).await?;
     let revision_id = diff.revision_id.filter(|id| *id != 0);
@@ -337,9 +490,10 @@ async fn phabricator_page<S: WebState>(
             revision_id,
             rendered,
             state: view_state,
+            comparison,
         },
         None,
-        std::slice::from_ref(&changeset),
+        std::slice::from_ref(changeset),
         &mut None,
         false,
     );
@@ -349,7 +503,7 @@ async fn phabricator_page<S: WebState>(
     }
     .render(&mut resources);
     let body = crate::phui::views::two_column_footer(&mut resources, &header, &list);
-    let crumbs = standalone_crumbs(revision_id, diff.id, &changeset);
+    let crumbs = standalone_crumbs(revision_id, diff.id, changeset);
     let page = page::Page {
         title: "Changeset View".to_owned(),
         application: &DIFFERENTIAL,

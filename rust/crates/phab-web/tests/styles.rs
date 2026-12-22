@@ -5962,6 +5962,30 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    // A comparison alone: the changeset's new file against its old one,
+    // ephemeral (no ID on either side), with its comment.
+    assert_page_contains(
+        &test_db,
+        "/differential/changeset/?ref=101/-1",
+        &[
+            "<title>\u{2699} Changeset View</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> src/main.c</span> </span>"#,
+            r#"<span class="phui-header-header">Standalone View</span>"#,
+            "&quot;left&quot;:null,&quot;right&quot;:null,&quot;renderURI&quot;:&quot;\\/differential\\/changeset\\/&quot;,&quot;ref&quot;:&quot;101\\/-1&quot;",
+            "<div class=\"phabricator-remarkup\"><p>Look <strong>here</strong>.</p></div>",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/differential/changeset/?ref=101/-1&x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the standalone page of comparisons"
+    );
     test_db.drop_databases().await;
 }
 
@@ -8918,6 +8942,22 @@ async fn the_activity_logs_settings_and_edit_engine_lists_render_in_the_phabrica
     .await;
     let response = get(&test_db, "/people/logs/?ip=10.0.0.1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
+    // One entry: its header and "Details", under the People menu.
+    assert_both_styles(
+        &test_db,
+        "/people/logs/2/",
+        "\u{265f} Activity Log 2",
+        &[
+            r#"<a href="/people/logs/" class="phui-crumb-view"><span class="phui-crumb-name"> Activity Logs</span> </a>"#,
+            r#"<span class="phui-header-header">Activity Log 2</span>"#,
+            r#"<div class="phui-side-column"></div>"#,
+            "phui-box-blue-property",
+            r#"<dt class="phui-property-list-key">Acting User </dt><dd class="phui-property-list-value"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a> </dd>"#,
+            r#"<dt class="phui-property-list-key">Remote Address </dt><dd class="phui-property-list-value">10.0.0.2 </dd>"#,
+            r#"class=\&quot;phabricator-action-view-item\&quot;\u003eEmail Invitations\u003c"#,
+        ],
+    )
+    .await;
 
     let response = get(&test_db, "/settings/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::OK);

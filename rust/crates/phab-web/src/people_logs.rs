@@ -569,9 +569,11 @@ impl RelatedLogs {
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
+) -> Result<Response, PageError> {
     let state = state.as_ref();
     viewer
         .require_application(state, application::PEOPLE)
@@ -605,6 +607,9 @@ pub(crate) async fn view<S: WebState>(
         )
         .await);
     }
+    if style == Style::Phabricator {
+        return view_phabricator(state, &viewer, &headers, log).await;
+    }
     let handles = handles(state, &viewer, std::slice::from_ref(&log)).await?;
     let mut properties = vec![
         Property::text("Event Type", type_name(&log.action)),
@@ -622,7 +627,90 @@ pub(crate) async fn view<S: WebState>(
     let name = format!("Activity Log {}", log.id);
     Ok(PageBuilder::new(name)
         .section(Section::new("Details", Body::Properties(properties)))
-        .build(state, &viewer, &uri))
+        .build(state, &viewer, &uri)
+        .into_response())
+}
+
+/// One entry in the Phabricator style (`PhabricatorPeopleLogViewController`):
+/// its header and its "Details" property section, under the People
+/// controller's crumbs and menu.
+async fn view_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    log: Log,
+) -> Result<Response, PageError> {
+    use crate::people_search::PEOPLE;
+    use crate::phui::page::{self, Page as PhuiPage};
+    use crate::phui::views::{Crumb, Header, ObjectBox, property_list_view_html};
+
+    let phids: Vec<Phid> = log.phids().collect();
+    let handles = PageHandles::load(state, viewer, &phids).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    let name = format!("Activity Log {}", log.id);
+    let header = Header::new(name.clone()).render(&mut resources);
+    let mut properties = vec![
+        ("Event Type".to_owned(), escape(type_name(&log.action))),
+        (
+            "Event Date".to_owned(),
+            escape(&chrome.datetime(log.date_created)),
+        ),
+    ];
+    let mut details_box = ObjectBox::new();
+    details_box.header = Some(Header::new("Details"));
+    details_box.background = Some("phui-box-blue-property".to_owned());
+    // The handles render with the list, after the box's header.
+    let address = log.remote_address_for(viewer).map(escape);
+    let actor = log.actor_phid.clone();
+    let user = log.user_phid.clone();
+    details_box.children = Box::new(move |resources: &mut Resources| {
+        // `renderHandle()` of each PHID.
+        let mut link = |label: &str, phid: Option<&str>| {
+            if let Some(phid) = phid.filter(|phid| !phid.is_empty())
+                && let Ok(html) = handles.link(resources, &Phid::new(phid), false)
+            {
+                properties.push((label.to_owned(), html));
+            }
+        };
+        link("Acting User", actor.as_deref());
+        link("Affected User", Some(&user));
+        if let Some(address) = address {
+            properties.push(("Remote Address".to_owned(), address));
+        }
+        property_list_view_html(resources, &properties, false)
+    });
+    let main = details_box.render(&mut resources);
+    let body = crate::phui::views::two_column(&mut resources, &[], &main, "", &header);
+    let page = PhuiPage {
+        title: name.clone(),
+        application: &PEOPLE,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: PEOPLE.name.to_owned(),
+                href: Some("/people/".to_owned()),
+                icon: Some(PEOPLE.icon.to_owned()),
+            },
+            Crumb {
+                name: "Activity Logs".to_owned(),
+                href: Some("/people/logs/".to_owned()),
+                icon: None,
+            },
+            Crumb {
+                name,
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: crate::people_search::navigation(viewer.user.is_admin),
+        classes: Vec::new(),
+    };
+    let config = state.config();
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
 }
 
 #[cfg(test)]
