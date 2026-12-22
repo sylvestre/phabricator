@@ -285,7 +285,7 @@ async fn phabricator_page<S: WebState>(
     let mut resources = crate::phui::Resources::new(0);
     // The controller marks the comments up before the page renders: their
     // views' metadata are the page's first.
-    let (comments, cache) = comments_and_parse(
+    let (comments, cache) = match comments_and_parse(
         state,
         viewer,
         (revision.as_ref(), &changeset),
@@ -293,7 +293,14 @@ async fn phabricator_page<S: WebState>(
         (view_state.highlight.as_deref(), false),
         &mut resources,
     )
-    .await?;
+    .await
+    {
+        Ok(found) => found,
+        Err(PageError::Fallback(reason)) if reason == changeset_inlines::DELETED_FILE_CONTEXT => {
+            return Ok(changeset_inlines::deleted_file_context_error());
+        }
+        Err(error) => return Err(error),
+    };
     check_rendering(&changeset, &cache)?;
     let encoding = first_hunk_encoding(state, &changeset).await?;
     let request = changeset_ajax::Request {

@@ -63,6 +63,12 @@ pub(crate) enum ErrorPage {
     LoginRequired,
 }
 
+/// Marks the answer of an [`Unhandled`] exception a page's controller
+/// raised: PHP checks the CSRF token of form posts only (`isFormPost()`), so
+/// the exception's page is drawn whatever the token.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RaisedOnPage;
+
 /// An exception PHP doesn't handle (`PhabricatorDefaultRequestExceptionHandler`
 /// and `PhabricatorAjaxRequestExceptionHandler`): its class, its message
 /// and the controller which raised it.
@@ -716,7 +722,8 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     let Read::Request(request) = read else {
         return response;
     };
-    let mut drawn = draw_for(state.as_ref(), &headers, &error_page, &request).await;
+    let on_page = response.extensions().get::<RaisedOnPage>().is_some();
+    let mut drawn = draw_for(state.as_ref(), &headers, (&error_page, on_page), &request).await;
     // A logged-out visitor of a public install gets the login page for an
     // object they can't see (`PhabricatorPolicyRequestExceptionHandler`),
     // when Rust login is on; PHP answers the others.
@@ -814,7 +821,7 @@ async fn modern<S: WebState>(
 async fn draw_for<S: WebState>(
     state: &S,
     headers: &HeaderMap,
-    error_page: &ErrorPage,
+    (error_page, on_page): (&ErrorPage, bool),
     request: &crate::login::request::LoginRequest,
 ) -> Result<Response, PageError> {
     let kind = request_kind(request).map_err(PageError::Fallback)?;
@@ -831,8 +838,11 @@ async fn draw_for<S: WebState>(
     }
     // The controller checks the token before it saves, so the exception
     // comes after a valid one.
+    // A page's controller raises it whatever the token ([`RaisedOnPage`]).
     if let ErrorPage::Unhandled(exception) = error_page {
-        crate::workflow::validate_csrf(state, &viewer, request)?;
+        if !on_page {
+            crate::workflow::validate_csrf(state, &viewer, request)?;
+        }
         return exception_page(
             state,
             (headers, request),

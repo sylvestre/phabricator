@@ -38,6 +38,34 @@ use crate::remarkup::{CachedCode, CachedMarkup};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
+/// The reason of a comment on the new side of a deleted file, whose
+/// context PHP fails to read (`last()` of the null its missing path
+/// gives): [`deleted_file_context_error()`] on the standalone changeset.
+pub(crate) const DELETED_FILE_CONTEXT: &str = "inline comments PHP can't read the context of";
+
+/// PHP's `TypeError` for [`DELETED_FILE_CONTEXT`], which
+/// `DifferentialChangesetViewController` doesn't catch: the page of an
+/// unhandled exception, in Differential, raised by a page
+/// ([`crate::error_pages::RaisedOnPage`]).
+pub(crate) fn deleted_file_context_error() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let mut response = crate::error_pages::Unhandled::raised(
+        "TypeError",
+        "last(): Argument #1 ($arr) must be of type array, null given, called in \
+         /app/phabricator/src/applications/differential/query/\
+         DifferentialDiffInlineCommentQuery.php on line 107",
+        crate::error_pages::Controller::new(
+            &crate::phui::page::DIFFERENTIAL_DIALOG,
+            "/differential/",
+        ),
+    )
+    .into_response();
+    response
+        .extensions_mut()
+        .insert(crate::error_pages::RaisedOnPage);
+    response
+}
+
 fn unsupported(reason: &'static str) -> PageError {
     PageError::Fallback(reason)
 }
@@ -184,7 +212,7 @@ pub(crate) fn inline_context(
     }
     let (path, corpus) = if is_new_file {
         if !changeset.has_new_state() {
-            return Err(unsupported("inline comments PHP can't read the context of"));
+            return Err(unsupported(DELETED_FILE_CONTEXT));
         }
         (changeset.filename.clone(), changeset.make_new_file())
     } else {
@@ -675,7 +703,7 @@ async fn check_contexts<S: WebState>(state: &S, inlines: &[Inline]) -> Result<()
             && rows::opt_int(row, "oldOffset")?.unwrap_or(0) <= 1
             && rows::opt_int(row, "newOffset")?.unwrap_or(0) <= 1;
         if deleted && simple {
-            return Err(unsupported("inline comments PHP can't read the context of"));
+            return Err(unsupported(DELETED_FILE_CONTEXT));
         }
     }
     Ok(())
