@@ -52,6 +52,8 @@ pub(crate) trait Object: Clone + Send + Sync + Sized + 'static {
     /// exception: rows which `willFilterPage()` keeps can still be
     /// rejected by the policy filter.
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = false;
+    /// The condition of `withIDs()`, which `qsprintf()`'s error names.
+    const CURSOR_ID_CONDITION: &'static str = "id IN (%Ld)";
 
     /// Reads a row.
     fn from_row(row: &MySqlRow) -> Result<Self, DbError>;
@@ -209,6 +211,7 @@ impl Object for Build {
     const QUERY_CLASS: &'static str = "HarbormasterBuildQuery";
     const TABLE: &'static str = "harbormaster_build";
     const ALIAS: &'static str = "b";
+    const CURSOR_ID_CONDITION: &'static str = "b.id IN (%Ld)";
     const ID: Column = Column::new("b.id");
 
     fn from_row(row: &MySqlRow) -> Result<Self, DbError> {
@@ -283,6 +286,7 @@ impl Object for Plan {
     const QUERY_CLASS: &'static str = "HarbormasterBuildPlanQuery";
     const TABLE: &'static str = "harbormaster_buildplan";
     const ALIAS: &'static str = "plan";
+    const CURSOR_ID_CONDITION: &'static str = "plan.id IN (%Ld)";
     const ID: Column = Column::new("plan.id");
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = true;
 

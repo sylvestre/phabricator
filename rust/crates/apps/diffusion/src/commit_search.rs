@@ -16,7 +16,9 @@ use phab_app_differential::commit;
 use phab_app_differential::repository::{self, Repository};
 use phab_conduit::order::{self, Column};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints};
+use phab_conduit::search::{
+    self, BuiltinOrder, Clauses, Constraints, Orderable, Orders, SavedField, SavedQuery,
+};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -45,6 +47,55 @@ const VALID_CONSTRAINTS: &[&str] = &[
 
 const ATTACHMENTS: &[&str] = &["auditors"];
 
+/// `PhabricatorCommitSearchEngine`.
+const ENGINE: &str = "PhabricatorCommitSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::conduit("responsiblePHIDs", "responsible").users(),
+    SavedField::conduit("authorPHIDs", "authors").users(),
+    SavedField::conduit("auditorPHIDs", "auditors").users(),
+    SavedField::new("statuses"),
+    SavedField::conduit("repositoryPHIDs", "repositories"),
+    SavedField::new("unreachable"),
+    SavedField::new("permanent"),
+    SavedField::new("ancestorsOf"),
+    SavedField::new("identifiers"),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+    SavedField::conduit("subscriberPHIDs", "subscribers").users(),
+    SavedField::conduit("projectPHIDs", "projects"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    if key == "all" {
+        return Some(Vec::new());
+    }
+    // The others are only for a logged-in viewer.
+    let phid = viewer.phid.as_ref()?.as_str();
+    match key {
+        // The bucket doesn't change what Conduit returns.
+        "active" => Some(vec![
+            ("responsiblePHIDs", json!([phid])),
+            (
+                "statuses",
+                json!([
+                    "needs-audit",
+                    "concern-raised",
+                    "partially-audited",
+                    "needs-verification"
+                ]),
+            ),
+            ("unreachable", json!(false)),
+        ]),
+        "authored" => Some(vec![("authorPHIDs", json!([phid]))]),
+        "audited" => Some(vec![("auditorPHIDs", json!([phid]))]),
+        _ => None,
+    }
+}
+
 /// `PhabricatorRepositoryCommit::IMPORTED_ALL`.
 pub(crate) const IMPORTED_ALL: i64 = 11;
 /// `PhabricatorRepositoryCommit::IMPORTED_PERMANENT`.
@@ -54,6 +105,46 @@ const IMPORTED_UNREACHABLE: i64 = 2048;
 
 const EPOCH: Column = Column::new("epoch");
 const ID: Column = Column::new("id");
+
+/// `getBuiltinOrders()` and `getOrderableColumns()` of
+/// `DiffusionCommitQuery` (fulltext queries are PHP's).
+pub(crate) const ORDERS: Orders = Orders {
+    query_class: QUERY_CLASS,
+    builtins: &[
+        BuiltinOrder {
+            key: "newest",
+            aliases: &[],
+            vector: &["epoch", "id"],
+        },
+        BuiltinOrder {
+            key: "oldest",
+            aliases: &[],
+            vector: &["-epoch", "-id"],
+        },
+        search::RELEVANCE,
+        BuiltinOrder {
+            key: "importnew",
+            aliases: &["created"],
+            vector: &["id"],
+        },
+        BuiltinOrder {
+            key: "importold",
+            aliases: &[],
+            vector: &["-id"],
+        },
+    ],
+    orderable: &[
+        search::ID_COLUMN,
+        search::FERRET_COLUMNS[0],
+        search::FERRET_COLUMNS[1],
+        search::FERRET_COLUMNS[2],
+        Orderable {
+            key: "epoch",
+            unique: false,
+            ferret: false,
+        },
+    ],
+};
 
 /// The builtin orders of `DiffusionCommitQuery`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,6 +491,8 @@ impl CommitRow {
 
 impl PolicyAwareQuery for Commits<'_> {
     type Row = CommitRow;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("commit.id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -984,12 +1077,22 @@ impl Method for CommitSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let filters = Filters::parse(&constraints, request.strictly_typed)?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = Order::parse(request.value("order"))?;
+            let order = ORDERS.resolve(
+                request.value("order"),
+                saved.order(&ORDERS),
+                false,
+                search::has_cursor(request),
+            )?;
+            let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -1010,9 +1113,14 @@ impl Method for CommitSearch {
                 .iter()
                 .map(|commit| page_data.result(commit))
                 .collect::<Result<_, _>>()?;
-            Ok(search::response(request, &data, &paging, &page, |commit| {
-                commit.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |commit| commit.id.to_string(),
+            ))
         })
     }
 }

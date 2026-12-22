@@ -7,7 +7,7 @@
 //! order vectors.
 
 use phab_conduit::pager::{Cursor, PageSize, Paging};
-use phab_conduit::search::{self, Clauses};
+use phab_conduit::search::{self, Clauses, SavedField};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use serde_json::{Map, Value, json};
 
@@ -24,6 +24,20 @@ const VALID_CONSTRAINTS: &[&str] = &[
     "ids",
     "phids",
 ];
+
+/// `HarbormasterBuildableSearchEngine`.
+const ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildableSearchEngine",
+    fields: &[
+        SavedField::new("objectPHIDs"),
+        SavedField::new("containerPHIDs"),
+        SavedField::new("statuses"),
+        SavedField::new("manual"),
+        SavedField::new("ids"),
+        SavedField::new("phids"),
+    ],
+    builtin: constraints::only_all,
+};
 
 /// The constraints of `HarbormasterBuildableQuery`.
 #[derive(Debug, Default)]
@@ -122,7 +136,8 @@ impl Method for BuildableSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let constraints = constraints::parse(request, VALID_CONSTRAINTS)?;
+            let (constraints, saved) =
+                constraints::parse(request, VALID_CONSTRAINTS, &ENGINE).await?;
             let strict = request.strictly_typed;
             let objects = constraints::string_list(&constraints, "objectPHIDs")?;
             let containers = constraints::string_list(&constraints, "containerPHIDs")?;
@@ -144,7 +159,8 @@ impl Method for BuildableSearch {
                 manual: manual.map(i64::from),
             };
             search::requested_attachments(request.value("attachments"), &[])?;
-            let order = Order::parse(request.value("order"), "HarbormasterBuildableQuery", false)?;
+            let order =
+                Order::resolve(&request.params, &saved, "HarbormasterBuildableQuery", false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -160,6 +176,7 @@ impl Method for BuildableSearch {
                 .collect::<Result<_, _>>()?;
             Ok(search::response(
                 request,
+                &saved,
                 &data,
                 &paging,
                 &page,

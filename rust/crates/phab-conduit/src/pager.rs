@@ -84,6 +84,54 @@ impl PageSize {
     }
 }
 
+/// `intval()` of a string: the integer its leading whitespace, sign and
+/// digits make (0 without digits), saturated like PHP's. `None` for the
+/// numeric strings with a fraction or an exponent, which PHP reads as
+/// floats first.
+pub fn intval(text: &str) -> Option<i64> {
+    let rest = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let (negative, rest) = match rest.as_bytes().first() {
+        Some(b'-') => (true, &rest[1..]),
+        Some(b'+') => (false, &rest[1..]),
+        _ => (false, rest),
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if matches!(rest.as_bytes().get(digits), Some(b'.' | b'e' | b'E')) {
+        return None;
+    }
+    let mut value: i64 = 0;
+    for byte in rest[..digits].bytes() {
+        let digit = i64::from(byte - b'0');
+        value = if negative {
+            value.saturating_mul(10).saturating_sub(digit)
+        } else {
+            value.saturating_mul(10).saturating_add(digit)
+        };
+    }
+    Some(value)
+}
+
+/// `is_numeric()` of a string: optional whitespace, a sign, digits with
+/// an optional fraction and exponent, then optional whitespace.
+pub fn is_numeric(text: &str) -> bool {
+    const SPACE: [char; 6] = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+    let text = text.trim_start_matches(SPACE).trim_end_matches(SPACE);
+    let text = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(index) => (&text[..index], Some(&text[index + 1..])),
+        None => (text, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let mantissa_ok =
+        (!whole.is_empty() || !fraction.is_empty()) && digits(whole) && digits(fraction);
+    let exponent_ok = exponent.is_none_or(|exponent| {
+        let exponent = exponent.strip_prefix(['-', '+']).unwrap_or(exponent);
+        !exponent.is_empty() && digits(exponent)
+    });
+    mantissa_ok && exponent_ok
+}
+
 /// An optional `-` followed by digits, which PHP compares as an integer.
 fn is_integer(text: &str) -> bool {
     let digits = text.strip_prefix('-').unwrap_or(text);
@@ -127,6 +175,14 @@ impl Cursor {
         self.text
             .parse()
             .map_err(|_| MethodError::Unsupported("a huge cursor"))
+    }
+
+    /// The ID the cursor names in a query whose `withIDs()` builds an
+    /// `IN (%Ld)`, which casts it with `intval()`: `None` when that is no
+    /// ID (zero or negative, which no object has).
+    pub fn intval_id(&self) -> Result<Option<u64>, MethodError> {
+        let id = intval(&self.text).ok_or(MethodError::Unsupported("a cursor with a fraction"))?;
+        Ok(u64::try_from(id).ok().filter(|id| *id > 0))
     }
 }
 
@@ -215,6 +271,14 @@ pub trait PolicyAwareQuery {
     /// "does not identify a valid object" one (the query drops it first).
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = false;
 
+    /// The condition of `withIDs()` (`applyExternalCursorConstraintsToQuery()`
+    /// of the search queries), like `r.id IN (%Ld)`: the cursor must be
+    /// numeric (`qsprintf()`'s error names the condition), then `intval()`
+    /// reads it, so that ` 12` is `12` and a cursor which is no positive
+    /// integer names no object. `None` for the queries which only take
+    /// digits.
+    const CURSOR_ID_CONDITION: Option<&'static str> = None;
+
     /// Up to `limit` rows after the row with ID `after`, going in
     /// `direction` (`ids` instead: the rows with these IDs).
     fn load(
@@ -276,10 +340,24 @@ pub async fn execute<Q: PolicyAwareQuery + Sync>(
     // viewer can see.
     let mut after = None;
     if let Some(cursor) = start {
-        let id = cursor.id()?;
-        let rows = query
-            .load(Some(&[id]), None, Direction::Forward, None)
-            .await?;
+        let id = if let Some(condition) = Q::CURSOR_ID_CONDITION {
+            if !is_numeric(&cursor.text) {
+                return Err(core_error(format!(
+                    "Expected a numeric scalar or null for %Ld conversion. Query: {condition}"
+                )));
+            }
+            cursor.intval_id()?
+        } else {
+            Some(cursor.id()?)
+        };
+        let rows = match id {
+            Some(id) => {
+                query
+                    .load(Some(&[id]), None, Direction::Forward, None)
+                    .await?
+            }
+            None => Vec::new(),
+        };
         let exists = !rows.is_empty();
         if query.filter_cursor(rows).await?.is_empty() {
             // PHP raises the policy exception, whose message explains the
@@ -293,7 +371,7 @@ pub async fn execute<Q: PolicyAwareQuery + Sync>(
                 query.query_class()
             )));
         }
-        after = Some(id);
+        after = id;
     }
 
     // PHP's integer overflows to a float there, which is no limit either.
@@ -589,5 +667,35 @@ mod tests {
         assert_eq!(thousands(20), "20");
         assert_eq!(thousands(1010), "1,010");
         assert_eq!(thousands(123_456_789), "123,456,789");
+    }
+
+    #[test]
+    fn intval_like_php() {
+        for (text, value) in [
+            ("12", Some(12)),
+            ("  12abc", Some(12)),
+            ("+7", Some(7)),
+            ("-5", Some(-5)),
+            ("abc", Some(0)),
+            ("", Some(0)),
+            ("0x1A", Some(0)),
+            ("99999999999999999999", Some(i64::MAX)),
+            ("-99999999999999999999", Some(i64::MIN)),
+            ("1e3", None),
+            ("1.5", None),
+        ] {
+            assert_eq!(intval(text), value, "{text}");
+        }
+        let cursor = |text: &str| Cursor {
+            text: text.to_owned(),
+            truthy: true,
+        };
+        assert_eq!(cursor("12abc").intval_id(), Ok(Some(12)));
+        assert_eq!(cursor("-3").intval_id(), Ok(None));
+        assert_eq!(cursor("abc").intval_id(), Ok(None));
+        assert_eq!(
+            cursor("99999999999999999999").intval_id(),
+            Ok(Some(i64::MAX as u64))
+        );
     }
 }

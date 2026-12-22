@@ -11,7 +11,7 @@ use std::fmt::Write;
 
 use base64::Engine;
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
+use phab_conduit::search::{self, Clauses, Constraints, IdOrder, Orders, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
 use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
@@ -25,7 +25,23 @@ const QUERY_CLASS: &str = "DifferentialChangesetQuery";
 
 const VALID_CONSTRAINTS: &[&str] = &["diffPHIDs", "ids", "phids"];
 
-const ORDERS: &[&str] = &["newest", "created", "oldest"];
+const ORDERS: Orders = Orders::ids(QUERY_CLASS);
+
+/// `DifferentialChangesetSearchEngine`.
+const ENGINE: &str = "DifferentialChangesetSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("diffPHIDs"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    let _ = viewer;
+    (key == "all").then(|| vec![("order", json!("oldest"))])
+}
 
 /// `DifferentialChangeType::FILE_DIRECTORY`.
 const FILE_DIRECTORY: i64 = 4;
@@ -84,6 +100,8 @@ struct Changesets<'a> {
 
 impl PolicyAwareQuery for Changesets<'_> {
     type Row = ChangesetRow;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -256,8 +274,12 @@ impl Method for ChangesetSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let strict = request.strictly_typed;
             let diff_phids = constraints
                 .get(&["diffPHIDs"])
@@ -272,7 +294,7 @@ impl Method for ChangesetSearch {
                 .map(|(key, value)| search::string_list(key, value, false))
                 .transpose()?;
             search::requested_attachments(request.value("attachments"), &[])?;
-            let order = IdOrder::parse(request.value("order"), QUERY_CLASS, ORDERS)?;
+            let order = IdOrder::resolve(request, &saved, &ORDERS, false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -313,6 +335,7 @@ impl Method for ChangesetSearch {
                 .collect::<Result<_, _>>()?;
             Ok(search::response(
                 request,
+                &saved,
                 &data,
                 &paging,
                 &page,

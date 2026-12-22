@@ -12,7 +12,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints};
+use phab_conduit::search::{
+    self, BuiltinOrder, Clauses, Constraints, Orderable, Orders, SavedField, SavedQuery,
+};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Config, Phid, php};
 use phab_db::{Database, DbError, edges, rows};
@@ -53,6 +55,87 @@ const ATTACHMENTS: &[&str] = &["members", "watchers", "ancestors"];
 
 /// The custom field of `PhabricatorProjectDescriptionField`.
 const DESCRIPTION_FIELD: &str = "std:project:internal:description";
+
+/// `PhabricatorProjectSearchEngine`.
+const ENGINE: &str = "PhabricatorProjectSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("name"),
+    SavedField::new("slugs"),
+    SavedField::conduit("memberPHIDs", "members").users(),
+    SavedField::conduit("watcherPHIDs", "watchers").users(),
+    SavedField::new("isMilestone"),
+    SavedField::new("isRoot"),
+    SavedField::new("minDepth"),
+    SavedField::new("maxDepth"),
+    SavedField::new("subtypes"),
+    SavedField::new("icons"),
+    SavedField::new("colors"),
+    SavedField::conduit("parentPHIDs", "parents"),
+    SavedField::conduit("ancestorPHIDs", "ancestors"),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    // By default, do not show milestones in the list view.
+    let mut parameters = vec![("isMilestone", json!(false))];
+    match key {
+        "all" => {}
+        "active" => parameters.push(("status", json!("active"))),
+        "joined" | "watching" => {
+            let field = if key == "joined" {
+                "memberPHIDs"
+            } else {
+                "watcherPHIDs"
+            };
+            parameters.push((field, json!([viewer.phid.as_ref()?.as_str()])));
+            parameters.push(("status", json!("active")));
+        }
+        _ => return None,
+    }
+    Some(parameters)
+}
+
+/// `getBuiltinOrders()` and `getOrderableColumns()` of
+/// `PhabricatorProjectQuery`.
+const ORDERS: Orders = Orders {
+    query_class: QUERY_CLASS,
+    builtins: &[
+        BuiltinOrder {
+            key: "name",
+            aliases: &[],
+            vector: &["name"],
+        },
+        search::ID_ORDERS[0],
+        search::ID_ORDERS[1],
+        search::RELEVANCE,
+    ],
+    orderable: &[
+        search::ID_COLUMN,
+        search::FERRET_COLUMNS[0],
+        search::FERRET_COLUMNS[1],
+        search::FERRET_COLUMNS[2],
+        Orderable {
+            key: "name",
+            unique: true,
+            ferret: false,
+        },
+        Orderable {
+            key: "milestoneNumber",
+            unique: false,
+            ferret: false,
+        },
+        Orderable {
+            key: "status",
+            unique: false,
+            ferret: false,
+        },
+    ],
+};
 
 /// The builtin orders of `PhabricatorProjectQuery`; `name` comes first, so
 /// it is the default.
@@ -388,6 +471,8 @@ impl Projects<'_> {
 
 impl PolicyAwareQuery for Projects<'_> {
     type Row = Project;
+
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("project.id IN (%Ld)");
 
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
@@ -918,13 +1003,33 @@ impl Method for ProjectSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
             filters.active_spaces = true;
+            // The status field, which Conduit doesn't set.
+            filters.statuses = match saved.parameter("status") {
+                None => None,
+                Some(Value::String(status)) => match status.as_str() {
+                    "active" => Some(vec!["0".to_owned()]),
+                    "archived" => Some(vec!["100".to_owned()]),
+                    _ => None,
+                },
+                Some(_) => return Err(MethodError::Unsupported("unusual saved project statuses")),
+            };
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = Order::parse(request.value("order"))?;
+            let order = ORDERS.resolve(
+                request.value("order"),
+                saved.order(&ORDERS),
+                filters.query.is_some(),
+                search::has_cursor(request),
+            )?;
+            let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -999,9 +1104,10 @@ impl Method for ProjectSearch {
                 .iter()
                 .map(|project| result(project, &graph, &icons, &extra, &requested))
                 .collect::<Result<_, _>>()?;
-            let mut response = search::response(request, &data, &paging, &page, |project| {
-                project.id.to_string()
-            });
+            let mut response =
+                search::response(request, &saved, &data, &paging, &page, |project| {
+                    project.id.to_string()
+                });
             response["maps"] = json!({"slugMap": slugs});
             Ok(response)
         })

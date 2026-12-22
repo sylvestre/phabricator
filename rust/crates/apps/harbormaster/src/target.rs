@@ -8,7 +8,7 @@
 //! no `withPHIDs()`, so PHP fails), saved queries and order vectors.
 
 use phab_conduit::pager::Paging;
-use phab_conduit::search::{self, Clauses};
+use phab_conduit::search::{self, Clauses, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use serde_json::{Map, Value, json};
 
@@ -30,6 +30,45 @@ const TARGET_CONSTRAINTS: &[&str] = &[
 ];
 
 const BY_TARGET_CONSTRAINTS: &[&str] = &["buildTargetPHIDs", "ids", "phids"];
+
+/// `HarbormasterBuildTargetSearchEngine`.
+const TARGET_ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildTargetSearchEngine",
+    fields: &[
+        SavedField::new("buildPHIDs"),
+        SavedField::new("createdStart").dates(),
+        SavedField::new("createdEnd").dates(),
+        SavedField::new("startedStart").dates(),
+        SavedField::new("startedEnd").dates(),
+        SavedField::new("completedStart").dates(),
+        SavedField::new("completedEnd").dates(),
+        SavedField::new("statuses"),
+        SavedField::new("ids"),
+        SavedField::new("phids"),
+    ],
+    builtin: constraints::only_all,
+};
+
+/// The fields of the artifact and log engines.
+const BY_TARGET_FIELDS: &[SavedField] = &[
+    SavedField::new("buildTargetPHIDs"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// `HarbormasterArtifactSearchEngine`.
+const ARTIFACT_ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterArtifactSearchEngine",
+    fields: BY_TARGET_FIELDS,
+    builtin: constraints::only_all,
+};
+
+/// `HarbormasterBuildLogSearchEngine`.
+const LOG_ENGINE: constraints::Engine = constraints::Engine {
+    class: "HarbormasterBuildLogSearchEngine",
+    fields: BY_TARGET_FIELDS,
+    builtin: constraints::only_all,
+};
 
 /// `HarbormasterBuildTarget::getBuildTargetStatusName()`.
 fn status_name(status: &str) -> &'static str {
@@ -67,12 +106,13 @@ fn epoch(value: Option<i64>) -> Value {
 /// What the searches share once their conditions are built.
 async fn respond<T: Object>(
     request: &ApiRequest<'_>,
+    saved: &SavedQuery,
     clauses: Clauses,
-    query_class: &str,
+    query_class: &'static str,
     result: impl Fn(&T) -> Result<Value, MethodError>,
 ) -> Result<Value, MethodError> {
     search::requested_attachments(request.value("attachments"), &[])?;
-    let order = Order::parse(request.value("order"), query_class, false)?;
+    let order = Order::resolve(&request.params, saved, query_class, false)?;
     let paging = Paging::for_search(
         request.value("limit"),
         request.value("after"),
@@ -82,9 +122,14 @@ async fn respond<T: Object>(
         .page(&paging)
         .await?;
     let data: Vec<Value> = page.items.iter().map(result).collect::<Result<_, _>>()?;
-    Ok(search::response(request, &data, &paging, &page, |row| {
-        row.id().to_string()
-    }))
+    Ok(search::response(
+        request,
+        saved,
+        &data,
+        &paging,
+        &page,
+        |row| row.id().to_string(),
+    ))
 }
 
 /// `harbormaster.target.search`.
@@ -105,7 +150,8 @@ impl Method for TargetSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let constraints = constraints::parse(request, TARGET_CONSTRAINTS)?;
+            let (constraints, saved) =
+                constraints::parse(request, TARGET_CONSTRAINTS, &TARGET_ENGINE).await?;
             let strict = request.strictly_typed;
             let builds = constraints::datasource(&constraints, "buildPHIDs")?;
             let mut dates = Vec::new();
@@ -132,6 +178,7 @@ impl Method for TargetSearch {
             constraints::in_list(&mut clauses, "target.targetStatus", statuses.as_ref());
             respond(
                 request,
+                &saved,
                 clauses,
                 "HarbormasterBuildTargetQuery",
                 |target: &Target| {
@@ -164,12 +211,13 @@ impl Method for TargetSearch {
 
 /// The constraints of the artifact and log searches: their targets, the
 /// IDs and PHIDs.
-fn by_target(
+async fn by_target(
     request: &ApiRequest<'_>,
+    engine: &constraints::Engine,
     alias: &str,
     allow_phids: bool,
-) -> Result<Clauses, MethodError> {
-    let constraints = constraints::parse(request, BY_TARGET_CONSTRAINTS)?;
+) -> Result<(Clauses, SavedQuery), MethodError> {
+    let (constraints, saved) = constraints::parse(request, BY_TARGET_CONSTRAINTS, engine).await?;
     let targets = constraints::phid_list(&constraints, "buildTargetPHIDs")?;
     let ids = Ids::parse(&constraints, request.strictly_typed)?;
     if ids.phids.is_some() && !allow_phids {
@@ -182,7 +230,7 @@ fn by_target(
         &format!("{alias}.buildTargetPHID"),
         targets.as_ref(),
     );
-    Ok(clauses)
+    Ok((clauses, saved))
 }
 
 /// `harbormaster.artifact.search`.
@@ -203,9 +251,11 @@ impl Method for ArtifactSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let clauses = by_target(request, Artifact::ALIAS, false)?;
+            let (clauses, saved) =
+                by_target(request, &ARTIFACT_ENGINE, Artifact::ALIAS, false).await?;
             respond(
                 request,
+                &saved,
                 clauses,
                 Artifact::QUERY_CLASS,
                 |artifact: &Artifact| {
@@ -251,8 +301,8 @@ impl Method for LogSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let clauses = by_target(request, Log::ALIAS, true)?;
-            respond(request, clauses, Log::QUERY_CLASS, |log: &Log| {
+            let (clauses, saved) = by_target(request, &LOG_ENGINE, Log::ALIAS, true).await?;
+            respond(request, &saved, clauses, Log::QUERY_CLASS, |log: &Log| {
                 let policies = storage::attached(log.policies.as_ref())?;
                 let mut fields = Map::new();
                 fields.insert(

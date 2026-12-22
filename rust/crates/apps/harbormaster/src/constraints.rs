@@ -2,7 +2,7 @@
 //! like `PhabricatorSearchField::readValueFromConduitRequest()` then
 //! `getValueForQuery()`.
 
-use phab_conduit::search::{self, Clauses, Constraints};
+use phab_conduit::search::{self, Clauses, Constraints, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, MethodError};
 use serde_json::{Value, json};
 
@@ -127,9 +127,50 @@ pub(crate) fn in_list(clauses: &mut Clauses, column: &str, values: Option<&Vec<S
     }
 }
 
+/// A Harbormaster search engine: its class, the fields whose saved values
+/// Conduit reads, and its builtin queries (`buildSavedQueryFromBuiltin()`).
+pub(crate) struct Engine {
+    pub(crate) class: &'static str,
+    pub(crate) fields: &'static [SavedField],
+    pub(crate) builtin: fn(&phab_policy::Viewer, &str) -> Option<Vec<(&'static str, Value)>>,
+}
+
+/// The `all` query of the engines which have no other.
+pub(crate) fn only_all(
+    _viewer: &phab_policy::Viewer,
+    key: &str,
+) -> Option<Vec<(&'static str, Value)>> {
+    (key == "all").then(Vec::new)
+}
+
 /// What every search reads before its constraints: the query key, then
-/// the `constraints` map, which may only use `valid` keys.
-pub(crate) fn parse(request: &ApiRequest<'_>, valid: &[&str]) -> Result<Constraints, MethodError> {
-    search::check_query_key(request)?;
-    Constraints::parse(request.value("constraints"), valid)
+/// the `constraints` map, which may only use `valid` keys, over the saved
+/// query's parameters.
+pub(crate) async fn parse(
+    request: &ApiRequest<'_>,
+    valid: &[&str],
+    engine: &Engine,
+) -> Result<(Constraints, SavedQuery), MethodError> {
+    parse_in(request, &request.params, valid, engine).await
+}
+
+/// [`parse()`] for the parameters `params` of a call the method makes
+/// itself.
+pub(crate) async fn parse_in(
+    request: &ApiRequest<'_>,
+    params: &serde_json::Map<String, Value>,
+    valid: &[&str],
+    engine: &Engine,
+) -> Result<(Constraints, SavedQuery), MethodError> {
+    let saved = SavedQuery::load_in(request, params, engine.class, |key| {
+        (engine.builtin)(&request.viewer, key)
+    })
+    .await?;
+    let constraints = Constraints::parse(
+        saved
+            .constraints_in(request, params, engine.fields)?
+            .as_ref(),
+        valid,
+    )?;
+    Ok((constraints, saved))
 }

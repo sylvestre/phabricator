@@ -14,7 +14,7 @@ use std::fmt::Write;
 
 use phab_app_differential::{repository, storage};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
-use phab_conduit::search::{self, Clauses, Constraints, IdOrder};
+use phab_conduit::search::{self, Clauses, Constraints, IdOrder, Orders, SavedField, SavedQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType};
 use phab_db::{Database, rows};
@@ -41,7 +41,35 @@ const VALID_CONSTRAINTS: &[&str] = &[
     "phids",
 ];
 
-const ORDERS: &[&str] = &["newest", "created", "oldest"];
+const ORDERS: Orders = Orders::ids(QUERY_CLASS);
+
+/// `PhabricatorFileSearchEngine`.
+const ENGINE: &str = "PhabricatorFileSearchEngine";
+
+/// The search fields whose saved values Conduit reads.
+const SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("authorPHIDs").users(),
+    SavedField::new("explicit"),
+    SavedField::new("createdStart").dates(),
+    SavedField::new("createdEnd").dates(),
+    SavedField::new("name"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+    SavedField::conduit("subscriberPHIDs", "subscribers").users(),
+];
+
+/// `buildSavedQueryFromBuiltin()` of the builtin queries the viewer has.
+fn builtin(viewer: &phab_policy::Viewer, key: &str) -> Option<Vec<(&'static str, Value)>> {
+    match key {
+        "all" => Some(Vec::new()),
+        // Only for a logged-in viewer.
+        "authored" => Some(vec![
+            ("authorPHIDs", json!([viewer.phid.as_ref()?.as_str()])),
+            ("explicit", json!(true)),
+        ]),
+        _ => None,
+    }
+}
 
 /// The ported constraints.
 #[derive(Debug, Default)]
@@ -337,6 +365,8 @@ struct Files<'a> {
 impl PolicyAwareQuery for Files<'_> {
     type Row = File;
 
+    const CURSOR_ID_CONDITION: Option<&'static str> = Some("f.id IN (%Ld)");
+
     fn query_class(&self) -> &'static str {
         QUERY_CLASS
     }
@@ -486,11 +516,15 @@ impl Method for FileSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            search::check_query_key(request)?;
-            let constraints = Constraints::parse(request.value("constraints"), VALID_CONSTRAINTS)?;
+            let saved =
+                SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
+            let constraints = Constraints::parse(
+                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
+                VALID_CONSTRAINTS,
+            )?;
             let filters = Filters::parse(&constraints, request.strictly_typed)?;
             search::requested_attachments(request.value("attachments"), &[])?;
-            let order = IdOrder::parse(request.value("order"), QUERY_CLASS, ORDERS)?;
+            let order = IdOrder::resolve(request, &saved, &ORDERS, false)?;
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
@@ -516,9 +550,14 @@ impl Method for FileSearch {
                     result(request, file, dates)
                 })
                 .collect::<Result<_, _>>()?;
-            Ok(search::response(request, &data, &paging, &page, |file| {
-                file.id.to_string()
-            }))
+            Ok(search::response(
+                request,
+                &saved,
+                &data,
+                &paging,
+                &page,
+                |file| file.id.to_string(),
+            ))
         })
     }
 }
