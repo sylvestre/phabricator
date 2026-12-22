@@ -7776,3 +7776,11 @@ Row #8 of `rust/FALLBACK_AUDIT.md`'s ranking, "Profile images and favicons PHP m
   `parity/writes/image-cache.json` (5).
 - `dashboard_edit`'s test deletes the form items' transactions through a subquery: MySQL 5.7
   sometimes refuses the aliased multi-table `DELETE` without a default database (1046).
+- **Checks** (deployed 8d6c4a3d46, docs since): full `parity-all.sh` on two fresh copies (fab66,
+  fab67) from `cebu-20261216.sql`: writes 1126 / 1 / 0 (1127 scenarios: 1122 / 0 / 0 before, plus
+  `image-cache` 4 / 1), web-writes 1897 / 39 / 0 (1936: 1885 / 36 / 0 before, plus `image-cache`
+  9 / 3 and `image-cache-alice` 3 / 0), verdicts == scenarios. page-compare on a fresh fab68: alice
+  850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4), common 60 / 16 / 0, tail 42 / 0 / 0, leftovers
+  69 / 20 / 0 as alice and as admin, timelines (after `seed-long-timelines.sh`) 3 / 0 / 0 as
+  alice and as admin. Workspace tests with MySQL 2161 passed / 0 failed, nginx routing ok, fmt
+  and clippy clean.
