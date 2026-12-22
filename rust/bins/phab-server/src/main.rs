@@ -39,6 +39,9 @@ fn methods(login: bool) -> Registry {
     phab_app_harbormaster::register(&mut registry);
     phab_app_dashboard::register(&mut registry);
     registry.register(phab_web::ReviewHelperRequest::new());
+    let images: Arc<dyn phab_app_people::profile_image::ProfileImages> =
+        Arc::new(phab_web::ProfileImageUris);
+    phab_app_people::register_profile_images(&mut registry, &images);
     registry
 }
 

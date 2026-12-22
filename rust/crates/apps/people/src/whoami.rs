@@ -1,5 +1,7 @@
 //! `UserWhoAmIConduitAPIMethod`.
 
+use std::sync::Arc;
+
 use phab_auth::User;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::Config;
@@ -9,7 +11,11 @@ use serde_json::{Value, json};
 use crate::{APPLICATION, profile_image};
 
 /// `user.whoami`.
-pub struct UserWhoAmI;
+#[derive(Default)]
+pub struct UserWhoAmI {
+    /// What computes a profile image the cache lacks.
+    pub images: Option<Arc<dyn profile_image::ProfileImages>>,
+}
 
 /// The `user_email` row with `isPrimary` set.
 pub struct PrimaryEmail {
@@ -107,13 +113,13 @@ impl Method for UserWhoAmI {
                 return Err(MethodError::Unsupported("user.whoami without a user"));
             };
             let context = request.context;
-            let Some(image) =
-                profile_image::cached_uri(&context.database, &context.config, user).await?
-            else {
-                return Err(MethodError::Unsupported(
-                    "profile image cache needs a rebuild",
-                ));
-            };
+            let image = profile_image::uris_for_conduit(
+                self.images.as_ref(),
+                request,
+                std::slice::from_ref(user),
+            )
+            .await?
+            .remove(0);
             let email = primary_email(&context.database, user).await?;
             Ok(user_information(
                 &context.config,

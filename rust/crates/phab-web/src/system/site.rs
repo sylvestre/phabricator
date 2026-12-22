@@ -4,10 +4,12 @@
 //! headers.
 //!
 //! The favicon is the 64x64 icon PHP composes once and stores as a
-//! transform of its template (`PhabricatorFaviconRef::newURI()`): Rust
-//! redirects to that file, and leaves its creation (no stored transform
-//! or no template file yet) and custom icons (`ui.favicons`) to PHP. A
-//! host neither PHP site serves goes to PHP too.
+//! transform of its template (`PhabricatorFaviconRef::newURI()`), whose
+//! URI it caches: Rust redirects to that file (the cached URI, or the
+//! transform's, then cached as PHP caches it: `phui::page::favicon_uris()`),
+//! and leaves its creation (no stored transform or no template file yet)
+//! and custom icons (`ui.favicons`) to PHP. A host neither PHP site serves
+//! goes to PHP too.
 
 use std::sync::Arc;
 
@@ -196,20 +198,9 @@ pub(crate) async fn favicon<S: WebState>(
         Some(_) => return Err(PageError::Fallback("custom favicons")),
     }
     let key = favicon_key(config).ok_or(PageError::Fallback("an install without a base URI"))?;
-    // The template: the 76x76 icon is the closest to 64x64.
-    let template_key = phab_app_project::typeahead::builtin_file_key("favicon/default-76x76.png")?;
-    let database = state.database();
-    let templates =
-        phab_app_files::load_builtins(database, std::slice::from_ref(&template_key)).await?;
-    let template = templates
-        .get(&template_key)
-        .ok_or(PageError::Fallback("a favicon template PHP creates"))?;
-    let mut cached =
-        phab_app_files::transforms(database, std::slice::from_ref(template), &key).await?;
-    let file = cached
-        .remove(&template.phid)
-        .ok_or(PageError::Fallback("a favicon PHP composes"))?;
-    let location = file.view_uri(config);
+    let location = crate::phui::page::favicon_uris(state, &[(key, 64, None)])
+        .await?
+        .remove(0);
     let mut response = StatusCode::FOUND.into_response();
     let response_headers = response.headers_mut();
     php_headers::base_headers(response_headers, config, &headers);

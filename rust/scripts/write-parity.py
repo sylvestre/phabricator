@@ -30,6 +30,17 @@ A scenario's optional `sql` statements run on both sides before the call
 with the rest. When Rust leaves a call to PHP, the reason it gives
 (`X-Phab-Fallback`) follows the scenario's name.
 
+The caches (`IGNORED`: the general cache, `user_cache`...) aren't
+compared, but a corpus whose scenarios name tables in `compare` compares
+those for the whole run (the union of its scenarios' lists): the cache
+writes Rust does as PHP does (profile image URIs, favicons). The general
+cache's setup issue keys are left out even then: PHP rewrites them on the
+first request of a PHP-FPM which just started. With `"reload_php": true`,
+PHP-FPM is reloaded before the PHP side's call (after the scenario's
+`sql`), so PHP's APC is empty, as on a PHP-FPM which just started: PHP
+reads the immutable cache from APC first, and only writes the database's
+when APC lacks a key.
+
 A scenario with `races` (saying why PHP's rows depend on timing, like
 rows ordered by a date which an edit crossing a second changes) runs
 again while the sides differ, up to `RACE_RUNS` times in all: it is the
@@ -150,6 +161,37 @@ def restore(snapshots, changed):
            stdin=snapshots[name])
 
 
+# The general cache's row of the open setup issues, which PHP rewrites on the
+# first request of a PHP-FPM which just started (`reload_php`).
+SETUP_ISSUE_KEYS = "'phabricator.setup.issue-keys'"
+
+
+def compare_tables(paths):
+    """The ignored tables the corpora compare: the union of their
+    scenarios' `compare` lists."""
+    found = set()
+    for path in paths:
+        with open(path) as scenarios:
+            for scenario in json.load(scenarios):
+                found.update(scenario.get("compare", []))
+    return found
+
+
+def reload_php():
+    """Reloads PHP-FPM (its master is the PHP container's first process),
+    which empties APC, and waits until PHP answers again."""
+    sh(["docker", "exec", PHP, "kill", "-USR2", "1"])
+    for _ in range(60):
+        time.sleep(0.5)
+        out = subprocess.run(
+            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+             "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
+             f"{STACK}/api/conduit.ping"], capture_output=True, text=True)
+        if out.stdout == "200":
+            return
+    raise SystemExit("PHP-FPM didn't answer after its reload")
+
+
 def rows(snapshot):
     """The rows of a dump, as `db.table` and the INSERT line."""
     found = set()
@@ -164,6 +206,9 @@ def rows(snapshot):
                 values = line[line.index(" VALUES ") + 8:]
                 if name == "phabricator_user.user":
                     values = AVAILABILITY.sub("<availability>", values)
+                if (name == "phabricator_cache.cache_general"
+                        and SETUP_ISSUE_KEYS in values):
+                    continue
                 found.add((name, values))
     return found
 
@@ -573,6 +618,8 @@ def run_side(side, scenario, token, state):
     for statement in scenario.get("sql", []):
         sh(["docker", "exec", "-i", DB, "sh", "-c", f"{MYSQL} 2>/dev/null"],
            stdin=statement.encode())
+    if scenario.get("reload_php") and side == "php":
+        reload_php()
     answer = call(side, scenario, token)
     finished = int(time.time())
     found = state.finish(answer is not None,
@@ -604,6 +651,7 @@ def main():
     sides = args.sides.split(",")
 
     sh(["docker", "exec", PHP, "/app/phabricator/bin/phd", "stop"])
+    IGNORED.difference_update(compare_tables(args.files))
     state = Snapshots(args.snapshots)
     failures = 0
     try:

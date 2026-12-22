@@ -2,10 +2,16 @@
 //!
 //! PHP caches each user's profile image URI in `user_cache`, prefixed with a
 //! version derived from the CDN URI, `cluster.instance` and the profile image
-//! PHID. Rust only reads valid entries: building a missing one means loading
-//! files and possibly composing an avatar, which PHP does.
+//! PHID. Building a missing entry means loading files (`phab-web`'s
+//! `profile_images`) and possibly composing an avatar, which PHP does; the
+//! entry is then written as PHP writes it ([`write_cache()`]).
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use phab_auth::User;
+use phab_conduit::MethodError;
 use phab_core::{Config, hash};
 use phab_db::phpser::Value;
 use phab_db::{Database, DbError, phpser, rows};
@@ -83,6 +89,93 @@ pub async fn has_cache_row(database: &Database, user: &User) -> Result<bool, DbE
         .fetch_optional(database.pool())
         .await?
         .is_some())
+}
+
+/// What computes the profile image URIs the cache lacks: `phab-web`'s,
+/// which loads files (this crate can't depend on the files crate).
+pub trait ProfileImages: Send + Sync {
+    /// The URIs of `users`, in their order, the missing entries written
+    /// when `writes`; `None`, before anything is written, when PHP must
+    /// compose an avatar.
+    fn uris<'a>(
+        &'a self,
+        database: &'a Database,
+        config: &'a Config,
+        users: &'a [User],
+        writes: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Vec<String>>, DbError>> + Send + 'a>>;
+}
+
+/// The profile image URIs of `users` for `user.whoami` and `user.query`
+/// (`needProfileImage()`): with `images`, as PHP computes and caches them;
+/// without, only valid cache entries. A user Rust can't give a URI is
+/// PHP's.
+pub async fn uris_for_conduit(
+    images: Option<&Arc<dyn ProfileImages>>,
+    request: &phab_conduit::ApiRequest<'_>,
+    users: &[User],
+) -> Result<Vec<String>, MethodError> {
+    let context = request.context;
+    let unsupported = || MethodError::Unsupported("profile images PHP must compose");
+    if let Some(images) = images {
+        let writes = request.writes == phab_auth::Writes::Allowed;
+        return images
+            .uris(&context.database, &context.config, users, writes)
+            .await?
+            .ok_or_else(unsupported);
+    }
+    let mut found = Vec::with_capacity(users.len());
+    for user in users {
+        found.push(
+            cached_uri(&context.database, &context.config, user)
+                .await?
+                .ok_or(MethodError::Unsupported(
+                    "profile image cache needs a rebuild",
+                ))?,
+        );
+    }
+    Ok(found)
+}
+
+/// The raw cache value of `uri`, as `newValueForUsers()` makes it:
+/// `<version>,<uri>`.
+pub fn raw_value(
+    config: &Config,
+    user: &User,
+    uri: &str,
+) -> Result<String, phab_core::config::ConfigError> {
+    Ok(format!("{},{uri}", cache_version(config, user)?))
+}
+
+/// `PhabricatorUserCache::writeCaches()` of profile image entries
+/// (`(userPHID, raw value)`), in one statement as PHP chunks them; nothing
+/// on a read-only install (`PhabricatorEnv::isReadOnly()`).
+pub async fn write_cache(
+    database: &Database,
+    config: &Config,
+    entries: &[(&str, &str)],
+) -> Result<(), DbError> {
+    if entries.is_empty() || config.is_read_only() {
+        return Ok(());
+    }
+    let sql = format!(
+        "INSERT INTO {} (userPHID, cacheIndex, cacheKey, cacheData, cacheType) VALUES {} \
+         ON DUPLICATE KEY UPDATE cacheData = VALUES(cacheData), cacheType = VALUES(cacheType)",
+        database.table("user", "user_cache"),
+        vec!["(?, ?, ?, ?, ?)"; entries.len()].join(", ")
+    );
+    let index = hash::digest_for_index(CACHE_KEY.as_bytes());
+    let mut query = phab_db::sqlx::query(&sql);
+    for (user_phid, value) in entries {
+        query = query
+            .bind(*user_phid)
+            .bind(&index)
+            .bind(CACHE_KEY)
+            .bind(*value)
+            .bind(CACHE_TYPE);
+    }
+    query.execute(database.pool()).await?;
+    Ok(())
 }
 
 #[cfg(test)]

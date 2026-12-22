@@ -80,6 +80,7 @@ mod relationships;
 pub mod remarkup;
 mod response;
 mod review_helper;
+pub use profile_images::ProfileImageUris;
 pub use review_helper::ReviewHelperRequest;
 mod revision;
 mod revision_edit;
