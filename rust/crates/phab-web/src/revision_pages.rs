@@ -18,8 +18,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Uri};
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_differential::storage::{self, Revision};
 use phab_app_differential::{diff_search, repository};
@@ -29,6 +30,7 @@ use serde_json::Value;
 
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope};
+use crate::login::request::LoginRequest;
 use crate::page_handles::PageHandles;
 use crate::phui::layout::Table;
 use crate::phui::page::{self, Chrome, DIFFERENTIAL};
@@ -128,6 +130,33 @@ fn no_match_data() -> String {
         .to_owned()
 }
 
+/// The dialog of [`close_details()`] (an `AphrontDialogView` without a
+/// submit URI), to a workflow request.
+async fn close_details_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    phid: &str,
+) -> Result<Response, PageError> {
+    let (transaction, revision) = transactions::load_in(state, viewer, phid, || {
+        crate::error_pages::Controller::new(&page::DIFFERENTIAL_DIALOG, "/differential/")
+    })
+    .await?;
+    let revision_uri = format!("/D{}", revision.id);
+    let link = format!("<a href=\"{revision_uri}\">D{}</a>", revision.id);
+    let explanation_html =
+        match_explanation(transaction.metadata_value("revisionMatchData"), &link)
+            .ok_or(PageError::Fallback("unusual revision match data"))?;
+    let dialog = crate::phui::views::Dialog {
+        title: "Commit Close Explanation".to_owned(),
+        paragraphs: vec![explanation_html],
+        cancel_uri: revision_uri,
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    crate::workflow::dialog(state, viewer, request, &dialog).await
+}
+
 #[derive(Template)]
 #[template(path = "revision_close_details.html")]
 pub(crate) struct CloseDetailsPage {
@@ -137,18 +166,27 @@ pub(crate) struct CloseDetailsPage {
 }
 
 /// `GET /differential/revision/closedetails/<phid>/`: the explanation of
-/// why a commit closed the revision, as a page.
+/// why a commit closed the revision, as a page; and the workflow request
+/// of PHP's timeline link, answered with the dialog alone.
 pub(crate) async fn close_details<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     style: Style,
     Path(phid): Path<String>,
-    (uri, headers): (Uri, HeaderMap),
-    RawQuery(query): RawQuery,
+    (method, uri, headers): (Method, Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    if transactions::is_ajax(query.as_deref()) {
-        return Err(PageError::Fallback("a transaction dialog"));
+    if let Some(request) =
+        transactions::workflow_request(method.clone(), uri.clone(), headers.clone(), &body)
+    {
+        return close_details_dialog(state.as_ref(), &viewer, &request, &phid)
+            .await
+            .map_err(|error| transactions::in_workflow(&request, error));
     }
+    if method != Method::GET {
+        return Err(PageError::Fallback("posts which aren't workflow requests"));
+    }
+    let query = uri.query().map(str::to_owned);
     if style == Style::Phabricator {
         if let Some(reason) = page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));

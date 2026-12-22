@@ -1,0 +1,266 @@
+[
+ {
+  "name": "the upload dialog of the remarkup toolbar",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the upload dialog, in metadata block 4",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "4"
+  }
+ },
+ {
+  "name": "the upload dialog of a single file",
+  "path": "/file/uploaddialog/single/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the upload dialog posted without a file (its error)",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "filePHIDs": ""
+  }
+ },
+ {
+  "name": "the upload dialog of a single file posted without a file",
+  "path": "/file/uploaddialog/single/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2"
+  }
+ },
+ {
+  "name": "the upload dialog posted with a file which doesn't exist",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "{csrf}",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "filePHIDs": "PHID-FILE-nosuchfile0000000"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser two hours ahead",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the time zone dialog with a guess",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "guess": "Africa/Cairo"
+  }
+ },
+ {
+  "name": "the time zone dialog with a guess it doesn't list",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "guess": "America/New_York"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser five and a half hours ahead",
+  "path": "/settings/timezone/-330/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the time zone dialog of a browser in agreement",
+  "path": "/settings/timezone/0/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the commit close explanation of a transaction",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the commit close explanation in Ajax, without a workflow or a metadata block",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "the commit close explanation of a transaction which doesn't exist",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-nosuchxact00000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the quote of a comment with links",
+  "path": "/transactions/quote/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "T1"
+  }
+ },
+ {
+  "name": "the custom policy dialog of D1's view policy",
+  "path": "/policy/edit/object/{D1}/select:custom/?capability=view",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the custom policy dialog of D1's edit policy",
+  "path": "/policy/edit/object/{D1}/select:custom/?capability=edit",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the custom policy dialog of a new revision",
+  "path": "/policy/edit/type/DREV/select:custom/?capability=view",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the custom policy dialog of a new project's join policy",
+  "path": "/policy/edit/type/PROJ/select:custom/?capability=join",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the custom policy dialog without a capability",
+  "path": "/policy/edit/type/DREV/select:custom/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the custom policy dialog of a user",
+  "path": "/policy/edit/type/USER/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the change details of a transaction which doesn't exist (PHP's 404 page)",
+  "path": "/transactions/detail/PHID-XACT-DREV-nosuchxact00000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the edit dialog of a transaction which doesn't exist (PHP's 404 page)",
+  "path": "/transactions/edit/PHID-XACT-DREV-nosuchxact00000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the explanation of an unknown capability (PHP's 404 page)",
+  "path": "/policy/explain/PHID-PROJ-cvurjiwfvh756mv2vhvi/nope/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the old value of a transaction which isn't a custom policy (PHP's 404 page)",
+  "path": "/transactions/old/PHID-XACT-APPS-cxtyouf3bdhuewp/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the reorder dialog of a form of an engine which isn't installed (PHP's 404 page)",
+  "path": "/transactions/editengine/calendar.event/reorder/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the flag dialog of an object which doesn't exist (PHP's 404 page)",
+  "path": "/flag/edit/PHID-DREV-nosuchrevision0000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the subscribers of an object which doesn't exist (PHP's 404 page)",
+  "path": "/subscriptions/list/PHID-DREV-nosuchrevision0000/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

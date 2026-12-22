@@ -264,11 +264,8 @@ pub(crate) async fn timezone<S: WebState>(
         .to_owned();
     let mut dialog = |title: &'static str, paragraphs: Vec<String>, form: Option<TimezoneForm>| {
         if let Some(resources) = resources.take() {
-            if form.is_some() {
-                return Err(PageError::Fallback("the time zone form in a workflow"));
-            }
             // PHP's dialog (`newDialog()`), as JSON to the workflow.
-            let dialog = crate::phui::views::Dialog {
+            let mut dialog = crate::phui::views::Dialog {
                 title: title.to_owned(),
                 submit_uri: Some(uri.path().to_owned()),
                 paragraphs: paragraphs.iter().map(|text| escape(text)).collect(),
@@ -276,6 +273,35 @@ pub(crate) async fn timezone<S: WebState>(
                 cancel_text: "Done".to_owned(),
                 ..crate::phui::views::Dialog::default()
             };
+            if let Some(form) = form {
+                // `setWidth(WIDTH_FORM)`, the form (`appendForm()`), then
+                // `addCancelButton(pht('Cancel'))`: "Cancel" is its URI.
+                let (guess, options): (Vec<_>, Vec<_>) = form
+                    .options
+                    .into_iter()
+                    .map(|(key, name, selected)| (selected.then(|| key.clone()), (key, name)))
+                    .unzip();
+                let controls = vec![
+                    crate::phui::form::Control::Markup {
+                        label: "Current Setting".to_owned(),
+                        html: format!("<strong>{}</strong>", escape(&form.current)),
+                    },
+                    crate::phui::form::Control::Select {
+                        label: "New Setting".to_owned(),
+                        name: "timezone".to_owned(),
+                        value: guess.into_iter().flatten().next(),
+                        options,
+                    },
+                ];
+                let user_name = viewer.user.user_name.clone();
+                dialog.width_form = true;
+                dialog.children = Some(crate::phui::views::LazyHtml(Arc::new(move |resources| {
+                    crate::phui::form::layout_view(resources, &user_name, &controls)
+                })));
+                "Cancel".clone_into(&mut dialog.cancel_uri);
+                "Cancel".clone_into(&mut dialog.cancel_text);
+                dialog.submit = Some("Change Timezone".to_owned());
+            }
             return crate::workflow::dialog_in(state, &viewer, &request, resources, &dialog);
         }
         Ok(Page(TimezoneDialog {

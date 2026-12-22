@@ -1,0 +1,83 @@
+[
+ {
+  "name": "web: alice ignores the time zone conflict in the workflow's dialog",
+  "path": "/settings/timezone/-60/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__dialog__": "1",
+   "timezone": "ignore"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice changes her time zone in the workflow's dialog",
+  "path": "/settings/timezone/-60/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__dialog__": "1",
+   "timezone": "Europe/Paris"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice picks a time zone of another offset in the workflow's dialog (the form again, nothing saved)",
+  "path": "/settings/timezone/300/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__dialog__": "1",
+   "timezone": "Europe/Paris"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice opens the time zone dialog of a browser two hours ahead (nothing saved)",
+  "path": "/settings/timezone/-120/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "web: alice opens the upload dialog (nothing saved)",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "web: alice posts the upload dialog without a file (its error, nothing saved)",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__dialog__": "1",
+   "filePHIDs": ""
+  }
+ },
+ {
+  "name": "web: alice creates a custom policy from the dialog's default rule (nothing to save: its error)",
+  "path": "/policy/edit/object/{D1}/select:custom/?capability=view",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__dialog__": "1",
+   "rules": "[{\"action\":\"allow\",\"rule\":\"PhabricatorUsersPolicyRule\",\"value\":[]}]",
+   "default": "deny"
+  }
+ }
+]

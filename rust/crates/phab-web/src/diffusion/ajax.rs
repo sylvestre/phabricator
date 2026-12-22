@@ -34,12 +34,12 @@ use crate::time;
 use crate::viewer::WebUser;
 
 /// `AphrontAjaxResponse`: the payload in PHP's envelope, behind its JSON
-/// shield, with `<` and `>` escaped as `encodeJSONForHTTPResponse()` does.
+/// shield, encoded as `encodeJSONForHTTPResponse()` does: `json_encode()`
+/// (slashes and characters beyond ASCII escaped), then `<` and `>`.
 pub(crate) fn response(payload: &Value) -> Response {
-    let envelope = json!({"error": null, "payload": payload}).to_string();
     let body = format!(
         "for (;;);{}",
-        envelope.replace('<', "\\u003c").replace('>', "\\u003e")
+        phab_conduit::json::encode(&json!({"error": null, "payload": payload}))
     );
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = StatusCode::OK;
@@ -488,6 +488,18 @@ mod tests {
         assert_eq!(
             response.headers()[header::CONTENT_TYPE],
             "text/plain; charset=UTF-8"
+        );
+    }
+
+    #[tokio::test]
+    async fn encodes_like_json_encode() {
+        let response = response(&json!({"quoteText": "> https://x.test/é"}));
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            &body[..],
+            br#"for (;;);{"error":null,"payload":{"quoteText":"\u003e https:\/\/x.test\/\u00e9"}}"#
         );
     }
 }

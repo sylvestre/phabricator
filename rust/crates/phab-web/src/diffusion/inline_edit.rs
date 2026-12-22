@@ -524,7 +524,7 @@ async fn purge_drafts<S: WebState>(
 
 /// `getInt()` of a parameter which may be missing: PHP casts what it gets,
 /// Rust reads integers only (and the empty string, PHP's 0).
-fn php_int(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageError> {
+pub(crate) fn php_int(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageError> {
     match request.str(name) {
         None => Ok(None),
         Some("") => Ok(Some(0)),
@@ -542,7 +542,7 @@ fn php_int(request: &LoginRequest, name: &str) -> Result<Option<i64>, PageError>
 }
 
 /// `getBool()` of a parameter which may be missing.
-fn php_bool(request: &LoginRequest, name: &str) -> Option<bool> {
+pub(crate) fn php_bool(request: &LoginRequest, name: &str) -> Option<bool> {
     request.str(name).map(|_| request.bool(name))
 }
 
@@ -559,7 +559,7 @@ fn empty_answer<S: WebState>(state: &S, headers: &HeaderMap) -> Result<Response,
 /// `getRowScaffoldForInline()` of a view without a cell ID, hideable
 /// (`PHUIDiffRevealIconView`), not hidden, in its table
 /// (`PHUIDiffInlineCommentTableScaffold`).
-fn scaffold(
+pub(crate) fn scaffold(
     resources: &mut Resources,
     renderer: Renderer,
     on_right: bool,
@@ -619,15 +619,16 @@ fn scaffold(
     phutil_tag("table", &Attrs::new(), Some(&row))
 }
 
-/// `PHUIDiffInlineCommentEditView::render()`: the editor's form, with its
-/// title, the remarkup control (`text` is the state the viewer edits) and
-/// the "Save Draft" and "Cancel" buttons. Diffusion's comments have no
-/// context, so no suggestion table.
-fn render_editor(
+/// `PHUIDiffInlineCommentEditView::render()`: the editor's form, posted
+/// to `action` (`getControllerURI()`), with its title, the suggestion
+/// table of a comment with a context (`corpus`, `newCorpusView()`; empty
+/// without, as for all of Diffusion's), the remarkup control (`text` is
+/// the state the viewer edits) and the "Save Draft" and "Cancel" buttons.
+pub(crate) fn render_editor(
     resources: &mut Resources,
     viewer: &WebUser,
     setup: &AnswerSetup,
-    inline: &AuditInline,
+    (view, action, corpus): (&changeset_inlines::Inline, &str, &str),
     title: &str,
     text: &str,
     on_right: bool,
@@ -656,7 +657,10 @@ fn render_editor(
         "differential-inline-comment-edit-title",
         &crate::diff_html::escape(title),
     );
-    let body = crate::phui::div("differential-inline-comment-edit-body", &control);
+    let body = crate::phui::div(
+        "differential-inline-comment-edit-body",
+        &format!("{corpus}{control}"),
+    );
     let save = Button {
         text: Some("Save Draft".to_owned()),
         icon_last: true,
@@ -688,16 +692,8 @@ fn render_editor(
         Attrs::new()
             .with("class", "differential-inline-comment-edit")
             .with("sigil", "differential-inline-comment")
-            .with("meta", Value::Object(inline.view().metadata(on_right))),
+            .with("meta", Value::Object(view.metadata(on_right))),
         Some(&format!("{title}{body}{buttons}")),
-    );
-    let action = format!(
-        "/diffusion/inline/edit/{}/",
-        inline
-            .commit_phid
-            .as_ref()
-            .map(Phid::as_str)
-            .unwrap_or_default()
     );
     crate::phui::page::form(
         resources,
@@ -713,9 +709,15 @@ fn render_editor(
 /// `newInlineResponse()`: the comment's ID and wire state, whether it can
 /// suggest edits (never without a context), and its view.
 fn inline_payload(inline: &AuditInline, state_map: &Value, view: &str) -> Value {
+    editor_payload(inline.id, state_map, view)
+}
+
+/// `newInlineResponse()` of a comment without a context (which can't
+/// suggest edits): its ID, wire state and view.
+pub(crate) fn editor_payload(id: i64, state_map: &Value, view: &str) -> Value {
     json!({
         "inline": {
-            "id": inline.id.to_string(),
+            "id": id.to_string(),
             "state": state_map,
             "canSuggestEdit": false,
         },
@@ -753,8 +755,25 @@ fn editor_answer<S: WebState>(
     let text = inline.content_state_for_edit(draft)?.text;
     let wire = wire_state(inline, draft)?;
     let mut resources = Resources::new(setup.block);
+    let action = format!(
+        "/diffusion/inline/edit/{}/",
+        inline
+            .commit_phid
+            .as_ref()
+            .map(Phid::as_str)
+            .unwrap_or_default()
+    );
+    let view_inline = inline.view();
     let view = scaffold(&mut resources, renderer, on_right, |resources| {
-        render_editor(resources, viewer, setup, inline, title, &text, on_right)
+        render_editor(
+            resources,
+            viewer,
+            setup,
+            (&view_inline, &action, ""),
+            title,
+            &text,
+            on_right,
+        )
     });
     answer(
         state,

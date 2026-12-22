@@ -90,16 +90,21 @@ pub(crate) fn workflow_request(
     (crate::workflow::is_workflow(&request) || request.exists("__dialog__")).then_some(request)
 }
 
-/// A refusal answering a workflow request: PHP's error dialogs, which
-/// Rust doesn't draw, so PHP answers.
-fn in_workflow(error: PageError) -> PageError {
+/// A refusal answering a workflow request (`request`): PHP's 404 page and
+/// its policy exception's dialog, in the Phabricator style, are Rust's
+/// ([`crate::error_pages::workflow_result()`]); PHP answers the others
+/// (policies Rust doesn't explain, 400s, the modern style).
+pub(crate) fn in_workflow(request: &LoginRequest, error: PageError) -> PageError {
     match error {
-        PageError::NotFound
-        | PageError::PolicyDenied
-        | PageError::Forbidden
-        | PageError::Rejected(_)
-        | PageError::BadRequest(_) => PageError::Fallback("the refusals of a transaction dialog"),
-        other => other,
+        PageError::PolicyDenied | PageError::BadRequest(_) => {
+            PageError::Fallback("the refusals of a transaction dialog")
+        }
+        other => crate::error_pages::workflow_result(
+            Some(crate::style::Style::from_headers(request.headers())),
+            Err(other),
+        )
+        .err()
+        .unwrap_or(PageError::Fallback("the refusals of a transaction dialog")),
     }
 }
 
@@ -594,7 +599,7 @@ pub(crate) async fn detail<S: WebState>(
             (&phid, uri.path()),
         )
         .await
-        .map_err(in_workflow);
+        .map_err(|error| in_workflow(&request, error));
     }
     require_get(&method)?;
     if style == crate::style::Style::Phabricator {
@@ -640,7 +645,7 @@ pub(crate) async fn history<S: WebState>(
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return history_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
             .await
-            .map_err(in_workflow);
+            .map_err(|error| in_workflow(&request, error));
     }
     require_get(&method)?;
     if style == crate::style::Style::Phabricator {
@@ -781,7 +786,7 @@ pub(crate) async fn raw<S: WebState>(
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return raw_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
             .await
-            .map_err(in_workflow);
+            .map_err(|error| in_workflow(&request, error));
     }
     require_get(&method)?;
     if style == crate::style::Style::Phabricator {
@@ -907,7 +912,7 @@ pub(crate) async fn comment_edit_dialog<S: WebState>(
     } else {
         edit_phabricator(state, viewer, how, (phid, path)).await
     }
-    .map_err(in_workflow)
+    .map_err(|error| in_workflow(request, error))
 }
 
 /// The quoted text of a comment: each line behind `>`, under who wrote
@@ -1078,16 +1083,16 @@ pub(crate) async fn value<S: WebState>(
 ) -> Result<Response, PageError> {
     let query = uri.query().map(str::to_owned);
     let workflow = workflow_request(method.clone(), uri.clone(), headers.clone(), &body);
-    if workflow.is_some() {
+    if let Some(request) = &workflow {
         return value_answer(
             state.as_ref(),
             &viewer,
             &phid,
             (&uri, &headers),
-            workflow.as_ref(),
+            Some(request),
         )
         .await
-        .map_err(in_workflow);
+        .map_err(|error| in_workflow(request, error));
     }
     require_get(&method)?;
     let phabricator = style == crate::style::Style::Phabricator;

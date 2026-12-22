@@ -7920,3 +7920,48 @@ fab60:
   different each; the other read corpora 1554 ok, 0 different. Workspace tests with MySQL 2169
   passed / 0 failed (the tests of removed fallbacks updated), nginx routing ok, fmt and clippy
   clean.
+
+## 2026-12-22: workflows (branch `wip/workflows`)
+
+Row #5 of `rust/FALLBACK_AUDIT.md` ("Ajax / workflow", 104 web sites, medium), from `rust-port`
+3c2ece3bca. JX.Workflow always posts (`__wflow__`, `__ajax__`, `__metablock__`, the CSRF token in a
+header), so the `?__ajax__` guards of GET pages and the workflow requests to plain form pages are
+only reached by hand; probed as alice on a copy, four dialogs real pages open were PHP's.
+
+- **Dialogs**: the upload dialog of remarkup areas (`files/upload.rs`: `PHUIFormFileControl`,
+  `Control::FileUpload`, and its post without a file: "You must choose a file to upload."); the
+  time zone dialog and its posts in a workflow (`settings/menus.rs`); the commit close details in
+  Ajax (`revision_pages.rs`); the custom policy dialog opened from a policy control
+  (`policy_edit.rs`, `select:custom`).
+- **Refusals**: workflow requests of transaction, policy, edit engine, flag and subscriber dialogs
+  about objects which don't exist get PHP's 404 page (status 404, as PHP's `Aphront404Response`
+  stays a page in Ajax); policy exceptions in a workflow stay PHP's.
+- **`AphrontAjaxResponse`** bodies of `diffusion::ajax_response()` (quotes, empty inline answers,
+  dashboard moves) with `json_encode()`'s escapes (`phab_conduit::json::encode`).
+- **The inline comment editor** (`inline_edit.rs`, the busiest workflow request): `new`, `reply`
+  (and the operations PHP doesn't know) and `edit` on revisions, answered with
+  `PHUIDiffInlineCommentEditView` in its row scaffold (Diffusion's renderer, now shared), the
+  suggestion table of comments with a context (new files and other one-hunk changesets from the
+  first lines: computed as PHP does, PHP's cache of it not written, as `save` already did), and
+  the rows PHP writes (the comment saved deleted, then undeleted with its initial state; "Done" as
+  a draft on the viewer's own revision; versioned drafts purged; the "has draft" edge). `delete`,
+  `cancel`, `done` and `draft` now run on comments with a context too.
+- **Left to PHP, and why**: Quicksand (the chat column isn't installed); auth, sessions and tokens
+  (by rule); `?__ajax__` on GET pages and workflow requests to form pages (no page sends them);
+  policy exception dialogs; the editor of a comment whose context PHP's cache holds (Rust doesn't
+  read PHP's serialized contexts); changesets of other revisions and editors without a side.
+- New corpora: `parity/ajax/workflow-dialogs.json` (28), `parity/web-writes/workflow-dialogs-alice.json`
+  (7) and `differential-inline-new-alice.json` (28); `ajax-compare.py` compares Rust's 404 pages
+  too (brand and CSRF masked).
+- Fallback sites: 3,466 → 3,477 (broad guards replaced by narrow ones: Ajax / workflow 104 → 104,
+  not ported 363 → 368).
+- **Checks** (release build of `ed8a6dc0a6`'s tree with the `load_for_edit` change, tests and docs
+  since): full `parity-all.sh` on two fresh copies (fab81, fab82) from `cebu-20261216.sql`: writes
+  1126 / 1 / 0 (1127 scenarios, as before), web-writes 2035 / 52 / 0 (2087: 2003 / 49 / 0 before,
+  plus `workflow-dialogs-alice` 7 / 0 and `differential-inline-new-alice` 25 / 3), verdicts ==
+  scenarios. page-compare on a fresh fab83: alice 850 / 10 / 4, admin 906 / 22 / 4 (D9115's 4),
+  common 63 / 16 / 0, tail 42 / 0 / 0, leftovers 69 / 20 / 0 as alice and as admin. Ajax corpora
+  on fab83 (all but `dashboard-panels`, as alice and admin): 4916 / 280 / 2, the 2 in
+  `remarkup-previews` as alice on the copy's first run (38 / 6 / 0 on the rerun, as seen before
+  this branch); `workflow-dialogs` 28 / 0 / 0 as both. Workspace tests with MySQL 2164 passed / 0
+  failed (five tests of removed fallbacks updated), nginx routing ok, fmt and clippy clean.

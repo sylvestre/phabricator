@@ -381,7 +381,7 @@ async fn inline_comment_editor() {
 
     // Left to PHP.
     for (pairs, reason) in [
-        (vec![("op", "new")], "inline comment operations not ported"),
+        (vec![("op", "new")], "editors without a side"),
         (
             vec![("op", "save"), ("id", "30")],
             "saves without a content state",
@@ -397,10 +397,6 @@ async fn inline_comment_editor() {
         (
             vec![("op", "delete"), ("id", "31")],
             "inline comments the viewer may not edit",
-        ),
-        (
-            vec![("op", "delete"), ("id", "32")],
-            "inline comments whose context PHP caches",
         ),
         (
             vec![("op", "edit"), ("replyToCommentPHID", "PHID-XCMT-31")],
@@ -426,7 +422,8 @@ async fn inline_comment_editor() {
         "invalid CSRF tokens"
     );
 
-    // Once PHP cached the context of 32, Rust deletes it.
+    // Comment 32 has a context (Rust computes it, as PHP does), also once
+    // PHP cached it.
     let key = "phabricator:inline(PHID-XCMT-32).context(v1)";
     test_db
         .execute(&format!(

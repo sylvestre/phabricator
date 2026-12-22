@@ -140,6 +140,10 @@ pub(crate) struct InlineContext {
     pub(crate) head: Vec<String>,
     pub(crate) body: Vec<String>,
     pub(crate) tail: Vec<String>,
+    /// The line number (1-based) of the first head line and of the first
+    /// tail line: PHP's `array_slice()` keeps the corpus' keys.
+    pub(crate) head_first: usize,
+    pub(crate) tail_first: usize,
 }
 
 /// `simplifyContext()`: the lines up to the first one which says
@@ -221,8 +225,13 @@ pub(crate) fn inline_context(
     let head = simplify_context(&slice(head_min, offset - head_min), true);
     let body = slice(offset, count);
     let tail = simplify_context(&slice(offset + count, 3), false);
+    let clamp = |at: i64| usize::try_from(at).unwrap_or(usize::MAX).min(corpus.len());
+    // The head keeps the last lines of its slice.
+    let head_end = clamp(offset).max(clamp(head_min));
     Ok(Some(InlineContext {
         filename,
+        head_first: head_end - head.len() + 1,
+        tail_first: clamp(offset + count) + 1,
         head,
         body,
         tail,

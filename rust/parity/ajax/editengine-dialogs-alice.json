@@ -45,7 +45,7 @@
   }
  },
  {
-  "name": "alice opens the lock dialog of the builtin files form (left to PHP)",
+  "name": "alice opens the lock dialog of the builtin files form (PHP's 404 page)",
   "path": "/transactions/editengine/files.file/lock/default/",
   "fields": {
    "__wflow__": "true",
