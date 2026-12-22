@@ -7953,3 +7953,9 @@ Branch `wip/real-data`, from `rust-port` a0654344f4: which fallbacks the Mozilla
   GET skip the CSRF check), `phui/comment.rs` (`login_to_comment()` encodes `next` with
   `rawurlencode()`), `changeset_view.rs`, `changeset_inlines.rs`, `revision_view/mod.rs`,
   `revision.rs`, `project_profile.rs`, `project_manage_page.rs`, `tests/styles.rs`.
+- **Checks** (release build of 154386fbca's code): full `parity-all.sh` on two fresh copies
+  (fab62, fab63): writes 1194 / 9 / 0 (1203), web-writes 2003 / 49 / 0 (2052), as before.
+  page-compare on a fresh fab64: alice 850 / 10 / 4, admin 908 / 20 / 4 (906 / 22 / 4 before),
+  common 63 / 16 / 0, `--imported` 855 / 22 / 4, `realdata` (as admin) 302 / 0 / 4, then
+  public: `realdata-anonymous` 177 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with
+  MySQL 2173 passed / 0 failed, nginx routing ok, fmt and clippy clean.

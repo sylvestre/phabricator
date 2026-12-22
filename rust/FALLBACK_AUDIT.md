@@ -224,6 +224,8 @@ The project timelines took over the pages the policy and description guards stop
 
 Evidence: `page-compare.py --viewer-pages realdata` (306 pages: the 12 changesets, the six project pages, the 288 line-map pages; with `PAGE_COMPARE_RUST_FIRST=1` after `fallback-sweep.py --cold-caches` Rust builds the maps first) and `--viewer-pages realdata-anonymous` (182 pages on a public copy: 177 same, D9115's 5 differ as its pages do for users: its comment's emoji is "?" in the dump while PHP draws its markup cache).
 
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2003 / 49 / 0 (as before); page-compare on a fresh copy alice 850 / 10 / 4, admin 908 / 20 / 4 (906 / 22 / 4 before), common 63 / 16 / 0, `--imported` 855 / 22 / 4, `realdata` 302 / 0 / 4, `realdata-anonymous` 177 / 0 / 5 (D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
