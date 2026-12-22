@@ -91,6 +91,10 @@ pub async fn has_cache_row(database: &Database, user: &User) -> Result<bool, DbE
         .is_some())
 }
 
+/// What [`ProfileImages::uris()`] returns.
+pub type UrisFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Vec<String>>, DbError>> + Send + 'a>>;
+
 /// What computes the profile image URIs the cache lacks: `phab-web`'s,
 /// which loads files (this crate can't depend on the files crate).
 pub trait ProfileImages: Send + Sync {
@@ -103,7 +107,7 @@ pub trait ProfileImages: Send + Sync {
         config: &'a Config,
         users: &'a [User],
         writes: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<Vec<String>>, DbError>> + Send + 'a>>;
+    ) -> UrisFuture<'a>;
 }
 
 /// The profile image URIs of `users` for `user.whoami` and `user.query`

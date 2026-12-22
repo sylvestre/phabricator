@@ -15,7 +15,7 @@
 //! writes it to the user's row. Rust can't draw the same image: the pack of
 //! glyphs depends on the order PHP's `FileFinder` lists the pack
 //! directories in (the file system's), and the PNG bytes on GD, libpng and
-//! zlib (RUST_PORT_STATUS.md, `wip/image-cache`).
+//! zlib (`RUST_PORT_STATUS.md`, `wip/image-cache`).
 //!
 //! Not for the viewer's own picture in the page's menu, which PHP reads from
 //! a stale cache row as it is (see `phui::page`).
@@ -140,9 +140,7 @@ impl phab_app_people::profile_image::ProfileImages for ProfileImageUris {
         config: &'a Config,
         users: &'a [User],
         writes: bool,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Option<Vec<String>>, DbError>> + Send + 'a>,
-    > {
+    ) -> phab_app_people::profile_image::UrisFuture<'a> {
         Box::pin(uris(database, config, users, writes))
     }
 }

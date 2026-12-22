@@ -137,13 +137,7 @@ impl phab_app_people::profile_image::ProfileImages for FakeImages {
         _config: &'a Config,
         users: &'a [phab_auth::User],
         writes: bool,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<Option<Vec<String>>, phab_db::DbError>>
-                + Send
-                + 'a,
-        >,
-    > {
+    ) -> phab_app_people::profile_image::UrisFuture<'a> {
         self.0.lock().unwrap().push(writes);
         Box::pin(async move {
             Ok(users
