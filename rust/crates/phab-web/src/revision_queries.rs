@@ -297,13 +297,12 @@ impl RevisionQuery {
             let Some(text) = text.as_deref().filter(|text| !text.is_empty()) else {
                 continue;
             };
-            *epoch = Some(match parse_epoch(text) {
-                Some(value) => value,
-                None => {
-                    let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
-                    parse_ymd(text, &zone)
-                        .ok_or(PageError::Fallback("dates Rust doesn't parse like PHP"))?
-                }
+            *epoch = Some(if let Some(value) = parse_epoch(text) {
+                value
+            } else {
+                let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+                parse_ymd(text, &zone)
+                    .ok_or(PageError::Fallback("dates Rust doesn't parse like PHP"))?
             });
         }
         Ok((epochs[0], epochs[1]))

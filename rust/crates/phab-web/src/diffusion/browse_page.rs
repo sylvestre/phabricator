@@ -336,18 +336,11 @@ pub(super) fn action_bar(resources: &mut Resources, left: &str, right: &[Button]
     )
 }
 
-/// `GET /source/<x>/browse/<branch>/[<path>/]` of a directory in the
-/// Phabricator style.
-pub(super) async fn render<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    headers: &HeaderMap,
-    context: Context,
-    query: Option<&str>,
-) -> Result<Response, PageError> {
-    // `PHUIPagerView::readFromRequest()`: `?offset=`, alone (the pager's
-    // links keep the request's other parameters, which Rust doesn't
-    // write back).
+/// `PHUIPagerView::readFromRequest()` of a directory: `?offset=`, alone
+/// (the pager's links keep the request's other parameters, which Rust
+/// doesn't write back). The offset, whether it was given, and whether
+/// there are other parameters.
+fn read_offset(query: Option<&str>) -> Result<(i64, bool, bool), PageError> {
     let mut offset = 0;
     let mut others = false;
     let mut offsets = 0;
@@ -369,7 +362,24 @@ pub(super) async fn render<S: WebState>(
     if offsets > 1 || (offsets == 1 && others) {
         return Err(PageError::Fallback("query parameters"));
     }
-    let checked = if offsets == 1 { None } else { query };
+    Ok((offset, offsets == 1, others))
+}
+
+/// `GET /source/<x>/browse/<branch>/[<path>/]` of a directory in the
+/// Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's steps, then the box, its pager and the revisions, in PHP's order"
+)]
+pub(super) async fn render<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: Context,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let (offset, offsets, others) = read_offset(query)?;
+    let checked = if offsets { None } else { query };
     phabricator::check_browse(&context, checked)?;
     if context.commit.is_some() {
         return Err(PageError::Fallback("browsing a symbolic commit"));
