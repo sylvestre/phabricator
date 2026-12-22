@@ -7911,3 +7911,12 @@ fab60:
 - Fallback sites: 3,466 → 3,478 (Conduit 1,033 → 1,045: the broad guards "saved or builtin
   queries", "saved revision queries", "order vectors" and the cursor checks are replaced by the
   narrow cases above).
+- **Checks** (deployed after merging `rust-port` 3c2ece3bca, docs since): full `parity-all.sh` on
+  two fresh copies (fab61, fab62) from `cebu-20261216.sql`: writes 1194 / 9 / 0 (1203 scenarios:
+  1126 / 1 / 0 before, plus `search-queries` and `search-queries-alice` 34 / 4 each), web-writes
+  2003 / 49 / 0 (2052, as before), verdicts == scenarios. page-compare on a fresh fab63: alice
+  850 / 10 / 4, admin (`--viewer-pages admin`) 906 / 22 / 4 (D9115's 4), as before.
+  `phab-replay` of `parity/search-queries.json` as admin and alice: 558 ok, 24 PHP's, 0
+  different each; the other read corpora 1554 ok, 0 different. Workspace tests with MySQL 2169
+  passed / 0 failed (the tests of removed fallbacks updated), nginx routing ok, fmt and clippy
+  clean.

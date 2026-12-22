@@ -171,6 +171,8 @@ What stays PHP's, and why: saved creation and modification dates (the form saves
 
 Evidence: `parity/search-queries.json` (582 read scenarios: every builtin key, unknown and empty keys, orders and vectors valid and invalid, odd cursors, `edge.search` cursors) as admin and alice on fab60: 558 ok, 24 PHP's (the sites above), 0 different; the other read corpora unchanged (1554 ok, 0 different). New write corpora `parity/writes/search-queries.json` and `search-queries-alice.json` (38 each: `search_savedquery` rows of every engine, compared result for result with `write-parity.py`'s new `"result": true`): 0 different, 4 PHP's (dates, a huge limit, another engine, `internal.commit.search`).
 
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203: 1126 / 1 / 0 before plus the new corpora), web-writes 2003 / 49 / 0 (as before); page-compare alice 850 / 10 / 4, admin 906 / 22 / 4 (as before).
+
 Fallback sites: 3,466 at `rust-port` 3c2ece3bca, 3,478 with `wip/conduit-queries` (Conduit 1,033 → 1,045; saved queries 1 → 3, order 11 → 13, pagers 12 → 15). The count grows because the broad guards were replaced by narrow ones: "saved or builtin queries" in every engine, "saved revision queries", "order vectors" on each method, "an invalid edge cursor" and the cursor checks are now the cases listed above (saved dates, another engine, huge saved limits, unusual saved statuses and orders, vectors not ported, the relevance order of fulltext queries, hidden cursors, fractions and huge edge cursors).
 
 ## Per area
