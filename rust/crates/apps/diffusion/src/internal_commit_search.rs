@@ -159,12 +159,8 @@ impl Method for InternalCommitSearch {
             if !attachments {
                 return Err(MethodError::Unsupported("attachments"));
             }
-            let order = crate::commit_search::ORDERS.resolve(
-                request.value("order"),
-                None,
-                false,
-                search::has_cursor(request),
-            )?;
+            let order =
+                crate::commit_search::ORDERS.resolve(request.value("order"), None, false)?;
             let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),

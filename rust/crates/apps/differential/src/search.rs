@@ -910,6 +910,35 @@ impl PolicyAwareQuery for Revisions<'_> {
     }
 
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = true;
+
+    /// `executeOne()` of the cursor's query: the revision's view policy
+    /// (also when its repository hides it, as `didRejectResult()` rejects
+    /// it) and its special rules.
+    async fn cursor_policy_exception(&self, id: u64) -> Result<MethodError, MethodError> {
+        let request = self.request;
+        let id = i64::try_from(id).map_err(MethodError::internal)?;
+        let revisions = storage::load_revisions_by_id(&request.context.database, &[id]).await?;
+        let revision = revisions
+            .first()
+            .ok_or_else(|| MethodError::internal("the cursor's revision vanished"))?;
+        let explanation = crate::diff_search::opaque_explanation(request, &revision.view_policy)
+            .await
+            .map_err(|_| MethodError::Unsupported("a cursor the viewer can't see"))?;
+        Ok(phab_conduit::edit::policy_exception(
+            &request.context.config,
+            "Restricted Differential Revision",
+            (
+                "Can View",
+                "You do not have permission to view this object.",
+            ),
+            &[
+                &explanation,
+                "The owner of a revision can always view and edit it.",
+                "If a revision belongs to a repository, other users must be able to view the \
+                 repository in order to view the revision.",
+            ],
+        ))
+    }
     const CURSOR_ID_CONDITION: Option<&'static str> = Some("r.id IN (%Ld)");
 
     async fn load(
@@ -1579,7 +1608,6 @@ impl Method for RevisionSearch {
                 request.value("order"),
                 saved.order(&ORDERS),
                 constraints.query.is_some(),
-                search::has_cursor(request),
             )?;
             let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(

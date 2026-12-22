@@ -1086,12 +1086,7 @@ impl Method for CommitSearch {
             let filters = Filters::parse(&constraints, request.strictly_typed)?;
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = ORDERS.resolve(
-                request.value("order"),
-                saved.order(&ORDERS),
-                false,
-                search::has_cursor(request),
-            )?;
+            let order = ORDERS.resolve(request.value("order"), saved.order(&ORDERS), false)?;
             let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(
                 request.value("limit"),

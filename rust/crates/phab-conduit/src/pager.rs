@@ -295,6 +295,19 @@ pub trait PolicyAwareQuery {
         rows: Vec<Self::Row>,
     ) -> impl Future<Output = Result<Vec<Self::Row>, MethodError>> + Send;
 
+    /// The policy exception PHP raises for the cursor `id`, a row which
+    /// exists but which the viewer can't see, when
+    /// [`Self::CURSOR_RAISES_POLICY_EXCEPTIONS`]; left to PHP by default.
+    fn cursor_policy_exception(
+        &self,
+        id: u64,
+    ) -> impl Future<Output = Result<MethodError, MethodError>> + Send {
+        let _ = id;
+        std::future::ready(Ok(MethodError::Unsupported(
+            "a cursor the viewer can't see",
+        )))
+    }
+
     /// [`Self::filter()`] for the row a cursor names, which PHP loads with
     /// a query of its own: a query whose filter keeps state between pages
     /// must not keep it from this one.
@@ -362,8 +375,8 @@ pub async fn execute<Q: PolicyAwareQuery + Sync>(
         if query.filter_cursor(rows).await?.is_empty() {
             // PHP raises the policy exception, whose message explains the
             // object's policy.
-            if exists && Q::CURSOR_RAISES_POLICY_EXCEPTIONS {
-                return Err(MethodError::Unsupported("a cursor the viewer can't see"));
+            if let (true, true, Some(id)) = (exists, Q::CURSOR_RAISES_POLICY_EXCEPTIONS, id) {
+                return Err(query.cursor_policy_exception(id).await?);
             }
             return Err(core_error(format!(
                 "Cursor \"{}\" does not identify a valid object in query \"{}\".",

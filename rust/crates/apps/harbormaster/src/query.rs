@@ -68,12 +68,7 @@ impl Order {
         } else {
             Orders::ids(query_class)
         };
-        let order = orders.resolve(
-            params.get("order"),
-            saved.order(&orders),
-            false,
-            search::has_cursor_in(params),
-        )?;
+        let order = orders.resolve(params.get("order"), saved.order(&orders), false)?;
         Ok(match order.key {
             "name" => Self::Name,
             "oldest" => Self::Oldest,

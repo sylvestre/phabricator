@@ -496,30 +496,13 @@ async fn diff_exception(
 /// `PhabricatorPolicy::getOpaquePolicyExplanation()` for the view policy
 /// of a diff the viewer can't see. Policies of other kinds are left to
 /// PHP.
-async fn opaque_explanation(request: &ApiRequest<'_>, policy: &str) -> Result<String, MethodError> {
-    let hidden = || MethodError::Unsupported("a diff the viewer can't see");
-    let database = &request.context.database;
-    Ok(match edit::global_policy_explanation(policy) {
-        Some(explanation) => explanation.to_owned(),
-        None if policy.starts_with("PHID-USER-") => {
-            let users = phab_auth::user::load_users_by_phid(database, &[Phid::new(policy)]).await?;
-            let user = users.first().ok_or_else(hidden)?;
-            let full_name = if user.real_name.is_empty() {
-                user.user_name.clone()
-            } else {
-                format!("{} ({})", user.user_name, user.real_name)
-            };
-            format!("{full_name} can take this action.")
-        }
-        None if policy.starts_with("PHID-PROJ-") => "Members of a particular project can take \
-                                                    this action. (You can not see this object, \
-                                                    so the name of this project is restricted.)"
-            .to_owned(),
-        None if policy.starts_with("PHID-PLCY-") => {
-            "This object has a custom policy controlling who can take this action.".to_owned()
-        }
-        None => return Err(hidden()),
-    })
+pub(crate) async fn opaque_explanation(
+    request: &ApiRequest<'_>,
+    policy: &str,
+) -> Result<String, MethodError> {
+    edit::opaque_policy_explanation(&request.context.database, policy)
+        .await?
+        .ok_or(MethodError::Unsupported("a diff the viewer can't see"))
 }
 
 /// The view policy a hidden diff without a revision is refused on.

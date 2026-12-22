@@ -15,7 +15,7 @@ use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
 use phab_conduit::search::{
     self, BuiltinOrder, Clauses, Constraints, Orderable, Orders, SavedField, SavedQuery,
 };
-use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
+use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture, edit};
 use phab_core::{Config, Phid, php};
 use phab_db::{Database, DbError, edges, rows};
 use serde_json::{Map, Value, json};
@@ -483,6 +483,34 @@ impl PolicyAwareQuery for Projects<'_> {
     }
 
     const CURSOR_RAISES_POLICY_EXCEPTIONS: bool = true;
+
+    /// `executeOne()` of the cursor's query, for a project without parent
+    /// or space: its view policy and its special rule. Projects hidden by
+    /// their parent or their space are left to PHP.
+    async fn cursor_policy_exception(&self, id: u64) -> Result<MethodError, MethodError> {
+        let unported = || MethodError::Unsupported("a cursor the viewer can't see");
+        let request = self.request;
+        let database = &request.context.database;
+        let id = i64::try_from(id).map_err(MethodError::internal)?;
+        let project = storage::load_by_id(database, id)
+            .await?
+            .ok_or_else(|| MethodError::internal("the cursor's project vanished"))?;
+        if project.parent_phid.is_some() || project.space_phid.is_some() {
+            return Err(unported());
+        }
+        let explanation = edit::opaque_policy_explanation(database, &project.view_policy)
+            .await?
+            .ok_or_else(unported)?;
+        Ok(edit::policy_exception(
+            &request.context.config,
+            "Restricted Project",
+            (
+                "Can View",
+                "You do not have permission to view this object.",
+            ),
+            &[&explanation, "Members of a project can always view it."],
+        ))
+    }
 
     async fn load(
         &self,
@@ -1027,7 +1055,6 @@ impl Method for ProjectSearch {
                 request.value("order"),
                 saved.order(&ORDERS),
                 filters.query.is_some(),
-                search::has_cursor(request),
             )?;
             let order = Order::parse(Some(&json!(order.key)))?;
             let paging = Paging::for_search(

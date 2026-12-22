@@ -586,7 +586,6 @@ impl Method for RepositorySearch {
                 request.value("order"),
                 saved.order(&ORDERS),
                 filters.query.is_some(),
-                search::has_cursor(request),
             )?;
             let order = Order::parse(Some(&json!(order.key)))?;
             // The status field, which Conduit doesn't set

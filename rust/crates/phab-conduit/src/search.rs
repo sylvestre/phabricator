@@ -588,19 +588,17 @@ impl Orders {
     /// The order of a query: the request's `order` (a builtin order's key
     /// or alias, or an order vector), else the saved query's, else the
     /// first builtin order. `fulltext` is whether the query has a Ferret
-    /// constraint, and `cursor` whether it starts from a cursor.
+    /// constraint.
     ///
     /// An order vector is checked like `setOrderVector()`; one which is
     /// not, once its Ferret columns are dropped (`getQueryableOrderVector()`),
     /// the vector of a builtin order is left to PHP, as are Ferret orders
-    /// of fulltext queries and Ferret vectors with a cursor (PHP reads the
-    /// cursor's ranking columns).
+    /// of fulltext queries.
     pub fn resolve(
         &self,
         order: Option<&Value>,
         saved: Option<&str>,
         fulltext: bool,
-        cursor: bool,
     ) -> Result<ResolvedOrder, MethodError> {
         let vector: Vec<String> = match order {
             None | Some(Value::Null) => {
@@ -628,11 +626,6 @@ impl Orders {
         });
         if has_ferret && fulltext {
             return Err(MethodError::Unsupported("the relevance order"));
-        }
-        if has_ferret && cursor {
-            return Err(MethodError::Unsupported(
-                "the relevance order with a cursor",
-            ));
         }
         let queryable = |vector: &[&str]| -> Vec<String> {
             vector
@@ -835,12 +828,7 @@ impl IdOrder {
         orders: &Orders,
         fulltext: bool,
     ) -> Result<Self, MethodError> {
-        let order = orders.resolve(
-            request.value("order"),
-            saved.order(orders),
-            fulltext,
-            has_cursor(request),
-        )?;
+        let order = orders.resolve(request.value("order"), saved.order(orders), fulltext)?;
         Ok(if order.key == "oldest" {
             Self::Oldest
         } else {
@@ -852,21 +840,6 @@ impl IdOrder {
     pub fn descending(self) -> bool {
         self == Self::Newest
     }
-}
-
-/// Whether the request pages from a cursor (`after` or `before`), as
-/// `executeWithCursorPager()` reads them.
-pub fn has_cursor(request: &ApiRequest<'_>) -> bool {
-    has_cursor_in(&request.params)
-}
-
-/// [`has_cursor()`] for the parameters of a call the method makes itself.
-pub fn has_cursor_in(params: &Map<String, Value>) -> bool {
-    ["after", "before"].iter().any(|key| {
-        params
-            .get(*key)
-            .is_some_and(|value| !matches!(value, Value::Null | Value::Bool(false)) && value != "")
-    })
 }
 
 /// The `ORDER BY` and the cursor condition of a query in ID order:
@@ -1110,49 +1083,45 @@ mod tests {
         ],
     };
 
-    fn key(order: Value, fulltext: bool, cursor: bool) -> Result<&'static str, MethodError> {
+    fn key(order: Value, fulltext: bool) -> Result<&'static str, MethodError> {
         REVISIONS
-            .resolve(Some(&order), None, fulltext, cursor)
+            .resolve(Some(&order), None, fulltext)
             .map(|order| order.key)
     }
 
     #[test]
     fn orders_and_vectors_like_php() {
         assert_eq!(
-            REVISIONS.resolve(None, None, false, false).map(|o| o.key),
+            REVISIONS.resolve(None, None, false).map(|o| o.key),
             Ok("newest")
         );
         assert_eq!(
             REVISIONS
-                .resolve(None, Some("outdated"), false, false)
+                .resolve(None, Some("outdated"), false)
                 .map(|o| o.key),
             Ok("outdated")
         );
-        assert_eq!(key(json!("order-modified"), false, false), Ok("updated"));
-        assert_eq!(key(json!(["-id"]), false, false), Ok("oldest"));
+        assert_eq!(key(json!("order-modified"), false), Ok("updated"));
+        assert_eq!(key(json!(["-id"]), false), Ok("oldest"));
         assert_eq!(
-            key(json!({"a": "updated", "b": "id"}), false, false),
+            key(json!({"a": "updated", "b": "id"}), false),
             Ok("updated")
         );
-        assert_eq!(
-            key(json!(["-updated", "-id"]), false, false),
-            Ok("outdated")
-        );
+        assert_eq!(key(json!(["-updated", "-id"]), false), Ok("outdated"));
         // The Ferret columns are dropped without a fulltext constraint.
-        assert_eq!(key(json!("relevance"), false, false), Ok("newest"));
+        assert_eq!(key(json!("relevance"), false), Ok("newest"));
         assert_eq!(
-            key(json!(["fulltext-modified", "-id"]), false, false),
+            key(json!(["fulltext-modified", "-id"]), false),
             Ok("oldest")
         );
-        for (order, fulltext, cursor) in [
-            (json!("relevance"), true, false),
-            (json!("relevance"), false, true),
-            (json!(["-updated", "id"]), false, false),
-            (json!(1.5), false, false),
+        for (order, fulltext) in [
+            (json!("relevance"), true),
+            (json!(["-updated", "id"]), false),
+            (json!(1.5), false),
         ] {
             assert!(
                 matches!(
-                    key(order.clone(), fulltext, cursor),
+                    key(order.clone(), fulltext),
                     Err(MethodError::Unsupported(_))
                 ),
                 "{order}"
@@ -1199,7 +1168,7 @@ mod tests {
                  a column with unique values, but \"updated\" is not unique.",
             ),
         ] {
-            assert_eq!(key(order, false, false), Err(error(message)));
+            assert_eq!(key(order, false), Err(error(message)));
         }
     }
 
@@ -1218,7 +1187,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            USERS.resolve(Some(&json!(["id", "username"])), None, false, false),
+            USERS.resolve(Some(&json!(["id", "username"])), None, false),
             Err(error(
                 "Order vector \"id, username\" is invalid: only the last column in an order \
                  may be unique, but \"id\" is a unique column and not the last column in the \
@@ -1226,7 +1195,7 @@ mod tests {
             ))
         );
         assert!(matches!(
-            USERS.resolve(Some(&json!(["username"])), None, false, false),
+            USERS.resolve(Some(&json!(["username"])), None, false),
             Err(MethodError::Unsupported(_))
         ));
     }
