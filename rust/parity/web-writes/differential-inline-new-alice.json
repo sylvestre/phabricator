@@ -124,7 +124,7 @@
   }
  },
  {
-  "name": "web: inline editor: a new inline comment on a one-hunk changeset from the first line (its context, left to PHP)",
+  "name": "web: inline editor: a new inline comment on a new file of D1 (its context, a suggestion table)",
   "path": "/differential/comment/inline/edit/1/",
   "fields": {
    "__ajax__": "true",
@@ -237,6 +237,129 @@
    "op": "edit",
    "id": "14",
    "on_right": "1"
+  }
+ },
+ {
+  "name": "web: inline editor: a new inline comment on three lines of a new file, unified",
+  "path": "/differential/comment/inline/edit/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "new",
+   "changesetID": "2",
+   "is_new": "1",
+   "on_right": "1",
+   "number": "4",
+   "length": "2",
+   "renderer": "1up"
+  }
+ },
+ {
+  "name": "web: inline editor: a new inline comment on the first line of a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "new",
+   "changesetID": "2",
+   "is_new": "1",
+   "on_right": "1",
+   "number": "1",
+   "length": "0",
+   "renderer": "2up"
+  }
+ },
+ {
+  "name": "web: inline editor: a new inline comment past the end of a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "new",
+   "changesetID": "2",
+   "is_new": "1",
+   "on_right": "1",
+   "number": "400",
+   "length": "0",
+   "renderer": "2up"
+  }
+ },
+ {
+  "name": "web: inline editor: a new inline comment on the left of a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "new",
+   "changesetID": "2",
+   "is_new": "0",
+   "on_right": "0",
+   "number": "1",
+   "length": "0",
+   "renderer": "2up"
+  }
+ },
+ {
+  "name": "web: inline editor: a new inline comment on a new file with a content state",
+  "path": "/differential/comment/inline/edit/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "new",
+   "changesetID": "2",
+   "is_new": "1",
+   "on_right": "1",
+   "number": "2",
+   "length": "0",
+   "hasContentState": "1",
+   "text": "Why?",
+   "hasSuggestion": "true",
+   "suggestionText": "a\nb\n"
+  }
+ },
+ {
+  "name": "web: inline editor: edit a draft on a new file which isn't being edited",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":false}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "edit",
+   "id": "990001",
+   "on_right": "1",
+   "renderer": "2up"
+  }
+ },
+ {
+  "name": "web: inline editor: edit a draft on a new file with a suggestion",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true,\"inline.state\":{\"text\":\"Nit: rename this.\",\"hasSuggestion\":true,\"suggestionText\":\"x\\\\ny\\\\n\"}}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "edit",
+   "id": "990001",
+   "on_right": "1",
+   "renderer": "1up"
+  }
+ },
+ {
+  "name": "web: inline editor: a reply to a draft on a new file (no suggestions)",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "reply",
+   "replyToCommentPHID": "PHID-XCMT-parityinline0001",
+   "on_right": "1",
+   "renderer": "2up"
   }
  }
 ]

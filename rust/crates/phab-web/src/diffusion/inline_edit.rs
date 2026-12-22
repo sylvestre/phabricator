@@ -620,15 +620,15 @@ pub(crate) fn scaffold(
 }
 
 /// `PHUIDiffInlineCommentEditView::render()`: the editor's form, posted
-/// to `action` (`getControllerURI()`), with its title, the remarkup
-/// control (`text` is the state the viewer edits) and the "Save Draft" and
-/// "Cancel" buttons. Comments without a context (all of Diffusion's) have
-/// no suggestion table.
+/// to `action` (`getControllerURI()`), with its title, the suggestion
+/// table of a comment with a context (`corpus`, `newCorpusView()`; empty
+/// without, as for all of Diffusion's), the remarkup control (`text` is
+/// the state the viewer edits) and the "Save Draft" and "Cancel" buttons.
 pub(crate) fn render_editor(
     resources: &mut Resources,
     viewer: &WebUser,
     setup: &AnswerSetup,
-    (view, action): (&changeset_inlines::Inline, &str),
+    (view, action, corpus): (&changeset_inlines::Inline, &str, &str),
     title: &str,
     text: &str,
     on_right: bool,
@@ -657,7 +657,10 @@ pub(crate) fn render_editor(
         "differential-inline-comment-edit-title",
         &crate::diff_html::escape(title),
     );
-    let body = crate::phui::div("differential-inline-comment-edit-body", &control);
+    let body = crate::phui::div(
+        "differential-inline-comment-edit-body",
+        &format!("{corpus}{control}"),
+    );
     let save = Button {
         text: Some("Save Draft".to_owned()),
         icon_last: true,
@@ -766,7 +769,7 @@ fn editor_answer<S: WebState>(
             resources,
             viewer,
             setup,
-            (&view_inline, &action),
+            (&view_inline, &action, ""),
             title,
             &text,
             on_right,

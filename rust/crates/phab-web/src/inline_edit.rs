@@ -22,10 +22,11 @@
 //! revisions which don't load or which the viewer may not edit,
 //! changesets of other revisions, exceptions), values Rust doesn't read as
 //! PHP (attributes, draft properties, IDs which are not integers, editors
-//! without a side), and comments with a context, which the editor shows as
-//! a suggestion table and PHP computes and stores in its cache
-//! (`needInlineContext()`: a changeset with a single hunk at the top of the
-//! file).
+//! without a side), and the editor of a comment whose context PHP's cache
+//! holds. A comment's context (`needInlineContext()`: on a changeset with
+//! a single hunk at the top of the file), which the editor shows as a
+//! suggestion table, is computed as PHP does; PHP would also store it in
+//! its cache, which Rust doesn't write (a later read computes the same).
 
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ use crate::changeset_inlines::{self, Context, PhpInt};
 use crate::error::PageError;
 use crate::harbormaster::{self, Scope, internal};
 use crate::login::request::LoginRequest;
-use crate::phui::{Attrs, Resources, phutil_tag};
+use crate::phui::{Attrs, Resources, javelin_tag, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -482,15 +483,10 @@ async fn load_for_edit<S: WebState>(
             .pop();
     // newInlineContextMap() only builds (and caches) the context of a
     // changeset with one hunk starting on the first line.
-    if let Some(changeset) = changeset {
-        let simple = changeset.hunks.len() == 1
-            && changeset.hunks[0].old_offset <= 1
-            && changeset.hunks[0].new_offset <= 1;
-        if simple {
-            return Err(PageError::Fallback(
-                "inline comments whose context PHP caches",
-            ));
-        }
+    if changeset.as_ref().is_some_and(is_simple) {
+        return Err(PageError::Fallback(
+            "inline comments whose context PHP caches",
+        ));
     }
     Ok(inline)
 }
@@ -814,23 +810,94 @@ pub(crate) async fn edit<S: WebState>(
     }
 }
 
-/// Whether PHP's cache holds the context of the comment
-/// (`inline(<phid>).context(v1)`), which the editor shows as a suggestion
-/// table Rust doesn't draw.
-async fn has_cached_context<S: WebState>(
+/// The context of the comment the editor opens (`needInlineContext()`):
+/// none with a document engine; PHP's cached one is PHP's to show; else
+/// computed as PHP does (which PHP would then cache: Rust doesn't write
+/// PHP's cache, a later read computes the same).
+async fn edit_context<S: WebState>(
     state: &S,
     viewer: &WebUser,
     inline: &Inline,
-) -> Result<bool, PageError> {
+) -> Result<Option<changeset_inlines::InlineContext>, PageError> {
     if inline.has_document_engine() {
-        return Ok(false);
+        return Ok(None);
     }
     let key = format!("inline({}).context(v{CONTEXT_CACHE_VERSION})", inline.phid);
     let scope = Scope::new(state, viewer);
     let cached = phab_app_diffusion::cache::read(&scope.request(), std::slice::from_ref(&key))
         .await
         .map_err(harbormaster::method_error)?;
-    Ok(cached.first().is_some_and(Option::is_some))
+    if cached.first().is_some_and(Option::is_some) {
+        return Err(PageError::Fallback("inline comments with a cached context"));
+    }
+    match load_changeset(state, inline.changeset_id).await? {
+        None => Ok(None),
+        Some(changeset) => changeset_inlines::inline_context(
+            &changeset,
+            inline.is_new_file,
+            inline.line_number,
+            inline.line_length,
+        ),
+    }
+}
+
+/// The changeset with its hunks (`DifferentialChangesetQuery`).
+async fn load_changeset<S: WebState>(
+    state: &S,
+    id: i64,
+) -> Result<Option<phab_diff::Changeset>, PageError> {
+    Ok(
+        phab_diff::storage::load_changesets_by_id(state.database(), &[id])
+            .await
+            .map_err(|error| match error {
+                phab_diff::storage::StorageError::Database(error) => internal(error),
+                _ => PageError::Fallback("hunks Rust can't read"),
+            })?
+            .pop(),
+    )
+}
+
+/// `PHUIDiffInlineCommentEditView::newCorpusView()`: the suggestion table,
+/// the context's head and tail lines (with their line numbers) around the
+/// suggestion's text area.
+fn corpus_view(
+    resources: &mut Resources,
+    context: &changeset_inlines::InlineContext,
+    suggestion: &str,
+) -> String {
+    use std::fmt::Write as _;
+
+    use crate::diff_html::escape;
+    let rows = |lines: &[String], first: usize| -> String {
+        let mut html = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            let _ = write!(
+                html,
+                "<tr><td class=\"inline-suggestion-line-cell PhabricatorMonospaced\">{}</td>\
+                 <td class=\"inline-suggestion-text-cell PhabricatorMonospaced\">{}</td></tr>",
+                first + index,
+                escape(line)
+            );
+        }
+        html
+    };
+    let count = phab_diff::lines::split_lines(suggestion).len();
+    let textarea = javelin_tag(
+        resources,
+        "textarea",
+        Attrs::new()
+            .with("class", "inline-suggestion-input PhabricatorMonospaced")
+            .with("rows", (count + 1).max(3).to_string())
+            .with("sigil", "inline-content-suggestion"),
+        Some(&escape(&format!("\n{suggestion}"))),
+    );
+    format!(
+        "<div class=\"inline-suggestion\"><table class=\"inline-suggestion-table\"><tbody>{}\
+         <tr class=\"inline-suggestion-input-row\"><td class=\"inline-suggestion-line-cell\"></td>\
+         <td class=\"inline-suggestion-input-cell\">{textarea}</td></tr>{}</tbody></table></div>",
+        rows(&context.head, context.head_first),
+        rows(&context.tail, context.tail_first),
+    )
 }
 
 /// `newInlineContextMap()`'s test: a changeset of one hunk from the files'
@@ -859,12 +926,16 @@ async fn attached_draft<S: WebState>(
 }
 
 /// The editor's answer: `buildScaffoldForView()` of the edit view
-/// (`PHUIDiffInlineCommentEditView`, without a context), then
+/// (`PHUIDiffInlineCommentEditView`), then
 /// `newInlineResponse($inline, $view, true)`.
 fn editor_answer<S: WebState>(
     state: &S,
     (viewer, request, setup): (&WebUser, &LoginRequest, &AnswerSetup),
-    (inline, draft): (&Inline, Option<&Map<String, Value>>),
+    (inline, draft, context): (
+        &Inline,
+        Option<&Map<String, Value>>,
+        Option<&changeset_inlines::InlineContext>,
+    ),
     (title, revision_id, on_right): (&str, i64, bool),
 ) -> Result<Response, PageError> {
     let renderer = Renderer::of(request.str("renderer"));
@@ -877,21 +948,33 @@ fn editor_answer<S: WebState>(
     let mut resources = Resources::new(setup.block);
     let view =
         crate::diffusion::inline_edit::scaffold(&mut resources, renderer, on_right, |resources| {
+            let corpus = context.map_or_else(String::new, |context| {
+                corpus_view(resources, context, &edited.suggestion)
+            });
             crate::diffusion::inline_edit::render_editor(
                 resources,
                 viewer,
                 setup,
-                (&view_inline, &action),
+                (&view_inline, &action, &corpus),
                 title,
                 &edited.text,
                 on_right,
             )
         });
+    // newInlineResponse(): replies can't suggest edits.
+    let can_suggest = inline.reply_to.is_none() && context.is_some();
     answer(
         state,
         request.headers(),
         &resources,
-        crate::diffusion::inline_edit::editor_payload(inline.id, &wire, &view),
+        json!({
+            "inline": {
+                "id": inline.id.to_string(),
+                "state": wire,
+                "canSuggestEdit": can_suggest,
+            },
+            "view": view,
+        }),
     )
 }
 
@@ -917,10 +1000,8 @@ async fn open_editor<S: WebState>(
     let setup = answer_setup(state, viewer, request).await?;
     let actor = viewer.user.phid.clone();
     let revision = visible_revision(state, viewer, revision_id).await?;
-    let mut inline = load_for_edit(state, viewer, comment_id, &revision).await?;
-    if has_cached_context(state, viewer, &inline).await? {
-        return Err(PageError::Fallback("inline comments with a context"));
-    }
+    let mut inline = load_editable(state, viewer, comment_id, &revision).await?;
+    let context = edit_context(state, viewer, &inline).await?;
     let mut dirty = false;
     if !inline.is_editing() {
         inline.is_deleted = false;
@@ -937,7 +1018,7 @@ async fn open_editor<S: WebState>(
     let response = editor_answer(
         state,
         (viewer, request, &setup),
-        (&inline, draft.as_ref()),
+        (&inline, draft.as_ref(), context.as_ref()),
         ("Edit Inline Comment", revision_id, on_right),
     )?;
     if dirty {
@@ -951,9 +1032,8 @@ async fn open_editor<S: WebState>(
 /// created on the changeset (a reply where the comment it replies to is),
 /// saved deleted, then undeleted with its initial content state, "Done" as
 /// a draft when the viewer wrote the revision; the answer is the editor.
-/// Comments PHP gives a context (one-hunk changesets from the first
-/// lines, whose context it computes and caches) are PHP's, before
-/// anything is written.
+/// Comments on one-hunk changesets from the files' first lines have a
+/// context, which the editor shows as a suggestion table.
 #[expect(
     clippy::too_many_lines,
     reason = "one operation, as PHP's controller runs it"
@@ -1004,13 +1084,8 @@ async fn create<S: WebState>(
     // createComment(): the revision, then the changeset, which must be
     // one of the revision's diffs.
     let revision = visible_revision(state, viewer, revision_id).await?;
-    let changeset = phab_diff::storage::load_changesets_by_id(state.database(), &[changeset_id])
-        .await
-        .map_err(|error| match error {
-            phab_diff::storage::StorageError::Database(error) => internal(error),
-            _ => PageError::Fallback("hunks Rust can't read"),
-        })?
-        .pop()
+    let changeset = load_changeset(state, changeset_id)
+        .await?
         .ok_or(PageError::Fallback("changesets which don't load"))?;
     let diff_id = storage::load_changeset_diff_ids(state.database(), &[changeset_id])
         .await?
@@ -1026,11 +1101,12 @@ async fn create<S: WebState>(
     if diff.revision_id != Some(revision.id) {
         return Err(PageError::Fallback("changesets of other revisions"));
     }
-    if document_engine_key.is_none() && is_simple(&changeset) {
-        return Err(PageError::Fallback(
-            "inline comments whose context PHP caches",
-        ));
-    }
+    // The context the reload attaches (which PHP caches; Rust doesn't).
+    let context = if document_engine_key.is_none() {
+        changeset_inlines::inline_context(&changeset, is_new, number, length)?
+    } else {
+        None
+    };
     has_draft_content(state, &revision, &actor).await?;
 
     let mut attributes = Map::new();
@@ -1074,10 +1150,12 @@ async fn create<S: WebState>(
     inline.id = insert_row(state, &inline).await?;
     purge_drafts(state, &inline.phid, &actor).await?;
     synchronize(state, &revision, &actor).await?;
-    // setContentSuggestionText(getDefaultSuggestionText()): null without a
-    // context, which the storage map keeps.
+    // setContentSuggestionText(getDefaultSuggestionText()): the context's
+    // body lines, null without a context (which the storage map keeps).
     let mut initial_map = initial.storage_map();
-    initial_map["suggestionText"] = Value::Null;
+    initial_map["suggestionText"] = context
+        .as_ref()
+        .map_or(Value::Null, |context| json!(context.body.concat()));
     inline
         .attributes
         .insert("inline.state.initial".to_owned(), initial_map.clone());
@@ -1089,7 +1167,7 @@ async fn create<S: WebState>(
     let response = editor_answer(
         state,
         (viewer, request, &setup),
-        (&inline, None),
+        (&inline, None, context.as_ref()),
         (title, revision_id, on_right),
     )?;
     save(state, inline, &revision, &actor).await?;
