@@ -361,5 +361,64 @@
    "on_right": "1",
    "renderer": "2up"
   }
+ },
+ {
+  "name": "web: inline editor: delete a draft on a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "delete",
+   "id": "990001"
+  }
+ },
+ {
+  "name": "web: inline editor: save a versioned draft of a draft on a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "draft",
+   "id": "990001",
+   "text": "Nit: rename",
+   "hasSuggestion": "true",
+   "suggestionText": "z\n"
+  }
+ },
+ {
+  "name": "web: inline editor: cancel the edit of a draft on a new file",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "cancel",
+   "id": "990001",
+   "hasContentState": "1",
+   "text": "Nit",
+   "hasSuggestion": "false",
+   "suggestionText": ""
+  }
+ },
+ {
+  "name": "web: inline editor: mark a draft on a new file done",
+  "path": "/differential/comment/inline/edit/1/",
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Nit: rename this.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, '{D1}', c.id, 1, 3, 1, NULL, 0, NULL, '{\"editing\":true}' FROM phabricator_user.user u, phabricator_differential.differential_changeset c JOIN phabricator_differential.differential_diff d ON d.id = c.diffID JOIN phabricator_differential.differential_revision r ON r.id = d.revisionID AND r.activeDiffPHID = d.phid WHERE u.userName = 'alice' AND r.id = 1 AND c.filename LIKE '%test_setAttribute%' LIMIT 1"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "op": "done",
+   "id": "990001"
+  }
  }
 ]

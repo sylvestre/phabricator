@@ -440,53 +440,25 @@ async fn load_editable<S: WebState>(
 }
 
 /// `loadCommentByIDForEdit()`: the viewer's draft on the revision of the
-/// URI. Its context (`needInlineContext()`) is read from PHP's cache;
-/// computing it would store it there, which Rust leaves to PHP.
+/// URI, whose context (`needInlineContext()`) Rust computes as PHP does
+/// for what it would refuse, without writing PHP's cache (a later read
+/// computes the same).
 async fn load_for_edit<S: WebState>(
     state: &S,
     viewer: &WebUser,
     id: i64,
     revision: &Revision,
 ) -> Result<Inline, PageError> {
-    let inline = load_inline(state, viewer, id).await?;
-    // canEditInlineComment().
-    if inline.author_phid != viewer.user.phid
-        || !inline.is_draft()
-        || inline.revision_phid.as_ref() != Some(&revision.phid)
+    let inline = load_editable(state, viewer, id, revision).await?;
+    if !inline.has_document_engine()
+        && let Some(changeset) = load_changeset(state, inline.changeset_id).await?
     {
-        return Err(PageError::Fallback(
-            "inline comments the viewer may not edit",
-        ));
-    }
-    let has_engine = !matches!(
-        inline.attributes.get("documentEngineKey"),
-        None | Some(Value::Null)
-    );
-    if has_engine {
-        return Ok(inline);
-    }
-    let key = format!("inline({}).context(v{CONTEXT_CACHE_VERSION})", inline.phid);
-    let scope = Scope::new(state, viewer);
-    let cached = phab_app_diffusion::cache::read(&scope.request(), std::slice::from_ref(&key))
-        .await
-        .map_err(harbormaster::method_error)?;
-    if cached.first().is_some_and(Option::is_some) {
-        return Ok(inline);
-    }
-    let changeset =
-        phab_diff::storage::load_changesets_by_id(state.database(), &[inline.changeset_id])
-            .await
-            .map_err(|error| match error {
-                phab_diff::storage::StorageError::Database(error) => internal(error),
-                _ => PageError::Fallback("hunks Rust can't read"),
-            })?
-            .pop();
-    // newInlineContextMap() only builds (and caches) the context of a
-    // changeset with one hunk starting on the first line.
-    if changeset.as_ref().is_some_and(is_simple) {
-        return Err(PageError::Fallback(
-            "inline comments whose context PHP caches",
-        ));
+        changeset_inlines::inline_context(
+            &changeset,
+            inline.is_new_file,
+            inline.line_number,
+            inline.line_length,
+        )?;
     }
     Ok(inline)
 }
@@ -898,14 +870,6 @@ fn corpus_view(
         rows(&context.head, context.head_first),
         rows(&context.tail, context.tail_first),
     )
-}
-
-/// `newInlineContextMap()`'s test: a changeset of one hunk from the files'
-/// first lines, whose comments get a context (which PHP caches).
-fn is_simple(changeset: &phab_diff::Changeset) -> bool {
-    changeset.hunks.len() == 1
-        && changeset.hunks[0].old_offset <= 1
-        && changeset.hunks[0].new_offset <= 1
 }
 
 /// The viewer's versioned draft of the comment, attached when they edit it
