@@ -227,12 +227,6 @@ impl RevisionQuery {
             return Err(PageError::Fallback("orders Rust doesn't run"));
         }
         let bucket = text("bucket")?;
-        if bucket
-            .as_deref()
-            .is_some_and(|bucket| BUCKETS.contains(&bucket))
-        {
-            return Err(PageError::Fallback("bucketed saved queries"));
-        }
         Ok(Self {
             key: key.to_owned(),
             tokens,
@@ -240,6 +234,15 @@ impl RevisionQuery {
             order,
             bucket,
         })
+    }
+
+    /// The bucket the results are grouped in (`getResultBucket()`): one
+    /// of [`BUCKETS`], others group nothing.
+    pub(crate) fn result_bucket(&self) -> Option<phab_app_differential::buckets::Bucket> {
+        self.bucket
+            .as_deref()
+            .filter(|bucket| BUCKETS.contains(bucket))
+            .and_then(phab_app_differential::buckets::Bucket::from_key)
     }
 
     /// The tokens of the tokenizer `name`.

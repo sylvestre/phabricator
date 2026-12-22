@@ -33,7 +33,7 @@
  },
  {
   "name": "web: alice opens a named revision query with a cursor",
-  "path": "/differential/query/named0000d01/?after=9000",
+  "path": "/differential/query/named0000d01/?after=2",
   "method": "GET",
   "fields": {},
   "sql": [
@@ -97,7 +97,7 @@
  },
  {
   "name": "web: alice opens the revisions with a named query first, with a cursor",
-  "path": "/differential/?after=9000",
+  "path": "/differential/?after=2",
   "method": "GET",
   "fields": {},
   "sql": [
@@ -502,6 +502,105 @@
    "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
    "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
    "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (967, 'PhabricatorRepositorySearchEngine', '{@alice}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: alice opens a bucketed revision query she saved",
+  "path": "/differential/query/bucket000d01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: alice opens a bucketed revision query of bob",
+  "path": "/differential/query/bucket000d02/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: alice opens a bucketed revision query without responsible users (PHP's exception)",
+  "path": "/differential/query/bucket000d03/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: alice opens a revision query bucketed with needs changes",
+  "path": "/differential/query/bucket000d04/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: alice opens the advanced search of a bucketed revision query",
+  "path": "/differential/query/advanced/?query=bucket000d01",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: alice opens the revisions with a bucketed named query first",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (937, '{@alice}', 'DifferentialRevisionSearchEngine', 'My queue', 'bucket000d01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: alice opens a bucketed revision query with a cursor",
+  "path": "/differential/query/bucket000d04/?after=2",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
   ]
  }
 ]

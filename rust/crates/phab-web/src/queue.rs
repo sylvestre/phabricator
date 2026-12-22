@@ -85,6 +85,42 @@ async fn responsible<S: WebState>(state: &S, viewer: &WebUser) -> Result<HashSet
     Ok(phids)
 }
 
+/// `getEvaluatedParameter('responsiblePHIDs')` of a saved query's
+/// tokens (`DifferentialResponsibleDatasource`): `viewer()` and users are
+/// the user and the projects they are members of which the viewer sees
+/// (`expandResponsibleUsers()`), projects themselves.
+pub(crate) async fn evaluated_responsibles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    tokens: &[String],
+) -> Result<Vec<Phid>, PageError> {
+    let mut phids = Vec::new();
+    for token in tokens {
+        let phid = if token == "viewer()" {
+            viewer.user.phid.clone()
+        } else {
+            Phid::new(token)
+        };
+        if phid.phid_type() == phab_core::PhidType::USER {
+            let projects = project::storage::load_member_projects(state.database(), &phid).await?;
+            let (projects, _) = project::policy::visible_projects(
+                state.database(),
+                state.config(),
+                &viewer.user.viewer(),
+                projects,
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?;
+            phids.push(phid);
+            phids.extend(projects.into_iter().map(|project| project.phid));
+        } else {
+            phids.push(phid);
+        }
+    }
+    Ok(phids)
+}
+
 /// `DifferentialRevisionStatus` names, shortened like the list views.
 fn status_name(status: &str) -> &'static str {
     match status {

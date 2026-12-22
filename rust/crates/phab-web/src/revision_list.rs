@@ -794,11 +794,34 @@ async fn render_saved_of<S: WebState>(
         &viewer.user.phid,
         state.config().truthy("differential.close-on-accept"),
     );
+    // A bucketed query pages by the bucket's page size, then groups the
+    // page by the responsible users' required action.
+    let bucket = saved.result_bucket();
+    let responsible = match bucket {
+        Some(_) => {
+            let phids =
+                queue::evaluated_responsibles(state, viewer, saved.tokens_of("responsiblePHIDs"))
+                    .await?;
+            if phids.is_empty() {
+                // `buildResultGroups()`' exception.
+                return Err(PageError::Fallback(
+                    "bucketed saved queries without responsible users",
+                ));
+            }
+            phids
+        }
+        None => Vec::new(),
+    };
+    let size = if bucket.is_some() {
+        queue::BUCKET_PAGE_SIZE
+    } else {
+        100
+    };
     let page = phab_app_differential::search::saved_query_paged(
         &scope.request(),
         constraints,
         saved.order.as_deref(),
-        &search_page::PageCursor::paging(cursor, 100),
+        &search_page::PageCursor::paging(cursor, size),
     )
     .await
     .map_err(crate::harbormaster::method_error)?;
@@ -817,6 +840,27 @@ async fn render_saved_of<S: WebState>(
     if is_default && revisions.is_empty() {
         search_page::require_objects(state, ("differential", "differential_revision")).await?;
     }
+    let results = match bucket {
+        Some(bucket) => {
+            let sticky_accept = state
+                .config()
+                .value("differential.sticky-accept")
+                .is_none_or(phab_core::php::is_truthy);
+            Results::Groups(
+                phab_app_differential::buckets::group(
+                    revisions,
+                    &responsible,
+                    &viewer.user.phid,
+                    bucket,
+                    sticky_accept,
+                )
+                .into_iter()
+                .map(|group| (group.name, group.no_data, group.revisions))
+                .collect(),
+            )
+        }
+        None => Results::List(revisions),
+    };
     let filled = saved_controls(state, viewer, &saved, true).await?;
     render_results(
         state,
@@ -834,7 +878,7 @@ async fn render_saved_of<S: WebState>(
             },
         ),
         filled,
-        (Results::List(revisions), pager),
+        (results, pager),
     )
     .await
 }
