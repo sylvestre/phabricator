@@ -121,6 +121,13 @@
   }
  },
  {
+  "name": "the commit close explanation in Ajax, without a workflow or a metadata block",
+  "path": "/differential/revision/closedetails/PHID-XACT-DREV-4copw5smfzegqf6/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
   "name": "the commit close explanation of a transaction which doesn't exist",
   "path": "/differential/revision/closedetails/PHID-XACT-DREV-nosuchxact00000/",
   "fields": {

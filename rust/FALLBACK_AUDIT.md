@@ -174,7 +174,7 @@ The highest-traffic workflow request is the inline comment editor's (`inline_edi
 
 Left to PHP, and why: Quicksand (the persistent chat column isn't installed); auth, sessions and tokens (by rule); `?__ajax__` on GET pages and workflow requests to form pages (no page sends them); document errors in Ajax (file data missing on copies, PHP's errors); policy exception dialogs; the editor of a comment whose context PHP's cache holds (Rust doesn't read PHP's serialized contexts).
 
-Evidence: `parity/ajax/workflow-dialogs.json` (27 GET and dialog scenarios, the same as alice and admin), `parity/web-writes/workflow-dialogs-alice.json` (7), `differential-inline-new-alice.json` (28, 25 Rust's and the same, 3 PHP's); `ajax-compare.py` now compares Rust's 404 pages too (brand and CSRF masked). See RUST_PORT_STATUS.md, "2026-12-22: workflows".
+Evidence: `parity/ajax/workflow-dialogs.json` (28 GET and dialog scenarios, the same as alice and admin), `parity/web-writes/workflow-dialogs-alice.json` (7), `differential-inline-new-alice.json` (28, 25 Rust's and the same, 3 PHP's); `ajax-compare.py` now compares Rust's 404 pages too (brand and CSRF masked). See RUST_PORT_STATUS.md, "2026-12-22: workflows".
 
 Fallback sites: 3,466 at `rust-port` 3c2ece3bca, 3,477 with `wip/workflows`: the broad guards replaced by narrow ones (Ajax / workflow 104 → 104: "the time zone form in a workflow", "the upload dialog" ×2, "a transaction dialog" of the close details removed; "the upload dialog's page" ×2, a second refusal guard, "posts which aren't workflow requests" added; not ported 363 → 368: "inline comment operations not ported" and "inline comments whose context PHP caches" removed, the editor's own narrow guards added).
 
