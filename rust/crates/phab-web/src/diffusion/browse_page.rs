@@ -355,12 +355,12 @@ pub(super) async fn render<S: WebState>(
         if key == "offset" {
             offsets += 1;
             if !value.is_empty() {
-                if value.len() > 9 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return Err(PageError::Fallback("an unusual offset"));
-                }
-                offset = value
-                    .parse::<i64>()
-                    .map_err(|_| PageError::Fallback("an unusual offset"))?;
+                offset = Some(value.as_ref())
+                    .filter(|value| {
+                        value.len() <= 9 && value.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .ok_or(PageError::Fallback("an unusual offset"))?;
             }
         } else {
             others = true;
