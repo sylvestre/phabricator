@@ -30,6 +30,20 @@ A scenario's optional `sql` statements run on both sides before the call
 with the rest. When Rust leaves a call to PHP, the reason it gives
 (`X-Phab-Fallback`) follows the scenario's name.
 
+The caches (`IGNORED`: the general cache, `user_cache`...) aren't
+compared, but a corpus whose scenarios name tables in `compare` compares
+those for the whole run (the union of its scenarios' lists): the cache
+writes Rust does as PHP does (profile image URIs, favicons). An entry
+`<db.table>:<text>` compares only the rows of the table which contain the
+text (the other keys of a cache are other caches: PHP rewrites some on
+every request, or when its APC is empty). The cache rows' IDs are left
+out: PHP deletes and writes again rows Rust leaves. With `"reload_php":
+true`, PHP-FPM is reloaded before each side's call (after the scenario's
+`sql`), so PHP's APC is empty, as on a PHP-FPM which just started (PHP
+reads the immutable cache from APC first, and only writes the database's
+when APC lacks a key), and again after the scenario, so that what PHP put
+in APC during it (URIs of files the restore deleted) is gone.
+
 A scenario with `races` (saying why PHP's rows depend on timing, like
 rows ordered by a date which an edit crossing a second changes) runs
 again while the sides differ, up to `RACE_RUNS` times in all: it is the
@@ -150,6 +164,47 @@ def restore(snapshots, changed):
            stdin=snapshots[name])
 
 
+# Cache tables a corpus may compare (`compare`): their row IDs are left out,
+# as cache rows are found by key, and PHP deletes and inserts again rows
+# Rust leaves as they are (`clearCache()` of the notification count on
+# every object page, then the menu's `writeCache()` of the same count).
+CACHE_TABLES = {"phabricator_cache.cache_general", "phabricator_user.user_cache"}
+ROW_ID = re.compile(r"^\(\d+,")
+# The rows a compared table keeps, by table (`<db.table>:<text>` entries of
+# `compare`): those which contain one of the texts.
+COMPARED_ROWS = {}
+
+
+def compare_tables(paths):
+    """The ignored tables the corpora compare (the union of their
+    scenarios' `compare` lists), and records which of their rows."""
+    found = set()
+    for path in paths:
+        with open(path) as scenarios:
+            for scenario in json.load(scenarios):
+                for entry in scenario.get("compare", []):
+                    table, _, text = entry.partition(":")
+                    found.add(table)
+                    if text:
+                        COMPARED_ROWS.setdefault(table, set()).add(text)
+    return found
+
+
+def reload_php():
+    """Reloads PHP-FPM (its master is the PHP container's first process),
+    which empties APC, and waits until PHP answers again."""
+    sh(["docker", "exec", PHP, "kill", "-USR2", "1"])
+    for _ in range(60):
+        time.sleep(0.5)
+        out = subprocess.run(
+            ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+             "-H", "X-Phab-Skip-Rust: 1", "-x", PROXY,
+             f"{STACK}/api/conduit.ping"], capture_output=True, text=True)
+        if out.stdout == "200":
+            return
+    raise SystemExit("PHP-FPM didn't answer after its reload")
+
+
 def rows(snapshot):
     """The rows of a dump, as `db.table` and the INSERT line."""
     found = set()
@@ -164,6 +219,11 @@ def rows(snapshot):
                 values = line[line.index(" VALUES ") + 8:]
                 if name == "phabricator_user.user":
                     values = AVAILABILITY.sub("<availability>", values)
+                texts = COMPARED_ROWS.get(name)
+                if texts and not any(text in values for text in texts):
+                    continue
+                if name in CACHE_TABLES:
+                    values = ROW_ID.sub("(<id>,", values)
                 found.add((name, values))
     return found
 
@@ -573,6 +633,8 @@ def run_side(side, scenario, token, state):
     for statement in scenario.get("sql", []):
         sh(["docker", "exec", "-i", DB, "sh", "-c", f"{MYSQL} 2>/dev/null"],
            stdin=statement.encode())
+    if scenario.get("reload_php"):
+        reload_php()
     answer = call(side, scenario, token)
     finished = int(time.time())
     found = state.finish(answer is not None,
@@ -604,6 +666,7 @@ def main():
     sides = args.sides.split(",")
 
     sh(["docker", "exec", PHP, "/app/phabricator/bin/phd", "stop"])
+    IGNORED.difference_update(compare_tables(args.files))
     state = Snapshots(args.snapshots)
     failures = 0
     try:
@@ -613,6 +676,12 @@ def main():
                     for run in range(RACE_RUNS if "races" in scenario else 1):
                         results = [run_side(side, scenario, args.token, state)
                                    for side in sides]
+                        if scenario.get("reload_php"):
+                            # Empty APC again, and undo what PHP writes on its first
+                            # request.
+                            state.begin()
+                            reload_php()
+                            state.finish(False)
                         if None in results:
                             break
                         (answer_a, added_a, removed_a) = results[0]

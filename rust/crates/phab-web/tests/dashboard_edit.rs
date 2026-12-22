@@ -982,10 +982,10 @@ async fn menu_item_forms_create_and_edit_items() {
     // Undone, IDs included, for the items below.
     test_db
         .execute(&format!(
-            "DELETE x FROM `{{ns}}_search`.search_profilepanelconfigurationtransaction x \
-             JOIN `{{ns}}_search`.search_profilepanelconfiguration c ON c.phid = x.objectPHID \
-             WHERE c.menuItemKey = 'editengine' \
-               AND c.menuItemProperties LIKE '%differential.revision%'; \
+            "DELETE FROM `{{ns}}_search`.search_profilepanelconfigurationtransaction \
+             WHERE objectPHID IN (SELECT phid FROM `{{ns}}_search`.search_profilepanelconfiguration \
+               WHERE menuItemKey = 'editengine' \
+                 AND menuItemProperties LIKE '%differential.revision%'); \
              DELETE {saved}; \
              ALTER TABLE `{{ns}}_search`.search_profilepanelconfiguration AUTO_INCREMENT = 1; \
              ALTER TABLE `{{ns}}_search`.search_profilepanelconfigurationtransaction \

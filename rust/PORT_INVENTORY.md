@@ -27,6 +27,8 @@ Web routes count each PHP route once; a Diffusion route stands for its three spe
 
 Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront404Response`), the 403 of the pages for administrators (`Aphront403Response`) and the policy exceptions ("You Shall Not Pass", `PhabricatorPolicyRequestExceptionHandler`) of projects, revisions, diffs, files, Herald rules and transcripts, build plans and steps, dashboards, panels, repositories, users and their activity logs, and of "Can Lock Project Membership" and "Can Disable Users", render in the Phabricator style (`crates/phab-web/src/error_pages.rs`); the modern style shows its own 404 and "Access Denied" pages. Since 2026-12-13, the policy exceptions of objects and applications the viewer sees explain custom policies with their rules (`PhabricatorPolicyRulesView`, as `rejectObject()` renders it) and projects the viewer can't see (`Members of the project "Restricted Project"`). Since 2026-12-14, the policy exceptions of projects and repositories in a space the viewer can't see (the rejection alone, `rejectObjectFromSpace()`, titled "Unknown Object (Project)" as the handle query can't load it), of applications the viewer can't see ("Restricted Application", on the revision and diff pages) and of extended policies (a revision hidden by its repository: its own view policy, as `DifferentialRevisionQuery` rejects it; a diff without a revision hidden by its repository: the repository's view policy, `applyExtendedPolicyChecks()`, on its page and in Conduit) render too. Project and repository searches and repository management with Spaces go to PHP.
 
+Image caches (2026-12-22, `wip/image-cache`): on every page Rust draws, a profile image the cache lacks ("profile images PHP hasn't cached" in the rows below) is computed and its `user_cache` row written as PHP writes it, and favicons the general cache lost are found from the transforms PHP stored and cached again; avatars PHP must compose, favicons PHP must draw and the viewer's stale picture on pages which don't draw it first still go to PHP.
+
 ## Conduit methods
 
 ### Audit
@@ -209,9 +211,9 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 | `user.edit` | stable | Rust | write: `disabled` and `approved` on users given by ID or PHID, and PHP's exceptions for unknown users and values which aren't booleans, its validation errors and its policy exceptions ("Can Disable Users", `CAN_EDIT` of an empty edit of another user; global policies) (`parity/writes/users-alice.json`, alice's token, and `users-admin.json`); left to PHP: custom fields, `mfa`, monograms, creating users. Since 2026-12-20 real names with letters other than ASCII that PHP's `mbstring` lowercases as Rust does (`phab_auth::user::is_tokenizable()`; a capital sigma, whose lowercase depends on its place, stays PHP's). |
 | `user.enable` | deprecated | Rust |  |
 | `user.find` | deprecated | shadowed |  |
-| `user.query` | frozen | shadowed |  |
+| `user.query` | frozen | shadowed | since 2026-12-22 (`wip/image-cache`): profile images the cache lacks are computed (`phab-web`'s `ProfileImageUris`) and their `user_cache` rows written as PHP writes them (not in shadow traffic), `parity/writes/image-cache.json`; avatars PHP composes stay PHP's |
 | `user.search` | stable | shadowed | the fulltext `query` constraint since 2026-12-21 (as `differential.revision.search`) |
-| `user.whoami` | stable | shadowed |  |
+| `user.whoami` | stable | shadowed | since 2026-12-22 (`wip/image-cache`): the caller's profile image computed and cached when the cache lacks it, as `user.query` |
 
 ### PHID
 
@@ -735,7 +737,7 @@ Error pages (2026-12-11): on every route Rust serves, PHP's 404 page (`Aphront40
 |---|---|---|---|
 | `/status/` | `PhabricatorStatusController` | ported, not routed | 2026-12-17 (`system/status.rs`): `ALIVE`, as PHP's page (without the anonymous `phsid` cookie PHP sets); nginx keeps it on PHP so that the health check fails when PHP does |
 | `/debug/` | `PhabricatorDebugController` | not ported | debug page (off in production) |
-| `/favicon*ico` | `PhabricatorFaviconController` | partial | the redirect to the 64x64 icon PHP composed and stored (`file_transformedfile`, its cache key checked against PHP's); composing it, custom `ui.favicons` and other sites 421 |
+| `/favicon*ico` | `PhabricatorFaviconController` | partial | the redirect to the 64x64 icon PHP composed and stored (`file_transformedfile`, its cache key checked against PHP's); since 2026-12-22 (`wip/image-cache`) the cached URI first, and a missing cache row written as PHP writes it (`phui::page::favicon_uris()`, `parity/web-writes/image-cache.json`); composing it, custom `ui.favicons` and other sites 421 |
 | `/robots*txt` | `PhabricatorRobotsPlatformController` | Rust | PHP's rules, bytes and cache headers; hosts PHP's platform site doesn't serve 421 |
 | `/services/encoding/` | `PhabricatorSystemSelectEncodingController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); the dialog (it lists `mb_list_encodings()`, which depends on PHP's build), invalid CSRF tokens and array values 421 |
 | `/services/highlight/` | `PhabricatorSystemSelectHighlightController` | partial | the dialog's post (`AphrontAjaxResponse`, byte for byte); since 2026-12-22 the dialog in PHP's markup, as JSON to `JX.Workflow` and as a page in the Phabricator style (`system/services.rs`); a configured `pygments.dropdown-choices`, invalid CSRF tokens and array values 421. `parity/web-writes/services-dialogs.json`, `-alice` |

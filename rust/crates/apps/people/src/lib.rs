@@ -30,7 +30,21 @@ pub fn register(registry: &mut Registry) {
     registry.register(edit::UserEdit);
     registry.register(edit::UserEnable);
     registry.register(find::UserFind);
-    registry.register(query::UserQuery);
+    registry.register(query::UserQuery::default());
     registry.register(search::UserSearch);
-    registry.register(whoami::UserWhoAmI);
+    registry.register(whoami::UserWhoAmI::default());
+}
+
+/// Registers `user.query` and `user.whoami` again, with what computes the
+/// profile images the cache lacks.
+pub fn register_profile_images(
+    registry: &mut Registry,
+    images: &std::sync::Arc<dyn profile_image::ProfileImages>,
+) {
+    registry.register(query::UserQuery {
+        images: Some(images.clone()),
+    });
+    registry.register(whoami::UserWhoAmI {
+        images: Some(images.clone()),
+    });
 }

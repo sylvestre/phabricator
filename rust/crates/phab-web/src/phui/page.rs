@@ -337,11 +337,47 @@ fn cache_namespace(config: &Config) -> Result<String, PageError> {
     }
 }
 
-/// The favicons PHP cached; PHP builds and caches missing ones. Without
+/// The favicons, as `PhabricatorFaviconRefQuery` gives them. Without
 /// `with_message`, the one with the unread dot is left empty: only the
 /// notification menu, which logged-out viewers of public installs don't
 /// have, asks for it.
 async fn favicons<S: WebState>(state: &S, with_message: bool) -> Result<[String; 5], PageError> {
+    let keys = favicon_keys(state.config())?;
+    let wanted: Vec<(String, u32, Option<&str>)> = keys
+        .into_iter()
+        .zip(FAVICONS)
+        .take(if with_message { 5 } else { 4 })
+        .map(|(key, (size, emblem))| (key, size, emblem))
+        .collect();
+    let mut found = favicon_uris(state, &wanted).await?;
+    if !with_message {
+        found.push(String::new());
+    }
+    found
+        .try_into()
+        .map_err(|_| PageError::Fallback("favicons PHP must cache"))
+}
+
+/// `PhabricatorFaviconRefQuery::execute()` for square refs (`(cache key
+/// without the namespace, size, emblem)`): the URIs the immutable cache
+/// holds (`cache_general`; Rust can't read PHP's APC, which PHP reads
+/// first), and those it lacks as `PhabricatorFaviconRef::newURI()` finds
+/// them when PHP stored the favicon before (the transform of its template
+/// named by the key: `loadCachedFile()`), which are then written to the
+/// cache as `PhabricatorKeyValueDatabaseCache::setKeys()` writes them. The
+/// cache rows go when the general cache is collected (after 30 days), and
+/// PHP, which finds them in APC, writes them again only from a PHP-FPM
+/// which just started: without this, every page fell back until then.
+///
+/// A favicon PHP must compose (no stored transform: GD draws it, which
+/// Rust can't do byte for byte), a template PHP must create (its builtin
+/// file), custom templates (`ui.favicons`) and unusual cache rows (other
+/// formats, a TTL) go to PHP, before anything is written.
+pub(crate) async fn favicon_uris<S: WebState>(
+    state: &S,
+    wanted: &[(String, u32, Option<&str>)],
+) -> Result<Vec<String>, PageError> {
+    let must_cache = || PageError::Fallback("favicons PHP must cache");
     let config = state.config();
     let namespace = cache_namespace(config)?;
     let database = state.database();
@@ -349,34 +385,87 @@ async fn favicons<S: WebState>(state: &S, with_message: bool) -> Result<[String;
         "SELECT cacheData, cacheFormat, cacheExpires FROM {} WHERE cacheKeyHash = ? AND cacheKey = ?",
         database.table("cache", "cache_general")
     );
-    let mut found = Vec::new();
-    let keys = favicon_keys(config)?;
-    for (index, key) in keys.into_iter().enumerate() {
-        if index == 4 && !with_message {
-            found.push(String::new());
-            continue;
-        }
+    let mut found = Vec::with_capacity(wanted.len());
+    let mut missing = Vec::new();
+    for (index, (key, _, _)) in wanted.iter().enumerate() {
         let key = format!("{namespace}{key}");
         let row = phab_db::sqlx::query(&sql)
             .bind(phab_core::hash::digest_for_index(key.as_bytes()))
             .bind(&key)
             .fetch_optional(database.pool())
             .await
-            .map_err(phab_db::DbError::from)?
-            .ok_or(PageError::Fallback("favicons PHP must cache"))?;
+            .map_err(phab_db::DbError::from)?;
+        let Some(row) = row else {
+            found.push(String::new());
+            missing.push(index);
+            continue;
+        };
         if phab_db::rows::text(&row, "cacheFormat")? != "raw"
             || phab_db::rows::opt_int(&row, "cacheExpires")?.is_some_and(|expires| expires != 0)
         {
-            return Err(PageError::Fallback("favicons PHP must cache"));
+            return Err(must_cache());
         }
-        found.push(
-            phab_db::rows::opt_text(&row, "cacheData")?
-                .ok_or(PageError::Fallback("favicons PHP must cache"))?,
-        );
+        found.push(phab_db::rows::opt_text(&row, "cacheData")?.ok_or_else(must_cache)?);
     }
-    found
-        .try_into()
-        .map_err(|_| PageError::Fallback("favicons PHP must cache"))
+    if missing.is_empty() {
+        return Ok(found);
+    }
+    match config.value("ui.favicons") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::Array(custom)) if custom.is_empty() => {}
+        Some(_) => return Err(PageError::Fallback("custom favicons PHP must cache")),
+    }
+    let mut writes = Vec::with_capacity(missing.len());
+    for index in missing {
+        let (key, size, _) = &wanted[index];
+        let template_key = phab_app_project::typeahead::builtin_file_key(favicon_template(*size))?;
+        let templates =
+            phab_app_files::load_builtins(database, std::slice::from_ref(&template_key)).await?;
+        let template = templates
+            .get(&template_key)
+            .ok_or(PageError::Fallback("a favicon template PHP creates"))?;
+        let file = phab_app_files::transforms(database, std::slice::from_ref(template), key)
+            .await?
+            .remove(&template.phid)
+            .ok_or(PageError::Fallback("a favicon PHP composes"))?;
+        let uri = file.view_uri(config);
+        writes.push((format!("{namespace}{key}"), uri.clone()));
+        found[index] = uri;
+    }
+    if !config.is_read_only() {
+        let sql = format!(
+            "INSERT INTO {} (cacheKeyHash, cacheKey, cacheFormat, cacheData, cacheCreated, \
+             cacheExpires) VALUES {} ON DUPLICATE KEY UPDATE cacheKey = VALUES(cacheKey), \
+             cacheFormat = VALUES(cacheFormat), cacheData = VALUES(cacheData), \
+             cacheCreated = VALUES(cacheCreated), cacheExpires = VALUES(cacheExpires)",
+            database.table("cache", "cache_general"),
+            vec!["(?, ?, 'raw', ?, ?, NULL)"; writes.len()].join(", ")
+        );
+        let mut query = phab_db::sqlx::query(&sql);
+        for (key, uri) in &writes {
+            query = query
+                .bind(phab_core::hash::digest_for_index(key.as_bytes()))
+                .bind(key)
+                .bind(uri.as_bytes())
+                .bind(state.now());
+        }
+        query
+            .execute(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+    }
+    Ok(found)
+}
+
+/// `PhabricatorFaviconRef::newTemplateFile()` of a square icon without an
+/// emblem among the builtin resources (all defaults): the one whose width
+/// is the closest, a larger one before a smaller one.
+fn favicon_template(size: u32) -> &'static str {
+    FAVICON_RESOURCES
+        .iter()
+        .filter(|(_, _, emblem)| emblem.is_none())
+        .min_by_key(|(_, width, _)| (u32::from(*width < size), width.abs_diff(size)))
+        .map_or("favicon/default-76x76.png", |(source, _, _)| source)
 }
 
 /// `PhabricatorSetupCheck::getOpenSetupIssueKeys()` as the menu counts

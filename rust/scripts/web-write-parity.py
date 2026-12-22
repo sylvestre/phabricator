@@ -66,6 +66,10 @@ Rust keeps in its own layout after a form, as a write may be behind them,
 aren't PHP's by design. The session's own row is ignored: both sides extend it when
 they load the user.
 
+As in `write-parity.py`, a corpus compares the caches its scenarios name
+in `compare`, and `"reload_php": true` reloads PHP-FPM (empties APC)
+before each side's request and after the scenario.
+
 A side is `php` (through nginx, with X-Phab-Skip-Rust) or `rust` (the
 Rust service itself, from inside the PHP container, without following
 redirects). When Rust answers 421, it left the form to PHP: the scenario
@@ -621,6 +625,8 @@ def run_side(side, scenario, phsid, token, state):
     for statement in scenario.get("sql", []):
         WP.sh(["docker", "exec", "-i", WP.DB, "sh", "-c",
                f"{WP.MYSQL} 2>/dev/null"], stdin=expand(statement).encode())
+    if scenario.get("reload_php"):
+        WP.reload_php()
     result = post(side, scenario, phsid, token)
     finished = int(time.time())
     save_page(side, scenario, result)
@@ -650,6 +656,7 @@ def main():
 
     token = csrf_token(args.phsid, args.csrf_page)
     WP.sh(["docker", "exec", WP.PHP, "/app/phabricator/bin/phd", "stop"])
+    WP.IGNORED.difference_update(WP.compare_tables(args.files))
     state = WP.Snapshots(args.snapshots)
     KNOWN_PHIDS.update(state.known)
     failures = 0
@@ -665,6 +672,12 @@ def main():
                     results = [run_side(side, scenario, args.phsid,
                                         scenario_token, state)
                                for side in sides]
+                    if scenario.get("reload_php"):
+                        # Empty APC again, and undo what PHP writes on its first
+                        # request.
+                        state.begin()
+                        WP.reload_php()
+                        state.finish(False)
                     if None in results:
                         print(f"left to PHP: {scenario['name']} "
                               f"({WP.last_fallback})")

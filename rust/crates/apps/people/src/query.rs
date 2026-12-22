@@ -189,7 +189,11 @@ async fn away_until(
 }
 
 /// `user.query`.
-pub struct UserQuery;
+#[derive(Default)]
+pub struct UserQuery {
+    /// What computes a profile image the cache lacks.
+    pub images: Option<std::sync::Arc<dyn profile_image::ProfileImages>>,
+}
 
 impl Method for UserQuery {
     fn name(&self) -> &'static str {
@@ -231,18 +235,16 @@ impl Method for UserQuery {
             )
             .await?;
             let users: Vec<User> = phab_auth::user::load_users_by_phid(database, &phids).await?;
+            let users: Vec<User> = phids
+                .iter()
+                .filter_map(|phid| users.iter().find(|user| &user.phid == phid).cloned())
+                .collect();
+            let images =
+                profile_image::uris_for_conduit(self.images.as_ref(), request, &users).await?;
             let mut results = Vec::with_capacity(phids.len());
-            for phid in &phids {
-                let Some(user) = users.iter().find(|user| &user.phid == phid) else {
-                    continue;
-                };
-                let image = profile_image::cached_uri(database, &context.config, user)
-                    .await?
-                    .ok_or(MethodError::Unsupported(
-                        "profile image cache needs a rebuild",
-                    ))?;
+            for (user, image) in users.iter().zip(&images) {
                 let email = primary_email(database, user).await?;
-                let mut result = user_information(&context.config, user, &image, email.as_ref())?;
+                let mut result = user_information(&context.config, user, image, email.as_ref())?;
                 if let Value::Object(map) = &mut result {
                     map.remove("primaryEmail");
                     if let Some(until) = away_until(database, &user.phid, request.now).await? {
