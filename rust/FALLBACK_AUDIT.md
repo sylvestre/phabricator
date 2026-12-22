@@ -245,6 +245,33 @@ Evidence: `page-compare.py --viewer-pages realdata` (306 pages: the 12 changeset
 
 Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2003 / 49 / 0 (as before); page-compare on a fresh copy alice 850 / 10 / 4, admin 908 / 20 / 4 (906 / 22 / 4 before), common 63 / 16 / 0, `--imported` 855 / 22 / 4, `realdata` 302 / 0 / 4, `realdata-anonymous` 177 / 0 / 5 (D9115's).
 
+## Logged-out visitors and project timelines (`wip/logged-out-3`)
+
+From `rust-port` 1450c756b8, the same sweep as a logged-out visitor (fab60, public after `seed-public-install.sh`) and warm as alice, admin, emilio and valentin (fab61, fresh).
+
+Visitor, before: Rust drew 636 of 2,916 URLs; "logged out" 2,263 (changesets 914, feed stories 553, people's revisions and commits 184, diffs 165, revision inline and path lists 134, project members, subprojects and manage pages 114, `/file/info/` 113, Herald transcripts 60, lists 19, Diffusion manage 3, comment histories 2, buildables 2), "handles Rust can't render" 8 (D9112, D9125), the project timelines 2, the seeded commits 7.
+
+Ported:
+
+1. **PHP's login page for its users-only controllers** (`shouldAllowPublic()` false, checked one by one): the `UsersOnly` extractor sends a visitor to the login page before anything loads (feed stories, people's revisions, commits and activity logs, Herald transcripts and their list, project members, revision affected paths, `/mail/`, Diffusion identities, `/diffusion/<id>/manage/`).
+2. **Standalone changesets** (page only; the Ajax answers write view state and stay PHP's), **diffs**, **revision inline lists**, **project Manage and subproject pages**, **`/file/info/<phid>/`** (now an absolute `Location`, as PHP; files attached to visible objects are visible to a visitor, `hasAutomaticCapability()`), and the login page for a diff the visitor can't see.
+3. **The user directory**: "Browse User Directory" (`people.browse`, default `users`) read from the application's policies; a visitor without it gets the login page.
+4. **Restricted reviewers**: a project reviewer the viewer can't see is "Restricted Project" with PHP's hovercard (D9112, D9125).
+5. **Project timelines**: creation, icon and color transactions, policies (global ones, projects the viewer sees, at creation and changed) and member and watcher edges, grouped as `groupDisplayTransactions()` does (`project_manage_page.rs`).
+
+Visitor, after (fab60): Rust draws 2,829 of 2,918 URLs; 89 go to PHP:
+
+| Reason | Pages | Why it stays PHP's |
+|---|---|---|
+| logged out: changesets and diffs PHP answers 404 or 500 | 65 | PHP's error pages for visitors (Rust draws them for users only) |
+| logged out: lists | 13 | the application lists of Differential, Herald, Files, Harbormaster, dashboards, applications, Conduit, flags, `/transactions/editengine/` for visitors (search engines with saved queries) |
+| logged out: comment histories, buildables | 4 | the history dialog's page and Harbormaster buildables for visitors |
+| a commit Git can't read, unpublished commits, commits Diffusion hasn't imported | 7 | the seeded commits (as for users) |
+
+Warm, after (fab61): 21 URLs (76 requests) fall back, 36 (109) before; per viewer alice 19, admin 21, emilio and valentin 18. The project timelines (15) are gone; what stays: Mercurial commits (10), the seeded commits (7), `/people/logs/` and `/transactions/editengine/` (2), a removed comment (1), `/settings/` (1).
+
+Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 104 visitor pages of this branch (`VISITOR_PAGES`); project pages compared as admin and as a visitor (`/project/manage/1-5/`, `/project/view/1-5/`, `/project/profile/1-5/`, `/tag/secure-revision/`: same).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
