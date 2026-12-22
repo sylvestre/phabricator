@@ -241,30 +241,110 @@ impl Engine<'_> {
             .is_some())
     }
 
+    /// `getDefaultQueryKey()` of a logged-in viewer: the first query the
+    /// viewer, then everyone, pinned (`search_namedqueryconfig`, by
+    /// `getStrengthSortVector()`: personal first, then by ID) which is
+    /// one of the enabled queries, or else the first enabled query.
+    pub(crate) async fn default_key<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        named: &[NamedQuery],
+    ) -> Result<Option<String>, PageError> {
+        let enabled = enabled_queries(self.class, &self.builtins_of(false), named);
+        let database = state.database();
+        let sql = format!(
+            "SELECT id, scopePHID, properties FROM {} WHERE engineClassName = ? \
+             AND scopePHID IN (?, 'scope.global')",
+            database.table("search", "search_namedqueryconfig")
+        );
+        let rows = phab_db::sqlx::query(&sql)
+            .bind(self.class)
+            .bind(viewer.user.phid.as_str())
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        let mut configs = Vec::new();
+        for row in &rows {
+            use phab_db::rows;
+            let id = rows::int(row, "id")?;
+            let is_global = rows::text(row, "scopePHID")? == "scope.global";
+            let properties: serde_json::Value =
+                serde_json::from_str(&rows::text(row, "properties")?)
+                    .map_err(|_| PageError::Fallback("unusual pinned queries"))?;
+            // `getConfigProperty()` of a dictionary; a key which isn't a
+            // string is an array key PHP casts (or a warning).
+            let pinned = match properties {
+                serde_json::Value::Object(map) => match map.get("pinned") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(key))
+                        if !key.is_empty() && !key.bytes().all(|byte| byte.is_ascii_digit()) =>
+                    {
+                        Some(key.clone())
+                    }
+                    Some(_) => return Err(PageError::Fallback("unusual pinned queries")),
+                },
+                serde_json::Value::Array(items) if items.is_empty() => None,
+                _ => return Err(PageError::Fallback("unusual pinned queries")),
+            };
+            configs.push(((is_global, id), pinned));
+        }
+        configs.sort_by_key(|(order, _)| *order);
+        for (_, pinned) in configs {
+            if let Some(pinned) = pinned
+                && enabled.iter().any(|(key, _)| *key == pinned)
+            {
+                return Ok(Some(pinned));
+            }
+        }
+        Ok(enabled.into_iter().next().map(|(key, _)| key))
+    }
+
+    /// The default query of the engine's page (`key` is `None`, the
+    /// request without query data) when it is a query the viewer saved
+    /// and named, which the engine shows as that saved query's page
+    /// (see [`Self::check_saved()`]); `None` for a builtin default query,
+    /// which [`Self::check()`] gives, and for logged-out visitors.
+    pub(crate) async fn saved_default<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        key: Option<&str>,
+    ) -> Result<Option<String>, PageError> {
+        if key.is_some() || viewer.is_anonymous() {
+            return Ok(None);
+        }
+        viewer
+            .require_application(state, self.application.class)
+            .await?;
+        let named = load_named_queries(state, viewer).await?;
+        let default = self.default_key(state, viewer, &named).await?;
+        Ok(default.filter(|key| self.builtin(Some(key)).is_none()))
+    }
+
     /// The checks of a page of the engine which isn't a builtin query
     /// (`query/advanced/`, or `query/<saved>/` of a saved query): the
-    /// viewer may use the application, and a query they named (whose page
-    /// PHP titles with its name) is PHP's.
+    /// viewer may use the application. A query they named
+    /// (`loadEnabledNamedQueries()` holds it) gives its name, which titles
+    /// its page (`processSearchRequest()`'s `$named_query`).
     pub(crate) async fn check_saved<S: WebState>(
         &self,
         state: &S,
         viewer: &WebUser,
         saved: Option<&str>,
-    ) -> Result<(), PageError> {
+    ) -> Result<Option<String>, PageError> {
         viewer
             .require_application(state, self.application.class)
             .await?;
-        if let Some(saved) = saved {
-            let named = load_named_queries(state, viewer).await?;
-            if self
-                .enabled_queries(&named)
-                .iter()
-                .any(|(key, _)| key == saved)
-            {
-                return Err(PageError::Fallback("a named saved query"));
-            }
-        }
-        Ok(())
+        let Some(saved) = saved else {
+            return Ok(None);
+        };
+        let named = load_named_queries(state, viewer).await?;
+        Ok(self
+            .enabled_queries(&named)
+            .into_iter()
+            .find(|(key, _)| key == saved)
+            .map(|(_, name)| name))
     }
 
     /// The builtin query of a request for `key` (`None` for the
@@ -302,21 +382,35 @@ impl Engine<'_> {
             self.builtin(key)
         }
         .ok_or(PageError::Fallback("a saved search query"))?;
-        // A pinned query is the default one; named queries only change the
-        // navigation, which [`Frame`] loads.
-        if self.has_pinned_queries(state, viewer).await? {
-            return Err(PageError::Fallback("saved search queries"));
-        }
-        // The default query (`getDefaultQueryKey()`, without a pinned
-        // one) is the first enabled query, which may not be the builtin.
         let named = load_named_queries(state, viewer).await?;
-        if key.is_none()
-            && enabled_queries(self.class, &self.builtins_of(viewer.is_anonymous()), &named)
-                .first()
-                .is_none_or(|(first, _)| first != builtin.0)
-        {
-            return Err(PageError::Fallback("a saved default query"));
-        }
+        let builtin = if viewer.is_anonymous() {
+            // A pinned query is the default one; named queries only change
+            // the navigation, which [`Frame`] loads.
+            if self.has_pinned_queries(state, viewer).await? {
+                return Err(PageError::Fallback("saved search queries"));
+            }
+            // The default query (`getDefaultQueryKey()`, without a pinned
+            // one) is the first enabled query, which may not be the
+            // builtin.
+            if key.is_none()
+                && enabled_queries(self.class, &self.builtins_of(true), &named)
+                    .first()
+                    .is_none_or(|(first, _)| first != builtin.0)
+            {
+                return Err(PageError::Fallback("a saved default query"));
+            }
+            builtin
+        } else if key.is_none() {
+            // `getDefaultQueryKey()`: a pinned query, or the first enabled
+            // one; a query the viewer saved is the engine's to show
+            // ([`Self::saved_default()`]).
+            let default = self.default_key(state, viewer, &named).await?;
+            default
+                .and_then(|default| self.builtin(Some(&default)))
+                .ok_or(PageError::Fallback("a saved default query"))?
+        } else {
+            builtin
+        };
         // A builtin a named query disabled, or a query of the viewer with
         // the builtin's key: PHP's title and form follow
         // `loadEnabledNamedQueries()`, which doesn't name the builtin.
@@ -712,6 +806,36 @@ pub(crate) fn enabled_queries(
     builtins: &[(&'static str, &'static str)],
     named: &[NamedQuery],
 ) -> Vec<(String, String)> {
+    all_queries(class, builtins, named)
+        .into_iter()
+        .filter(|query| !(query.is_builtin && query.is_disabled))
+        .map(|query| (query.key, query.name))
+        .collect()
+}
+
+/// A query of `loadAllNamedQueries()`: a row of `search_namedquery`, or a
+/// builtin query no row names (without ID).
+#[derive(Debug, Clone)]
+pub(crate) struct ListedQuery {
+    pub(crate) id: Option<i64>,
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) is_builtin: bool,
+    pub(crate) is_disabled: bool,
+    /// `isGlobal()`: a builtin, or a row of the global scope.
+    pub(crate) is_global: bool,
+}
+
+/// `loadAllNamedQueries()` of the engine `class`: the viewer's and the
+/// global rows, builtins renamed as the engine names them (or dropped
+/// when it has no such builtin), in their order
+/// (`getNamedQuerySortVector()`: the viewer's own first, then by sequence
+/// and ID), then the builtins no row names.
+pub(crate) fn all_queries(
+    class: &str,
+    builtins: &[(&'static str, &'static str)],
+    named: &[NamedQuery],
+) -> Vec<ListedQuery> {
     let mut builtins: Vec<(&str, &str)> = builtins.to_vec();
     let mut kept: Vec<(&NamedQuery, String)> = Vec::new();
     for row in named.iter().filter(|row| row.engine == class) {
@@ -729,13 +853,22 @@ pub(crate) fn enabled_queries(
     }
     kept.sort_by_key(|(row, _)| (row.is_global(), row.sequence, row.id));
     kept.into_iter()
-        .filter(|(row, _)| !(row.is_builtin && row.is_disabled))
-        .map(|(row, name)| (row.key.clone(), name))
-        .chain(
-            builtins
-                .into_iter()
-                .map(|(key, name)| (key.to_owned(), name.to_owned())),
-        )
+        .map(|(row, name)| ListedQuery {
+            id: Some(row.id),
+            key: row.key.clone(),
+            name,
+            is_builtin: row.is_builtin,
+            is_disabled: row.is_disabled,
+            is_global: row.is_global(),
+        })
+        .chain(builtins.into_iter().map(|(key, name)| ListedQuery {
+            id: None,
+            key: key.to_owned(),
+            name: name.to_owned(),
+            is_builtin: true,
+            is_disabled: false,
+            is_global: true,
+        }))
         .collect()
 }
 
@@ -840,6 +973,11 @@ pub(crate) struct Saved {
     /// The saved query's key: the page is titled by the caller ("Advanced
     /// Search"), its form shows, and "Advanced Search" is selected.
     pub(crate) key: Option<String>,
+    /// The name of the saved query `key` when the viewer named it
+    /// ([`Engine::check_saved()`]): it titles the page, the form is
+    /// hidden as a builtin query's, without "Save Query", and its
+    /// navigation item is selected.
+    pub(crate) name: Option<String>,
     /// `PHUIPagerView`'s links, when it shows: label, URI and whether it
     /// is the current page.
     pub(crate) offset_pager: Option<Vec<(String, String, bool)>>,
@@ -897,6 +1035,30 @@ pub(crate) fn has_query_data(query: Option<&str>) -> bool {
     form_urlencoded::parse(query.unwrap_or_default().as_bytes()).any(|(key, _)| {
         !matches!(key.as_ref(), "before" | "after" | "nux" | "overheated") && !key.starts_with("__")
     })
+}
+
+/// `renderNewUserView()` on an engine's default page (no query key): an
+/// engine with a new user view shows it instead of an empty result list
+/// when its omnipotent query loads no object at all (`table`, as
+/// `(database, table)`, is empty), which is left to PHP.
+pub(crate) async fn require_objects<S: WebState>(
+    state: &S,
+    (database_name, table): (&str, &str),
+) -> Result<(), PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} LIMIT 1",
+        database.table(database_name, table)
+    );
+    if phab_db::sqlx::query(&sql)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(DbError::from)?
+        .is_none()
+    {
+        return Err(PageError::Fallback("the new user view"));
+    }
+    Ok(())
 }
 
 /// The message of `PhabricatorInvalidQueryCursorException` for a cursor
@@ -1043,6 +1205,28 @@ pub(crate) fn render_saved<S: WebState>(
         new_user,
     } = query;
     let query_key = saved.key.clone().unwrap_or_else(|| key.to_owned());
+    // A named saved query: titled with its name, its form without "Save
+    // Query" (`!$named_query`).
+    let named = saved.key.is_some() && saved.name.is_some();
+    let title: String = match &saved.name {
+        Some(name) if named => name.clone(),
+        _ => title.to_owned(),
+    };
+    let controls: Vec<Control> = if named {
+        controls
+            .into_iter()
+            .map(|control| match control {
+                Control::SubmitButton { value, button }
+                    if button.text.as_deref() == Some("Save Query") =>
+                {
+                    Control::Submit { value }
+                }
+                other => other,
+            })
+            .collect()
+    } else {
+        controls
+    };
     // "Use Results" (`newBuiltinUseActions()`).
     let run = !saved.advanced;
     // The query raised an exception: no results, actions or pager.
@@ -1091,7 +1275,7 @@ pub(crate) fn render_saved<S: WebState>(
         );
     }
     let header = Header {
-        text: title.to_owned(),
+        text: title.clone(),
         profile: true,
         action_links,
         ..Header::default()
@@ -1117,7 +1301,7 @@ pub(crate) fn render_saved<S: WebState>(
                     engine.application_uri,
                     if saved.from_request { "" } else { &query_key }
                 ),
-                open: saved.key.is_some(),
+                open: saved.key.is_some() && !named,
             },
             form,
         ));
@@ -1221,14 +1405,16 @@ pub(crate) fn render_saved<S: WebState>(
             icon: None,
         }))
         .chain(std::iter::once(Crumb {
-            name: title.to_owned(),
+            name: title.clone(),
             href: None,
             icon: None,
         }))
         .collect(),
         crumbs_border: true,
         nav: Some(SideNav {
-            items: if saved.key.is_some() || saved.advanced {
+            items: if named {
+                engine.frame_navigation(frame, Some(&query_key))
+            } else if saved.key.is_some() || saved.advanced {
                 engine.navigation_advanced(frame)
             } else {
                 engine.frame_navigation(frame, Some(key))
@@ -1249,15 +1435,16 @@ pub(crate) fn render_saved<S: WebState>(
     ))
 }
 
-/// One list of `processEditRequest()`'s page (`newQueryListView()`): the
-/// builtin queries of the engine, which are global, or none (the personal
-/// list, the viewer having saved nothing). `can_edit` gives the list its
-/// ID and the reorder behavior, and the items their "Disable" and
-/// "Builtin" actions and their grip.
+/// One list of `processEditRequest()`'s page (`newQueryListView()`):
+/// the viewer's personal queries, or the global ones (builtins and the
+/// global scope's rows). `can_edit` gives the list its ID and the reorder
+/// behavior, and the items their "Delete", "Disable" or "Enable",
+/// "Edit" or "Builtin" actions and their grip; a disabled query is shown
+/// disabled to those who can edit it and left out for the others.
 fn query_list_box(
     resources: &mut Resources,
     engine: &Engine<'_>,
-    (name, builtins): (&str, &[(&'static str, &'static str)]),
+    (name, queries): (&str, &[ListedQuery]),
     default_key: Option<&str>,
     can_edit: bool,
 ) -> String {
@@ -1281,7 +1468,11 @@ fn query_list_box(
         list.view.id = Some(list_id);
     }
     let class = engine.class;
-    for (key, name) in builtins {
+    for query in queries {
+        let key = query.key.as_str();
+        if query.is_disabled && !can_edit {
+            continue;
+        }
         let action = |name: &str, icon: String, href: Option<String>| ListItem {
             kind: "type-link",
             name: Some(name.to_owned()),
@@ -1291,19 +1482,26 @@ fn query_list_box(
         };
         let mut actions = Vec::new();
         if can_edit {
+            let (icon, disable_name) = if query.is_builtin && query.is_disabled {
+                ("fa-plus", "Enable")
+            } else if query.is_builtin {
+                ("fa-times", "Disable")
+            } else {
+                ("fa-times", "Delete")
+            };
+            let disable_href = match query.id {
+                Some(id) => format!("/search/delete/id/{id}/"),
+                None => format!("/search/delete/key/{key}/{class}/"),
+            };
             actions.push(ListItem {
                 view: TagView {
                     workflow: true,
                     ..TagView::default()
                 },
-                ..action(
-                    "Disable",
-                    "fa-times".to_owned(),
-                    Some(format!("/search/delete/key/{key}/{class}/")),
-                )
+                ..action(disable_name, icon.to_owned(), Some(disable_href))
             });
         }
-        let color = if default_key == Some(*key) {
+        let color = if default_key == Some(key) {
             "green"
         } else {
             ""
@@ -1313,6 +1511,7 @@ fn query_list_box(
                 workflow: true,
                 ..TagView::default()
             },
+            disabled: query.is_disabled,
             ..action(
                 "Make Default",
                 format!("fa-thumb-tack {color}"),
@@ -1320,14 +1519,22 @@ fn query_list_box(
             )
         });
         if can_edit {
-            actions.push(ListItem {
-                disabled: true,
-                ..action("Builtin", "fa-lock lightgreytext".to_owned(), None)
+            actions.push(match query.id.filter(|_| !query.is_builtin) {
+                None => ListItem {
+                    disabled: true,
+                    ..action("Builtin", "fa-lock lightgreytext".to_owned(), None)
+                },
+                Some(id) => action(
+                    "Edit",
+                    "fa-pencil".to_owned(),
+                    Some(format!("/search/edit/id/{id}/")),
+                ),
             });
         }
         list.items.push(ObjectItem {
-            header: (*name).to_owned(),
+            header: query.name.clone(),
             href: Some(format!("{}query/{key}/", engine.base)),
+            disabled: query.is_disabled,
             actions,
             grippable: Some(can_edit),
             sigils: vec!["named-query".to_owned()],
@@ -1343,10 +1550,9 @@ fn query_list_box(
 }
 
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
-/// page, with the viewer's personal queries and the global ones. Only the
-/// page of a viewer who saved, reordered and pinned nothing of the engine
-/// (whose global queries are the builtins, the first the default) is
-/// drawn; the others are PHP's.
+/// page, with the viewer's personal queries and the global ones
+/// (`loadAllNamedQueries()`), the default query's pin green
+/// (`getDefaultQueryKey()`).
 pub(crate) async fn manage<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1357,31 +1563,25 @@ pub(crate) async fn manage<S: WebState>(
     viewer
         .require_application(state, engine.application.class)
         .await?;
-    if phab_app_harbormaster::web::has_named_queries(
-        state.database(),
-        &viewer.user.phid,
-        engine.class,
-    )
-    .await?
-        || engine.has_pinned_queries(state, viewer).await?
-    {
-        return Err(PageError::Fallback("saved search queries"));
-    }
     let frame = Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let default_key = engine.builtin(None).map(|(key, _)| key);
+    let default_key = engine.default_key(state, viewer, &frame.named).await?;
+    let (global, personal): (Vec<ListedQuery>, Vec<ListedQuery>) =
+        all_queries(engine.class, engine.builtins, &frame.named)
+            .into_iter()
+            .partition(|query| query.is_global);
     let personal = query_list_box(
         &mut resources,
         engine,
-        ("Personal Saved Queries", &[]),
-        default_key,
+        ("Personal Saved Queries", &personal),
+        default_key.as_deref(),
         true,
     );
     let global = query_list_box(
         &mut resources,
         engine,
-        ("Global Saved Queries", engine.builtins),
-        default_key,
+        ("Global Saved Queries", &global),
+        default_key.as_deref(),
         viewer.user.is_admin,
     );
     let header = Header {
@@ -1396,7 +1596,7 @@ pub(crate) async fn manage<S: WebState>(
         &format!("{personal}{global}"),
     );
     let management_uri = format!("{}query/edit/", engine.base);
-    let mut items = engine.navigation(None);
+    let mut items = engine.frame_navigation(&frame, None);
     for item in &mut items {
         if item.href.as_deref() == Some(management_uri.as_str()) {
             item.view.classes.push("phui-list-item-selected".to_owned());
@@ -1409,7 +1609,7 @@ pub(crate) async fn manage<S: WebState>(
             application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
         }
     }
-    application_menu.extend(engine.navigation(None));
+    application_menu.extend(engine.frame_navigation(&frame, None));
     let application = engine.application;
     let page = Page {
         title: "Saved Queries".to_owned(),

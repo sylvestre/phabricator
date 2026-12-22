@@ -1,0 +1,606 @@
+[
+ {
+  "name": "web: admin opens a revision query she named",
+  "path": "/differential/query/named0000d01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens another revision query she named",
+  "path": "/differential/query/named0000d02/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens a named revision query with a cursor",
+  "path": "/differential/query/named0000d01/?after=2",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens a named revision query with a parameter it ignores",
+  "path": "/differential/query/named0000d01/?utm_source=x",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens a named fulltext revision query (PHP's)",
+  "path": "/differential/query/named0000d03/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a named query first",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a named query first, with a cursor",
+  "path": "/differential/?after=2",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens a builtin revision query beside named ones",
+  "path": "/differential/query/active/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens the saved revision queries",
+  "path": "/differential/query/edit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a builtin pinned",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"authored\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a builtin revision query with another pinned",
+  "path": "/differential/query/all/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"authored\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the saved revision queries with a builtin pinned",
+  "path": "/differential/query/edit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"authored\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a named query pinned",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"named0000d02\"}', 1, 1)",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (942, 'DifferentialRevisionSearchEngine', 'scope.global', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the saved revision queries with a named query pinned",
+  "path": "/differential/query/edit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"statuses\":[\"needs-review\",\"accepted\"],\"reviewerPHIDs\":[\"viewer()\"]}', 1, 1, 'named0000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fulltext words\"}', 1, 1, 'named0000d03')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (932, '{@admin}', 'DifferentialRevisionSearchEngine', 'Reviews & more', 'named0000d02', 1, 1, 0, 0, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (933, '{@admin}', 'DifferentialRevisionSearchEngine', 'Fulltext', 'named0000d03', 1, 1, 0, 0, 3)",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"named0000d02\"}', 1, 1)",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (942, 'DifferentialRevisionSearchEngine', 'scope.global', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a global pin",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (942, 'DifferentialRevisionSearchEngine', 'scope.global', '{\"pinned\":\"authored\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a pin of a disabled builtin",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (934, '{@admin}', 'DifferentialRevisionSearchEngine', 'Authored', 'authored', 1, 1, 1, 1, 0)",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (941, 'DifferentialRevisionSearchEngine', '{@admin}', '{\"pinned\":\"authored\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the saved revision queries, a builtin disabled and a global query",
+  "path": "/differential/query/edit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 5)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (934, '{@admin}', 'DifferentialRevisionSearchEngine', 'Active', 'active', 1, 1, 1, 1, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (935, '{@admin}', 'DifferentialRevisionSearchEngine', 'Authored', 'authored', 1, 1, 1, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (936, 'scope.global', 'DifferentialRevisionSearchEngine', 'Everyone', 'named0000d04', 1, 1, 0, 0, 3)",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{}', 1, 1, 'named0000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions, a builtin disabled and her query first",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 5)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (934, '{@admin}', 'DifferentialRevisionSearchEngine', 'Active', 'active', 1, 1, 1, 1, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (935, '{@admin}', 'DifferentialRevisionSearchEngine', 'Authored', 'authored', 1, 1, 1, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (936, 'scope.global', 'DifferentialRevisionSearchEngine', 'Everyone', 'named0000d04', 1, 1, 0, 0, 3)",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{}', 1, 1, 'named0000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens a global named revision query",
+  "path": "/differential/query/named0000d04/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"{@admin}\"],\"order\":\"updated\"}', 1, 1, 'named0000d01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (931, '{@admin}', 'DifferentialRevisionSearchEngine', 'My <revisions>', 'named0000d01', 1, 1, 0, 0, 5)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (934, '{@admin}', 'DifferentialRevisionSearchEngine', 'Active', 'active', 1, 1, 1, 1, 1)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (935, '{@admin}', 'DifferentialRevisionSearchEngine', 'Authored', 'authored', 1, 1, 1, 0, 2)",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (936, 'scope.global', 'DifferentialRevisionSearchEngine', 'Everyone', 'named0000d04', 1, 1, 0, 0, 3)",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{}', 1, 1, 'named0000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens a people query she named",
+  "path": "/people/query/named0000p01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorPeopleSearchEngine', '{\"nameLike\":\"a\"}', 1, 1, 'named0000p01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (951, '{@admin}', 'PhabricatorPeopleSearchEngine', 'People with a', 'named0000p01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the people with a named query first",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorPeopleSearchEngine', '{\"nameLike\":\"a\"}', 1, 1, 'named0000p01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (951, '{@admin}', 'PhabricatorPeopleSearchEngine', 'People with a', 'named0000p01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the people with a builtin pinned",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorPeopleSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (961, 'PhabricatorPeopleSearchEngine', '{@admin}', '{\"pinned\":\"active\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a project query she named",
+  "path": "/project/query/named0000j01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'named0000j01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (952, '{@admin}', 'PhabricatorProjectSearchEngine', 'All my projects', 'named0000j01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the projects with a named query first",
+  "path": "/project/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorProjectSearchEngine', '{}', 1, 1, 'named0000j01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (952, '{@admin}', 'PhabricatorProjectSearchEngine', 'All my projects', 'named0000j01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the projects with a builtin pinned",
+  "path": "/project/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (962, 'PhabricatorProjectSearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a Herald query she named",
+  "path": "/herald/query/named0000h01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HeraldRuleSearchEngine', '{}', 1, 1, 'named0000h01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (953, '{@admin}', 'HeraldRuleSearchEngine', 'Every rule', 'named0000h01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the Herald rules with a named query first",
+  "path": "/herald/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('HeraldRuleSearchEngine', '{}', 1, 1, 'named0000h01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (953, '{@admin}', 'HeraldRuleSearchEngine', 'Every rule', 'named0000h01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the Herald rules with a builtin pinned",
+  "path": "/herald/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'HeraldRuleSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (963, 'HeraldRuleSearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a file query she named",
+  "path": "/file/query/named0000f01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorFileSearchEngine', '{}', 1, 1, 'named0000f01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (954, '{@admin}', 'PhabricatorFileSearchEngine', 'Files', 'named0000f01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the files with a named query first",
+  "path": "/file/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorFileSearchEngine', '{}', 1, 1, 'named0000f01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (954, '{@admin}', 'PhabricatorFileSearchEngine', 'Files', 'named0000f01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the files with a builtin pinned",
+  "path": "/file/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFileSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (964, 'PhabricatorFileSearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a feed query she named",
+  "path": "/feed/query/named0000e01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorFeedSearchEngine', '{}', 1, 1, 'named0000e01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (955, '{@admin}', 'PhabricatorFeedSearchEngine', 'Everything', 'named0000e01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the feed with a named query first",
+  "path": "/feed/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorFeedSearchEngine', '{}', 1, 1, 'named0000e01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (955, '{@admin}', 'PhabricatorFeedSearchEngine', 'Everything', 'named0000e01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the feed with a builtin pinned",
+  "path": "/feed/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorFeedSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (965, 'PhabricatorFeedSearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a commit query she named",
+  "path": "/diffusion/commit/query/named0000c01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorCommitSearchEngine', '{}', 1, 1, 'named0000c01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (956, '{@admin}', 'PhabricatorCommitSearchEngine', 'Commits', 'named0000c01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the commits with a named query first",
+  "path": "/diffusion/commit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorCommitSearchEngine', '{}', 1, 1, 'named0000c01')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (956, '{@admin}', 'PhabricatorCommitSearchEngine', 'Commits', 'named0000c01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens the commits with a builtin pinned",
+  "path": "/diffusion/commit/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (966, 'PhabricatorCommitSearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens the repositories with a builtin pinned",
+  "path": "/diffusion/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
+   "INSERT INTO phabricator_search.search_namedqueryconfig (id, engineClassName, scopePHID, properties, dateCreated, dateModified) VALUES (967, 'PhabricatorRepositorySearchEngine', '{@admin}', '{\"pinned\":\"all\"}', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: admin opens a bucketed revision query she saved",
+  "path": "/differential/query/bucket000d01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens a bucketed revision query of bob",
+  "path": "/differential/query/bucket000d02/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens a bucketed revision query without responsible users (PHP's exception)",
+  "path": "/differential/query/bucket000d03/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens a revision query bucketed with needs changes",
+  "path": "/differential/query/bucket000d04/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens the advanced search of a bucketed revision query",
+  "path": "/differential/query/advanced/?query=bucket000d01",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a bucketed named query first",
+  "path": "/differential/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')",
+   "INSERT INTO phabricator_search.search_namedquery (id, userPHID, engineClassName, queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) VALUES (937, '{@admin}', 'DifferentialRevisionSearchEngine', 'My queue', 'bucket000d01', 1, 1, 0, 0, 0)"
+  ]
+ },
+ {
+  "name": "web: admin opens a bucketed revision query with a cursor",
+  "path": "/differential/query/bucket000d04/?after=2",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_namedquery WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "DELETE FROM phabricator_search.search_namedqueryconfig WHERE engineClassName = 'DifferentialRevisionSearchEngine'",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"{@bob}\"],\"bucket\":\"action-not-accepted\",\"order\":\"updated\"}', 1, 1, 'bucket000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"authorPHIDs\":[\"viewer()\"],\"bucket\":\"action\"}', 1, 1, 'bucket000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"responsiblePHIDs\":[\"viewer()\"],\"bucket\":\"action-with-needs-changes\"}', 1, 1, 'bucket000d04')"
+  ]
+ }
+]

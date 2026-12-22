@@ -1535,6 +1535,10 @@ pub struct SavedConstraints {
     pub subscribers: Vec<String>,
     /// The `projectPHIDs`.
     pub projects: Vec<String>,
+    /// `createdStart` and `createdEnd`, as epochs.
+    pub created: (Option<i64>, Option<i64>),
+    /// The fulltext `query`, not empty.
+    pub query: Option<String>,
 }
 
 /// A page of the results of a saved query of the web search form, as
@@ -1562,6 +1566,8 @@ pub async fn saved_query_paged(
         statuses: list(saved.statuses),
         subscribers: list(saved.subscribers),
         projects: list(saved.projects),
+        created: saved.created,
+        query: saved.query,
         ..Constraints::default()
     };
     let order = Order::parse(order.map(|order| json!(order)).as_ref())?;

@@ -1,0 +1,165 @@
+[
+ {
+  "name": "web: admin opens a revision query created after a date",
+  "path": "/differential/query/params000d01/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a revision query between an epoch and a date",
+  "path": "/differential/query/params000d02/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a fulltext revision query",
+  "path": "/differential/query/params000d03/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a fulltext revision query with other fields",
+  "path": "/differential/query/params000d04/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a revision query with a relative date (PHP's)",
+  "path": "/differential/query/params000d05/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a revision query with an invalid date (PHP's)",
+  "path": "/differential/query/params000d06/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens a revision query whose parameters are not JSON (PHP's)",
+  "path": "/differential/query/params000d07/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens the advanced search of a dated revision query",
+  "path": "/differential/query/advanced/?query=params000d02",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens the advanced search of a fulltext revision query",
+  "path": "/differential/query/advanced/?query=params000d04",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2020-01-01\",\"createdEnd\":\"\",\"order\":\"updated\"}', 1, 1, 'params000d01')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"1500000000\",\"createdEnd\":\"2030-06-30\"}', 1, 1, 'params000d02')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"test\"}', 1, 1, 'params000d03')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"fix crash\",\"authorPHIDs\":[\"viewer()\"],\"statuses\":[\"open()\"]}', 1, 1, 'params000d04')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"7 days ago\"}', 1, 1, 'params000d05')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"createdStart\":\"2026-13-01\"}', 1, 1, 'params000d06')",
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('DifferentialRevisionSearchEngine', '{\"query\":\"\\\"unclosed\"}', 1, 1, 'params000d07')"
+  ]
+ },
+ {
+  "name": "web: admin opens the revisions with a fulltext parameter",
+  "path": "/differential/?query=test",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: admin opens the revisions created after a date",
+  "path": "/differential/?createdStart=2021-03-04&order=oldest",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: admin opens the revisions created before an epoch",
+  "path": "/differential/?createdEnd=1600000000",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: admin opens the revisions with a relative date (PHP's)",
+  "path": "/differential/?createdStart=yesterday",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ }
+]

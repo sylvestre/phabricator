@@ -440,9 +440,6 @@ pub(crate) async fn render<S: WebState>(
         // it; what Rust leaves to PHP is checked before writing.
         engine.check_saved(state, viewer, None).await?;
         search_page::request_cursor(path, query)?;
-        if engine.has_pinned_queries(state, viewer).await? {
-            return Err(PageError::Fallback("saved search queries"));
-        }
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
@@ -450,6 +447,10 @@ pub(crate) async fn render<S: WebState>(
         .filter(|key| !matches!(*key, "advanced" | "edit") && engine.builtin(Some(key)).is_none())
     {
         return render_saved(state, viewer, headers, (path, saved, false), query).await;
+    }
+    // The default query is one the viewer saved (pinned, or first).
+    if let Some(saved) = engine.saved_default(state, viewer, key).await? {
+        return render_saved(state, viewer, headers, (path, &saved, false), query).await;
     }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
@@ -673,16 +674,15 @@ async fn render_saved<S: WebState>(
 ) -> Result<Response, PageError> {
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
+    // The default page of a query the viewer saved reads only cursors.
+    let is_default = !from_request && path == engine.base;
     let (cursor, base) = if from_request {
         search_page::request_cursor(path, query)?
     } else {
-        search_page::PageCursor::parse_on(path, Some(key), query)?
+        search_page::PageCursor::parse_on(path, (!is_default).then_some(key), query)?
     };
-    engine.check_saved(state, viewer, Some(key)).await?;
-    if engine.has_pinned_queries(state, viewer).await? {
-        return Err(PageError::Fallback("saved search queries"));
-    }
-    let saved = crate::search_form::SavedQuery::load(state, viewer, ENGINE.class, key).await?;
+    let name = engine.check_saved(state, viewer, Some(key)).await?;
+    let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, key).await?;
     let params = saved_params(&saved)?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
@@ -729,6 +729,7 @@ async fn render_saved<S: WebState>(
         query,
         search_page::Saved {
             key: Some(key.to_owned()),
+            name,
             from_request,
             query_errors: errors,
             ..search_page::Saved::default()

@@ -913,8 +913,10 @@ pub(crate) struct NewChanges {
 }
 
 /// The `id` of a query string of `id` and `vs` parameters, each at most
-/// once and a plain positive integer, and `large`; other query strings
-/// are PHP's.
+/// once and a plain positive integer, `large`, and parameters the
+/// controller doesn't read (ignored like PHP, kept in the request URI the
+/// download link alters): plain names and values, each once. Other query
+/// strings are PHP's.
 fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
     let Some(query) = query else {
         return Ok(None);
@@ -932,6 +934,24 @@ fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
             && !seen.contains(&key)
             && !value.is_empty()
             && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            seen.push(key);
+            continue;
+        }
+        // `PhutilURI` writes plain names and values back as they are.
+        let plain = |text: &str| {
+            !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        };
+        if !matches!(key, "id" | "vs" | "large" | "download")
+            && !key.starts_with("__")
+            && !key.starts_with("id")
+            && !key.starts_with("vs")
+            && plain(key)
+            && plain(value)
+            && !seen.contains(&key)
         {
             seen.push(key);
             continue;
