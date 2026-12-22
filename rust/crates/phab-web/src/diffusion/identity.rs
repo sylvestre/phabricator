@@ -212,7 +212,7 @@ async fn list_page<S: WebState>(
 /// `GET /diffusion/identity/`: the default query, "All Identities".
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -238,7 +238,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /diffusion/identity/query/{key}/`: the builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -288,7 +288,7 @@ async fn has_rows<S: WebState>(
 /// `GET /diffusion/identity/view/{id}/`.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     (uri, style, headers): (Uri, crate::style::Style, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {

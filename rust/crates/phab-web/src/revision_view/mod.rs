@@ -542,6 +542,10 @@ pub(crate) struct Handles {
     pub(crate) actor_images: HashMap<Phid, (String, String)>,
     /// `bugzilla.url`, which the Bugzilla field's links start with.
     pub(crate) bugzilla: Option<String>,
+    /// The projects the viewer can't see (`getPolicyFiltered()`), by the
+    /// name of their handle ("Restricted Project"), which
+    /// [`Self::hovercard()`] and [`Self::plain()`] render with a lock.
+    pub(crate) restricted: HashMap<Phid, String>,
 }
 
 impl Handles {
@@ -558,6 +562,9 @@ impl Handles {
         phid: &Phid,
         context: Option<&Phid>,
     ) -> Result<String, PageError> {
+        if let Some(name) = self.restricted_name(phid) {
+            return Ok(restricted_hovercard(resources, phid, name, context));
+        }
         let handle = self.link(phid)?;
         Ok(match context {
             None => crate::hovercard::handle_link(resources, handle, true),
@@ -589,12 +596,48 @@ impl Handles {
         resources: &mut Resources,
         phid: &Phid,
     ) -> Result<String, PageError> {
+        if let Some(name) = self.restricted_name(phid) {
+            return Ok(crate::page_handles::restricted_link(
+                resources, phid, name, false,
+            ));
+        }
         Ok(crate::hovercard::handle_link(
             resources,
             self.link(phid)?,
             false,
         ))
     }
+
+    /// The name of the handle of an object the viewer can't see.
+    fn restricted_name(&self, phid: &Phid) -> Option<&str> {
+        if self.links.contains_key(phid) {
+            return None;
+        }
+        self.restricted.get(phid).map(String::as_str)
+    }
+}
+
+/// `renderHovercardLink()` of a handle the policy filtered: a span (it
+/// has no URI) with the lock icon, its metadata first.
+fn restricted_hovercard(
+    resources: &mut Resources,
+    phid: &Phid,
+    name: &str,
+    context: Option<&Phid>,
+) -> String {
+    let Some(context) = context else {
+        return crate::page_handles::restricted_link(resources, phid, name, true);
+    };
+    resources.init_behavior("phui-hovercards");
+    let meta = resources.add_metadata(json!({"hovercardSpec": {
+        "objectPHID": phid.as_str(),
+        "contextPHID": context.as_str(),
+    }}));
+    let icon = Icon::new("fa-lock lightgreytext").render(resources);
+    format!(
+        r#"<span class="phui-handle" data-sigil="hovercard" data-meta="{meta}">{icon}{}</span>"#,
+        escape(name)
+    )
 }
 
 /// Loads the handles of `phids`: users (with their cached pictures),
@@ -916,12 +959,21 @@ pub(crate) async fn load_handles<S: WebState>(
             );
         }
     }
+    // The projects the viewer can't see: "Restricted Project"
+    // (`PhabricatorHandleQuery` names the objects it filters by their
+    // type), and nothing else of them.
+    let restricted = projects
+        .keys()
+        .filter(|phid| !links.contains_key(*phid))
+        .map(|phid| (phid.clone(), "Restricted Project".to_owned()))
+        .collect();
     Ok(Handles {
         links,
         users,
         projects,
         actor_images,
         bugzilla: config.nonempty_string("bugzilla.url").map(str::to_owned),
+        restricted,
     })
 }
 

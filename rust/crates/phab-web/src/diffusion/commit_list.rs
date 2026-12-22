@@ -380,7 +380,7 @@ pub(crate) struct UserCommits {
 /// default order), as `DiffusionCommitGraphView` shows them.
 pub(crate) async fn user_commits<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     (uri, style, headers): (Uri, Style, HeaderMap),
 ) -> Result<Response, PageError> {

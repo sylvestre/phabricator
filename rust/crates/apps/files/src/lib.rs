@@ -360,6 +360,12 @@ impl File {
         };
         let view = if self.is_builtin() || self.metadata_truthy("profile") {
             most_open.to_owned()
+        } else if attached_visible && viewer.phid.is_none() && config.allow_public() {
+            // `hasAutomaticCapability()` grants the view of a file attached
+            // to a visible object (or a thumbnail of a visible file) to
+            // every viewer, a logged-out visitor too, who has no PHID to
+            // grant it to: for them, the policy every viewer passes.
+            POLICY_PUBLIC.to_owned()
         } else {
             self.view_policy.clone()
         };

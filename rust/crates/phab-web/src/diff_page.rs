@@ -250,7 +250,7 @@ fn selected_revision(query: Option<&str>) -> Option<i64> {
 /// `GET /differential/diff/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<String>,
     uri: Uri,
     RawQuery(query): RawQuery,
@@ -258,6 +258,11 @@ pub(crate) async fn show<S: WebState>(
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style
+    // only, the modern one is for users.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer
         .require_application_or_reject(state, application::DIFFERENTIAL, dialog)
         .await?;
@@ -530,7 +535,7 @@ async fn phabricator_page<S: WebState>(
         None,
         &changesets,
         &mut None,
-        false,
+        viewer.is_anonymous(),
     ));
     let title = format!("Diff {}", diff.id);
     let header = Header::new(title.clone()).render(&mut resources);

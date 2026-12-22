@@ -689,7 +689,7 @@ async fn render<S: WebState>(
 /// `GET /herald/transcript/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     style: Style,
     headers: HeaderMap,
@@ -706,7 +706,7 @@ pub(crate) async fn show<S: WebState>(
 /// `GET /herald/transcript/{id}/{view}/`.
 pub(crate) async fn show_view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, view)): Path<(String, String)>,
     style: Style,
     headers: HeaderMap,

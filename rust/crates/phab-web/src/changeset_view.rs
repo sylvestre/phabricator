@@ -156,7 +156,7 @@ async fn revision<S: WebState>(
 /// `GET|POST /differential/changeset/`.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     method: Method,
     uri: Uri,
     style: crate::style::Style,
@@ -169,6 +169,13 @@ pub(crate) async fn view<S: WebState>(
         .await?;
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     let is_ajax = request.exists("__ajax__") && !request.exists("__quicksand__");
+    // A logged-out visitor (`shouldAllowPublic()`): Rust draws the
+    // standalone page in the Phabricator style, which saves no view state
+    // and no parse cache (`saveCache()` skips logged-out viewers); the
+    // Ajax answers stay PHP's.
+    if viewer.is_anonymous() && (is_ajax || style != crate::style::Style::Phabricator) {
+        return Err(PageError::Fallback("logged out"));
+    }
     let Some(reference) = request.str("ref") else {
         return Err(if is_ajax {
             PageError::Fallback("Ajax requests without a changeset")
@@ -341,7 +348,7 @@ async fn phabricator_page<S: WebState>(
         None,
         std::slice::from_ref(&changeset),
         &mut None,
-        false,
+        viewer.is_anonymous(),
     );
     let header = Header {
         icon: Some("fa-gear".to_owned()),

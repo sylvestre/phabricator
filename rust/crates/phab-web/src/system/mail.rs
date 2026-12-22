@@ -159,7 +159,7 @@ fn handle_list(handles: &std::collections::HashMap<Phid, Handle>, phids: &[Phid]
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -493,7 +493,7 @@ pub(super) fn is_visible(mail: &Mail, viewer: &Phid) -> Result<bool, PageError> 
 /// reordered queries.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -523,7 +523,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /mail/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,

@@ -535,6 +535,12 @@ async fn query<S: WebState>(
         if !matches!(policy.as_str(), "public" | "users") {
             return Err(unsupported("inline comments with custom policies"));
         }
+        // Every user passes "users", which PHP's filter refuses a
+        // logged-out visitor (who has no drafts: the query finds none for
+        // an empty author). PHP writes "public": other rows are PHP's.
+        if viewer.is_anonymous() && policy != "public" {
+            return Err(unsupported("inline comments not public"));
+        }
         let transaction_phid = rows::opt_text(row, "transactionPHID")?;
         if transaction_phid.is_some() && rows::int(row, "isDeleted")? != 0 {
             return Err(unsupported("deleted inline comments"));
@@ -755,9 +761,6 @@ pub(crate) async fn load<S: WebState>(
     old: &[Side],
     new: &[Side],
 ) -> Result<Vec<Inline>, PageError> {
-    if viewer.user.phid.as_str().is_empty() {
-        return Err(unsupported("inline comments of logged-out viewers"));
-    }
     let mut inlines = query(state, viewer, revision).await?;
     check_contexts(state, &inlines).await?;
     attach_contexts(state, &mut inlines).await?;
@@ -1253,8 +1256,8 @@ fn menu_items(context: &Context, inline: &Inline) -> Vec<Value> {
     if editable {
         menu.push(menu_item("Edit Comment", "fa-pencil", "edit", Some("e")));
     }
-    // `canHide()`.
-    if !inline.is_draft() {
+    // `canHide()`: published comments, for a logged-in viewer.
+    if !inline.is_draft() && !context.viewer.as_str().is_empty() {
         menu.push(menu_item("Collapse", "fa-times", "collapse", Some("q")));
     }
     // Synthetic comments have no ID to reply to.

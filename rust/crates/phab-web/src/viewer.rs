@@ -147,6 +147,25 @@ impl<S: WebState> FromRequestParts<Arc<S>> for PublicViewer {
     }
 }
 
+/// The viewer of a page PHP shows only to logged-in users
+/// (`shouldAllowPublic()` false): a logged-out visitor of a public install
+/// (a `GET` or `HEAD`) gets the login page `willBeginExecution()`
+/// delegates to before anything else ([`PageError::LoginRequired`]), as
+/// [`WebUser::require_login()`] gives it; every other logged-out request
+/// goes to PHP, as with [`WebUser`]. The handler only ever sees users.
+#[derive(Debug, Clone)]
+pub struct UsersOnly(pub WebUser);
+
+impl<S: WebState> FromRequestParts<Arc<S>> for UsersOnly {
+    type Rejection = PageError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, PageError> {
+        let viewer = WebUser::public_from_parts(state.as_ref(), parts).await?;
+        viewer.require_login()?;
+        Ok(Self(viewer))
+    }
+}
+
 impl WebUser {
     /// Whether the viewer is a logged-out visitor of a public install.
     pub fn is_anonymous(&self) -> bool {

@@ -781,6 +781,18 @@ async fn dispatch<S: WebState>(
         | "diff" | "uri" | "edit" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
+    // The "Manage" pages (`DiffusionRepositoryManagePanelsController`,
+    // `manage/` and `manage/<panel>/`) are for users: a logged-out visitor
+    // gets the login page `willBeginExecution()` delegates to.
+    if viewer.is_anonymous()
+        && action == "manage"
+        && (blob.is_empty()
+            || blob
+                .strip_suffix('/')
+                .is_some_and(|panel| !panel.is_empty() && !panel.contains('/')))
+    {
+        viewer.require_login()?;
+    }
     // A logged-out visitor of a public install: the repository home,
     // browse, history, branches, tags and commit pages Rust draws in the
     // Phabricator style; the other pages are PHP's for them.

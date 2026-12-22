@@ -169,10 +169,7 @@ pub(crate) async fn list<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    // A logged-out visitor: the application's policy exception, or PHP.
-    viewer
-        .require_logged_in_for(&*state, application::PEOPLE)
-        .await?;
+    require_browse(state.as_ref(), &viewer).await?;
     if style == Style::Phabricator {
         return crate::people_search::render(
             state.as_ref(),
@@ -198,6 +195,37 @@ pub(crate) async fn list<S: WebState>(
             .into_response(),
     )
 }
+
+/// `requireApplicationCapability()` of "Can Browse User Directory"
+/// (`PeopleBrowseUserDirectoryCapability`, `people.browse`, "users" unless
+/// configured), after the application checks of `willBeginExecution()`.
+/// A logged-out visitor who can't browse gets the policy exception (the
+/// login page, [`PageError::PolicyDenied`]); one who can is PHP's (Rust
+/// draws the lists for users only). A user who can't browse is PHP's too
+/// (its "You Shall Not Pass" dialog).
+async fn require_browse<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
+    viewer
+        .require_application(state, application::PEOPLE)
+        .await?;
+    let can_browse = crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        application::PEOPLE,
+        (BROWSE, phab_policy::POLICY_USER),
+    )
+    .await?;
+    match (can_browse, viewer.is_anonymous()) {
+        (false, true) => Err(PageError::PolicyDenied),
+        (false, false) => Err(PageError::Fallback(
+            "users who can't browse the user directory",
+        )),
+        (true, true) => Err(PageError::Fallback("logged out")),
+        (true, false) => Ok(()),
+    }
+}
+
+/// `PeopleBrowseUserDirectoryCapability::CAPABILITY`.
+const BROWSE: &str = "people.browse";
 
 /// The three-state fields of the engine: their keys, labels and options.
 const THREE_STATES: [(&str, &str, [&str; 3]); 5] = [
@@ -370,13 +398,14 @@ async fn advanced<S: WebState>(
 /// form.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    require_browse(state.as_ref(), &viewer).await?;
     if style == Style::Phabricator && key != "advanced" {
         return crate::people_search::render(
             state.as_ref(),

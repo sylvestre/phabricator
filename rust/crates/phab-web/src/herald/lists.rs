@@ -450,7 +450,7 @@ pub(crate) async fn load_transcript_paged<S: WebState>(
 /// `GET /herald/transcript/` and `/herald/transcript/query/all/`.
 pub(crate) async fn transcripts<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
