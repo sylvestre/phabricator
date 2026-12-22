@@ -980,6 +980,17 @@ ANONYMOUS_PAGES = [
     "/people/", "/settings/", "/notification/", "/flag/", "/conduit/",
 ]
 
+# `wip/common-tail`: Diffusion's lists longer than a page, on a copy
+# seeded by `seed-wide-refs.sh` once the other lists are compared: R2's
+# tags and branches, and a directory of 130 files, with PHP's offset pager
+# (`PHUIPagerView`). As alice: `--viewer-pages refs <phsid>`.
+REF_PAGES = [
+    "/diffusion/2/tags/", "/diffusion/2/tags/?offset=100", "/diffusion/2/tags/?offset=1",
+    "/diffusion/2/branches/", "/diffusion/2/branches/?offset=100",
+    "/diffusion/2/browse/wide/wide/", "/diffusion/2/browse/wide/wide/?offset=100",
+    "/diffusion/2/browse/wide/wide/?offset=30", "/diffusion/2/browse/master/?offset=",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -1054,6 +1065,8 @@ VIEWER_PAGES = {
     "anonymous": ANONYMOUS_PAGES,
     # Not a viewer: the pages of `wip/ranking-leftovers`, as alice or admin.
     "leftovers": LEFTOVER_PAGES,
+    # Not a viewer: Diffusion's long lists, after `seed-wide-refs.sh`.
+    "refs": REF_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

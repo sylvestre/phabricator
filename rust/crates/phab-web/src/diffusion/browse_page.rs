@@ -345,7 +345,32 @@ pub(super) async fn render<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    phabricator::check_browse(&context, query)?;
+    // `PHUIPagerView::readFromRequest()`: `?offset=`, alone (the pager's
+    // links keep the request's other parameters, which Rust doesn't
+    // write back).
+    let mut offset = 0;
+    let mut others = false;
+    let mut offsets = 0;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key == "offset" {
+            offsets += 1;
+            if !value.is_empty() {
+                if value.len() > 9 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(PageError::Fallback("an unusual offset"));
+                }
+                offset = value
+                    .parse::<i64>()
+                    .map_err(|_| PageError::Fallback("an unusual offset"))?;
+            }
+        } else {
+            others = true;
+        }
+    }
+    if offsets > 1 || (offsets == 1 && others) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    let checked = if offsets == 1 { None } else { query };
+    phabricator::check_browse(&context, checked)?;
     if context.commit.is_some() {
         return Err(PageError::Fallback("browsing a symbolic commit"));
     }
@@ -356,11 +381,24 @@ pub(super) async fn render<S: WebState>(
             json!({
                 "path": context.path,
                 "commit": stable.hash,
-                "offset": 0,
+                "offset": offset,
                 "limit": PAGE_SIZE + 1,
             }),
         )
         .await?;
+    // `sliceResults()`.
+    let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let mut result = result;
+    let has_more = result
+        .get("paths")
+        .and_then(Value::as_array)
+        .is_some_and(|paths| paths.len() > page_size);
+    if let Some(paths) = result.get_mut("paths").and_then(Value::as_array_mut) {
+        paths.truncate(page_size);
+    }
+    if has_more && others {
+        return Err(PageError::Fallback("pager links Rust can't write"));
+    }
     let reason = result
         .get("reasonForEmptyResultSet")
         .and_then(Value::as_str);
@@ -403,6 +441,12 @@ pub(super) async fn render<S: WebState>(
         .filter(|name| !name.is_empty() && *name != "0")
         .unwrap_or("/")
         .to_owned();
+    let pager_path = context
+        .current
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     let mut browse_box = ObjectBox::new();
     browse_box.header = Some(Header {
         icon: Some("fa-folder-open".to_owned()),
@@ -412,8 +456,16 @@ pub(super) async fn render<S: WebState>(
     browse_box.background = Some("phui-box-blue-property".to_owned());
     browse_box.collapsed = true;
     browse_box.classes.push("diffusion-mobile-view".to_owned());
-    browse_box.children =
-        Box::new(|resources: &mut Resources| browse_table(resources, &context, &stable, &paths));
+    browse_box.children = Box::new(|resources: &mut Resources| {
+        let mut html = browse_table(resources, &context, &stable, &paths);
+        html.push_str(&super::refs_page::pager_html(
+            resources,
+            &pager_path,
+            offset,
+            has_more,
+        ));
+        html
+    });
     footer.push_str(&browse_box.render(&mut resources));
     if let Some(revisions) = &revisions {
         let mut open_box = ObjectBox::new();
