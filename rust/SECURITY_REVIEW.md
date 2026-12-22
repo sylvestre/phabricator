@@ -755,3 +755,12 @@ An independent read-only review of the logged-out visitors merge (`1cd95c8793`) 
 
 - **`phsid` was read raw.** `viewer.rs` read the session cookie without `getCookie()`'s decoding, so the anonymous cookie `A%2F…` was taken for a user token (a session lookup finding nothing) and the visitor's CSRF secret was HMAC(`A%2F…`) where PHP uses HMAC(`A/…`); `phsid=deleted` was a token. It failed closed (PHP rejected those tokens; anonymous posts never reach Rust). The three session cookie reads now use `cookies::request_cookie` (decoded, `deleted` missing).
 - **Rows with a `users` view policy.** The revision timeline accepts transactions and comments whose `viewPolicy` is `public` or `users` without a policy check, right for users; PHP's filter hides `users` rows from a visitor. PHP writes `public` for these rows, so this was reachable only with legacy or hand-edited rows; a visitor of a revision with any transaction or comment not `public` is now PHP's (`has_rows_not_public`).
+
+## Ajouts du 22 décembre, caches d'images (`wip/image-cache`)
+
+Rust écrit maintenant deux caches sur de simples `GET` (et sur `user.whoami` / `user.query`), comme PHP :
+
+- **`user_cache`, l'URI de l'image de profil** d'un utilisateur dont la page dessine l'image (ou que la méthode Conduit renvoie), quand la ligne manque ou n'est plus valide : `<version>,<uri>`, la version venant de l'URI du CDN, de `cluster.instance` et du PHID de l'image. La valeur ne dépend que de la configuration et des lignes `user` / `file` de cet utilisateur, jamais de la requête : un visiteur (connecté ou non, sur une installation publique) ne peut qu'écrire la valeur que PHP aurait écrite lui-même au même moment. Aucun fichier n'est créé : les avatars que PHP compose (fichier et ligne `user`) restent à PHP.
+- **`cache_general`, les URI des favicons** que PHP a déjà stockés (la transformation de leur modèle) : une ligne par clé manquante, sans fichier créé ni lu au-delà des métadonnées.
+
+Les deux écritures sont idempotentes (`INSERT … ON DUPLICATE KEY UPDATE`), sautées sur une installation en lecture seule et en trafic shadow, et n'ont lieu qu'une fois par ligne manquante : elles n'ouvrent pas de moyen d'écrire en masse. Pas de question ouverte.
