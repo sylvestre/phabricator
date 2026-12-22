@@ -1002,6 +1002,172 @@ REF_PAGES = [
     "/diffusion/2/browse/wide/wide/?offset=30", "/diffusion/2/browse/master/?offset=",
 ]
 
+# `wip/real-data`: the pages of the Mozilla sample `fallback-sweep.py` found
+# Rust handing to PHP, once ported. As admin (projects 3-5 are visible to
+# members of secure-revision only), alice or emilio: the changesets with a
+# comment on the new side of a deleted file (PHP's TypeError page), the
+# profile and members pages of the BMO security groups (a project policy),
+# and the pages whose ghost inline comments need line maps (with
+# `PAGE_COMPARE_RUST_FIRST=1` after `fallback-sweep.py --cold-caches`,
+# Rust builds and caches them first).
+REALDATA_PAGES = """
+    /differential/changeset/?ref=91284 /differential/changeset/?ref=91285
+    /differential/changeset/?ref=91286 /differential/changeset/?ref=91287
+    /differential/changeset/?ref=91288 /differential/changeset/?ref=91289
+    /differential/changeset/?ref=91290 /differential/changeset/?ref=91291
+    /differential/changeset/?ref=91292 /differential/changeset/?ref=91293
+    /differential/changeset/?ref=91294 /differential/changeset/?ref=91295
+    /project/profile/3/ /project/profile/4/ /project/profile/5/ /project/members/3/
+    /project/members/4/ /project/members/5/
+""".split() + """
+    /D9112?id=9114 /D9114 /D9114/new/ /D9115 /D9115/new/ /D9115?id=9120 /D9115?id=9121
+    /D9116 /D9116/new/ /D9120?id=9130 /D9120?id=9131 /D9121?id=9133 /D9122 /D9122/new/
+    /D9124 /D9124/new/ /D9124?id=9138 /D9125?id=9140 /D9126 /D9126/new/ /D9126?id=9142
+    /D9126?id=9144 /D9126?vs=9142&id=9145 /D9127 /D9127/new/ /D9127?id=9147
+    /D9127?id=9148 /D9127?id=9149 /D9127?id=9150 /D9128 /D9128/new/ /D9128?id=9153
+    /D9128?id=9154 /D9128?id=9155 /D9128?id=9156 /D9131 /D9131/new/ /D9131?id=9160
+    /D9131?id=9161 /D9131?id=9162 /D9131?id=9163 /D9131?id=9164 /D9131?vs=9160&id=9165
+    /D9132 /D9132/new/ /D9132?id=9166 /D9132?id=9167 /D9132?id=9169 /D9132?id=9170
+    /D9132?vs=9166&id=9171 /D9133 /D9133/new/ /D9133?id=9172 /D9133?id=9173
+    /D9133?id=9174 /D9133?vs=9172&id=9175 /D9134 /D9134/new/ /D9134?id=9176
+    /D9134?id=9178 /D9134?vs=9176&id=9179 /D9139 /D9139/new/ /D9139?id=9185
+    /D9139?id=9186 /D9139?id=9187 /D9139?id=9188 /D9139?id=9189 /D9139?vs=9185&id=9190
+    /D9140 /D9140/new/ /D9140?id=9191 /D9140?id=9192 /D9140?id=9193 /D9140?id=9194
+    /D9140?vs=9191&id=9195 /D9143 /D9143/new/ /D9145 /D9145/new/ /D9145?id=9203 /D9146
+    /D9146/new/ /D9146?id=9205 /D9146?id=9206 /D9146?vs=9205&id=9207 /D9147 /D9147/new/
+    /D9147?id=9208 /D9147?id=9209 /D9147?vs=9208&id=9210 /D9148 /D9148/new/
+    /D9148?id=9211 /D9148?id=9212 /D9148?id=9213 /D9148?id=9214 /D9148?vs=9211&id=9215
+    /D9149 /D9149/new/ /D9149?id=9216 /D9149?id=9217 /D9149?vs=9216&id=9218 /D9151
+    /D9151/new/ /D9153 /D9153/new/ /D9153?id=9223 /D9153?id=9224 /D9153?vs=9223&id=9225
+    /D9155 /D9155/new/ /D9155?id=9227 /D9155?id=9228 /D9155?id=9229
+    /D9155?vs=9227&id=9230 /D9156 /D9156/new/ /D9156?id=9231 /D9156?id=9232
+    /D9156?vs=9231&id=9233 /D9157 /D9157/new/ /D9157?id=9234 /D9157?id=9235
+    /D9157?id=9236 /D9157?id=9237 /D9157?vs=9234&id=9238 /D9158 /D9158/new/ /D9161
+    /D9161/new/ /D9161?id=9246 /D9161?id=9247 /D9161?id=9248
+    /differential/changeset/?ref=91133 /differential/changeset/?ref=91134
+    /differential/changeset/?ref=91136 /differential/changeset/?ref=91161
+    /differential/changeset/?ref=91174 /differential/changeset/?ref=91175
+    /differential/changeset/?ref=91180 /differential/changeset/?ref=91181
+    /differential/changeset/?ref=91182 /differential/changeset/?ref=91183
+    /differential/changeset/?ref=91188 /differential/changeset/?ref=91189
+    /differential/changeset/?ref=91190 /differential/changeset/?ref=91191
+    /differential/changeset/?ref=91193 /differential/changeset/?ref=91194
+    /differential/changeset/?ref=91207 /differential/changeset/?ref=91268
+    /differential/changeset/?ref=91270 /differential/changeset/?ref=91275
+    /differential/changeset/?ref=91276 /differential/changeset/?ref=91282
+    /differential/changeset/?ref=91296 /differential/changeset/?ref=91299
+    /differential/changeset/?ref=91304 /differential/changeset/?ref=91305
+    /differential/changeset/?ref=91318 /differential/changeset/?ref=91322
+    /differential/changeset/?ref=91324 /differential/changeset/?ref=91331
+    /differential/changeset/?ref=91335 /differential/changeset/?ref=91339
+    /differential/changeset/?ref=91343 /differential/changeset/?ref=91347
+    /differential/changeset/?ref=91353 /differential/changeset/?ref=91355
+    /differential/changeset/?ref=91357 /differential/changeset/?ref=91359
+    /differential/changeset/?ref=91361 /differential/changeset/?ref=91373
+    /differential/changeset/?ref=91374 /differential/changeset/?ref=91377
+    /differential/changeset/?ref=91378 /differential/changeset/?ref=91381
+    /differential/changeset/?ref=91382 /differential/changeset/?ref=91385
+    /differential/changeset/?ref=91386 /differential/changeset/?ref=91390
+    /differential/changeset/?ref=91391 /differential/changeset/?ref=91392
+    /differential/changeset/?ref=91395 /differential/changeset/?ref=91396
+    /differential/changeset/?ref=91397 /differential/changeset/?ref=91401
+    /differential/changeset/?ref=91411 /differential/changeset/?ref=91431
+    /differential/changeset/?ref=91441 /differential/changeset/?ref=91452
+    /differential/changeset/?ref=91460 /differential/changeset/?ref=91461
+    /differential/changeset/?ref=91464 /differential/changeset/?ref=91467
+    /differential/changeset/?ref=91468 /differential/changeset/?ref=91472
+    /differential/changeset/?ref=91477 /differential/changeset/?ref=91480
+    /differential/changeset/?ref=91481 /differential/changeset/?ref=91484
+    /differential/changeset/?ref=91511 /differential/changeset/?ref=91513
+    /differential/changeset/?ref=91514 /differential/changeset/?ref=91516
+    /differential/changeset/?ref=91528 /differential/changeset/?ref=91529
+    /differential/changeset/?ref=91536 /differential/changeset/?ref=91539
+    /differential/changeset/?ref=91540 /differential/changeset/?ref=91547
+    /differential/changeset/?ref=91550 /differential/changeset/?ref=91551
+    /differential/changeset/?ref=91558 /differential/changeset/?ref=91561
+    /differential/changeset/?ref=91562 /differential/changeset/?ref=91564
+    /differential/changeset/?ref=91565 /differential/changeset/?ref=91567
+    /differential/changeset/?ref=91568 /differential/changeset/?ref=91570
+    /differential/changeset/?ref=91571 /differential/changeset/?ref=91573
+    /differential/changeset/?ref=91576 /differential/changeset/?ref=91577
+    /differential/changeset/?ref=91589 /differential/changeset/?ref=91596
+    /differential/changeset/?ref=91597 /differential/changeset/?ref=91601
+    /differential/changeset/?ref=91602 /differential/changeset/?ref=91606
+    /differential/changeset/?ref=91608 /differential/changeset/?ref=91610
+    /differential/changeset/?ref=91611 /differential/changeset/?ref=91612
+    /differential/changeset/?ref=91613 /differential/changeset/?ref=91614
+    /differential/changeset/?ref=91616 /differential/changeset/?ref=91618
+    /differential/changeset/?ref=91620 /differential/changeset/?ref=91622
+    /differential/changeset/?ref=91624 /differential/changeset/?ref=91625
+    /differential/changeset/?ref=91626 /differential/changeset/?ref=91633
+    /differential/changeset/?ref=91637 /differential/changeset/?ref=91683
+    /differential/changeset/?ref=91685 /differential/changeset/?ref=91688
+    /differential/changeset/?ref=91694 /differential/changeset/?ref=91698
+    /differential/changeset/?ref=91699 /differential/changeset/?ref=91700
+    /differential/changeset/?ref=91702 /differential/changeset/?ref=91706
+    /differential/changeset/?ref=91707 /differential/changeset/?ref=91708
+    /differential/changeset/?ref=91710 /differential/changeset/?ref=91714
+    /differential/changeset/?ref=91716 /differential/changeset/?ref=91718
+    /differential/changeset/?ref=91722 /differential/changeset/?ref=91725
+    /differential/changeset/?ref=91730 /differential/changeset/?ref=91733
+    /differential/changeset/?ref=91750 /differential/changeset/?ref=91755
+    /differential/changeset/?ref=91758 /differential/changeset/?ref=91772
+    /differential/changeset/?ref=91778 /differential/changeset/?ref=91781
+    /differential/changeset/?ref=91792 /differential/changeset/?ref=91793
+    /differential/changeset/?ref=91806 /differential/changeset/?ref=91821
+    /differential/changeset/?ref=91822 /differential/changeset/?ref=91837
+    /differential/changeset/?ref=91838 /differential/changeset/?ref=91853
+    /differential/changeset/?ref=91854 /differential/changeset/?ref=91889
+    /differential/changeset/?ref=91894 /differential/changeset/?ref=91941
+    /differential/changeset/?ref=91964 /differential/changeset/?ref=91987
+    /differential/changeset/?ref=92008
+""".split()
+
+# The same sample's revision pages with `?id=`, `?vs=` and `/new/` as a
+# logged-out visitor, after `seed-public-install.sh`:
+# `--viewer-pages realdata-anonymous [<A/token>]`. D9115's differ as its
+# pages do for users (its comment's emoji is "?" in the dump, PHP draws its
+# markup cache).
+REALDATA_ANONYMOUS_PAGES = """
+    /D9114?id=9117 /D9115?id=9119 /D9115?id=9120 /D9115?id=9121 /D9116?id=9123
+    /D9117?id=9125 /D9117?id=9126 /D9120?id=9130 /D9120?id=9131 /D9121?id=9133
+    /D9122?id=9135 /D9124?id=9138 /D9126?id=9142 /D9126?id=9143 /D9126?id=9144
+    /D9127?id=9146 /D9127?id=9147 /D9127?id=9148 /D9127?id=9149 /D9127?id=9150
+    /D9128?id=9152 /D9128?id=9153 /D9128?id=9154 /D9128?id=9155 /D9128?id=9156
+    /D9131?id=9160 /D9131?id=9161 /D9131?id=9162 /D9131?id=9163 /D9131?id=9164
+    /D9132?id=9166 /D9132?id=9167 /D9132?id=9168 /D9132?id=9169 /D9132?id=9170
+    /D9133?id=9172 /D9133?id=9173 /D9133?id=9174 /D9134?id=9176 /D9134?id=9177
+    /D9134?id=9178 /D9137?id=9182 /D9139?id=9185 /D9139?id=9186 /D9139?id=9187
+    /D9139?id=9188 /D9139?id=9189 /D9140?id=9191 /D9140?id=9192 /D9140?id=9193
+    /D9140?id=9194 /D9141?id=9196 /D9143?id=9199 /D9145?id=9202 /D9145?id=9203
+    /D9146?id=9205 /D9146?id=9206 /D9147?id=9208 /D9147?id=9209 /D9148?id=9211
+    /D9148?id=9212 /D9148?id=9213 /D9148?id=9214 /D9149?id=9216 /D9149?id=9217
+    /D9151?id=9220 /D9153?id=9223 /D9153?id=9224 /D9155?id=9227 /D9155?id=9228
+    /D9155?id=9229 /D9156?id=9231 /D9156?id=9232 /D9157?id=9234 /D9157?id=9235
+    /D9157?id=9236 /D9157?id=9237 /D9158?id=9239 /D9160?id=9242 /D9160?id=9243
+    /D9161?id=9245 /D9161?id=9246 /D9161?id=9247 /D9161?id=9248 /D9114?vs=9117&id=9118
+    /D9115?vs=9119&id=9122 /D9116?vs=9123&id=9124 /D9117?vs=9125&id=9127
+    /D9120?vs=9130&id=9132 /D9121?vs=9133&id=9134 /D9122?vs=9135&id=9136
+    /D9124?vs=9138&id=9139 /D9126?vs=9142&id=9145 /D9127?vs=9146&id=9151
+    /D9128?vs=9152&id=9157 /D9131?vs=9160&id=9165 /D9132?vs=9166&id=9171
+    /D9133?vs=9172&id=9175 /D9134?vs=9176&id=9179 /D9137?vs=9182&id=9183
+    /D9139?vs=9185&id=9190 /D9140?vs=9191&id=9195 /D9141?vs=9196&id=9197
+    /D9143?vs=9199&id=9200 /D9145?vs=9202&id=9204 /D9146?vs=9205&id=9207
+    /D9147?vs=9208&id=9210 /D9148?vs=9211&id=9215 /D9149?vs=9216&id=9218
+    /D9151?vs=9220&id=9221 /D9153?vs=9223&id=9225 /D9155?vs=9227&id=9230
+    /D9156?vs=9231&id=9233 /D9157?vs=9234&id=9238 /D9158?vs=9239&id=9240
+    /D9160?vs=9242&id=9244 /D9161?vs=9245&id=9249 /D1/new/ /D2/new/ /D3/new/ /D4/new/
+    /D5/new/ /D6/new/ /D7/new/ /D50/new/ /D51/new/ /D52/new/ /D53/new/ /D54/new/
+    /D9101/new/ /D9102/new/ /D9103/new/ /D9104/new/ /D9111/new/ /D9113/new/ /D9114/new/
+    /D9115/new/ /D9116/new/ /D9117/new/ /D9118/new/ /D9119/new/ /D9120/new/ /D9121/new/
+    /D9122/new/ /D9123/new/ /D9124/new/ /D9126/new/ /D9127/new/ /D9128/new/ /D9129/new/
+    /D9130/new/ /D9131/new/ /D9132/new/ /D9133/new/ /D9134/new/ /D9135/new/ /D9136/new/
+    /D9137/new/ /D9138/new/ /D9139/new/ /D9140/new/ /D9141/new/ /D9142/new/ /D9143/new/
+    /D9144/new/ /D9145/new/ /D9146/new/ /D9147/new/ /D9148/new/ /D9149/new/ /D9150/new/
+    /D9151/new/ /D9152/new/ /D9153/new/ /D9154/new/ /D9155/new/ /D9156/new/ /D9157/new/
+    /D9158/new/ /D9159/new/ /D9160/new/ /D9161/new/
+""".split()
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
@@ -1078,6 +1244,10 @@ VIEWER_PAGES = {
     "leftovers": LEFTOVER_PAGES,
     # Not a viewer: Diffusion's long lists, after `seed-wide-refs.sh`.
     "refs": REF_PAGES,
+    # Not a viewer: the pages of `wip/real-data`, as admin, alice or emilio.
+    "realdata": REALDATA_PAGES,
+    # The pages of `wip/real-data` for a logged-out visitor.
+    "realdata-anonymous": REALDATA_ANONYMOUS_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
@@ -1209,10 +1379,10 @@ def phabricator_pages(args):
 def listed_pages(args):
     """The session and pages of the arguments after the options."""
     pages = PHABRICATOR_PAGES
-    if args[:2] == ["--viewer-pages", "anonymous"]:
+    if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
-        return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES["anonymous"]
+        return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]
     if args[:1] == ["--viewer-pages"]:
         if len(args) < 3 or args[1] not in VIEWER_PAGES:
             raise SystemExit(f"--viewer-pages takes one of {', '.join(VIEWER_PAGES)} "

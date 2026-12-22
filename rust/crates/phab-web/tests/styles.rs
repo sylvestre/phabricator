@@ -1120,9 +1120,27 @@ async fn project_profiles_render_in_both_styles() {
     let response = get(&test_db, "/project/profile/1/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "feed stories Rust can't render");
     // `/project/view/` shows the menu's default item, the "Manage" page,
-    // which leaves descriptions to PHP.
+    // which leaves timelines with more than the creation to PHP, and
+    // shows the description below the details.
     let response = get(&test_db, "/project/view/1/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "projects with a description");
+    assert_eq!(
+        fallback_reason(&response),
+        "project timelines with other transactions than the creation"
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project_transaction SET transactionType = 'core:create' \
+             WHERE phid = 'PHID-XACT-PROJ-create1'; \
+             UPDATE `{ns}_project`.project_transaction SET metadata = '{\"core.create\":true}' \
+             WHERE phid = 'PHID-XACT-PROJ-name0001'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/view/1/",
+        &[r#"<div class="phui-property-list-section-header">Description</div><div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Hello <a href="/p/alice/" class="phui-tag-view phui-tag-type-person " data-sigil="hovercard" data-meta="#],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
@@ -1177,6 +1195,16 @@ async fn project_members_render_in_both_styles() {
         fallback_reason(&response),
         "join policies Rust can't describe"
     );
+    // A project the viewer sees: its name, and "(Project)".
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'PHID-PROJ-alpha' WHERE id = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/",
+        &[r#"<a href="/policy/explain/PHID-PROJ-alpha/join/" data-sigil="workflow">Alpha &lt;i&gt;</a> (Project)"#],
+    )
+    .await;
     let response = get(&test_db, "/project/members/1/?__quicksand__=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "Quicksand and Ajax requests");
     test_db.drop_databases().await;

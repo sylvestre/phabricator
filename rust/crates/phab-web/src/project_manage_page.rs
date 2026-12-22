@@ -6,9 +6,9 @@
 //! the timeline, the curtain and the project's profile menu.
 //!
 //! Left to PHP (`421`): timelines with other transactions than the
-//! creation (edits, policies, members...), projects with a description
-//! (its custom field's section), archived projects, view policies other
-//! than "All Users", menus whose default item isn't the profile or this
+//! creation (edits, policies, members...), archived projects, view
+//! policies other than "All Users", "Public" and projects the viewer
+//! sees, menus whose default item isn't the profile or this
 //! page, and what [`crate::project_profile::ProjectMenu`] and
 //! [`crate::object_curtain`] refuse.
 
@@ -25,7 +25,9 @@ use serde_json::{Value, json};
 use crate::error::PageError;
 use crate::phui::page::{self, Chrome};
 use crate::phui::timeline::{self, Event, Title};
-use crate::phui::views::{Action, Header, ObjectBox, Tag, property_list};
+use crate::phui::views::{
+    Action, Header, ObjectBox, Tag, property_list, property_list_with_sections,
+};
 use crate::phui::{Resources, TagView};
 use crate::profile_menu::{Engine, MenuRef};
 use crate::project_profile::ProjectMenu;
@@ -312,17 +314,25 @@ pub(crate) async fn manage<S: WebState>(
     if project.is_archived() {
         return Err(PageError::Fallback("archived projects"));
     }
-    let (policy_icon, policy_name) = match project.view_policy.as_str() {
-        "users" => ("fa-users", "All Users"),
-        "public" => ("fa-globe", "Public"),
-        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
-    };
-    if !storage::load_description(database, &project.phid)
+    let view_policy = crate::project_profile::project_policy(state, viewer, &project.view_policy)
         .await?
-        .is_empty()
-    {
-        return Err(PageError::Fallback("projects with a description"));
-    }
+        .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
+    // The description field's section (`appendFieldsToPropertyList()`),
+    // marked up as the profile marks it up.
+    let description = storage::load_description(database, &project.phid).await?;
+    let description = if description.is_empty() {
+        None
+    } else {
+        Some(
+            crate::remarkup::render_phui_views(
+                state,
+                &viewer.user.viewer(),
+                &[description.as_str()],
+            )
+            .await?
+            .remove(0),
+        )
+    };
     let usable = viewer
         .can_see_applications(
             state,
@@ -405,14 +415,25 @@ pub(crate) async fn manage<S: WebState>(
     details.children = Box::new(move |resources: &mut Resources| {
         resources.require("phui-property-list-view-css");
         let tag = looks_like.render(resources);
-        property_list(
-            resources,
-            &[
-                ("Looks Like", tag),
-                ("Hashtags", crate::diff_html::escape(&hashtags)),
-                ("Review Queue", review_queue),
-            ],
-        )
+        let properties = [
+            ("Looks Like", tag),
+            ("Hashtags", crate::diff_html::escape(&hashtags)),
+            ("Review Queue", review_queue),
+        ];
+        match description {
+            Some(mut description) => {
+                crate::remarkup::number_marks(resources, &mut description);
+                property_list_with_sections(
+                    resources,
+                    &properties,
+                    &[(
+                        "Description",
+                        crate::phui::div("phabricator-remarkup", &description),
+                    )],
+                )
+            }
+            None => property_list(resources, &properties),
+        }
     });
     let mut main = details.render(&mut resources);
     // `buildEvents()`: `getTitle()` renders the author's link, which it
@@ -491,7 +512,7 @@ pub(crate) async fn manage<S: WebState>(
             view: TagView::default(),
             ..Tag::default()
         }),
-        policy: Some((phid, policy_icon.to_owned(), policy_name.to_owned())),
+        policy: Some((phid, view_policy.icon, view_policy.name)),
         ..Header::new("Project History")
     }
     .render(&mut resources);

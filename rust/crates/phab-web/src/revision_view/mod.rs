@@ -460,6 +460,27 @@ fn policy_name(policy: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// `getRequestURI()` of a page at `path` with the query string `query`:
+/// its parameters but `__path__`, encoded again as `PhutilURI` encodes
+/// them (`rawurlencode()`).
+fn request_uri(path: &str, query: Option<&str>) -> String {
+    let pairs: Vec<String> = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key != "__path__")
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                phab_auth::oauth::rawurlencode(&key),
+                phab_auth::oauth::rawurlencode(&value)
+            )
+        })
+        .collect();
+    if pairs.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", pairs.join("&"))
+    }
+}
+
 /// `markupHeader()`: titles starting with a bug number link to Bugzilla.
 fn markup_header(title: &str, bugzilla: &str) -> String {
     let lower = title.to_ascii_lowercase();
@@ -1389,10 +1410,12 @@ pub(crate) async fn render<S: WebState>(
     // nothing otherwise (`setNoPermission()`), the timeline then ending
     // (`setShouldTerminate()`). The button's `next` is the request URI,
     // which Rust writes for pages without a query string.
+    let login_next = if new_changes.is_some() {
+        request_uri(&format!("/D{}/new/", revision.id), raw_query)
+    } else {
+        request_uri(&format!("/D{}", revision.id), raw_query)
+    };
     let logged_out_form = if logged_out {
-        if raw_query.is_some_and(|query| !query.is_empty()) {
-            return Err(PageError::Fallback("a logged-out visitor's query string"));
-        }
         let visible =
             crate::web_edit::logged_out_sees_edit_form(state, "differential.revision").await?;
         timeline.terminate = !visible;
@@ -1792,7 +1815,7 @@ pub(crate) async fn render<S: WebState>(
             if visible {
                 footer.push_str(&crate::phui::comment::login_to_comment(
                     resources,
-                    &format!("/D{}", revision.id),
+                    &login_next,
                 ));
             }
         } else {
@@ -2769,6 +2792,18 @@ async fn broken_diffs<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_uris_are_encoded_like_phutil_uri() {
+        assert_eq!(request_uri("/D1", None), "/D1");
+        assert_eq!(request_uri("/D1", Some("")), "/D1");
+        assert_eq!(request_uri("/D1", Some("id=2&vs=1")), "/D1?id=2&vs=1");
+        // `__path__` is dropped; values are decoded, then `rawurlencode()`d.
+        assert_eq!(
+            request_uri("/D1/new/", Some("__path__=/D1/new/&large&a=b+c%7E*")),
+            "/D1/new/?large=&a=b%20c~%2A"
+        );
+    }
 
     #[test]
     fn diff_parameters_are_plain_ids() {

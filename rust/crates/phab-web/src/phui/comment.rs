@@ -718,10 +718,10 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
 
 /// `PhabricatorApplicationTransactionCommentView::render()` for a
 /// logged-out visitor: the "Log In to Comment" button, to the login page
-/// with the request URI `uri` (a path without a query string; empty when
-/// the controller set none) as `next`.
+/// with the request URI `uri` (empty when the controller set none) as
+/// `next`, encoded as `PhutilURI` encodes it (`rawurlencode()`).
 pub(crate) fn login_to_comment(resources: &mut Resources, uri: &str) -> String {
-    let next: String = form_urlencoded::byte_serialize(uri.as_bytes()).collect();
+    let next = phab_auth::oauth::rawurlencode(uri);
     let button = javelin_tag(
         resources,
         "a",
