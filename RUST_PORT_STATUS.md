@@ -7869,3 +7869,45 @@ and the feed.
   20 / 0 as alice and as admin, timelines (after `seed-long-timelines.sh`) 3 / 0 / 0 as alice and
   admin, then refs (after `seed-wide-refs.sh`) 9 / 0 / 0. Workspace tests with MySQL 2162 passed
   / 0 failed (three tests of removed fallbacks updated), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-22 (Conduit queries)
+
+Branch `wip/conduit-queries`, from `rust-port` faf9f5ce9b (merged with 3c2ece3bca): the common and
+medium Conduit fallback sites of the `*.search` methods Rust answers (Differential's revisions,
+diffs and changesets, Diffusion's repositories and commits, `internal.commit.search`, projects,
+users, files, portals and the seven Harbormaster searches), each step committed and compared on
+fab60:
+
+- **Saved and builtin queries** (`queryKey`, `phab_conduit::search::SavedQuery`):
+  `buildConduitResponse()`'s cases. Builtin keys are each engine's `buildSavedQueryFromBuiltin()`
+  for the viewer (`SAVED_FIELDS` and `builtin()` in each crate, from PHP's own engines); other keys
+  load their `search_savedquery` row (whatever its engine, as `PhabricatorSavedQueryQuery`; a key
+  nobody saved is PHP's exception). Saved parameters merge under the request's constraints, by
+  field key, empty ones skipped; `viewer()` in user fields, Differential's `open()` and `closed()`
+  (also in requests now), projects' and repositories' saved `status`; the saved `order` if it is a
+  builtin order, else the first builtin order; a saved limit. `query.queryKey` echoes the key.
+- **Orders** (`phab_conduit::search::Orders`): keys and aliases, order vectors with
+  `setOrderVector()`'s errors, matched against the builtin orders' vectors once the Ferret columns
+  are dropped (no fulltext constraint), so the relevance order pages like its other columns.
+  Without an order, the first builtin order: `harbormaster.buildplan.search` is by name, as PHP
+  (Rust answered newest first).
+- **Cursors** (`phab_conduit::pager`, `CURSOR_ID_CONDITION`): read as `qsprintf()`'s `%Ld`, then
+  `intval()`: non-numeric cursors (`abc`, but also `2abc` and `3x`, which Rust read as numbers) are
+  PHP's `Expected a numeric scalar or null for %Ld conversion. Query: <alias>.id IN (%Ld)`; ` 3`
+  and `1e1` are IDs. Cursors on revisions and top-level projects the viewer can't see are PHP's
+  policy exceptions (`phab_conduit::edit::opaque_policy_explanation()`, moved from the diff search),
+  and `edge.search`'s invalid cursors PHP's cursor exception.
+- **Corpora and scripts**: `parity/search-queries.json` (582 read scenarios: builtin keys, unknown
+  and empty keys, orders, vectors, odd cursors, `edge.search` cursors), `parity/writes/
+  search-queries.json` and `-alice.json` (38 each: `search_savedquery` rows of every engine);
+  `write-parity.py` compares the `result` of scenarios with `"result": true`.
+- **Left to PHP, and why**: saved dates (`strtotime()` texts), saved queries of another engine,
+  saved limits of 65,535 and more without a request limit, saved `mfa` and the saved constraints
+  Rust doesn't run from requests either (Diffusion's `responsible` and `auditors`: the `active`
+  and `audited` builtins), order vectors which are no builtin order's (`["-name"]`,
+  `["status", "id"]`), the relevance order of fulltext queries (Ferret ranking),
+  `internal.commit.search` with a saved key, cursors on objects hidden by a parent project, a space
+  or other queries' policies.
+- Fallback sites: 3,466 → 3,478 (Conduit 1,033 → 1,045: the broad guards "saved or builtin
+  queries", "saved revision queries", "order vectors" and the cursor checks are replaced by the
+  narrow cases above).
