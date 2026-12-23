@@ -8211,3 +8211,41 @@ logged-out visitors of a public install, and the users' tail of the sweep.
   on a public copy, anonymous 61 / 0 / 0 (55 / 6 / 0), `realdata-anonymous` 444 / 0 / 5; every
   DIFFERENT is D9115's. Workspace tests with MySQL 2178 passed / 0 failed, nginx routing ok, fmt
   and clippy clean.
+
+## 2026-12-23 (Differential's tail)
+Branch `wip/differential-tail`, from `rust-port` 4befa005f6. The GET sweep had no Differential
+URL left, so the census widened to what reviewers' browsers send from revision pages
+(`fallback-sweep.py --ajax`, `--write-corpus`, and the GET sweep's raw diffs, history
+comparisons and changeset lists; rust/FALLBACK_AUDIT.md has the method and the tables).
+
+- **Previews with draft inline comments** (`__preview__`): the editor's transactions sorted as
+  `sortTransactions()` sorts them, "added inline comments", and the drafts' list
+  (`PHUIDiffInlineCommentPreviewListView`) as `previewContent`; suggestions and document
+  engines 421.
+- **The preview's delete confirmation** (`refdelete`, "Really delete comment?").
+- **PHP's exception dialog** in the changeset Ajax answers PHP fails on (its `TypeError` on
+  the context of comments on deleted files).
+- **Download Raw Diff without a Git or Mercurial repository** (`toUnifiedDiff()`,
+  `phab_diff::git_patch::to_unified_diff`), and the revision page's **"Referenced Files"**
+  with the raw diffs those downloads attach (eight, then "View All N Files"), which had sent
+  the revision's pages to PHP until the file expired.
+- **Census**: Ajax 432 requests left to PHP → 272 (`engine=source` 238, the document engines
+  of `wip/diffusion-files-2`'s area; 28 view state changes PHP fails on; 6 previews on
+  drafts); writes on real data as alice 430 same / 17 PHP → 749 same / 0 PHP; GET widened
+  187 URLs / 680 requests → 30 / 88 (the 18 of before, 9 changeset lists PHP fails on, 3 empty
+  raw diffs).
+- **Parity**: `parity/web-writes/previews-alice.json` +9, `differential-inline-editor-alice.json`
+  +4, `raw-files.json` +12, `parity/ajax/inline-changesets.json` +5; every unified raw diff of
+  the dump (148: 146 same, 2 empty ones 421).
+- Shared files touched: `web_edit.rs`, `inline_edit.rs`, `changeset_inlines.rs`,
+  `changeset_view.rs`, `raw_diff.rs`, `revision_view/mod.rs`, `revision_view/timeline.rs`,
+  `apps/differential/src/edit.rs`, `edit/inlines.rs`, `phab-diff/src/git_patch.rs`,
+  `tests/changeset_pages.rs`, `scripts/fallback-sweep.py`.
+- Checks (release build of 165d516e2f): full `parity-all.sh` on two fresh copies (fab65, fab66):
+  writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159), verdicts == scenarios; the
+  first run lost 12 corpora to a `docker exec` failure on fab65-db (0 verdicts) and one Herald
+  transcript duration under load (`diff-buildables`), all rerun on fresh copies: 443 same, 8
+  left to PHP, 0 DIFFERENT. page-compare on a fresh fab67: alice 855 / 5 / 4, admin 916 / 12 / 4,
+  common 64 / 15 / 0, `realdata` (as admin) 416 / 0 / 4; on a public fab68, anonymous
+  61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests
+  with MySQL 2186 passed / 0 failed (2186 announced), nginx routing ok, fmt and clippy clean.

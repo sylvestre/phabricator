@@ -479,6 +479,8 @@ After:
 | writes on real data, alice | 430 same / 17 PHP | 749 same / 0 PHP |
 | GET widened, URLs / requests (6,117 URLs, fab67) | 187 / 680 | 30 / 88: the 18 URLs of before (Mercurial, Git, Herald), PHP's failing changeset lists 9, empty raw diffs 3 |
 
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159; the new "another mode" scenario is the one more left to PHP); page-compare on fresh copies alice 855 / 5 / 4, admin 916 / 12 / 4, common 64 / 15 / 0, `realdata` 416 / 0 / 4, anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT D9115's); no page was added to `realdata`: what this branch ports is Ajax answers and writes, checked by the corpora above.
+
 What stays PHP's, and why: `engine=source` and the other document engines the viewer picks (238 requests; the engines are `files/engines.rs`, `wip/diffusion-files-2`'s); the view state changes of the changesets PHP fails on (28, D9124: PHP saves the view state then throws, an order Rust would have to copy write for write); previews on draft revisions (6: the draft's notices in the preview); Show Older without the page's view data; the changeset lists of diffs without a revision (PHP fails); empty raw diffs; files referenced in other modes.
 
 ## Per area
