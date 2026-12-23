@@ -653,8 +653,12 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // A logged-out visitor: the builtin queries PHP gives them ("All
-    // Revisions") and their pages; saved queries, queries built from the
+    // Revisions") and their pages, and PHP's 404 for the builtin queries
+    // of logged-in viewers; saved queries, queries built from the
     // parameters and the forms are PHP's.
+    ENGINE
+        .check_hidden_builtin(state, viewer, key, query)
+        .await?;
     if viewer.is_anonymous()
         && (key.is_some_and(|key| key != "all") || search_page::has_query_data(query))
     {

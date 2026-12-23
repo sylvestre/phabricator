@@ -6322,14 +6322,58 @@ async fn other_adapter_transcripts(test_db: &TestDatabase) {
         )
         .await;
     }
-    for path in ["/herald/transcript/5/xactions/", "/herald/transcript/6/"] {
-        let response = get(test_db, path, Some(ALICE)).await;
-        assert_eq!(
-            fallback_reason(&response),
-            "a transcript of an adapter not ported",
-            "{path}"
-        );
+    // A project's transactions: a transaction the viewer can't load shows
+    // its PHID; the creation is titled, after the author's link
+    // `PhabricatorProjectTransaction::getTitle()` throws away; the others
+    // are PHP's.
+    assert_page_contains(
+        test_db,
+        "/herald/transcript/5/xactions/",
+        &[r#"<tr><td>PHID-XACT-PROJ-1</td><td class="wide"></td><td></td></tr>"#],
+    )
+    .await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (7, 'PHID-XACT-PROJ-1', '{ALICE_PHID}', 'PHID-DREV-one', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'project:name', 'null', '\"One\"', '{{}}', '{{}}', {NOW}, {NOW})"
+        ))
+        .await;
+    assert_page_contains(
+        test_db,
+        "/herald/transcript/5/xactions/",
+        &[
+            r#"<tr><td>7</td><td class="wide"><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_1">alice</a> created this project.</td>"#,
+        ],
+    )
+    .await;
+    for (sql, reason) in [
+        (
+            "UPDATE `{ns}_project`.project_transaction SET oldValue = '\"Zero\"'",
+            "project transactions Rust can't title",
+        ),
+        (
+            "UPDATE `{ns}_project`.project_transaction SET transactionType = 'core:create', \
+               viewPolicy = 'PHID-PROJ-secret'",
+            "transactions with custom policies",
+        ),
+        (
+            "UPDATE `{ns}_project`.project_transaction SET viewPolicy = 'users', \
+               objectPHID = 'PHID-PROJ-other'",
+            "transactions of another object",
+        ),
+    ] {
+        test_db.execute(sql).await;
+        let response = get(test_db, "/herald/transcript/5/xactions/", Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{sql}");
     }
+    let response = get(test_db, "/herald/transcript/6/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a transcript of an adapter not ported"
+    );
 }
 
 #[tokio::test]
@@ -11046,6 +11090,158 @@ async fn logged_out_visitors_get_the_login_page() {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
         assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
+    test_db.drop_databases().await;
+}
+
+/// A logged-out visitor of a public install gets PHP's 404 of changesets,
+/// diffs, buildables and the builtin queries of logged-in viewers in the
+/// logged-out chrome (no `next` on "Log In": the page has no controller),
+/// the application lists with only what anyone may see, and the login
+/// page for the history of a comment on a revision they can't see; the
+/// 404s of pages Rust hasn't checked stay PHP's.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each page a visitor gets from Rust"
+)]
+async fn logged_out_visitors_get_phps_404s_and_lists() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}}', \
+               1, 1, 0); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard (id, phid, name, layoutConfig, viewPolicy, \
+               editPolicy, dateCreated, dateModified, status, authorPHID, icon) VALUES \
+             (2, 'PHID-DSHB-open', 'Open Board', '{{}}', 'public', 'users', 1, 1, 'active', \
+               '{ALICE_PHID}', 'fa-book'), \
+             (3, 'PHID-DSHB-secret', 'Secret Board', '{{}}', 'users', 'users', 1, 1, 'active', \
+               '{ALICE_PHID}', 'fa-book'); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Bug 9 - Hidden', 'PHID-DREV-hidden', 'accepted', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', 'users', 'users', '{{}}', NULL); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (50, 'PHID-XACT-DREV-hidden01', '{BOB_PHID}', 'PHID-DREV-hidden', 'public', \
+               '{BOB_PHID}', 'PHID-XCMT-hidden01', 1, 'core:comment', 'null', 'null', \
+               '{{\"source\":\"web\"}}', '{{}}', 1000, 1000); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-hidden01', 'PHID-XACT-DREV-hidden01', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 1, 'Hidden words', '{{}}', 0, 1000, 1000, 'PHID-DREV-hidden', NULL, \
+               0, 0, 0, NULL, 0, NULL, '{{}}')"
+        ))
+        .await;
+    for path in [
+        "/differential/changeset/?ref=999",
+        "/differential/changeset/?ref=999/21",
+        "/differential/changeset/?view=new&ref=999",
+        "/differential/diff/999/",
+        "/B999",
+        "/differential/query/active/",
+        "/differential/query/authored/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}: {reason:?}");
+        assert!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with("phsid=A%2F")),
+            "{path}"
+        );
+        let page = text(response).await;
+        assert!(page.contains("<title>404 Not Found</title>"), "{path}: {page}");
+        assert!(
+            page.contains(&format!(
+                r#"<a class=" phabricator-core-login-button" href="{BASE}auth/start/" role="button">"#
+            )),
+            "{path}: {page}"
+        );
+    }
+    for (path, title) in [
+        ("/herald/", "Query: Active"),
+        ("/herald/query/all/", "Query: All"),
+        ("/file/", "Query: All"),
+        ("/harbormaster/", "Query: All Buildables"),
+        ("/harbormaster/plan/", "Query: Active Plans"),
+        ("/dashboard/", "Query: Active Dashboards"),
+        ("/applications/", "Query: Launcher"),
+        ("/conduit/", "Query: Modern Methods"),
+        ("/flag/", "Query: Flagged"),
+        ("/transactions/editengine/", "Query: All Edit Engines"),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains(title), "{path}: {page}");
+        let next = path.replace('/', "%2F");
+        assert!(
+            page.contains(&format!("{BASE}auth/start/?next={next}")),
+            "{path}: {page}"
+        );
+        // Nothing to save, and nothing to upload, for a visitor.
+        assert!(!page.contains("Save Query"), "{path}");
+        assert!(!page.contains("Drop Files to Upload"), "{path}");
+    }
+    // Only the public dashboard, and the login dialog to create one.
+    let page = text(get_logged_out(&test_db, "/dashboard/", None).await).await;
+    assert!(page.contains("Open Board"), "{page}");
+    assert!(!page.contains("Secret Board"), "{page}");
+    assert!(page.contains(r#"href="/dashboard/edit/nocreate/""#), "{page}");
+    // The history of a comment on a revision the visitor can't see: the
+    // login page (Rust login on); on one they see, PHP's.
+    let response = get_logged_out_with(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-hidden01/",
+        None,
+        true,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("<title>Login</title>"), "{page}");
+    assert!(!page.contains("Hidden"), "{page}");
+    let response = get_logged_out(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-comment02/",
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    // The modern style, workflows and the 404s of pages Rust hasn't
+    // checked for visitors stay PHP's.
+    for (path, cookie) in [
+        ("/differential/changeset/?ref=999", Some("phab_style=modern")),
+        ("/herald/", Some("phab_style=modern")),
+        ("/project/manage/999/", None),
+        (
+            "/transactions/history/PHID-XACT-DREV-comment02/?__wflow__=1",
+            None,
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
     }
     test_db.drop_databases().await;
 }

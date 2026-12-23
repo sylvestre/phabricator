@@ -38,7 +38,7 @@ fn navigation(current: &str) -> Vec<Link> {
 /// `GET /applications/`.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -54,6 +54,8 @@ pub(crate) async fn list<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, ENGINE).await? {
         return Err(PageError::Fallback("saved application queries"));
@@ -66,7 +68,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /applications/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -83,6 +85,8 @@ pub(crate) async fn query<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "launcher" => "launcher",

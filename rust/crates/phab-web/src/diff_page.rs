@@ -263,19 +263,33 @@ pub(crate) async fn show<S: WebState>(
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
+    // Its 404 is the same page for logged-out visitors as for users.
+    crate::error_pages::shown_to_visitors(
+        show_diff(state, &viewer, &id, (style, query.as_deref()), (&uri, &headers)).await,
+    )
+}
+
+/// [`show()`] of a viewer who may see it.
+async fn show_diff<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: &str,
+    (style, query): (Style, Option<&str>),
+    (uri, headers): (&Uri, &HeaderMap),
+) -> Result<Response, PageError> {
     viewer
         .require_application_or_reject(state, application::DIFFERENTIAL, dialog)
         .await?;
-    let id = parse_id(&id)?;
-    let diff = load_diff(state, &viewer, id).await?;
+    let id = parse_id(id)?;
+    let diff = load_diff(state, viewer, id).await?;
     if let Some(revision_id) = diff.revision_id.filter(|id| *id != 0) {
         return Ok(redirect(state, &format!("/D{revision_id}?id={}", diff.id)));
     }
     if style == Style::Phabricator {
-        return phabricator_page(state, &viewer, &diff, &headers, query.as_deref()).await;
+        return phabricator_page(state, viewer, &diff, headers, query).await;
     }
     let revisions =
-        selectable_revisions(state, &viewer, selected_revision(query.as_deref())).await?;
+        selectable_revisions(state, viewer, selected_revision(query)).await?;
     let mut changesets = phab_diff::storage::load_changeset_list(state.database(), diff.id)
         .await
         .map_err(harbormaster::internal)?;
@@ -285,7 +299,7 @@ pub(crate) async fn show<S: WebState>(
         crate::revision::changesets(state, &viewer.user.viewer(), &diff.phid, None).await?;
     let title = format!("Diff {}", diff.id);
     Ok(Page(DiffPage {
-        shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
+        shell: Shell::for_user(state.config(), viewer, &title, current(uri)),
         id: diff.id,
         revisions,
         files,

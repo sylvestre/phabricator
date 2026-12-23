@@ -283,7 +283,7 @@ async fn default_list<S: WebState>(
 /// `GET /dashboard/`.
 pub(crate) async fn dashboards<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -300,6 +300,8 @@ pub(crate) async fn dashboards<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     default_list(
         state.as_ref(),
         &viewer,
@@ -314,7 +316,7 @@ pub(crate) async fn dashboards<S: WebState>(
 /// `GET /dashboard/query/{key}/`.
 pub(crate) async fn dashboard_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -332,6 +334,8 @@ pub(crate) async fn dashboard_query<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     let list = (Kind::Dashboards, key.as_str());
     list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri)

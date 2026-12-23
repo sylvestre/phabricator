@@ -419,8 +419,12 @@ pub(crate) async fn buildable_page<S: WebState>(
         .map_err(method_error)?
     {
         Lookup::Visible(buildable) => buildable,
+        // `willFilterPage()` drops a buildable whose object the viewer
+        // can't see: PHP's 404, for a logged-out visitor too.
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
+    // A logged-out visitor's buildable page is PHP's.
+    viewer.require_logged_in()?;
     let policies = buildable
         .policies
         .clone()

@@ -252,7 +252,7 @@ async fn rule_list<S: WebState>(
 /// ("Authored") unless they saved or reordered queries.
 pub(crate) async fn rules<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -269,6 +269,8 @@ pub(crate) async fn rules<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     if harbormaster_web::has_named_queries(
         state.database(),
@@ -289,7 +291,7 @@ pub(crate) async fn rules<S: WebState>(
 /// `GET /herald/query/{key}/`: a builtin query.
 pub(crate) async fn rules_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -307,6 +309,8 @@ pub(crate) async fn rules_query<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "authored" => "authored",

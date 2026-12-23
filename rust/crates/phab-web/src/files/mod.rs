@@ -729,7 +729,7 @@ pub(crate) struct FileList {
 /// `GET /file/`: the viewer's default query, "Authored".
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -746,6 +746,8 @@ pub(crate) async fn list<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     Ok(show_list(state, viewer, "authored", query, uri)
         .await?
         .into_response())
@@ -754,7 +756,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /file/query/<key>/`: the builtin queries.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -772,6 +774,8 @@ pub(crate) async fn query<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     let key = match key.as_str() {
         "authored" => "authored",
         "all" => "all",

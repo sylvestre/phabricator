@@ -23,7 +23,7 @@ use phab_core::Phid;
 use phab_db::phpser::{Key, Value as Php};
 
 use super::{
-    APPLICATION, REVISIONS, as_list, condition_name, effect, effect_phids, field_name,
+    APPLICATION, PROJECTS, REVISIONS, as_list, condition_name, effect, effect_phids, field_name,
     load_handles, phids_of, text, transcript_value_html, transcript_value_phids,
 };
 use crate::diff_html::escape;
@@ -1235,11 +1235,12 @@ async fn phabricator<S: WebState>(
         Some(object) => {
             // Other adapters' transcripts only when no rule ran: their
             // fields and transactions aren't ported.
-            let generic = transcript.rules.is_empty()
+            let no_rules = transcript.rules.is_empty()
                 && transcript.conditions.is_empty()
                 && transcript.applied.is_empty()
-                && object.fields.is_empty()
-                && view != "xactions";
+                && object.fields.is_empty();
+            let generic = no_rules
+                && (view != "xactions" || object.content_type == PROJECTS);
             if object.content_type != REVISIONS && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }
@@ -1277,10 +1278,22 @@ async fn phabricator<S: WebState>(
         .map(|phids| phids.iter().map(|phid| Phid::new(phid.as_str())).collect())
         .unwrap_or_default();
     let titles = if handles.is_some() && view == "xactions" {
-        Some(
+        let content_type = transcript
+            .object
+            .as_ref()
+            .map(|object| object.content_type.as_str());
+        Some(if content_type == Some(PROJECTS) {
+            crate::revision_view::timeline::load_project_titles(
+                state,
+                viewer,
+                &object,
+                &xaction_phids,
+            )
+            .await?
+        } else {
             crate::revision_view::timeline::load_titles(state, viewer, &object, &xaction_phids)
-                .await?,
-        )
+                .await?
+        })
     } else {
         None
     };

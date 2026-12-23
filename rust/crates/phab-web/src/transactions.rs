@@ -644,13 +644,28 @@ pub(crate) async fn detail<S: WebState>(
 /// PHP's timelines.
 pub(crate) async fn history<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
     let query = uri.query().map(str::to_owned);
+    // A logged-out visitor (`shouldAllowPublic()`): the policy exception
+    // of a revision they can't see, which the transaction query raises
+    // (the login page); the history of a comment they see is PHP's, as
+    // are workflows, the modern style and PHP's 404s.
+    if viewer.is_anonymous() {
+        if style != crate::style::Style::Phabricator
+            || workflow_request(method.clone(), uri.clone(), headers.clone(), &body).is_some()
+        {
+            return Err(PageError::Fallback("logged out"));
+        }
+        require_get(&method)?;
+        plain_request(query.as_deref())?;
+        load(state.as_ref(), &viewer, &phid).await?;
+        return Err(PageError::Fallback("logged out"));
+    }
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return history_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
             .await

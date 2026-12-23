@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::extract::Request;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use phab_core::php;
@@ -68,6 +68,32 @@ pub(crate) enum ErrorPage {
 /// the exception's page is drawn whatever the token.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RaisedOnPage;
+
+/// Marks the 404 or unhandled exception of a public page whose page PHP
+/// shows a logged-out visitor of a public install as it shows users
+/// (checked page by page): [`render()`] draws it for the visitor too, with
+/// the logged-out chrome. Without it, the visitor's error pages are PHP's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShownToVisitors;
+
+/// The answer of a handler whose 404 and unhandled exceptions are
+/// [`ShownToVisitors`].
+pub(crate) fn shown_to_visitors(result: Result<Response, PageError>) -> Result<Response, PageError> {
+    let mut response = match result {
+        Ok(response) => response,
+        Err(
+            error @ (PageError::NotFound | PageError::NotFoundRequiring(_) | PageError::Unhandled(_)),
+        ) => error.into_response(),
+        Err(error) => return Err(error),
+    };
+    if matches!(
+        response.extensions().get::<ErrorPage>(),
+        Some(ErrorPage::NotFound(_) | ErrorPage::Unhandled(_))
+    ) {
+        response.extensions_mut().insert(ShownToVisitors);
+    }
+    Ok(response)
+}
 
 /// An exception PHP doesn't handle (`PhabricatorDefaultRequestExceptionHandler`
 /// and `PhabricatorAjaxRequestExceptionHandler`): its class, its message
@@ -724,6 +750,23 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     };
     let on_page = response.extensions().get::<RaisedOnPage>().is_some();
     let mut drawn = draw_for(state.as_ref(), &headers, (&error_page, on_page), &request).await;
+    // A logged-out visitor of a public install, on a page whose 404 or
+    // unhandled exception PHP shows visitors as users ([`ShownToVisitors`]).
+    if matches!(drawn, Err(PageError::Fallback("logged out")))
+        && response.extensions().get::<ShownToVisitors>().is_some()
+        && state.config().allow_public()
+        && matches!(method, Method::GET | Method::HEAD)
+        && request_kind(&request) == Ok(RequestKind::Page)
+    {
+        drawn = draw_for_visitor(
+            state.as_ref(),
+            (&method, &uri, &headers),
+            pending.as_ref(),
+            (&error_page, on_page),
+            &request,
+        )
+        .await;
+    }
     // A logged-out visitor of a public install gets the login page for an
     // object they can't see (`PhabricatorPolicyRequestExceptionHandler`),
     // when Rust login is on; PHP answers the others.
@@ -881,6 +924,45 @@ async fn draw_for<S: WebState>(
     }
 }
 
+/// The 404 or the unhandled exception a page raised ([`RaisedOnPage`])
+/// of a logged-out visitor ([`ShownToVisitors`]): the page users get, in
+/// the logged-out chrome. Anything else is PHP's.
+async fn draw_for_visitor<S: WebState>(
+    state: &S,
+    (method, uri, headers): (&Method, &Uri, &HeaderMap),
+    pending: Option<&crate::viewer::PendingAnonymousSession>,
+    (error_page, on_page): (&ErrorPage, bool),
+    request: &crate::login::request::LoginRequest,
+) -> Result<Response, PageError> {
+    let viewer = WebUser::public_from(state, (method, uri, headers), pending).await?;
+    if !viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
+    }
+    let block =
+        crate::hovercard::metadata_block(request.str("__metablock__").map(str::to_owned).as_ref())?;
+    match error_page {
+        ErrorPage::NotFound(required) => {
+            no_controller_dialog(state, headers, &viewer, NOT_FOUND, required, block).await
+        }
+        ErrorPage::Unhandled(exception) if on_page => {
+            exception_page(
+                state,
+                (headers, request),
+                &viewer,
+                RequestKind::Page,
+                (
+                    Some(&exception.controller),
+                    exception.class,
+                    &exception.message,
+                ),
+                (exception.node_ids, &exception.metadata),
+            )
+            .await
+        }
+        _ => Err(PageError::Fallback("logged out")),
+    }
+}
+
 /// The page of `error_page`, in metadata block `block`.
 async fn draw<S: WebState>(
     state: &S,
@@ -890,9 +972,13 @@ async fn draw<S: WebState>(
 ) -> Result<Response, PageError> {
     match error_page {
         ErrorPage::NotFound(required) => {
-            no_controller_dialog(state, headers, NOT_FOUND, required, block).await
+            let viewer = WebUser::from_headers(state, headers).await?;
+            no_controller_dialog(state, headers, &viewer, NOT_FOUND, required, block).await
         }
-        ErrorPage::Forbidden => no_controller_dialog(state, headers, FORBIDDEN, &[], block).await,
+        ErrorPage::Forbidden => {
+            let viewer = WebUser::from_headers(state, headers).await?;
+            no_controller_dialog(state, headers, &viewer, FORBIDDEN, &[], block).await
+        }
         ErrorPage::Rejected(rejection) => rejected(state, headers, rejection, block).await,
         // Drawn by `draw_for()`, which knows the request.
         ErrorPage::InvalidCsrf(_) => Err(PageError::Fallback("invalid CSRF tokens")),
@@ -1101,11 +1187,11 @@ const FORBIDDEN: NoControllerDialog = NoControllerDialog {
 async fn no_controller_dialog<S: WebState>(
     state: &S,
     headers: &HeaderMap,
+    viewer: &WebUser,
     shown: NoControllerDialog,
     required: &[&str],
     block: i64,
 ) -> Result<Response, PageError> {
-    let viewer = WebUser::from_headers(state, headers).await?;
     let config = state.config();
     let dialog = Dialog {
         title: shown.title.to_owned(),
@@ -1121,7 +1207,7 @@ async fn no_controller_dialog<S: WebState>(
         cancel_text: shown.cancel.1.to_owned(),
         ..Dialog::default()
     };
-    let chrome = Chrome::load(state, &viewer, headers).await?;
+    let chrome = Chrome::load_without_controller(state, viewer, headers).await?;
     let mut resources = Resources::new(block);
     for name in required {
         resources.require(name);
