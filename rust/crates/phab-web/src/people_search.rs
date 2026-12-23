@@ -92,6 +92,12 @@ pub(crate) fn navigation(is_admin: bool) -> Vec<ListItem> {
     engine(is_admin).navigation(None)
 }
 
+/// [`navigation()`] of a viewer who may be logged out: a visitor's has no
+/// "Edit Queries..." (`addNavigationItems()`).
+pub(crate) fn navigation_for(viewer: &WebUser) -> Vec<ListItem> {
+    engine(viewer.user.is_admin).navigation_for(viewer, None)
+}
+
 /// The three-state fields of the engine: key, label and options.
 const THREE_STATES: [(&str, &str, [&str; 3]); 5] = [
     (

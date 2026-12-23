@@ -627,7 +627,7 @@ fn actions(viewer: &WebUser, user: &phab_auth::User, can_disable: bool) -> Vec<A
 /// `GET /people/manage/{id}/`.
 pub(crate) async fn manage<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<i64>,
     (uri, style, headers): (Uri, crate::style::Style, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {
@@ -635,6 +635,8 @@ pub(crate) async fn manage<S: WebState>(
         return crate::people_profile::manage(state.as_ref(), &viewer, &headers, id, uri.query())
             .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, application::PEOPLE)
         .await?;

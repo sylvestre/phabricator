@@ -781,6 +781,17 @@ pub(crate) async fn save_from_get<S: WebState>(
     for index in 0..TOKENIZERS.len() {
         lists.push(read_list(state, Some(viewer), &posted, index).await?);
     }
+    // A logged-out visitor: functions of the viewer (`viewer()`, which PHP
+    // evaluates to no PHID) and of other objects are PHP's; the statuses'
+    // `open()` and `closed()` don't depend on the viewer.
+    if viewer.is_anonymous()
+        && TOKENIZERS.iter().zip(&lists).any(|((_, values), list)| {
+            !matches!(values, Values::Statuses)
+                && list.iter().any(|item| is_php_function_token(item))
+        })
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
     let parameters = parameters(&posted, &lists);
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));

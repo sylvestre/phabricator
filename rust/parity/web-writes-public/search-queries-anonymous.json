@@ -1,0 +1,11 @@
+[
+  {"name": "search queries (visitor): a profile's review queue link", "path": "/differential/?responsiblePHIDs%5B0%5D=PHID-USER-smtgbo5evsea6efnaz7m&statuses%5B0%5D=open()&order=oldest&bucket=action", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): a review queue, with an anonymous session", "path": "/differential/?responsiblePHIDs%5B0%5D=PHID-USER-gjsswwcaxvzc2p3qhkkk&statuses%5B0%5D=open()&order=updated&bucket=action", "method": "GET", "cookies": "phsid=A%2Fparityloginanon00000000000000000000000"},
+  {"name": "search queries (visitor): revisions by an author's name, statuses as a string list", "path": "/differential/?authorPHIDs=alice&statuses=open(),closed()", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): revisions of a public project, by slug", "path": "/differential/?projectPHIDs%5B%5D=secure-revision", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): revisions of a project visitors can't see, by slug", "path": "/differential/?projectPHIDs%5B%5D=webrtc-reviewers&order=oldest", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): a review queue of the viewer (left to PHP)", "path": "/differential/?responsiblePHIDs%5B0%5D=viewer()&bucket=action", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): a user's projects", "path": "/project/?member=PHID-USER-smtgbo5evsea6efnaz7m&order=name", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): a user's projects, by name", "path": "/project/?member=admin&order=newest", "method": "GET", "cookies": ""},
+  {"name": "search queries (visitor): the viewer's projects (left to PHP)", "path": "/project/?member=viewer()", "method": "GET", "cookies": ""}
+]
