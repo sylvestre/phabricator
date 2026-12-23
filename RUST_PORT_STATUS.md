@@ -8211,3 +8211,56 @@ logged-out visitors of a public install, and the users' tail of the sweep.
   on a public copy, anonymous 61 / 0 / 0 (55 / 6 / 0), `realdata-anonymous` 444 / 0 / 5; every
   DIFFERENT is D9115's. Workspace tests with MySQL 2178 passed / 0 failed, nginx routing ok, fmt
   and clippy clean.
+
+## 2026-12-23 (Diffusion file pages' Ajax, encodings)
+
+Branch `wip/diffusion-files-2`, from `rust-port` 3cabd53de4 (`fabrique-20261223.2`): what
+`wip/diffusion-files` left to PHP on Diffusion's file pages.
+
+- **`blame/`** in the Phabricator style (`diffusion/blame_answer.rs`): PHP's Ajax answer byte for
+  byte (per line the "Skip Past This Commit" link, the author with profile picture and tooltip, the
+  commit and revision links, epochs as PHP's strings); `git blame` read with a cap (64 MiB, 15
+  seconds, `WorkingCopy::exec_capped`) and written to PHP's immutable cache (`blame(...)`,
+  `cache_general`, 14 days, deflated when it halves: `apps/diffusion/src/{blame,cache}.rs`).
+- **`document/`** (Diffusion) and **`/file/document/`** Ajax: every engine of the shared renderer
+  (`files::render_response()`: source, JSON, Remarkup, Jupyter, PDF, image, hexdump, void), PHP's
+  errors for an unknown engine or a missing file, the file loaded with the viewer (Files
+  visibility, build logs through their objects).
+- **`?before=<commit>`** (blame's "Skip Past This Commit"): the redirect to the file's previous
+  commit, through renames (`DiffusionRenameHistoryQuery`), with `follow=first`/`created`.
+- **Encodings**: `?encode=ISO-8859-1`/`Windows-1252` (mbstring's tables, PHP's message) on pages and
+  documents; on `change/`, a one-hunk diff which isn't UTF-8 makes the change binary or is
+  converted from the repository's encoding (`setDetectBinaryFiles()`, `setTryEncoding()`).
+- **JSON**: floats as `json_encode()` writes them (`serialize_precision` -1), PHP's message for an
+  empty list.
+- Visitors of public repositories get `blame/` and `document/` (Diffusion's POST routes take the
+  public viewer; other posts still give them the login page).
+- Sweep (`fallback-sweep.py --file-ajax`, new: the blame and documents of each file page): 414
+  URLs, 194 fall back before; after, with the seed's new `json` branch, 650 URLs, 77 fall back (on
+  the URLs both runs asked, 193 → 48). Tables in `FALLBACK_AUDIT.md`.
+- Left to PHP: invalid JSON (`PhutilJSONParser`'s message), text which isn't UTF-8 without `encode`
+  (PHP guesses with `mb_detect_encoding()`) and other encodings, `before` with a line, numeric
+  blame identifiers, read-only installs for the blame, `lint` and coverage (no copy has any data to
+  compare), the file at the commit that deleted it (PHP's 500), Mercurial.
+- New: `seed-diffusion-files.sh` adds a branch `json` (floats, an empty list); `DIFFUSION_FILE_PAGES`
+  132 pages (encodings, JSON, `before`); `parity/ajax/diffusion-services.json` blame and document
+  scenarios; `fallback-sweep.py --file-ajax`.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab83,
+  fab84): writes 1194 / 9 / 0 (1203), web-writes 2078 / 56 / 0 (2134), verdicts == scenarios.
+  page-compare on a fresh copy: alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0,
+  `realdata` 355 / 0 / 4, then after `seed-diffusion-files.sh` `diffusion-files` 127 / 5 / 0 as
+  alice and admin (132 pages; 116 / 4 / 0 of 120 before); on a public copy `anonymous` 56 / 5 / 0,
+  `realdata-anonymous` 281 / 0 / 5, `diffusion-files` as a visitor 102 / 30 / 0 (91 / 29 / 0);
+  every DIFFERENT is D9115's. Ajax: `diffusion-services` 8 / 4 / 0, `file-documents` 6 / 0 / 0,
+  `file-notebooks` 7 / 0 / 0. Workspace tests with MySQL 2184 passed / 0 failed (phab-web 900 / 0
+  again after the visitor posts), nginx routing ok, fmt and clippy clean. The page-compare runs
+  used the build before the visitor-post commit (`03f7527233`, which changes only posts); the
+  visitors' blame and documents were compared by hand after it.
+- **After merging `rust-port` 5b33bfe7a7** (`fabrique-20261223.3`, merge `7eab5a92cd`, release
+  build of the merge): full `parity-all.sh` on fresh fab81 and fab82: writes 1194 / 9 / 0, web-writes
+  2078 / 56 / 0 (2134), verdicts == scenarios. page-compare on fresh fab83: alice 855 / 5 / 4, admin
+  916 / 12 / 4, common 64 / 15 / 0, `realdata` 386 / 0 / 4, `diffusion-files` 127 / 5 / 0 as alice
+  and admin; on fab84 after `seed-public-install.sh`: `anonymous` 61 / 0 / 0, `realdata-anonymous`
+  444 / 0 / 5, `diffusion-files` as a visitor 102 / 30 / 0 (the 20261223.3 baselines, plus this
+  branch's pages); every DIFFERENT is D9115's. Workspace tests with MySQL 2185 passed / 0 failed,
+  nginx routing ok, fmt and clippy clean.

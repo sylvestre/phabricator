@@ -41,9 +41,9 @@ use serde_json::{Value, json};
 pub(crate) use curtain::{attach as curtain_attach, detach, list as curtain_list};
 pub(crate) use data::{data, download};
 pub(crate) use delete::delete;
-pub(crate) use document::{ajax_markup as document_ajax_markup, document};
+pub(crate) use document::{document, load_for_render, render_response};
 pub(crate) use edit::edit;
-pub(crate) use engines::{Selection, parse_lines};
+pub(crate) use engines::{Selection, parse_lines, single_byte_to_utf8};
 pub(crate) use iconset::select as iconset_select;
 pub(crate) use lightbox::thread;
 pub(crate) use page::render as render_phabricator;
@@ -401,6 +401,26 @@ async fn load_visible<S: WebState>(
     if details.get(phid).is_none_or(|details| details.is_deleted) {
         return Err(PageError::NotFound);
     }
+    let candidate = candidates.first().cloned();
+    match (
+        visible_with_logs(state, viewer, candidates).await?,
+        candidate,
+    ) {
+        (Some(file), _) => Ok(file),
+        (None, Some(file)) => Err(view_rejection(state, &file).await),
+        (None, None) => Err(PageError::NotFound),
+    }
+}
+
+/// The first of `candidates` the viewer sees, as `PhabricatorFileQuery`
+/// filters them: the build logs archived into a file grant it to their
+/// viewers.
+pub(crate) async fn visible_with_logs<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    candidates: Vec<File>,
+) -> Result<Option<File>, PageError> {
+    let database = state.database();
     let scope = Scope::new(state, viewer);
     let request = scope.request();
     // The build logs archived into the file grant it to their viewers.
@@ -419,17 +439,13 @@ async fn load_visible<S: WebState>(
             .map(|log| log.phid)
             .collect(),
     };
-    let candidate = candidates.first().cloned();
-    let visible = files::search::visible_files_with(&request, candidates, &others)
-        .await
-        .map_err(method_error)?
-        .into_iter()
-        .next();
-    match (visible, candidate) {
-        (Some(file), _) => Ok(file),
-        (None, Some(file)) => Err(view_rejection(state, &file).await),
-        (None, None) => Err(PageError::NotFound),
-    }
+    Ok(
+        files::search::visible_files_with(&request, candidates, &others)
+            .await
+            .map_err(method_error)?
+            .into_iter()
+            .next(),
+    )
 }
 
 /// The policy exception of a file the viewer can't see, as the file

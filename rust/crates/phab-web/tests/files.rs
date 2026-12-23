@@ -654,33 +654,43 @@ async fn documents(test_db: &TestDatabase) {
          class=\"jupyter-label\"></td><td><div class=\"jupyter-cell-markdown\">x = 1 &lt; 2, \
          y</div></td></tr></table></div>"
     );
-    // Text which isn't JSON can't be a notebook: PHP's error.
-    let response = send(test_db, ajax("/file/document/jupyter/PHID-FILE-1/", ALICE)).await;
+    // Text which isn't JSON can't be a notebook, nor text an image: PHP's
+    // error.
+    for engine in ["jupyter", "image"] {
+        let markup = document_markup(
+            test_db,
+            ajax(&format!("/file/document/{engine}/PHID-FILE-1/"), ALICE),
+        )
+        .await;
+        assert!(
+            markup.starts_with("<div class=\"document-engine-error\">")
+                && markup.ends_with(&format!(
+                    " The engine (&quot;{engine}&quot;) is unknown, or unable to render this \
+                     document.</div>"
+                )),
+            "{markup}"
+        );
+    }
+    // The source engine highlights the text.
+    let markup = document_markup(test_db, ajax("/file/document/source/PHID-FILE-1/", ALICE)).await;
+    assert!(markup.contains("hello world, hello files"), "{markup}");
+    // A file which doesn't exist: PHP's error.
+    let markup =
+        document_markup(test_db, ajax("/file/document/source/PHID-FILE-404/", ALICE)).await;
+    assert!(
+        markup.ends_with(
+            " This file (&quot;PHID-FILE-404&quot;) does not exist or could not be loaded.</div>"
+        ),
+        "{markup}"
+    );
+    // Text which isn't JSON: PHP explains it with `PhutilJSONParser`'s
+    // message.
+    let response = send(test_db, ajax("/file/document/json/PHID-FILE-1/", ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     assert_eq!(
         header_value(&response, FALLBACK_HEADER),
-        Some("document errors in Ajax")
+        Some("JSON documents PHP formats with a message")
     );
-    for (path, cookie, reason) in [
-        (
-            "/file/document/image/PHID-FILE-1/",
-            ALICE,
-            "document errors in Ajax",
-        ),
-        (
-            "/file/document/source/PHID-FILE-1/",
-            ALICE,
-            "source documents in Ajax",
-        ),
-        (
-            "/file/document/json/PHID-FILE-1/",
-            ALICE,
-            "a document engine Rust doesn't run",
-        ),
-    ] {
-        let response = send(test_db, ajax(path, cookie)).await;
-        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
-        assert_eq!(header_value(&response, FALLBACK_HEADER), Some(reason));
-    }
 
     // The standalone page.
     let page_text = page(test_db, "/file/document/source/PHID-FILE-1/", ALICE).await;

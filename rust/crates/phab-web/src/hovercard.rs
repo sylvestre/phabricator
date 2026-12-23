@@ -184,7 +184,7 @@ pub(crate) async fn viewer_time_zone<S: WebState>(
 }
 
 /// `phabricator_date()` in English.
-fn date(epoch: i64, zone: &jiff::tz::TimeZone, now: i64) -> Result<String, PageError> {
+pub(crate) fn date(epoch: i64, zone: &jiff::tz::TimeZone, now: i64) -> Result<String, PageError> {
     if epoch == 0 {
         return Ok(String::new());
     }

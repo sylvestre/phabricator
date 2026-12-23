@@ -45,9 +45,22 @@ pub(crate) async fn php_answer<S: WebState>(
 ) -> Result<Response, PageError> {
     hovercard::viewer_time_zone(state, viewer).await?;
     let block = hovercard::metadata_block(block)?;
-    let map = celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
     let mut resources = Resources::new(block);
     resources.require("diffusion-repository-css");
+    resources_answer(state, headers, &resources, payload)
+}
+
+/// [`php_answer()`] of a payload rendered with `resources` (made with the
+/// request's metadata block, and which required the Diffusion
+/// stylesheet first), whose metadata, behaviors and resources the answer
+/// carries.
+pub(crate) fn resources_answer<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    resources: &Resources,
+    payload: Value,
+) -> Result<Response, PageError> {
+    let map = celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
     let answer = resources
         .ajax_answer(&map, state.config(), "default", payload)
         .ok_or(PageError::Fallback(

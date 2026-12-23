@@ -1,6 +1,7 @@
 //! Reads of `PhabricatorKeyValueDatabaseCache` (`cache_general`), the
 //! database level of PHP's immutable and repository graph caches. Rust
-//! reads entries PHP wrote; it writes none.
+//! reads entries PHP wrote, and writes the blame of the web pages
+//! ([`write()`]).
 
 use std::io::Read as _;
 
@@ -80,4 +81,50 @@ pub async fn read(
         });
     }
     Ok(cached)
+}
+
+/// `setKeys()` of `PhabricatorKeyValueDatabaseCache` with a time to live:
+/// each value (`key` without the namespace) deflated when that halves it
+/// (`maybeDeflateData()`), expiring `ttl` seconds from now. Nothing is
+/// written on a read-only install (the caller leaves those to PHP).
+pub async fn write(
+    request: &ApiRequest<'_>,
+    entries: &[(String, Vec<u8>)],
+    ttl: i64,
+) -> Result<(), MethodError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if request.context.config.is_read_only() {
+        return Err(MethodError::Unsupported(
+            "cache writes on a read-only install",
+        ));
+    }
+    let namespace = namespace(request)?;
+    let database = &request.context.database;
+    let sql = format!(
+        "INSERT INTO {} (cacheKeyHash, cacheKey, cacheFormat, cacheData, cacheCreated, \
+         cacheExpires) VALUES {} ON DUPLICATE KEY UPDATE cacheKey = VALUES(cacheKey), \
+         cacheFormat = VALUES(cacheFormat), cacheData = VALUES(cacheData), \
+         cacheCreated = VALUES(cacheCreated), cacheExpires = VALUES(cacheExpires)",
+        database.table("cache", "cache_general"),
+        vec!["(?, ?, ?, ?, ?, ?)"; entries.len()].join(", ")
+    );
+    let mut query = phab_db::sqlx::query(&sql);
+    for (key, value) in entries {
+        let full_key = format!("{namespace}{key}");
+        let (format, data) = match phab_diff::deflate::maybe_deflate(value) {
+            Some(deflated) => ("deflate", deflated),
+            None => ("raw", value.clone()),
+        };
+        query = query
+            .bind(phab_core::hash::digest_for_index(full_key.as_bytes()))
+            .bind(full_key)
+            .bind(format)
+            .bind(data)
+            .bind(request.now)
+            .bind(request.now + ttl);
+    }
+    query.execute(database.pool()).await?;
+    Ok(())
 }

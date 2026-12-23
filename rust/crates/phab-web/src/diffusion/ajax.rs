@@ -6,7 +6,8 @@
 //! "Locate File" typeahead (`pathtree/`, `DiffusionPathTreeController`).
 //!
 //! They answer PHP's pages as well as Rust's. PHP's tooltips are `title`
-//! attributes here, and blame shows no profile pictures.
+//! attributes here, and blame shows no profile pictures: PHP's own blame
+//! answer, in the Phabricator style, is [`super::blame_answer`]'s.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

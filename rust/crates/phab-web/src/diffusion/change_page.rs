@@ -49,7 +49,8 @@ pub(super) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     phabricator::check(&context, query)?;
     // The repository's text encoding (`setTryEncoding()`) only converts
-    // diffs which aren't UTF-8, which `commit::changeset()` leaves to PHP.
+    // diffs which aren't UTF-8, which `commit::changeset()` leaves to PHP
+    // (without one, their hunks make the change binary).
     let policy = view_policy(&context)?;
     let (effective, changeset) = super::change::effective_changeset(state, &context)
         .await
