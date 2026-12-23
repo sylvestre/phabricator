@@ -78,11 +78,15 @@ pub(crate) struct ShownToVisitors;
 
 /// The answer of a handler whose 404 and unhandled exceptions are
 /// [`ShownToVisitors`].
-pub(crate) fn shown_to_visitors(result: Result<Response, PageError>) -> Result<Response, PageError> {
+pub(crate) fn shown_to_visitors(
+    result: Result<Response, PageError>,
+) -> Result<Response, PageError> {
     let mut response = match result {
         Ok(response) => response,
         Err(
-            error @ (PageError::NotFound | PageError::NotFoundRequiring(_) | PageError::Unhandled(_)),
+            error @ (PageError::NotFound
+            | PageError::NotFoundRequiring(_)
+            | PageError::Unhandled(_)),
         ) => error.into_response(),
         Err(error) => return Err(error),
     };

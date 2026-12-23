@@ -1239,8 +1239,7 @@ async fn phabricator<S: WebState>(
                 && transcript.conditions.is_empty()
                 && transcript.applied.is_empty()
                 && object.fields.is_empty();
-            let generic = no_rules
-                && (view != "xactions" || object.content_type == PROJECTS);
+            let generic = no_rules && (view != "xactions" || object.content_type == PROJECTS);
             if object.content_type != REVISIONS && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }

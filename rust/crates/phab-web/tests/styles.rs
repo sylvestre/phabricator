@@ -11131,7 +11131,7 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
                summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
                viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
              (3, 'Bug 9 - Hidden', 'PHID-DREV-hidden', 'accepted', '', '', '{BOB_PHID}', 1, 1, \
-               '{{}}', 'k', 'users', 'users', '{{}}', NULL); \
+               '{{}}', 'k', 'users', 'users', '{{}}', 'PHID-DIFF-none'); \
              INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
                objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
                oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
@@ -11159,7 +11159,11 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
     ] {
         let response = get_logged_out(&test_db, path, None).await;
         let reason = response.headers().get(FALLBACK_HEADER).cloned();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}: {reason:?}");
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {reason:?}"
+        );
         assert!(
             response
                 .headers()
@@ -11169,7 +11173,10 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
             "{path}"
         );
         let page = text(response).await;
-        assert!(page.contains("<title>404 Not Found</title>"), "{path}: {page}");
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{path}: {page}"
+        );
         assert!(
             page.contains(&format!(
                 r#"<a class=" phabricator-core-login-button" href="{BASE}auth/start/" role="button">"#
@@ -11207,7 +11214,10 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
     let page = text(get_logged_out(&test_db, "/dashboard/", None).await).await;
     assert!(page.contains("Open Board"), "{page}");
     assert!(!page.contains("Secret Board"), "{page}");
-    assert!(page.contains(r#"href="/dashboard/edit/nocreate/""#), "{page}");
+    assert!(
+        page.contains(r#"href="/dashboard/edit/nocreate/""#),
+        "{page}"
+    );
     // The history of a comment on a revision the visitor can't see: the
     // login page (Rust login on); on one they see, PHP's.
     let response = get_logged_out_with(
@@ -11232,7 +11242,10 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
     // The modern style, workflows and the 404s of pages Rust hasn't
     // checked for visitors stay PHP's.
     for (path, cookie) in [
-        ("/differential/changeset/?ref=999", Some("phab_style=modern")),
+        (
+            "/differential/changeset/?ref=999",
+            Some("phab_style=modern"),
+        ),
         ("/herald/", Some("phab_style=modern")),
         ("/project/manage/999/", None),
         (

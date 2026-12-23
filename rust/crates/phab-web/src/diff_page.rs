@@ -265,7 +265,14 @@ pub(crate) async fn show<S: WebState>(
     }
     // Its 404 is the same page for logged-out visitors as for users.
     crate::error_pages::shown_to_visitors(
-        show_diff(state, &viewer, &id, (style, query.as_deref()), (&uri, &headers)).await,
+        show_diff(
+            state,
+            &viewer,
+            &id,
+            (style, query.as_deref()),
+            (&uri, &headers),
+        )
+        .await,
     )
 }
 
@@ -288,8 +295,7 @@ async fn show_diff<S: WebState>(
     if style == Style::Phabricator {
         return phabricator_page(state, viewer, &diff, headers, query).await;
     }
-    let revisions =
-        selectable_revisions(state, viewer, selected_revision(query)).await?;
+    let revisions = selectable_revisions(state, viewer, selected_revision(query)).await?;
     let mut changesets = phab_diff::storage::load_changeset_list(state.database(), diff.id)
         .await
         .map_err(harbormaster::internal)?;

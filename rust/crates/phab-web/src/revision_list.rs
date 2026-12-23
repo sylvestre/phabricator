@@ -644,6 +644,10 @@ enum Results {
 
 /// `/differential/` (`key` is `None`) or `/differential/query/<key>/` in
 /// the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the branches of `processSearchRequest()`, in PHP's order"
+)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
