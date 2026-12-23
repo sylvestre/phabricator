@@ -8256,3 +8256,11 @@ Branch `wip/diffusion-files-2`, from `rust-port` 3cabd53de4 (`fabrique-20261223.
   again after the visitor posts), nginx routing ok, fmt and clippy clean. The page-compare runs
   used the build before the visitor-post commit (`03f7527233`, which changes only posts); the
   visitors' blame and documents were compared by hand after it.
+- **After merging `rust-port` 5b33bfe7a7** (`fabrique-20261223.3`, merge `7eab5a92cd`, release
+  build of the merge): full `parity-all.sh` on fresh fab81 and fab82: writes 1194 / 9 / 0, web-writes
+  2078 / 56 / 0 (2134), verdicts == scenarios. page-compare on fresh fab83: alice 855 / 5 / 4, admin
+  916 / 12 / 4, common 64 / 15 / 0, `realdata` 386 / 0 / 4, `diffusion-files` 127 / 5 / 0 as alice
+  and admin; on fab84 after `seed-public-install.sh`: `anonymous` 61 / 0 / 0, `realdata-anonymous`
+  444 / 0 / 5, `diffusion-files` as a visitor 102 / 30 / 0 (the 20261223.3 baselines, plus this
+  branch's pages); every DIFFERENT is D9115's. Workspace tests with MySQL 2185 passed / 0 failed,
+  nginx routing ok, fmt and clippy clean.
