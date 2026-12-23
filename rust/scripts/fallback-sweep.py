@@ -716,6 +716,10 @@ def ask_rust(requests, jobs):
     falling back). The requests are sent from the copy's nginx container,
     as nginx sends them (through the proxy, the `Host` header would be
     the service's)."""
+    if not requests:
+        # `xargs` would run the command once without arguments.
+        ask_rust.ranges = {}
+        return []
     lines = "".join(
         f"{index} phsid={phsid} {path} {data or '-'} {token or '-'}\n"
         for index, (path, phsid, data, token) in enumerate(
