@@ -55,6 +55,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::state::WebState;
+use crate::viewer::WebUser;
 
 /// `PhabricatorHeraldApplication`.
 pub(crate) const APPLICATION: &str = application::HERALD;
@@ -364,6 +365,35 @@ pub(crate) async fn load_handles<S: WebState>(
             }
         };
         handles.insert(phid, handle);
+    }
+    Ok(handles)
+}
+
+/// The handles of `phids` as PHP's handle lists render them (the
+/// Phabricator style's [`PageHandles`]), with those of Herald rules,
+/// webhooks and build plans, which [`load_handles()`] loads: their full
+/// names, or the name of an object the viewer can't see. Objects which
+/// don't exist go to PHP.
+pub(crate) async fn page_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<crate::page_handles::PageHandles, PageError> {
+    let (named, others): (Vec<Phid>, Vec<Phid>) = phids.iter().cloned().partition(|phid| {
+        matches!(phid.as_str().get(5..9), Some("HRUL" | "HWBH" | "HMCP"))
+    });
+    let mut handles = crate::page_handles::PageHandles::load(state, viewer, &others).await?;
+    if named.is_empty() {
+        return Ok(handles);
+    }
+    let scope = Scope::new(state, viewer);
+    for (phid, handle) in load_handles(state, &scope, &named).await? {
+        let link = match handle.uri {
+            Some(uri) => Some((handle.full_name, uri, handle.closed)),
+            None if handle.name.starts_with("Restricted ") => None,
+            None => return Err(PageError::Fallback("handles of objects which don't exist")),
+        };
+        handles.insert(phid, link, &handle.name);
     }
     Ok(handles)
 }
