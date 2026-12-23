@@ -508,7 +508,11 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
     }
 
     /// `PhabricatorDashboardQueryPanelType::renderPanelContent()`: the
-    /// active revisions' groups, as the home page's panel shows them.
+    /// results of the engines Rust runs, as each engine renders them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per engine, as `renderResultList()` differs per engine"
+    )]
     async fn query(
         &self,
         resources: &mut Resources,

@@ -471,6 +471,10 @@ fn modes_content(resources: &mut Resources, engine: &Engine, chrome: &Chrome) ->
 }
 
 /// `buildItemConfigureContent()` of the items of `mode`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the list in one method, whose order the IDs follow"
+)]
 fn items_content(
     resources: &mut Resources,
     viewer: &WebUser,

@@ -1304,6 +1304,10 @@ pub(crate) struct QueryPanel {
 impl QueryPanel {
     /// Runs the query `key` with pages of `limit` revisions, when the
     /// panel has one, or a fallback for what Rust doesn't run like PHP.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builtin, bucketed and saved queries, as `renderPanelContent()` runs them"
+    )]
     pub(crate) async fn load<S: WebState>(
         state: &S,
         viewer: &WebUser,

@@ -130,10 +130,6 @@ fn submit() -> Control {
 }
 
 /// `/harbormaster/` (`key` is `None`) or `/harbormaster/query/<key>/`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, the handles and the items, in the engine's order"
-)]
 pub(crate) async fn buildables<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -558,10 +554,6 @@ fn cursor_error(
 }
 
 /// `/harbormaster/build/` or `/harbormaster/build/query/<key>/`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, the handles and the items, in the engine's order"
-)]
 pub(crate) async fn builds<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -681,10 +673,6 @@ fn build_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
 }
 
 /// `/harbormaster/plan/` or `/harbormaster/plan/query/<key>/`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the query, its order and the items, in the engine's order"
-)]
 pub(crate) async fn plans<S: WebState>(
     state: &S,
     viewer: &WebUser,
