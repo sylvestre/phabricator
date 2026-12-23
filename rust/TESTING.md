@@ -110,6 +110,11 @@ rust/scripts/parity-copy.sh deploy fab30
 rust/scripts/parity-copy.sh create fab31 --dump /tmp/parity-dumps/dev.sql --no-build
 rust/scripts/parity-copy.sh create fab32 --dump /tmp/parity-dumps/dev.sql --no-build
 rust/scripts/parity-all.sh fab30 fab31 fab32
+# The corpora of logged-out visitors of a public install
+# (`parity/web-writes-public/`, not in parity-all.sh's sets), on a copy
+# used for nothing else:
+rust/scripts/seed-public-install.sh fab30
+rust/scripts/web-write-parity.py "$PARITY_ADMIN_PHSID" rust/parity/web-writes-public/raw-files-anonymous.json
 # Remove everything a copy made.
 rust/scripts/parity-copy.sh destroy fab30
 ```

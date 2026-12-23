@@ -800,3 +800,23 @@ Fichiers : `rust/crates/phab-web/src/{viewer,changeset_view,changeset_inlines,di
 - **Fichiers du remarkup** (`remarkup.rs`, `visible_files()`) : `PhabricatorFileQuery` ne rend rien à qui ne voit pas l'application Files ; Rust non plus désormais (`viewer::can_view_applications`).
 
 Sans effet sur l'installation de Mozilla (Harbormaster et Files publics).
+
+## Ajouts du 23 décembre, fichiers bruts (`wip/raw-files`)
+
+Fichiers : `rust/crates/phab-web/src/{raw_file,raw_diff,changeset_view}.rs`, `diffusion/{mod,commit}.rs` ; tests `tests/changeset_pages.rs` `raw_files_are_stored_and_redirected_to`, `tests/diffusion.rs` ; corpus `parity/web-writes/raw-files{,-alice}.json`, `parity/web-writes-public/raw-files-anonymous.json`.
+
+Rust écrit maintenant sur deux `GET`, comme PHP (`AphrontWriteGuard::beginScopedUnguardedWrites()`) :
+
+- **Fichiers bruts d'un changeset** (`/differential/changeset/?view=old|new&ref=<id>[/<vs>]`, `buildRawFileResponse()`) : le côté reconstruit des hunks devient un fichier temporaire (`newFromFileData()` : le chemin comme nom, `text/plain`, TTL de 24 h, politique de vue **« no-one »**, pas d'auteur, pas un envoi explicite ; le stockage d'un fichier de même contenu est réutilisé comme `newFileFromContentHash()`, sans lire ce fichier ni sa politique), mis en file d'indexation, **attaché au diff** (`attachToObject()`), et le PHID est gardé dans les métadonnées du changeset (`save()` : colonnes sérialisées réencodées, `dateModified`, un PHID pour un changeset qui n'en a pas). La redirection va vers l'URI de données du fichier (`getRedirectResponse()`, clé secrète comprise), comme PHP.
+- **Diff brut d'un commit** (`?diff=1` sur `/diffusion/<x>/commit/<hash>/`, `/R<id>:<hash>`, `/r<CALLSIGN><hash>`, `buildRawDiffResponse()`) : `diffusion.rawdiffquery` (déjà porté) stocke le diff, politique « no-one », TTL de 48 h, attaché au dépôt ; puis redirection vers le fichier.
+
+Choix de sécurité :
+
+- **Qui voit le fichier** : la politique « no-one » de PHP ; seule la capacité automatique (fichier attaché à un objet visible) le montre, donc exactement à qui voit le diff (ou le dépôt). Rust n'élargit rien : même ligne, même attachement.
+- **Rien pour un objet invisible** : le changeset (et celui de comparaison, `vs`) est chargé avec la politique du spectateur avant toute écriture ; invisible ou absent, c'est le 404 de PHP (un visiteur anonyme : PHP). Le dépôt d'un commit passe par `loadDiffusionContext()` (politique, puis page de connexion pour un visiteur).
+- **Un fichier déjà stocké** n'est suivi que s'il est visible au spectateur (`PhabricatorFileQuery` : attachements au diff, aux révisions, dépôts et projets vérifiés ; fichiers supprimés compris, comme PHP) ; sinon un nouveau fichier est stocké, comme PHP. Un fichier attaché à un autre diff, ou à un objet que Rust ne vérifie pas, part chez PHP avant d'écrire.
+- **Spectateurs qui ne voient pas l'application Files** : PHP ne retrouve jamais son fichier et en stocke un nouveau à chaque visite (ou échoue pour le diff d'un commit) ; Rust laisse ces cas à PHP, avant d'écrire.
+- **Visiteurs anonymes** (installation publique) : PHP écrit la même chose avec le spectateur anonyme ; Rust aussi, pour les objets publics seulement (même chargement avec politique). Comparé ligne à ligne sur une copie publique (`raw-files-anonymous.json`, 5 identiques, 1 laissé à PHP).
+- Pas d'écriture sur une installation en lecture seule (421). Le volume d'écriture est celui de PHP : un fichier par côté et par changeset tant qu'il vit (24 h), un par requête pour le diff d'un commit, comme PHP (pas de moyen d'écrire davantage par Rust).
+
+Pas de question ouverte.

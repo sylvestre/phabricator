@@ -4535,7 +4535,11 @@ async fn commit_pages_render_in_the_phabricator_style() {
     let page = text(get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await).await;
     assert!(!page.contains("Accept Commit"));
     for (path, reason) in [
-        (format!("/R1:{hash}?diff=1"), "query parameters"),
+        // The raw diff is stored once PHP has made the integrity key.
+        (
+            format!("/R1:{hash}?diff=1"),
+            "an HMAC key PHP has not made yet",
+        ),
         ("/R1:20fb56".to_owned(), "abbreviated commit hashes"),
         (
             "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5".to_owned(),
