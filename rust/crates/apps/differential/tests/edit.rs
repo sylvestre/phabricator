@@ -1788,16 +1788,31 @@ async fn applies_flags_webhooks_and_review_requests_like_php() {
         value("SELECT GROUP_CONCAT(taskClass ORDER BY id) AS value FROM `{ns}_worker`.worker_activetask").await,
         "ReviewHelperAutoRequestWorker,PhabricatorApplicationTransactionPublishWorker"
     );
-    let data = value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id LIMIT 1").await;
+    let data =
+        value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id LIMIT 1").await;
     assert_eq!(data, r#"{"revisionPHID":"PHID-DREV-1"}"#);
-    let data = value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id DESC LIMIT 1").await;
+    let data =
+        value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id DESC LIMIT 1")
+            .await;
     let data: Value = serde_json::from_str(data.as_str().expect("data")).expect("JSON");
-    assert_eq!(data["state"]["webhookMap"], json!({"PHID-HWBH-one": ["PHID-HRUL-four"]}));
+    assert_eq!(
+        data["state"]["webhookMap"],
+        json!({"PHID-HWBH-one": ["PHID-HRUL-four"]})
+    );
     // The build plan is forbidden on an edit of no diff: H5 doesn't match.
-    let applied = value("SELECT CAST(applyTranscripts AS CHAR) AS value FROM `{ns}_herald`.herald_transcript").await;
+    let applied = value(
+        "SELECT CAST(applyTranscripts AS CHAR) AS value FROM `{ns}_herald`.herald_transcript",
+    )
+    .await;
     let applied = applied.as_str().expect("transcripts");
-    assert!(applied.contains("s:22:\"differential.unchanged\""), "{applied}");
-    assert!(applied.contains("s:7:\"do.flag\";s:4:\"data\";s:1:\"3\""), "{applied}");
+    assert!(
+        applied.contains("s:22:\"differential.unchanged\""),
+        "{applied}"
+    );
+    assert!(
+        applied.contains("s:7:\"do.flag\";s:4:\"data\";s:1:\"3\""),
+        "{applied}"
+    );
     assert!(applied.contains("do.call-webhook"), "{applied}");
     assert!(applied.contains("do.reviewhelper.request"), "{applied}");
 

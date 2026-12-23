@@ -162,7 +162,8 @@ fn supports_rule_type(action: &str, rule_type: &str) -> bool {
     match action {
         "nothing" => true,
         "projects.add" | "projects.remove" => rule_type == "global",
-        "flag" | "unflag"
+        "flag"
+        | "unflag"
         | "subscribers.self.add"
         | "subscribers.self.remove"
         | "differential.reviewers.self.add"
@@ -241,7 +242,14 @@ pub(super) async fn apply(
         }
         "webhook" => webhook(&effect.target, &rule.phid, queue)?,
         "flag" | "unflag" => {
-            flag(request, subject.0, (rule, &effect.target), action == "flag", queue).await?
+            flag(
+                request,
+                subject.0,
+                (rule, &effect.target),
+                action == "flag",
+                queue,
+            )
+            .await?
         }
         "reviewhelper.request" => review_request(request, subject.0, queue)?,
         "harbormaster.build" => build(request, (rule, &effect.target), queue).await?,
@@ -637,16 +645,15 @@ pub(super) async fn email(
 /// the rule (`queueWebhook()`, the publish task's `webhookMap`), and the
 /// target is logged as it is. A target which isn't a list of PHIDs is left
 /// to PHP, whose `foreach` would warn.
-fn webhook(
-    target: &Php,
-    rule: &str,
-    queue: &mut Queue,
-) -> Result<Vec<(String, Php)>, MethodError> {
+fn webhook(target: &Php, rule: &str, queue: &mut Queue) -> Result<Vec<(String, Php)>, MethodError> {
     let Php::Array(entries) = target else {
         return Err(MethodError::Unsupported("unusual Herald webhook targets"));
     };
     for (_, value) in entries {
-        let Some(phid) = value.as_bytes().and_then(|bytes| std::str::from_utf8(bytes).ok()) else {
+        let Some(phid) = value
+            .as_bytes()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
             return Err(MethodError::Unsupported("unusual Herald webhook targets"));
         };
         // A numeric string would be an integer key.
@@ -655,7 +662,9 @@ fn webhook(
         }
         match queue.webhooks.iter_mut().find(|(hook, _)| hook == phid) {
             Some((_, rules)) => rules.push(rule.to_owned()),
-            None => queue.webhooks.push((phid.to_owned(), vec![rule.to_owned()])),
+            None => queue
+                .webhooks
+                .push((phid.to_owned(), vec![rule.to_owned()])),
         }
     }
     Ok(vec![("do.call-webhook".to_owned(), target.clone())])
@@ -757,7 +766,8 @@ fn review_request(
         && php::is_truthy(allowed)
     {
         let repository = revision.repository_phid.as_ref().map(Phid::as_str);
-        let listed = |item: &serde_json::Value| repository.is_some_and(|phid| item.as_str() == Some(phid));
+        let listed =
+            |item: &serde_json::Value| repository.is_some_and(|phid| item.as_str() == Some(phid));
         eligible = match allowed {
             serde_json::Value::Array(items) => items.iter().any(listed),
             serde_json::Value::Object(items) => items.values().any(listed),
@@ -786,17 +796,26 @@ async fn build(
     queue: &mut Queue,
 ) -> Result<Vec<(String, Php)>, MethodError> {
     let Php::Array(entries) = target else {
-        return Err(MethodError::Unsupported("unusual Herald build plan targets"));
+        return Err(MethodError::Unsupported(
+            "unusual Herald build plan targets",
+        ));
     };
     let mut log = Vec::new();
     // array_fuse().
     let mut phids: Vec<String> = Vec::new();
     for (_, value) in entries {
-        let Some(phid) = value.as_bytes().and_then(|bytes| std::str::from_utf8(bytes).ok()) else {
-            return Err(MethodError::Unsupported("unusual Herald build plan targets"));
+        let Some(phid) = value
+            .as_bytes()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
+            return Err(MethodError::Unsupported(
+                "unusual Herald build plan targets",
+            ));
         };
         if phid.is_empty() || phid.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(MethodError::Unsupported("unusual Herald build plan targets"));
+            return Err(MethodError::Unsupported(
+                "unusual Herald build plan targets",
+            ));
         }
         if !phids.iter().any(|known| known == phid) {
             phids.push(phid.to_owned());
@@ -1161,10 +1180,9 @@ pub(super) async fn write_effects(
             }
         }
     }
-    let installed = phab_policy::application::ApplicationPolicies::from_config(
-        &request.context.config,
-    )
-    .is_installed("PhabricatorHarbormasterApplication");
+    let installed =
+        phab_policy::application::ApplicationPolicies::from_config(&request.context.config)
+            .is_installed("PhabricatorHarbormasterApplication");
     if installed && let Some(diff) = &plan.revision.active_diff_phid {
         builds::apply_build_plans(
             connection,

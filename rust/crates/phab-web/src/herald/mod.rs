@@ -379,9 +379,10 @@ pub(crate) async fn page_handles<S: WebState>(
     viewer: &WebUser,
     phids: &[Phid],
 ) -> Result<crate::page_handles::PageHandles, PageError> {
-    let (named, others): (Vec<Phid>, Vec<Phid>) = phids.iter().cloned().partition(|phid| {
-        matches!(phid.as_str().get(5..9), Some("HRUL" | "HWBH" | "HMCP"))
-    });
+    let (named, others): (Vec<Phid>, Vec<Phid>) = phids
+        .iter()
+        .cloned()
+        .partition(|phid| matches!(phid.as_str().get(5..9), Some("HRUL" | "HWBH" | "HMCP")));
     let mut handles = crate::page_handles::PageHandles::load(state, viewer, &others).await?;
     if named.is_empty() {
         return Ok(handles);
@@ -871,9 +872,7 @@ fn effect(
             Some(("fa-ban", "grey", "Not Eligible for AI Review"))
         }
         (Effects::Flag, "do.flagged") => Some(("fa-times", "grey", "Already Marked")),
-        (Effects::Unflag, "do.ignore-unflag") => {
-            Some(("fa-times", "grey", "Did Not Remove Flag"))
-        }
+        (Effects::Unflag, "do.ignore-unflag") => Some(("fa-times", "grey", "Did Not Remove Flag")),
         (Effects::Webhooks, "do.call-webhook") => {
             Some(("fa-cloud-upload", "green", "Called Webhooks"))
         }
@@ -909,13 +908,13 @@ fn effect(
              not enabled for Review Helper."
                 .to_owned(),
         ),
-        (Effects::Flag, "do.flagged") => Some(format!(
-            "Already marked with {} flag.",
+        (Effects::Flag, "do.flagged") => {
+            Some(format!("Already marked with {} flag.", flag_color(data)))
+        }
+        (Effects::Flag, "do.flag") => Some(format!(
+            "Marked with &quot;{}&quot; flag.",
             flag_color(data)
         )),
-        (Effects::Flag, "do.flag") => {
-            Some(format!("Marked with &quot;{}&quot; flag.", flag_color(data)))
-        }
         (Effects::Unflag, "do.ignore-unflag") => Some(if phab_core_truthy(data) {
             format!(
                 "Marked with flag of the wrong color (&quot;{}&quot;).",
@@ -927,9 +926,7 @@ fn effect(
         (Effects::Unflag, "do.unflag") => {
             Some(format!("Removed &quot;{}&quot; flag.", flag_color(data)))
         }
-        (Effects::Webhooks, "do.call-webhook") => {
-            Some(format!("Called webhooks: {}.", list()?))
-        }
+        (Effects::Webhooks, "do.call-webhook") => Some(format!("Called webhooks: {}.", list()?)),
         (Effects::Nothing, _) => Some("Did nothing.".to_owned()),
         (Effects::Subscriptions, "do.previously-unsubscribed") => Some(plural(
             counted()?,

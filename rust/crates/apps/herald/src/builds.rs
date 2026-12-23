@@ -181,7 +181,8 @@ pub async fn apply_build_plans(
     if requests.is_empty() {
         return Ok(());
     }
-    let buildable = create_or_load_buildable(connection, database, (object, container), now).await?;
+    let buildable =
+        create_or_load_buildable(connection, database, (object, container), now).await?;
     for (plan, initiator) in requests {
         if plan.disabled {
             continue;

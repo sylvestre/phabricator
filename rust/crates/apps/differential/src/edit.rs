@@ -357,7 +357,10 @@ const LANDED_REASON: &str = "differential.landed";
 /// and Review Helper's require, and edits which don't update the diff (or
 /// update it with a commit's) the buildable state, which running build
 /// plans requires.
-fn forbidden_actions(should_broadcast: bool, diff_update: Option<bool>) -> Vec<(&'static str, &'static str)> {
+fn forbidden_actions(
+    should_broadcast: bool,
+    diff_update: Option<bool>,
+) -> Vec<(&'static str, &'static str)> {
     let mut forbidden = Vec::new();
     if !should_broadcast {
         for action in ["email.other", "email.self", "reviewhelper.request"] {
