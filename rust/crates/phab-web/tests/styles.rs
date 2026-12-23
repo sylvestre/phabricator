@@ -4411,9 +4411,11 @@ World</p></div></div></div>"#;
     )
     .await;
     for (path, reason) in [
+        // A file is stored with its integrity hash, keyed by PHP's HMAC
+        // key, which the test database lacks (`diffusion/file_page.rs`).
         (
             "/diffusion/1/browse/master/README",
-            "files (the document engines)",
+            "an HMAC key PHP has not made yet",
         ),
         (
             "/diffusion/1/browse/master/;v1",
@@ -4774,14 +4776,17 @@ async fn file_pages_render_in_both_styles() {
         ],
     )
     .await;
-    // Text shown first by the PDF engine (a viewable MIME type).
-    for (path, reason) in [
-        ("/F4", "a document engine Rust doesn't run"),
-        ("/F2?__x=1", "query parameters"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    // Text shown first by the PDF engine (a viewable MIME type): the
+    // file's link (`PhabricatorFileLinkView`).
+    let response = get(&test_db, "/F4", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains(r#"<div class="document-engine-pdf"><a href=""#)
+    );
+    let response = get(&test_db, "/F2?__x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "query parameters");
     // Text the source engine shows: no lexer for `.zzz`, so the text is
     // escaped as PHP's fallback does.
     let response = get(&test_db, "/F8", Some(ALICE)).await;

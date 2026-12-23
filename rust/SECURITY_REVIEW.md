@@ -800,3 +800,13 @@ Fichiers : `rust/crates/phab-web/src/{viewer,changeset_view,changeset_inlines,di
 - **Fichiers du remarkup** (`remarkup.rs`, `visible_files()`) : `PhabricatorFileQuery` ne rend rien à qui ne voit pas l'application Files ; Rust non plus désormais (`viewer::can_view_applications`).
 
 Sans effet sur l'installation de Mozilla (Harbormaster et Files publics).
+
+## Ajouts du 23 décembre, fichiers de Diffusion (`wip/diffusion-files`)
+
+Fichiers : `rust/crates/phab-web/src/diffusion/{file_page,change_page,change,browse_page,mod}.rs`, `files/engines.rs`, `revision_view/contents.rs` (`ListSource::Change`), `rust/crates/apps/diffusion/src/{file_future,file_content_query}.rs`, `rust/crates/apps/files/src/lib.rs`.
+
+- **Écriture sur `GET`** : la page d'un fichier (`browse/<branche>/<chemin>[;<commit>]`) stocke le fichier, comme PHP (`diffusion.filecontentquery`) : un fichier temporaire (TTL de 48 heures, politique de vue `no-one`, auteur = le spectateur, nul pour un visiteur), attaché au dépôt (`file_attachment`), dans une transaction. Rust n'écrit qu'après le chargement du dépôt avec la politique du spectateur et après toutes ses décisions (moteur, encodage, paramètres) : une page laissée à PHP (`421`) n'écrit rien, donc la requête rejouée n'écrit qu'une fois. Installation en lecture seule : `421`. Les limites sont celles de PHP (seuil des morceaux, `storage.mysql-engine.max-size`, `byteLimit` et délai de 10 secondes de Git) ; au-delà, PHP. Chaque visite écrit un fichier, chez PHP comme chez Rust : pas d'amplification nouvelle.
+- **`?view=raw`** : le fichier entier est stocké puis la réponse redirige vers `getBestURI()` (le domaine de fichiers séparé, ou `/F<id>` pour qui ne voit pas les données) ; la cible est construite par le serveur, jamais tirée de la requête.
+- **Visiteurs anonymes** : les pages de fichiers et la page `change/` (qui n'écrit rien) sont servies aux visiteurs d'une installation publique, pour un dépôt de politique `public` seulement, comme PHP ; le fichier stocké reste invisible sauf par sa pièce jointe au dépôt (la capacité automatique de PHP). Vérifié avec `web-write-parity.py` (lignes écrites identiques, visiteur et alice) et `page-compare.py --viewer-pages diffusion-files none` sur une copie publique.
+- **Moteurs de documents** : le JSON est reformaté par Rust (aucun HTML de l'utilisateur : chaînes réencodées puis passées à Pygments) ; le Remarkup passe par le moteur et le cache de balisage déjà relus ; le lien du moteur PDF échappe nom et taille.
+

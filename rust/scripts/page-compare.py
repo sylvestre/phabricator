@@ -1009,7 +1009,8 @@ REF_PAGES = [
 # `highlight` setting, the notices of `follow` and `renamed`, the raw
 # file's redirect, and each path's change. Each visit stores the file (PHP
 # and Rust alike): the file PHIDs and keys are named in order. As alice:
-# `--viewer-pages diffusion-files <phsid>`.
+# `--viewer-pages diffusion-files <phsid>`, or `none` for a logged-out
+# visitor of a public install (`seed-public-install.sh` first).
 SEEDED_FILES = [
     "Makefile", "README", "README.md", "bin/blob.bin", "bin/large.bin", "crlf.txt",
     "data.json", "dir%20with%20space/a%20file.txt", "dir/b.txt", "doc.pdf", "doc.remarkup",
@@ -1448,7 +1449,7 @@ ANONYMOUS = "none"
 # lists of `NEW_FILE_LISTS` (or any list, with `PAGE_COMPARE_NAME_FILES=1`).
 FILE_PHID = re.compile(r"PHID-FILE-[a-z0-9]{20}")
 FILE_KEY = re.compile(r"(/file/data/(?:@[^/]+/)?)[a-z0-9]{20}/")
-NEW_FILE_LISTS = ("diffusion-files", "diffusion-files-anonymous")
+NEW_FILE_LISTS = ("diffusion-files",)
 NORMALIZE_FILES = os.environ.get("PAGE_COMPARE_NAME_FILES") == "1"
 
 
@@ -1549,8 +1550,7 @@ def listed_pages(args):
     NORMALIZE_FILES = NORMALIZE_FILES or (
         args[:1] == ["--viewer-pages"] and args[1:2] and args[1] in NEW_FILE_LISTS)
     pages = PHABRICATOR_PAGES
-    if args[:1] == ["--viewer-pages"] and args[1:2] in (
-            ["anonymous"], ["realdata-anonymous"], ["diffusion-files-anonymous"]):
+    if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]

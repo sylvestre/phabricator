@@ -3,10 +3,10 @@
 //! path, the commit and branch tags and the search form; the "Compare"
 //! and "History" buttons; the browse table (`DiffusionBrowseTableView`),
 //! whose last-modified cells a script fills; the recent open revisions
-//! touching the path and the README.
+//! touching the path and the README. Files are [`super::file_page`]'s.
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: files (the document engines), symbolic commits (the "Back
+//! leaves it: symbolic commits (the "Back
 //! to HEAD" button, the tag's properties), paths without a listing
 //! (deleted, empty, missing), more than a page of paths, branches with
 //! lint messages, submodules, and READMEs which aren't remarkup or text
