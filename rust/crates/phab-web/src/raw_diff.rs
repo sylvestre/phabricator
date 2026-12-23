@@ -4,8 +4,9 @@
 //! revision, and a redirect to the file.
 //!
 //! The patch is `ArcanistBundle::toGitPatch()` for revisions of Git and
-//! Mercurial repositories. Left to PHP (`421`, before writing): diffs
-//! without a repository the viewer sees (`toUnifiedDiff()`), comparisons
+//! Mercurial repositories, `toUnifiedDiff()` for the others (no
+//! repository, or one the viewer doesn't see). Left to PHP (`421`, before
+//! writing): comparisons
 //! between two diffs, binary changes and multicopies, patches large
 //! enough to be stored in chunks, and the files `file.upload` leaves to
 //! PHP (other storage engines, encryption).
@@ -74,10 +75,10 @@ async fn patch<S: WebState>(
     viewer: &WebUser,
     diff: &VisibleDiff,
 ) -> Result<String, PageError> {
-    match repository_vcs(state, viewer, diff).await?.as_deref() {
-        Some("git" | "hg") => {}
-        _ => return Err(PageError::Fallback("raw diffs as unified diffs")),
-    }
+    let git = matches!(
+        repository_vcs(state, viewer, diff).await?.as_deref(),
+        Some("git" | "hg")
+    );
     let mut changesets = phab_diff::storage::load_changesets(state.database(), diff.id)
         .await
         .map_err(|error| match error {
@@ -85,8 +86,12 @@ async fn patch<S: WebState>(
             _ => PageError::Fallback("hunks Rust can't read"),
         })?;
     phab_diff::sort_for_display(&mut changesets);
-    phab_diff::git_patch::to_git_patch(&changesets)
-        .map_err(|_| PageError::Fallback("raw diffs with binary changes or multicopies"))
+    let built = if git {
+        phab_diff::git_patch::to_git_patch(&changesets)
+    } else {
+        phab_diff::git_patch::to_unified_diff(&changesets)
+    };
+    built.map_err(|_| PageError::Fallback("raw diffs with binary changes or multicopies"))
 }
 
 /// `PhabricatorFile::getRedirectResponse()`: a redirect to the file, with
@@ -120,6 +125,9 @@ pub(crate) async fn download<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     let text = patch(state, viewer, diff).await?;
+    if text.is_empty() {
+        return Err(PageError::Fallback("empty raw diffs"));
+    }
     let config = state.config();
     let now = state.now();
     let length = i64::try_from(text.len()).map_err(internal)?;

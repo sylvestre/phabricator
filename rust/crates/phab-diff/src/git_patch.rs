@@ -1,5 +1,5 @@
 //! `ArcanistBundle::toGitPatch()` for text changes: what
-//! `differential.getrawdiff` returns.
+//! `differential.getrawdiff` returns; and `toUnifiedDiff()`.
 //!
 //! Binary and image files (base85 `GIT binary patch` bodies) and
 //! multicopies are not ported.
@@ -289,6 +289,50 @@ pub fn to_git_patch_with_limit(
     Ok(result)
 }
 
+/// `toUnifiedDiff()` of the changesets, in their order: what Differential's
+/// "Download Raw Diff" stores for a revision without a Git or Mercurial
+/// repository. Changes without hunks (binaries, directories) are left out.
+pub fn to_unified_diff(changesets: &[Changeset]) -> Result<String, PatchError> {
+    let mut budget = Budget {
+        limit: None,
+        reserved: 0,
+    };
+    let mut result = String::new();
+    for changeset in changesets {
+        let change_type = changeset.change_type;
+        let body = hunk_changes(&changeset.hunks, &mut budget)?;
+        if !php_truthy(&body) {
+            continue;
+        }
+        let old_path = changeset
+            .old_file
+            .as_deref()
+            .filter(|path| !path.is_empty() && change_type != ChangeType::Add);
+        let cur_path = Some(changeset.filename.as_str()).filter(|path| {
+            !path.is_empty()
+                && change_type != ChangeType::Delete
+                && change_type != ChangeType::Multicopy
+        });
+        let index_path = cur_path.or(old_path).unwrap_or_default();
+        push(
+            &mut result,
+            format_args!("Index: {index_path}\n{}\n", "=".repeat(67)),
+        );
+        // `patch` changes the file at the old path: a move or a copy lists
+        // the new path on both lines.
+        let (old_path, cur_path) = match (old_path, cur_path) {
+            (Some(_), Some(cur)) => (cur, cur),
+            (old, cur) => (old.unwrap_or("/dev/null"), cur.unwrap_or("/dev/null")),
+        };
+        push(
+            &mut result,
+            format_args!("--- {old_path}\n+++ {cur_path}\n"),
+        );
+        result.push_str(&body);
+    }
+    Ok(result)
+}
+
 /// PHP truthiness of a string.
 fn php_truthy(text: &str) -> bool {
     !text.is_empty() && text != "0"
@@ -428,5 +472,42 @@ mod tests {
         let mut binary = changeset(ChangeType::Add, None, "a.png", Vec::new());
         binary.file_type = FileType::Image;
         assert_eq!(to_git_patch(&[binary]), Err(PatchError::Binary));
+    }
+
+    #[test]
+    fn unified_diffs_like_arcanist() {
+        let changes = [
+            changeset(
+                ChangeType::Change,
+                Some("a.txt"),
+                "a.txt",
+                vec![hunk(1, 1, "-x\n+y\n")],
+            ),
+            changeset(ChangeType::Add, None, "b.txt", vec![hunk(0, 1, "+new")]),
+            changeset(
+                ChangeType::MoveHere,
+                Some("c.txt"),
+                "d.txt",
+                vec![hunk(1, 1, "-c\n+d\n")],
+            ),
+            changeset(
+                ChangeType::Delete,
+                Some("e.txt"),
+                "e.txt",
+                vec![hunk(1, 0, "-e\n")],
+            ),
+            changeset(ChangeType::Add, None, "a.png", Vec::new()),
+        ];
+        let rule = "=".repeat(67);
+        assert_eq!(
+            to_unified_diff(&changes).unwrap(),
+            format!(
+                "Index: a.txt\n{rule}\n--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-x\n+y\n\
+                 Index: b.txt\n{rule}\n--- /dev/null\n+++ b.txt\n@@ -0,0 +1 @@\n+new\n\
+                 Index: d.txt\n{rule}\n--- d.txt\n+++ d.txt\n@@ -1 +1 @@\n-c\n+d\n\
+                 Index: e.txt\n{rule}\n--- e.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-e\n"
+            )
+        );
+        assert_eq!(to_unified_diff(&[]).unwrap(), "");
     }
 }

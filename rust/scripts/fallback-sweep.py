@@ -16,7 +16,8 @@ transcript, repository (home, browse, history, branches, tags, manage),
 Harbormaster buildable, the change details of edited summaries and test
 plans, the history of edited comments, every feed story, and the main
 lists; then the pages real users reach from those (`widened()`: changeset
-comparisons and raw files, the pages of Git working copies and of their
+comparisons and raw files, the revisions' raw diffs, every comparison of
+their history tables and each diff's changeset list, the pages of Git working copies and of their
 commits and paths, Herald transcripts' side pages, users' activity log
 entries, "Manage" pages and profile links). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
 from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
@@ -244,6 +245,23 @@ def widened(kinds, revisions, users):
                 "JOIN phabricator_differential.differential_changeset l "
                 f"ON l.filename = r.filename AND l.diffID = {int(diffs[0])} "
                 f"WHERE r.diffID = {int(diffs[-1])} ORDER BY r.id")]
+    # The revision page's other links: "Download Raw Diff" of each diff
+    # (which stores the patch as a file, then redirects to it), every
+    # comparison the history table offers (each diff against the latest,
+    # and against the one before it), and each diff's changeset list.
+    kinds["revision download"] = []
+    kinds["revision ?vs= pairs"] = []
+    for rev, diffs in revisions:
+        diffs = [d for d in (diffs or "").split(",") if d and d != "NULL"]
+        if not diffs:
+            continue
+        kinds["revision download"].append(f"/D{rev}?download=true")
+        kinds["revision download"] += [f"/D{rev}?id={d}&download=true" for d in diffs[:-1]]
+        pairs = {(old, diffs[-1]) for old in diffs[1:-1]}
+        pairs |= {(diffs[i - 1], diffs[i]) for i in range(1, len(diffs) - 1)}
+        kinds["revision ?vs= pairs"] += [f"/D{rev}?vs={a}&id={b}" for a, b in sorted(pairs)]
+    kinds["diff changesets"] = [f"/differential/diff/{d}/changesets/" for (d,) in query(
+        "SELECT id FROM phabricator_differential.differential_diff ORDER BY id")]
     kinds["changeset raw file"] = [
         f"/differential/changeset/?view={side}&ref={c}"
         for c, change in query(
@@ -542,12 +560,20 @@ def write_corpus(user, author=False):
         comment(rev, "a comment publishing an inline draft", {"comment": "See inline."},
                 draft_done)
         comment(rev, "an inline draft alone", {"comment": ""}, draft_done)
-        comment(rev, "a comment preview", {
-            "__ajax__": "true", "__preview__": "1", "draft.version": "1000000",
-            "comment": "Half writ"})
+        # The page's view data (`DifferentialRevisionViewController`): the
+        # diff on both sides, its changesets newest first.
+        ids = ",".join(c for (c,) in query(
+            "SELECT id FROM phabricator_differential.differential_changeset "
+            f"WHERE diffID = {int(diff)} ORDER BY id DESC"))
+        view = json_text({"left": diff, "right": diff, "old": ids, "new": ids})
+        preview = {"__ajax__": "true", "__metablock__": "3", "__preview__": "1",
+                   "draft.version": "1000000", "viewData": view}
+        comment(rev, "a comment preview", {**preview, "comment": "Half writ"})
         comment(rev, "a comment preview with an inline draft", {
-            "__ajax__": "true", "__preview__": "1", "draft.version": "1000000",
-            "comment": "See inline."}, draft_done)
+            **preview, "comment": "See inline."}, draft_done)
+        comment(rev, "a preview of an accept with an inline draft", {
+            **preview, "comment": "", "editengine.actions": [
+                {"type": "accept", "value": True, "initialValue": None}]}, draft_done)
         def edge_list(kind):
             return [dst for (dst,) in query(
                 "SELECT e.dst FROM phabricator_differential.edge e "
