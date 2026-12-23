@@ -1988,6 +1988,10 @@ impl Timeline {
         } else {
             Self::comment_span(resources, (markup, handles), (transaction, self.preview))?
         };
+        // A preview draws its inline comments apart, below the events.
+        if self.preview {
+            return Ok((comment, Vec::new()));
+        }
         inlines.extend(event.inlines.iter().copied());
         // `sortAndGroupInlines()`: by changeset, in the order of their file
         // names (the query's newest first among equal names), then by line,
@@ -2116,20 +2120,23 @@ impl Timeline {
         resources: &mut Resources,
         handles: &Handles,
     ) -> Result<Vec<String>, PageError> {
-        // The editor marks the comment up three times as it expands the
-        // transactions (`extractPHIDsFromMentions()` and
-        // `expandRemarkupBlockTransactions()`'s engines, without a context
-        // object): their views take metadata, which the answer keeps,
-        // before the timeline renders.
-        for _ in 0..3 {
-            let mut discarded = self.markup.clone();
-            crate::remarkup::number_all_marks(resources, &mut discarded, None);
-        }
         let built = self.build_events(resources, handles)?;
         Ok(built
             .iter()
             .map(|events| self.render_event(resources, handles, None, "", "", events))
             .collect())
+    }
+
+    /// The editor marks the comments up three times as it expands the
+    /// transactions (`extractPHIDsFromMentions()` and
+    /// `expandRemarkupBlockTransactions()`'s engines, without a context
+    /// object): their views take metadata, which the answer keeps, before
+    /// anything of the preview renders.
+    fn editor_markup(&self, resources: &mut Resources) {
+        for _ in 0..3 {
+            let mut discarded = self.markup.clone();
+            crate::remarkup::number_all_marks(resources, &mut discarded, None);
+        }
     }
 
     /// `PHUITimelineView::buildEvents()`'s "Show Older Changes" block, when
@@ -2743,12 +2750,27 @@ pub(crate) async fn comment_history<S: WebState>(
 pub(crate) struct Preview {
     timeline: Timeline,
     handles: Handles,
+    /// The PHIDs of the draft inline comments the edit publishes, in the
+    /// order of their transactions.
+    inline_comments: Vec<String>,
 }
 
 impl Preview {
-    /// The rendered events, in order (`buildEvents()` without hiding).
+    /// What the editor marks up as it expands the transactions, before
+    /// anything renders.
+    pub(crate) fn editor_markup(&self, resources: &mut Resources) {
+        self.timeline.editor_markup(resources);
+    }
+
+    /// The rendered events, in order (`buildEvents()` without hiding),
+    /// after [`Preview::editor_markup()`].
     pub(crate) fn render(&self, resources: &mut Resources) -> Result<Vec<String>, PageError> {
         self.timeline.render_preview(resources, &self.handles)
+    }
+
+    /// The PHIDs of the draft inline comments the edit publishes.
+    pub(crate) fn inline_comments(&self) -> &[String] {
+        &self.inline_comments
     }
 }
 
@@ -2807,12 +2829,11 @@ pub(crate) async fn preview<S: WebState>(
             closing: ClosingCommit::Unresolved,
         });
     }
-    if transactions
+    let inline_comments = rows
         .iter()
-        .any(|transaction| transaction.kind == "differential:inline")
-    {
-        return Err(PageError::Fallback("previews of inline comments"));
-    }
+        .filter(|row| row.kind == "differential:inline")
+        .filter_map(|row| row.comment.as_ref().map(|(phid, _)| phid.clone()))
+        .collect();
     let markup = render_comments(state, viewer, &texts, &text_phids).await?;
     let (groups, _) = build_groups(&transactions, None)?;
     let timeline = Timeline {
@@ -2831,7 +2852,11 @@ pub(crate) async fn preview<S: WebState>(
         preview: true,
     };
     let handles = super::load_handles(state, viewer, &timeline.handles()).await?;
-    Ok(Preview { timeline, handles })
+    Ok(Preview {
+        timeline,
+        handles,
+        inline_comments,
+    })
 }
 
 /// Renders a title's pieces: links render (and discarded ones number

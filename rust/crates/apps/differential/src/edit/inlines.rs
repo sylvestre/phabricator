@@ -851,6 +851,21 @@ pub(super) async fn write(
     let now = request.now;
     let table = table(request);
     let source = plan.source.serialized();
+    // A preview keeps the transactions and writes nothing.
+    if let Some(capture) = &plan.capture {
+        let mut captured = capture.lock().map_err(MethodError::internal)?;
+        for planned in &plan.inlines.planned {
+            captured.push(super::PreviewTransaction {
+                phid: planned.phid.clone(),
+                kind: "differential:inline".to_owned(),
+                old: "null".to_owned(),
+                new: "null".to_owned(),
+                metadata: metadata.to_owned(),
+                comment: Some((planned.comment_phid.clone(), planned.content.clone())),
+            });
+        }
+        return Ok(());
+    }
     for planned in &plan.inlines.planned {
         match planned.draft {
             Some(id) => {

@@ -1654,6 +1654,16 @@ async fn preview<S: WebState>(
     }
     let preview = crate::revision_view::timeline::preview(state, viewer, &revision, &rows).await?;
     let mut resources = crate::phui::Resources::new(block);
+    // The editor marks up, then the engine draws the inline comments, then
+    // the response the events.
+    preview.editor_markup(&mut resources);
+    let preview_content = crate::inline_edit::preview_content(
+        state,
+        viewer,
+        &mut resources,
+        preview.inline_comments(),
+    )
+    .await?;
     let events = preview.render(&mut resources)?;
     let aural = crate::phui::phutil_tag(
         "h3",
@@ -1664,7 +1674,7 @@ async fn preview<S: WebState>(
         "header": aural,
         "xactions": events,
         "spacer": crate::phui::div("phui-timeline-event-view phui-timeline-spacer", ""),
-        "previewContent": "",
+        "previewContent": preview_content,
     });
     let map =
         crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;

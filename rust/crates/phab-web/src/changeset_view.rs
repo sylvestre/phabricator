@@ -1430,7 +1430,7 @@ async fn ajax<S: WebState>(
     let mut resources = crate::phui::Resources::new(block);
     let range = changeset_ajax::parse_range(request.str("range"));
     let is_top_level = range.0.is_none() && range.1.is_none();
-    let (comments, cache) = comments_and_parse(
+    let found = comments_and_parse(
         state,
         viewer,
         (revision.as_ref(), &changeset),
@@ -1442,7 +1442,13 @@ async fn ajax<S: WebState>(
         ),
         &mut resources,
     )
-    .await?;
+    .await;
+    // PHP's exception (its dialog) when the comments fail as PHP's do,
+    // once the view state, which PHP saves first, is unchanged.
+    let (comments, cache) = match found {
+        Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
+        found => found?,
+    };
     let notebook = match changeset_ajax::notebook_sides(&changeset, &cache)? {
         Some(_)
             if comments
@@ -2006,16 +2012,19 @@ async fn comparison_ajax<S: WebState>(
     .await?;
     let mut resources = crate::phui::Resources::new(block);
     let comments = if let Some(revision) = &revision {
-        Some(
-            comparison_comments(
-                state,
-                viewer,
-                (revision, lint),
-                (&left, right.as_ref().map(|(right, _)| right)),
-                &mut resources,
-            )
-            .await?,
+        let found = comparison_comments(
+            state,
+            viewer,
+            (revision, lint),
+            (&left, right.as_ref().map(|(right, _)| right)),
+            &mut resources,
         )
+        .await;
+        // PHP's exception, as for the changeset's own answer.
+        Some(match found {
+            Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
+            found => found?,
+        })
     } else {
         lint_without_revision(&lint)?;
         None

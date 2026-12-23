@@ -5910,9 +5910,10 @@ pub struct PreviewTransaction {
 /// transaction which is rolled back, its transactions and comment kept
 /// instead of saved: nothing is written. A preview continues on no effect
 /// (`filterTransactions()`) and an empty comment alone previews nothing.
-/// Previews of draft inline comments (PHP draws them apart, with
-/// `PHUIDiffInlineCommentPreviewListView`), of new diffs, new revisions
-/// and file references are left to PHP.
+/// The viewer's draft inline comments are kept as their transactions
+/// (the caller draws them apart, as `PHUIDiffInlineCommentPreviewListView`
+/// does); previews of new diffs, new revisions and file references are
+/// left to PHP.
 pub async fn preview(
     request: &ApiRequest<'_>,
     files: Option<FileFinder>,
@@ -5923,9 +5924,6 @@ pub async fn preview(
         Err(MethodError::Unsupported(EMPTY_COMMENT)) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    if !plan.inlines.planned.is_empty() {
-        return Err(MethodError::Unsupported("previews of inline comments"));
-    }
     if plan.create.is_some() || plan.actions.update.is_some() || plan.file_edit.is_some() {
         return Err(MethodError::Unsupported(
             "previews of new diffs, revisions and file references",
@@ -5936,7 +5934,16 @@ pub async fn preview(
     write_transactions(request, &plan, &mut transaction).await?;
     transaction.rollback().await?;
     let captured = plan.capture.take().unwrap_or_default();
-    captured.into_inner().map_err(MethodError::internal)
+    let mut captured = captured.into_inner().map_err(MethodError::internal)?;
+    // `sortTransactions()` of the Differential editor: the bare comment
+    // after the others, then the inline comments.
+    let rank = |transaction: &PreviewTransaction| match transaction.kind.as_str() {
+        "core:comment" => 1,
+        "differential:inline" => 2,
+        _ => 0,
+    };
+    captured.sort_by_key(rank);
+    Ok(captured)
 }
 
 /// What PHP's comment form finds without effect in the edit

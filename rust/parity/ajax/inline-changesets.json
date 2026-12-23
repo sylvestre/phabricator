@@ -2412,5 +2412,66 @@
    "__csrf__": "{csrf}",
    "range": "0-83/0-83"
   }
+ },
+ {
+  "name": "D9124 diff 9139: 91290 (PHP's TypeError of a comment on a deleted file's new side)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9124 diff 9139: 91290, unified (PHP's TypeError)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "1up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9124 diff 9138: 91284 (PHP's TypeError)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91284",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9124 diff 9139 against 9138: 91290/91284 (PHP's TypeError)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91290/91284",
+   "device": "2up",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "D9124 diff 9139: 91290, range 0-20 (PHP's TypeError)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "2up",
+   "__csrf__": "{csrf}",
+   "range": "0-20"
+  }
  }
 ]
