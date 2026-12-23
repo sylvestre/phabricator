@@ -145,11 +145,36 @@ impl WorkingCopy {
         stdin: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<Option<Output>, MethodError> {
+        self.exec_bounded(argv, env, stdin, (timeout, None)).await
+    }
+
+    /// [`Self::exec_with_timeout()`] which reads at most `cap` bytes of
+    /// standard output, then closes it (git stops on the broken pipe):
+    /// an output of `cap` bytes was cut. PHP's upload sources stop
+    /// reading at their byte limit too.
+    pub async fn exec_capped(
+        &self,
+        argv: Vec<String>,
+        timeout: Duration,
+        cap: usize,
+    ) -> Result<Output, MethodError> {
+        self.exec_bounded(argv, &[], None, (timeout, Some(cap)))
+            .await?
+            .ok_or(MethodError::Unsupported("a Git command which timed out"))
+    }
+
+    async fn exec_bounded(
+        &self,
+        argv: Vec<String>,
+        env: &[(&str, &OsStr)],
+        stdin: Option<Vec<u8>>,
+        (timeout, cap): (Duration, Option<usize>),
+    ) -> Result<Option<Output>, MethodError> {
         let mut command = self.command(&argv)?;
         for (name, value) in env {
             command.env(name, value);
         }
-        let output = tokio::task::spawn_blocking(move || run(command, stdin, timeout))
+        let output = tokio::task::spawn_blocking(move || run(command, stdin, timeout, cap))
             .await
             .map_err(MethodError::internal)??;
         if let Some(output) = &output
@@ -263,7 +288,7 @@ pub async fn exec_remote(
     if std::env::var_os("HOME").is_none() {
         command.env("HOME", empty_home());
     }
-    tokio::task::spawn_blocking(move || run(command, None, timeout))
+    tokio::task::spawn_blocking(move || run(command, None, timeout, None))
         .await
         .map_err(MethodError::internal)?
 }
@@ -355,10 +380,20 @@ fn spawn(mut command: Command, stdin: Option<Vec<u8>>) -> Result<Child, MethodEr
 }
 
 fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    read_up_to(pipe, None)
+}
+
+/// Reads `pipe` to its end, or its first `cap` bytes; the pipe is closed
+/// when the thread ends.
+fn read_up_to(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    cap: Option<usize>,
+) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut data = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut data);
+        if let Some(pipe) = pipe {
+            let limit = cap.map_or(u64::MAX, |cap| u64::try_from(cap).unwrap_or(u64::MAX));
+            let _ = std::io::Read::read_to_end(&mut pipe.take(limit), &mut data);
         }
         data
     })
@@ -373,9 +408,10 @@ fn run(
     command: Command,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
+    cap: Option<usize>,
 ) -> Result<Option<Output>, MethodError> {
     let mut child = spawn(command, stdin)?;
-    let stdout = read_all(child.stdout.take());
+    let stdout = read_up_to(child.stdout.take(), cap);
     let stderr = read_all(child.stderr.take());
     let Some(status) = child.wait_timeout(timeout).map_err(MethodError::internal)? else {
         let _ = child.kill();
@@ -482,6 +518,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capped_reads_stop_an_endless_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "yes"]);
+        let started = Instant::now();
+        let output = run(command, None, Duration::from_secs(30), Some(1000))
+            .expect("runs")
+            .expect("not killed by the timeout");
+        assert_eq!(output.stdout.len(), 1000);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn refuses_flags_as_selectors() {

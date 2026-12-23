@@ -261,6 +261,17 @@ async fn content_request<'a, S: WebState>(
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
+    // The stored file is loaded with the viewer (PHP's "Failed to load
+    // content file!" when they can't see Files): attached to a repository
+    // they see, it is visible exactly when Files is.
+    if !viewer
+        .can_see_applications(state, &["PhabricatorFilesApplication"])
+        .await?
+        .iter()
+        .all(|visible| *visible)
+    {
+        return Err(PageError::Fallback("viewers who can't see Files"));
+    }
     let mut params = Map::new();
     params.insert(
         "repository".to_owned(),

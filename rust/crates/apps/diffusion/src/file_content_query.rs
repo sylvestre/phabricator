@@ -46,7 +46,8 @@ pub async fn prepare(
         "--".to_owned(),
         format!("{commit}:{path}"),
     ];
-    let data = file_future::run(drequest, argv, limits.timeout).await?;
+    let cap = file_future::output_cap(request, &limits)?;
+    let data = file_future::run_capped(drequest, argv, limits.timeout, cap).await?;
     let name = file_future::basename(&path);
     let upload = file_future::prepare(request, mime, (name, &data), limits).await?;
     Ok((upload, data))

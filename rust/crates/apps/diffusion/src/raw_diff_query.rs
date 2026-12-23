@@ -143,7 +143,8 @@ impl QueryMethod for RawDiffQuery {
                 path: &path,
             };
             let argv = diff.argv(drequest).await?;
-            let data = file_future::run(drequest, argv, limits.timeout).await?;
+            let cap = file_future::output_cap(request, &limits)?;
+            let data = file_future::run_capped(drequest, argv, limits.timeout, cap).await?;
             let name = file_future::basename(&path);
             file_future::respond(
                 request,

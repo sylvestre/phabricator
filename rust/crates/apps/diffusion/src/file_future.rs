@@ -83,10 +83,49 @@ pub async fn run(
     argv: Vec<String>,
     timeout: Duration,
 ) -> Result<Vec<u8>, MethodError> {
-    let output = drequest
-        .copy
-        .exec_with_timeout(argv.clone(), None, timeout)
-        .await?;
+    run_capped(drequest, argv, timeout, None).await
+}
+
+/// How much output [`prepare()`] needs to decide: one byte over the byte
+/// limit, or over the chunk threshold (past it the file is PHP's); `None`
+/// when neither applies, as PHP reads it all then.
+pub fn output_cap(request: &ApiRequest<'_>, limits: &Limits) -> Result<Option<usize>, MethodError> {
+    let threshold = Engines::from_config(&request.context.config)?.chunk_threshold();
+    let one_over = |bytes: i64| usize::try_from(bytes.max(0)).ok().map(|bytes| bytes + 1);
+    Ok([limits.byte_limit, threshold]
+        .into_iter()
+        .flatten()
+        .filter_map(one_over)
+        .min())
+}
+
+/// [`run()`] which stops reading after `cap` bytes: an output cut there
+/// is returned as it is (git stops on the closed pipe, which isn't a
+/// failure of the command), and [`prepare()`] finds it too large.
+pub async fn run_capped(
+    drequest: &DiffusionRequest,
+    argv: Vec<String>,
+    timeout: Duration,
+    cap: Option<usize>,
+) -> Result<Vec<u8>, MethodError> {
+    let output = match cap {
+        Some(cap) => {
+            let output = drequest
+                .copy
+                .exec_capped(argv.clone(), timeout, cap)
+                .await?;
+            if output.stdout.len() >= cap {
+                return Ok(output.stdout);
+            }
+            output
+        }
+        None => {
+            drequest
+                .copy
+                .exec_with_timeout(argv.clone(), None, timeout)
+                .await?
+        }
+    };
     if !output.success() {
         return Err(
             command_exception(&argv, &output).unwrap_or(MethodError::Unsupported(

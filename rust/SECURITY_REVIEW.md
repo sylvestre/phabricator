@@ -840,3 +840,11 @@ Fichiers : `rust/crates/phab-web/src/diffusion/{file_page,change_page,change,bro
 - **Visiteurs anonymes** : les pages de fichiers et la page `change/` (qui n'écrit rien) sont servies aux visiteurs d'une installation publique, pour un dépôt de politique `public` seulement, comme PHP ; le fichier stocké reste invisible sauf par sa pièce jointe au dépôt (la capacité automatique de PHP). Vérifié avec `web-write-parity.py` (lignes écrites identiques, visiteur et alice) et `page-compare.py --viewer-pages diffusion-files none` sur une copie publique.
 - **Moteurs de documents** : le JSON est reformaté par Rust (aucun HTML de l'utilisateur : chaînes réencodées puis passées à Pygments) ; le Remarkup passe par le moteur et le cache de balisage déjà relus ; le lien du moteur PDF échappe nom et taille.
 
+
+## Relecture de `wip/diffusion-files` (2026-12-23)
+
+Relecture indépendante de `ce4c8a9e7c...5dfc8bfaa8` (pages de fichiers de Diffusion, `?view=raw`, page `change/`, moteurs de documents partagés avec `/F`, visiteurs des dépôts publics). Pas de XSS, d'injection SQL ou d'arguments git, ni de lecture d'un autre dépôt ; fichier stocké, réutilisation par empreinte, redirection et révisions ouvertes comme PHP.
+
+- Moyen, corrigé après la fusion : la sortie de `git cat-file` (et du diff brut) était lue en entier avant la comparaison à la limite, et `?view=raw` n'en a pas ; un visiteur pouvait faire tenir en mémoire des blobs de plusieurs Go pendant 60 s. La lecture s'arrête maintenant à un octet au-delà de la limite d'octets ou du seuil des morceaux (`file_future::output_cap`, `WorkingCopy::exec_capped`), git s'arrête sur le tube fermé, comme les sources d'envoi de PHP s'arrêtent à leur limite.
+- Faible, corrigé : le fichier stocké était chargé sans la politique du spectateur ; un spectateur qui ne voit pas Files (PHP : « Failed to load content file! ») va maintenant à PHP avant toute écriture.
+- Faible, laissé : si le rendu final passait la main à PHP après l'écriture, un fichier temporaire de plus (48 h) serait stocké ; pas exploitable.
