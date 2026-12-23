@@ -210,11 +210,15 @@ pub(crate) async fn view<S: WebState>(
         } else {
             None
         };
-        let binary = changeset
-            .metadata
-            .get(format!("{view}:binary-phid"))
-            .and_then(Value::as_str)
-            .filter(|phid| !phid.is_empty());
+        // PHP tests `idx(…, "$view:binary-phid")` for truthiness: "" and
+        // "0" are absent, any other string redirects. Other values (arc
+        // writes the metadata) stay PHP's.
+        let binary = match changeset.metadata.get(format!("{view}:binary-phid")) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(phid)) if phid.is_empty() || phid == "0" => None,
+            Some(Value::String(phid)) => Some(phid.as_str()),
+            Some(_) => return Err(PageError::Fallback("binary file metadata not a string")),
+        };
         if let Some(phid) = binary {
             return Ok(redirect(state, &format!("/file/info/{phid}/")));
         }

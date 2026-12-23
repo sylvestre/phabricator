@@ -820,3 +820,13 @@ Choix de sécurité :
 - Pas d'écriture sur une installation en lecture seule (421). Le volume d'écriture est celui de PHP : un fichier par côté et par changeset tant qu'il vit (24 h), un par requête pour le diff d'un commit, comme PHP (pas de moyen d'écrire davantage par Rust).
 
 Pas de question ouverte.
+
+## Relecture de `wip/raw-files` (2026-12-23)
+
+Relecture indépendante de `5cf1077952...23fda1ceda` (fichiers bruts des changesets, `?view=old|new`, et diffs bruts des commits, `?diff=1`, écrits comme PHP les écrit ; fichiers attachés aux diffs visibles de qui voit le diff). Rien de grave ni de moyen : partout Rust fait comme PHP ou plus strict.
+
+- Changeset et `vs` chargés avec le spectateur avant toute écriture, dans l'ordre de PHP ; un fichier déjà stocké (`raw:*:phid`, que arc peut faire pointer ailleurs) n'est suivi que si le spectateur le voit, sinon un nouveau est stocké, sans jamais révéler la clé secrète de l'autre.
+- Réutilisation par empreinte : seuls le stockage, le format, le type MIME et les dimensions sont copiés ; le nouveau fichier a son PHID, sa clé, la politique « personne », un TTL, pas d'auteur, et n'est attaché qu'au diff demandé.
+- La règle d'attachement suit `PhabricatorFileQuery` : `file_attachment` en mode `attach` seulement, lecture seule, visibilité des diffs par `DifferentialDiffQuery` ; les autres types d'objets restent à PHP.
+- Écritures : pas d'amplification au-delà de PHP ; repli avant écriture sur une installation en lecture seule ou sans l'application Files. Noms de fichiers normalisés puis échappés : pas d'injection dans `Location`.
+- Faible, corrigé après la fusion : `binary-phid` suit maintenant la vérité de PHP (`""` et `"0"` absents ; une valeur qui n'est pas une chaîne reste à PHP). Faible, laissé tel quel : la réécriture complète des colonnes du changeset a la même course que le `save()` de PHP.
