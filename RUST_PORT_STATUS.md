@@ -8121,3 +8121,49 @@ requests) and the raw diffs of commits (`?diff=1`, 5 URLs).
   64 / 15 / 0, `realdata` (as admin) 355 / 0 / 4; every DIFFERENT is D9115's.
   Workspace tests with MySQL 2177 passed / 0 failed (`styles.rs`'s raw diff case updated after
   the first run), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-23 (visitors' error pages and lists)
+
+Branch `wip/logged-out-4`, from `rust-port` ce4c8a9e7c: what `wip/logged-out-3` left to PHP for
+logged-out visitors of a public install, and the users' tail of the sweep.
+
+- **The visitor's 404 and unhandled exceptions** (`error_pages.rs`): a handler marks the answers
+  whose page PHP shows visitors as it shows users (`ShownToVisitors`, checked page by page on a
+  public copy); the error middleware then draws them for the visitor, rebuilt as `PublicViewer`
+  builds them (the same anonymous session cookie), in the logged-out chrome (`Chrome::
+  load_without_controller()`: no `next` on "Log In" for the pages without a controller).
+  Marked: standalone changesets, raw files and comparisons (404s and the `TypeError` page),
+  diffs, buildables (`/B<id>`, an object the visitor can't see), and the builtin queries of
+  logged-in viewers on the revision, file, Herald, dashboard, project, commit and feed engines
+  (`search_page.rs` `check_hidden_builtin()`: PHP looks the key up as a saved query, a 404, a
+  saved query with the key stays PHP's). Every other 404 of a visitor stays PHP's.
+- **The application lists for visitors** (`PublicViewer`, Phabricator style only): Herald,
+  Files (no drag-and-drop upload), Harbormaster's buildables and plans, dashboards ("Create
+  Dashboard" is the `nocreate/` workflow), applications, Conduit, flags, edit engines; the
+  engines are in `LOGGED_OUT_ENGINES` with the builtins PHP hides from visitors.
+- **Comment histories**: a visitor gets the login page for a comment on a revision they can't
+  see; the history of one they see stays PHP's.
+- **Users: the transactions view of project transcripts** (`/herald/transcript/<id>/xactions/`,
+  `PhabricatorProjectHeraldAdapter`): the creation transactions titled as
+  `PhabricatorProjectTransaction::getTitle()` titles them, the author's link it throws away
+  included (`revision_view/timeline.rs` `load_project_titles()`); other transactions 421.
+- Not ported: PHP's "This commit no longer exists in the repository" for the seeded commits is a
+  notice on the full commit page (unpublished, empty), not a plain page; the visitor's review
+  queue links, `/project/?member=` and `/people/manage/<id>/` of the widened census.
+- **Sweeps** (`fallback-sweep.py`, fresh copies): visitor 449 URLs → 297 (the 152 of this
+  branch's families: 65 changesets and diffs, 64 raw files, 6 comparisons, 13 lists, 2
+  histories, 2 buildables); users 63 URLs / 252 requests → 32 / 128.
+- page-compare: `realdata-anonymous` gains 163 visitor pages (`VISITOR_PAGES`), `realdata` the 31
+  project transcripts.
+- Shared files touched: `viewer.rs` (`WebUser::public_from()`), `error_pages.rs`, `phui/page.rs`,
+  `search_page.rs`, `changeset_view.rs`, `diff_page.rs`, `revision.rs` (`/B<id>` for visitors),
+  `revision_list.rs`, `queue.rs`, `projects.rs`, `feed.rs`, `transactions.rs`,
+  `revision_view/timeline.rs`, `herald/`, `files/`, `harbormaster/`, `dashboards/`, `system/`,
+  `edit_engines/mod.rs`, `flags.rs`, `diffusion/commit_list.rs`, `tests/styles.rs`,
+  `scripts/page-compare.py`.
+- Checks: `parity-all.sh` on fresh fab60 and fab61: writes 1194 / 9 / 0 of 1203, web-writes
+  2070 / 56 / 0 of 2126. page-compare on fresh copies: alice 855 / 5 / 4 (854 / 6 / 4 before),
+  admin 916 / 12 / 4 (915 / 13 / 4), common 64 / 15 / 0, `realdata` (as admin) 386 / 0 / 4;
+  on a public copy, anonymous 61 / 0 / 0 (55 / 6 / 0), `realdata-anonymous` 444 / 0 / 5; every
+  DIFFERENT is D9115's. Workspace tests with MySQL 2178 passed / 0 failed, nginx routing ok, fmt
+  and clippy clean.
