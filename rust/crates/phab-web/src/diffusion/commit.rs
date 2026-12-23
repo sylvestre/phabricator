@@ -6,7 +6,8 @@
 //! Left to PHP: ambiguous hashes, commits not imported or rewritten,
 //! unpublished commits, commits with audits, comments or inline comments
 //! (the audit actions are PHP's), commits of more than 100 files, binary
-//! and image changes, `?diff=` (the raw diff) and Bugtraq links.
+//! and image changes, and Bugtraq links. `?diff=` (the raw diff) is
+//! stored and redirected to as PHP does (`Context::raw_diff()`).
 
 use askama::Template;
 use axum::extract::{Path, RawQuery, State};
@@ -117,6 +118,20 @@ pub(crate) async fn show<S: WebState>(
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     let (identifier, hash) = parse_monogram(&monogram).ok_or(PageError::NotFound)?;
+    // `?diff=`: the raw diff, the same answer in either style.
+    if super::raw_diff_requested(query.as_deref())? {
+        let context =
+            match Context::load(&*state, &viewer, Prefix::Commit, &identifier, None, &uri).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+        if context.repository.commit_uri(&hash) != uri.path() {
+            return Err(PageError::Fallback(
+                "raw diffs of a commit through another URI",
+            ));
+        }
+        return context.raw_diff(&*state, &viewer, &headers, &hash).await;
+    }
     if style == crate::style::Style::Phabricator {
         let context =
             match Context::load(&*state, &viewer, Prefix::Commit, &identifier, None, &uri).await {

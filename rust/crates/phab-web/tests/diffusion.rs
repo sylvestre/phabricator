@@ -61,6 +61,10 @@ impl WebState for State {
     fn php(&self) -> Option<&phab_web::php::PhpConduit> {
         None
     }
+
+    fn mime_command(&self) -> Option<phab_app_files::mime::MimeCommand> {
+        phab_app_files::mime::MimeCommand::parse("file --brief --mime")
+    }
 }
 
 /// The failed checks: the pages are slow to set up, so one run reports
@@ -664,7 +668,65 @@ async fn commits(fixture: &Fixture) {
         "a commit with audits"
     );
     fallback(fixture, &format!("/rGIT{C4}")).await;
-    fallback(fixture, &format!("/rGIT{C2}?diff=1")).await;
+    // The raw diff: stored once PHP has made the integrity key.
+    check_eq!(
+        fallback(fixture, &format!("/rGIT{C2}?diff=1")).await,
+        "an HMAC key PHP has not made yet"
+    );
+    fixture
+        .test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+             dateModified) VALUES ('file.integrity', '{DIGEST_KEY_HEX}', 1, 1)"
+        ))
+        .await;
+    for path in [
+        format!("/rGIT{C2}?diff=1"),
+        format!("/diffusion/GIT/commit/{C2}/?offset=2&diff=1"),
+    ] {
+        let location = redirect(fixture, &path).await;
+        check!(
+            location.contains("/file/data/") && location.ends_with("/file"),
+            location
+        );
+    }
+    let database = fixture.test_db.database();
+    let files = phab_db::sqlx::query(&format!(
+        "SELECT f.name, f.mimeType, f.viewPolicy, f.ttl, a.objectPHID, b.data FROM {} f JOIN {} \
+         a ON a.filePHID = f.phid JOIN {} b ON b.id = f.storageHandle ORDER BY f.id",
+        database.table("file", "file"),
+        database.table("file", "file_attachment"),
+        database.table("file", "file_storageblob"),
+    ))
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
+    check_eq!(files.len(), 2);
+    for row in &files {
+        let column = |name: &str| phab_db::rows::opt_text(row, name).unwrap();
+        check_eq!(column("name"), Some(String::new()));
+        check_eq!(column("viewPolicy"), Some("no-one".to_owned()));
+        check_eq!(column("objectPHID"), Some("PHID-REPO-git".to_owned()));
+        check_eq!(
+            phab_db::rows::opt_int(row, "ttl").unwrap(),
+            Some(NOW + 2 * 86_400)
+        );
+        let data: Vec<u8> = phab_db::sqlx::Row::try_get(row, "data").unwrap();
+        check!(String::from_utf8_lossy(&data).starts_with("diff --git "));
+    }
+    check_eq!(
+        fallback(fixture, &format!("/R1:{C2}?diff=1")).await,
+        "raw diffs of a commit through another URI"
+    );
+    // The pages below insert files of their own.
+    fixture
+        .test_db
+        .execute(
+            "DELETE FROM `{ns}_file`.file; DELETE FROM `{ns}_file`.file_storageblob; \
+             DELETE FROM `{ns}_file`.file_attachment; ALTER TABLE `{ns}_file`.file \
+             AUTO_INCREMENT = 1; ALTER TABLE `{ns}_file`.file_storageblob AUTO_INCREMENT = 1",
+        )
+        .await;
     check_eq!(
         get(fixture, &format!("/rSEC{C2}"), ALICE).await.status(),
         StatusCode::FORBIDDEN

@@ -23,6 +23,8 @@
   {"name": "raw files: the raw diff of a commit", "path": "/diffusion/2/commit/81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4/?diff=1", "method": "GET"},
   {"name": "raw files: the raw diff of a commit, with other parameters", "path": "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/?offset=3&diff=1", "method": "GET"},
   {"name": "raw files: the raw diff of a commit through its callsign-less source URI (a redirect)", "path": "/source/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/?diff=1", "method": "GET"},
+  {"name": "raw files: the raw diff of a commit through its monogram", "path": "/R2:59965686ade70d003a571d2352862b01b4c3c3b8?diff=1", "method": "GET"},
+  {"name": "raw files: the raw diff of a Mercurial commit, through its monogram (left to PHP)", "path": "/rVCT53c316589a07e2f2bc74c7f3937b525582e294db?diff=1", "method": "GET"},
   {"name": "raw files: the raw diff of a commit of a repository with a short name (its canonical redirect)", "path": "/diffusion/1/commit/53c316589a07e2f2bc74c7f3937b525582e294db/?diff=1", "method": "GET"},
   {"name": "raw files: a revision's raw diff (Download Raw Diff)", "path": "/D9101?download=true", "method": "GET"}
 ]
