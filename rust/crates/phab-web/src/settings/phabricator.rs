@@ -644,7 +644,7 @@ fn activity(
     viewer: &WebUser,
     logs: &crate::people_logs::RelatedLogs,
 ) -> Result<String, PageError> {
-    let table = logs.table(resources, chrome, viewer)?;
+    let table = logs.table(resources, chrome, viewer, None)?;
     let mut html = panel_box(resources, "Account Activity Logs", Vec::new(), &table);
     resources.require("phui-box-css");
     resources.require("phui-pager-css");
@@ -770,6 +770,104 @@ pub(super) async fn render<S: WebState>(
     )?;
     let response = page::html_response(config, panel.request.headers(), state.now(), html);
     Ok(panel.request.finish(response))
+}
+
+/// `PhabricatorUserPreferencesSearchEngine`.
+const PREFERENCES_ENGINE: crate::search_page::Engine = crate::search_page::Engine {
+    class: "PhabricatorUserPreferencesSearchEngine",
+    base: "/settings/",
+    application_uri: "/settings/",
+    parent_crumbs: &[],
+    application: &SETTINGS,
+    builtins: &[("all", "All Settings")],
+    can_export: false,
+    can_use_in_panel: true,
+    menu_crumb_actions: false,
+    application_crumb: None,
+    more_navigation: &[],
+};
+
+/// `GET /settings/` for an administrator, in the Phabricator style
+/// (`PhabricatorSettingsListController`): the builtin query of
+/// `PhabricatorUserPreferencesSearchEngine`, the settings without a user
+/// (the global defaults), then the viewer's own, with the "Create Global
+/// Defaults" crumb while there are no global defaults. Installs with
+/// global defaults go to PHP.
+pub(super) async fn admin_list<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
+    use crate::search_page::{self, Frame};
+
+    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, None, query).await?;
+    let database = state.database();
+    let global: i64 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {} WHERE userPHID IS NULL",
+        database.table("user", "user_preferences")
+    ))
+    .fetch_one(database.pool())
+    .await
+    .map_err(|error| PageError::from(phab_db::DbError::from(error)))?;
+    if global != 0 {
+        return Err(PageError::Fallback("global default settings"));
+    }
+    let frame = Frame::load(state, viewer, headers).await?;
+    let list = ObjectList {
+        items: vec![ObjectItem {
+            header: "Personal Account Settings".to_owned(),
+            href: Some(format!("/settings/user/{}/", viewer.user.user_name)),
+            image_uri: Some(frame.chrome.profile_image().to_owned()),
+            attributes: vec![Attribute::Html(
+                "Edit settings for your personal account.".to_owned(),
+            )],
+            ..ObjectItem::default()
+        }],
+        ..ObjectList::default()
+    };
+    let query = search_page::Query {
+        key,
+        title,
+        controls: vec![
+            Control::Select {
+                label: "Order By".to_owned(),
+                name: "order".to_owned(),
+                value: None,
+                options: vec![
+                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+                ],
+            },
+            Control::Submit {
+                value: "Search".to_owned(),
+            },
+        ],
+        crumb_actions: vec![CrumbAction {
+            name: "Create Global Defaults".to_owned(),
+            href: "/settings/builtin/global/".to_owned(),
+            icon: Some("fa-plus".to_owned()),
+            workflow: false,
+            disabled: false,
+        }],
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| list.render(resources)),
+    };
+    search_page::render(
+        state,
+        viewer,
+        headers,
+        "/settings/",
+        &PREFERENCES_ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+    )
 }
 
 #[cfg(test)]

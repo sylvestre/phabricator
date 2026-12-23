@@ -373,7 +373,16 @@ async fn history_phabricator<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml};
     let (transaction, revision) = load(state, viewer, phid).await?;
-    current_comment(state, viewer, &transaction).await?;
+    let version = current_version(state, &transaction).await?;
+    // An emptied comment (`isDeleted` 1) has its history; a removed one
+    // (2) gets `Aphront400Response`.
+    if version.is_deleted && comment_is_removed(state, &transaction).await? {
+        if workflow.is_some() {
+            return Err(PageError::Fallback("a removed comment"));
+        }
+        return Ok(crate::flags::bad_request(state, headers));
+    }
+    visible_comment(state, viewer, version).await?;
     let history = crate::revision_view::timeline::comment_history(
         state,
         viewer,
@@ -736,18 +745,35 @@ pub(crate) async fn current_comment<S: WebState>(
     viewer: &WebUser,
     transaction: &Transaction,
 ) -> Result<storage::Comment, PageError> {
+    let version = current_version(state, transaction).await?;
+    if version.is_deleted {
+        return Err(PageError::Fallback("a removed comment"));
+    }
+    visible_comment(state, viewer, version).await
+}
+
+/// The current version of the transaction's comment, deleted or not.
+async fn current_version<S: WebState>(
+    state: &S,
+    transaction: &Transaction,
+) -> Result<storage::CommentVersion, PageError> {
     let phid = transaction
         .comment_phid
         .as_ref()
         .ok_or(PageError::NotFound)?;
-    let version = storage::load_comment_versions(state.database(), &transaction.phid)
+    storage::load_comment_versions(state.database(), &transaction.phid)
         .await?
         .into_iter()
         .find(|version| &version.comment.phid == phid)
-        .ok_or(PageError::NotFound)?;
-    if version.is_deleted {
-        return Err(PageError::Fallback("a removed comment"));
-    }
+        .ok_or(PageError::NotFound)
+}
+
+/// The comment of `version`, if the viewer can see it.
+async fn visible_comment<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    version: storage::CommentVersion,
+) -> Result<storage::Comment, PageError> {
     let visible = storage::visible_subjects(
         state.database(),
         state.config(),

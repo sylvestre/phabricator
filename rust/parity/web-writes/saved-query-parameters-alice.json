@@ -161,5 +161,33 @@
   "method": "GET",
   "fields": {},
   "sql": []
+ },
+ {
+  "name": "web: alice opens a user's review queue, as profiles link it (lists with indexes)",
+  "path": "/differential/?responsiblePHIDs%5B0%5D=PHID-USER-gjsswwcaxvzc2p3qhkkk&statuses%5B0%5D=open()&order=newest&bucket=action",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: alice opens a list whose indexes skip (PHP's array, a JSON object: PHP's)",
+  "path": "/differential/?statuses%5B1%5D=abandoned&statuses%5B0%5D=open()&statuses%5B1%5D=accepted",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: alice opens a list whose index repeats (PHP's array keeps its place)",
+  "path": "/differential/?statuses%5B0%5D=abandoned&statuses%5B1%5D=accepted&statuses%5B0%5D=open()",
+  "method": "GET",
+  "fields": {},
+  "sql": []
+ },
+ {
+  "name": "web: alice opens a list given with indexes and without (PHP's)",
+  "path": "/differential/?statuses%5B0%5D=open()&statuses%5B%5D=accepted",
+  "method": "GET",
+  "fields": {},
+  "sql": []
  }
 ]

@@ -1072,6 +1072,9 @@ pub(crate) enum ListSource<'a> {
         revision_id: Option<i64>,
         rendered: String,
         state: Value,
+        /// The reference of a comparison (`<id>/<vs>`), whose changeset
+        /// is ephemeral: no ID on either side.
+        comparison: Option<String>,
     },
 }
 
@@ -1094,6 +1097,10 @@ impl ListSource<'_> {
                     None => (id.clone(), json!(id), json!(id)),
                 }
             }
+            Self::Standalone {
+                comparison: Some(reference),
+                ..
+            } => (reference.clone(), Value::Null, Value::Null),
             Self::Diff { .. } | Self::Standalone { .. } => (id.clone(), json!(id), json!(id)),
             Self::Commit { references, .. } => (
                 references.get(index).cloned().unwrap_or_default(),

@@ -2598,9 +2598,13 @@ pub(crate) async fn comment_history<S: WebState>(
     let mut texts = Vec::new();
     let mut text_phids = Vec::new();
     for row in &found {
-        if rows::int(row, "isDeleted")? != 0 {
-            return Err(PageError::Fallback("deleted comments"));
-        }
+        // Emptied versions (`isDeleted` 1) read "This comment has been
+        // deleted."; a removed comment's history is refused before.
+        let deleted = match rows::int(row, "isDeleted")? {
+            0 => false,
+            1 => true,
+            _ => return Err(PageError::Fallback("removed comments")),
+        };
         if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
             return Err(PageError::Fallback("comments with custom policies"));
         }
@@ -2619,10 +2623,10 @@ pub(crate) async fn comment_history<S: WebState>(
             line: 0,
             length: 0,
             markup: 0,
-            deleted: false,
+            deleted,
             removed_by: None,
         };
-        if !content.trim().is_empty() {
+        if !deleted && !content.trim().is_empty() {
             comment.markup = texts.len();
             texts.push(content);
             text_phids.push(rows::text(row, "phid")?);

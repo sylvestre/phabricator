@@ -372,6 +372,7 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -381,6 +382,9 @@ pub(crate) async fn list<S: WebState>(
     viewer.require_login()?;
     viewer.require_application(&*state, APPLICATION).await?;
     if viewer.user.is_admin {
+        if style == Style::Phabricator {
+            return phabricator::admin_list(state.as_ref(), &viewer, &headers, uri.query()).await;
+        }
         return Err(PageError::Fallback("the settings of every user"));
     }
     let request = LoginRequest::new(method, uri, headers, &body);

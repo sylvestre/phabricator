@@ -206,6 +206,93 @@ fn commit_handle(context: &Context, commit: &Commit) -> Handle {
     }
 }
 
+/// Why [`load()`] finds no commit: the repository hasn't imported it, or
+/// it doesn't exist.
+const NOT_IMPORTED: &str = "a commit not imported yet, or unknown";
+
+/// The page of a commit the repository hasn't imported (no commit row):
+/// `getCommitExists()` — the parents, the merged commits and the refs
+/// Git gives, or else `diffusion.existsquery` — then "Commit Still
+/// Parsing" under the crumbs, or a `404` for a commit Git doesn't know.
+async fn still_parsing<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: &Context,
+    hash: &str,
+) -> Result<Response, PageError> {
+    use phab_app_diffusion::exists_query::ExistsQuery;
+
+    let mut failed = false;
+    for (query, arguments) in [
+        (0, json!({"commit": hash})),
+        (1, json!({"commit": hash, "limit": MERGE_LIMIT + 1})),
+        (2, json!({"commit": hash})),
+    ] {
+        let answer = match query {
+            0 => context.call(&Query(CommitParentsQuery), arguments).await,
+            1 => context.call(&Query(MergedCommitsQuery), arguments).await,
+            _ => context.call(&Query(RefsQuery), arguments).await,
+        };
+        failed |= answer.is_err();
+    }
+    if failed {
+        let exists = context
+            .call(&Query(ExistsQuery), json!({"commit": hash}))
+            .await
+            .map_err(|_| PageError::Fallback("a commit Git can't read"))?;
+        if !phab_core::php::is_truthy(&exists) {
+            return Err(PageError::NotFoundRequiring(super::CONTEXT_RESOURCES));
+        }
+    }
+    let repository = &context.repository;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    // `DiffusionController::handleRequest()`.
+    resources.require("diffusion-repository-css");
+    let body = layout::info_view_icon(
+        &mut resources,
+        "error",
+        Some("Commit Still Parsing"),
+        Some("Failed to load the commit because the commit has not been parsed yet."),
+    );
+    let page = Page {
+        title: "Commit Still Parsing".to_owned(),
+        application: &DIFFUSION,
+        crumb_actions: Vec::new(),
+        crumbs: vec![
+            Crumb {
+                name: DIFFUSION.name.to_owned(),
+                href: Some("/diffusion/".to_owned()),
+                icon: Some(DIFFUSION.icon.to_owned()),
+            },
+            Crumb {
+                name: repository.name.clone(),
+                href: Some(context.uri(
+                    "branch",
+                    Link {
+                        path: Some("/"),
+                        ..Link::default()
+                    },
+                )),
+                icon: None,
+            },
+            Crumb {
+                name: local_name(repository, hash),
+                href: None,
+                icon: None,
+            },
+        ],
+        crumbs_border: true,
+        nav: None,
+        application_menu: Vec::new(),
+        classes: Vec::new(),
+    };
+    let config = state.config();
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
 /// Loads the commit and what the page shows of it, or a fallback.
 #[expect(
     clippy::too_many_lines,
@@ -222,7 +309,7 @@ async fn load<S: WebState>(
     let mut found = commits::load(database, repository.id, Identifiers::Prefix(hash)).await?;
     let commit = match found.len() {
         1 => found.remove(0),
-        0 => return Err(PageError::Fallback("a commit not imported yet, or unknown")),
+        0 => return Err(PageError::Fallback(NOT_IMPORTED)),
         _ => return Err(PageError::Fallback("an ambiguous commit")),
     };
     if commit.audit_status != "none" || super::commit::has_audit_requests(state, &commit).await? {
@@ -743,7 +830,12 @@ pub(crate) async fn render<S: WebState>(
     if config.nonempty_string("bugtraq.url").is_some() {
         return Err(PageError::Fallback("Bugtraq links"));
     }
-    let facts = load(state, viewer, &context, hash).await?;
+    let facts = match load(state, viewer, &context, hash).await {
+        Err(PageError::Fallback(NOT_IMPORTED)) => {
+            return still_parsing(state, viewer, headers, &context, hash).await;
+        }
+        loaded => loaded?,
+    };
     let commit = &facts.commit;
     let user = &viewer.user;
     let database = state.database();

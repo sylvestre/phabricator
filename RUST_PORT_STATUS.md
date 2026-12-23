@@ -8040,3 +8040,42 @@ timelines real data has.
   0 / 4, then public: `anonymous` 55 / 6 / 0 (49 / 12 / 0), `realdata-anonymous` 281 / 0 / 5
   (177 / 0 / 5, plus the 104 new pages); every DIFFERENT is D9115's. Workspace tests with MySQL
   2174 passed / 0 failed, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-23 (sweep tail)
+
+Branch `wip/sweep-tail`, from `rust-port` 01cb4112a4: what `fallback-sweep.py` still found for
+logged-in viewers, then the URLs real users reach which the sweep didn't ask.
+
+- **First sweep** (36 URLs, 109 requests, warm and cold alike): `/people/logs/` (the search
+  engine's list for administrators), `/transactions/editengine/`, the administrators'
+  `/settings/` (global default settings 421), emptied comments in comment histories ("This
+  comment has been deleted.", PHP's 400 for removed versions) and Diffusion histories with
+  commits not imported ("Discovering…") in the Phabricator style. 36 → 31 URLs; what is left is
+  project timelines (`wip/logged-out-3`'s), Mercurial commits (PHP fails too) and the seeded
+  commits.
+- **Widened census** (`fallback-sweep.py`): comparisons, raw files, branch and path histories and
+  listings, the working copy's commits and their changes, the four views of each object's latest
+  Herald transcript, activity logs and user management pages, the lists profiles link. 5,697
+  URLs; 2,100 of the 2,779 new ones fell back, 1,767 now (52 without the raw files, which PHP
+  stores before redirecting).
+- **Ported from it**: the standalone page of comparisons (`?ref=<id>/<vs>`, the ephemeral
+  comparison changeset, 200 / 200 same), indexed list parameters of the revision list (the
+  review queue links of profiles; unusual indexes and mixed lists 421, four web-write
+  scenarios), activity log entries, and "Commit Still Parsing" (with PHP's 404 for a commit Git
+  doesn't know).
+- Left to PHP: raw files and `?diff=1` (PHP writes a file), Herald's transactions view of project
+  transcripts, Diffusion files (document engines) and files at a commit, `/{repo}/change/` in the
+  Phabricator style, the seeded commits. Ranked tables in `FALLBACK_AUDIT.md` ("The sweep's tail
+  and the widened census").
+- page-compare's `realdata` list gains the ported URLs (359 pages).
+- Shared files touched: `changeset_view.rs`, `revision_view/contents.rs` (`ListSource::Standalone`
+  of a comparison), `revision_view/timeline.rs`, `transactions.rs`, `revision_queries.rs`,
+  `diffusion/history_page.rs`, `diffusion/commit_page.rs`, `edit_engines/mod.rs`,
+  `people_logs.rs`, `settings/`, `tests/styles.rs`.
+- **Checks** (release build of e197165ee0's code): full `parity-all.sh` on two fresh copies
+  (fab82, fab83): writes 1194 / 9 / 0 (1203), web-writes 2037 / 54 / 0 (2091: the four new
+  scenarios, two same and two left to PHP), verdicts == scenarios. page-compare on a fresh fab84:
+  alice 853 / 7 / 4 (850 / 10 / 4 before), admin 912 / 16 / 4 (908 / 20 / 4), common 64 / 15 / 0
+  (63 / 16 / 0), `realdata` (as admin) 355 / 0 / 4 of 359 (302 / 0 / 4 of 306); every DIFFERENT
+  is D9115's. Sweeps on fresh copies: fab80 warm, fab81 `--cold-caches`, the same tables.
+  Workspace tests with MySQL 2176 passed / 0 failed, nginx routing ok, fmt and clippy clean.

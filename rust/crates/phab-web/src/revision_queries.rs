@@ -679,6 +679,10 @@ async fn parameters_from_form<S: WebState>(
 /// `after` and `before` are left out, other parameters the form doesn't
 /// read, lists given both ways and queries Rust doesn't run are PHP's
 /// (before anything is written).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the parameters read as PHP reads them, then the query saved"
+)]
 pub(crate) async fn save_from_get<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -696,6 +700,11 @@ pub(crate) async fn save_from_get<S: WebState>(
     };
     let mut as_arrays: Vec<String> = Vec::new();
     let mut as_strings: Vec<String> = Vec::new();
+    // Lists with explicit indexes (`name[0]=`, as profiles link the review
+    // queue): PHP's array, by index in the order the indexes first came,
+    // a repeated index replacing its value; a list when its indexes are
+    // 0, 1, 2… in order.
+    let mut indexed: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for (key, value) in form_urlencoded::parse(query.as_bytes()) {
         if key.contains('\u{fffd}') || value.contains('\u{fffd}') {
             return Err(PageError::Fallback("parameters which aren't UTF-8"));
@@ -703,7 +712,21 @@ pub(crate) async fn save_from_get<S: WebState>(
         if matches!(key.as_ref(), "after" | "before") {
             continue;
         }
-        if let Some(name) = key.strip_suffix("[]")
+        if let Some((name, index)) = indexed_key(&key)
+            && known(name)
+        {
+            let at = if let Some(at) = indexed.iter().position(|(list, _)| list == name) {
+                at
+            } else {
+                indexed.push((name.to_owned(), Vec::new()));
+                indexed.len() - 1
+            };
+            let entries = &mut indexed[at].1;
+            match entries.iter_mut().find(|(at, _)| at == index) {
+                Some((_, old)) => *old = value.into_owned(),
+                None => entries.push((index.to_owned(), value.into_owned())),
+            }
+        } else if let Some(name) = key.strip_suffix("[]")
             && known(name)
         {
             as_arrays.push(name.to_owned());
@@ -732,6 +755,25 @@ pub(crate) async fn save_from_get<S: WebState>(
             return Err(PageError::Fallback("search parameters Rust doesn't read"));
         }
     }
+    for (name, entries) in indexed {
+        // Mixed with `name[]` or `name=`, PHP's array is built otherwise.
+        if as_arrays.contains(&name) || as_strings.contains(&name) {
+            return Err(PageError::Fallback("lists given both ways"));
+        }
+        // Other indexes than 0, 1, 2… in order make an array PHP saves as
+        // a JSON object.
+        if entries
+            .iter()
+            .enumerate()
+            .any(|(position, (index, _))| *index != position.to_string())
+        {
+            return Err(PageError::Fallback("lists with unusual indexes"));
+        }
+        as_arrays.push(name.clone());
+        posted
+            .lists
+            .push((name, entries.into_iter().map(|(_, value)| value).collect()));
+    }
     if as_arrays.iter().any(|name| as_strings.contains(name)) {
         return Err(PageError::Fallback("lists given both ways"));
     }
@@ -755,6 +797,18 @@ pub(crate) async fn save_from_get<S: WebState>(
         state.now(),
     )
     .await
+}
+
+/// `name[<index>]`: the name and the index, digits PHP keeps as an
+/// integer key (no sign, no leading zero), or `None`.
+fn indexed_key(key: &str) -> Option<(&str, &str)> {
+    let (name, rest) = key.split_once('[')?;
+    let index = rest.strip_suffix(']')?;
+    let canonical = !index.is_empty()
+        && index.len() < 10
+        && index.bytes().all(|byte| byte.is_ascii_digit())
+        && (index == "0" || !index.starts_with('0'));
+    (canonical && !name.is_empty()).then_some((name, index))
 }
 
 /// The parameters of the query, in PHP's order, from the posted texts and
@@ -981,6 +1035,26 @@ mod tests {
         match value {
             Value::Object(map) => map,
             _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn indexed_keys_are_the_integer_keys_of_php_arrays() {
+        assert_eq!(
+            indexed_key("responsiblePHIDs[0]"),
+            Some(("responsiblePHIDs", "0"))
+        );
+        assert_eq!(indexed_key("statuses[12]"), Some(("statuses", "12")));
+        for key in [
+            "statuses[]",
+            "statuses[01]",
+            "statuses[-1]",
+            "statuses[a]",
+            "[0]",
+            "statuses[0",
+            "statuses[1234567890]",
+        ] {
+            assert_eq!(indexed_key(key), None, "{key}");
         }
     }
 

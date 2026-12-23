@@ -1009,7 +1009,10 @@ REF_PAGES = [
 # profile and members pages of the BMO security groups (a project policy),
 # and the pages whose ghost inline comments need line maps (with
 # `PAGE_COMPARE_RUST_FIRST=1` after `fallback-sweep.py --cold-caches`,
-# Rust builds and caches them first).
+# Rust builds and caches them first). `wip/sweep-tail`: the administrators'
+# lists (activity logs, edit engines, settings; 403 for others), Diffusion
+# histories with commits not imported, commits still parsing, and the
+# standalone pages of comparisons (`?ref=<id>/<vs>`).
 REALDATA_PAGES = """
     /differential/changeset/?ref=91284 /differential/changeset/?ref=91285
     /differential/changeset/?ref=91286 /differential/changeset/?ref=91287
@@ -1121,6 +1124,54 @@ REALDATA_PAGES = """
     /differential/changeset/?ref=91894 /differential/changeset/?ref=91941
     /differential/changeset/?ref=91964 /differential/changeset/?ref=91987
     /differential/changeset/?ref=92008
+""".split() + """
+    /people/logs/ /people/logs/query/all/ /people/logs/58/ /people/logs/61/
+    /transactions/editengine/ /transactions/editengine/query/all/ /settings/
+    /diffusion/2/history/ /diffusion/2/history/master/
+    /R2:81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4
+    /diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/
+""".split() + """
+    /differential/changeset/?ref=91139/91132
+    /differential/changeset/?ref=91144/91137
+    /differential/changeset/?ref=91159/91151
+    /differential/changeset/?ref=91190/91164
+    /differential/changeset/?ref=91206/91195
+    /differential/changeset/?ref=91213/91200
+    /differential/changeset/?ref=91218/91205
+    /differential/changeset/?ref=91245/91223
+    /differential/changeset/?ref=91250/91228
+    /differential/changeset/?ref=91278/91274
+    /differential/changeset/?ref=91291/91285
+    /differential/changeset/?ref=91307/91296
+    /differential/changeset/?ref=91312/91301
+    /differential/changeset/?ref=91317/91306
+    /differential/changeset/?ref=91348/91328
+    /differential/changeset/?ref=91395/91373
+    /differential/changeset/?ref=91452/91401
+    /differential/changeset/?ref=91457/91406
+    /differential/changeset/?ref=91482/91469
+    /differential/changeset/?ref=91500/91497
+    /differential/changeset/?ref=91562/91514
+    /differential/changeset/?ref=91582/91580
+    /differential/changeset/?ref=91602/91592
+    /differential/changeset/?ref=91613/91611
+    /differential/changeset/?ref=91634/91629
+    /differential/changeset/?ref=91688/91683
+    /differential/changeset/?ref=91721/91697
+    /differential/changeset/?ref=91761/91728
+    /differential/changeset/?ref=91778/91733
+    /differential/changeset/?ref=91842/91783
+    /differential/changeset/?ref=91849/91788
+    /differential/changeset/?ref=91854/91793
+    /differential/changeset/?ref=91891/91859
+    /differential/changeset/?ref=91896/91864
+    /differential/changeset/?ref=91901/91869
+    /differential/changeset/?ref=91906/91874
+    /differential/changeset/?ref=91911/91879
+    /differential/changeset/?ref=91916/91884
+    /differential/changeset/?ref=91990/91924
+    /differential/changeset/?ref=92003/91929
+    /differential/changeset/?ref=91140/-1 /differential/changeset/?ref=91612/-1
 """.split()
 
 # The same sample's revision pages with `?id=`, `?vs=` and `/new/` as a

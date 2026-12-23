@@ -15,8 +15,8 @@
 //! leaves it: query strings but `?offset=` (whose pager is
 //! `PHUIPagerView`'s), symbolic commits (the header's
 //! tag), commits
-//! Diffusion hasn't imported or which are still importing, and authors
-//! who aren't users.
+//! which are still importing, and authors who aren't users. Commits
+//! Diffusion hasn't discovered yet read "Discovering…", as in PHP.
 
 use std::collections::HashMap;
 
@@ -132,6 +132,10 @@ async fn author_handles<S: WebState>(
 /// `DiffusionCommitGraphView::newObjectItemViews()` of these commits:
 /// their items with the menu, the author and the revisions, which render
 /// with their list; commits Rust can't show go to PHP.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the items of known commits, then of those Diffusion hasn't discovered"
+)]
 pub(super) async fn graph_items<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -148,24 +152,25 @@ pub(super) async fn graph_items<S: WebState>(
         .iter()
         .map(|commit| (commit.identifier.as_str(), commit))
         .collect();
+    // Commits Diffusion hasn't discovered yet are `None`.
     let mut entries = Vec::new();
     for hash in hashes {
-        let commit = by_hash
-            .get(hash.as_str())
-            .copied()
-            .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
-        if !commit.has_flags(1 | 2) {
+        let commit = by_hash.get(hash.as_str()).copied();
+        if commit.is_some_and(|commit| !commit.has_flags(1 | 2)) {
             return Err(PageError::Fallback("commits still importing"));
         }
         entries.push((hash, commit));
     }
     let commit_phids: Vec<Phid> = entries
         .iter()
-        .map(|(_, commit)| commit.phid.clone())
+        .filter_map(|(_, commit)| commit.map(|commit| commit.phid.clone()))
         .collect();
     let mut revisions = super::commit_list::revision_items(state, viewer, &commit_phids).await?;
     let mut authors = Vec::new();
     for (_, commit) in &entries {
+        let Some(commit) = commit else {
+            continue;
+        };
         let author = commit
             .author_display_phid()
             .filter(|phid| phid.phid_type() == PhidType::USER)
@@ -176,7 +181,8 @@ pub(super) async fn graph_items<S: WebState>(
     let found: Vec<&Commit> = loaded.iter().collect();
     let builds = super::history::buildables(state, viewer, &context.scope, &found).await?;
     let mut items = Vec::new();
-    for ((hash, commit), author) in entries.iter().zip(&authors) {
+    let mut authors = authors.iter();
+    for (hash, commit) in &entries {
         let mut menu = vec![MenuItem {
             name: "Browse Repository".to_owned(),
             uri: Some(context.uri(
@@ -189,10 +195,38 @@ pub(super) async fn graph_items<S: WebState>(
             icon: Some(Icon::new("fa-folder-open-o bluegrey")),
             ..MenuItem::default()
         }];
+        let Some(commit) = commit else {
+            // `getCommitDescription()` of a commit not discovered yet:
+            // disabled, without builds, audit or properties.
+            if builds.is_some() {
+                menu.push(build_item(None));
+            }
+            menu.push(MenuItem {
+                name: "No Audit".to_owned(),
+                uri: None,
+                icon: Some(Icon::new("fa-times grey")),
+                disabled: true,
+                background: Some("grey"),
+            });
+            items.push(ObjectItem {
+                object_name: Some(local_name(&context.repository, hash)),
+                header_html: Some("<em>Discovering\u{2026}</em>".to_owned()),
+                title_html: true,
+                href: Some(context.repository.commit_uri(hash)),
+                disabled: true,
+                map_views: vec![Vec::new()],
+                menu,
+                ..ObjectItem::default()
+            });
+            continue;
+        };
         if let Some(builds) = &builds {
             menu.push(build_item(builds.get(&commit.phid)));
         }
         menu.push(audit_item(context, commit));
+        let author = authors
+            .next()
+            .ok_or(PageError::Fallback("commit authors Rust can't show"))?;
         let author = refs
             .get(author)
             .cloned()
@@ -243,11 +277,10 @@ fn graph_table(
     result: &Value,
     (changes, items): (&[(String, Option<i64>)], Vec<ObjectItem>),
     (graph_kind, is_head, is_tail): (Graph, bool, bool),
-) -> Result<String, PageError> {
-    let mut epochs = Vec::new();
-    for (_, epoch) in changes {
-        epochs.push(epoch.ok_or(PageError::Fallback("path changes without a date"))?);
-    }
+) -> String {
+    // A commit Diffusion hasn't discovered has no date:
+    // `phabricator_date()` is empty, and so is its header.
+    let epochs: Vec<Option<i64>> = changes.iter().map(|(_, epoch)| *epoch).collect();
     let mut parents = match graph_kind {
         Graph::None => Vec::new(),
         Graph::All | Graph::Filtered => super::graph::parents_of(result),
@@ -277,8 +310,10 @@ fn graph_table(
     let mut last_date = None;
     let mut rows = String::new();
     for (index, (epoch, item)) in epochs.iter().zip(items).enumerate() {
-        let date = chrome.date(*epoch);
-        let header = (last_date.as_ref() != Some(&date)).then(|| date.clone());
+        let date = epoch
+            .filter(|epoch| *epoch != 0)
+            .map_or_else(String::new, |epoch| chrome.date(epoch));
+        let header = (last_date.as_ref() != Some(&date) && !date.is_empty()).then(|| date.clone());
         last_date = Some(date);
         let list = ObjectList {
             items: vec![item],
@@ -302,11 +337,11 @@ fn graph_table(
         ));
         rows.push_str(&phutil_tag("tr", &Attrs::new(), Some(&cells)));
     }
-    Ok(phutil_tag(
+    phutil_tag(
         "table",
         &Attrs::new().with("class", "diffusion-commit-graph-table"),
         Some(&rows),
-    ))
+    )
 }
 
 /// The comparison of `head` and `against` in the Phabricator style
@@ -378,7 +413,7 @@ pub(super) async fn compare<S: WebState>(
             &result,
             shown,
             (Graph::Filtered, true, true),
-        )?
+        )
     };
     let actions = vec![
         crate::phui::views::Action {
@@ -497,7 +532,7 @@ pub(super) async fn render<S: WebState>(
         &result,
         (&changes, items),
         (graph_kind, offset == 0, !has_more),
-    )?;
+    );
     // The pager, in its box.
     resources.require("phui-box-css");
     let pager = {

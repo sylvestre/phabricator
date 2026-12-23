@@ -4205,6 +4205,10 @@ async fn repository_comparisons_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the history in both styles, then with a commit not discovered"
+)]
 async fn repository_history_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -4299,13 +4303,37 @@ async fn repository_history_renders_in_both_styles() {
         fallback_reason(&response),
         "commit authors who aren't users"
     );
+    // A commit Diffusion hasn't discovered yet: "Discovering…", disabled,
+    // without builds, audit, author or date (`DiffusionCommitGraphView`).
     test_db
-        .execute("DELETE FROM `{ns}_repository`.repository_commit WHERE id = 13")
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository_identity \
+             SET currentEffectiveUserPHID = '{ALICE_PHID}'; \
+             DELETE FROM `{{ns}}_repository`.repository_commit WHERE id = 13"
+        ))
         .await;
     let response = get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "commits Diffusion hasn't imported"
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            r#"<li class="phui-oi phui-oi-no-bar phui-oi-disabled phui-oi-standard" data-sigil="">"#
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            r#"class="phui-oi-link" title="<em>Discovering…</em>"><em>Discovering…</em></a>"#
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<div class="fuel-grid-property-list fuel-grid-component"><div class="fuel-grid"><div class="fuel-grid-body"><div class="fuel-grid-row fuel-grid-cell-count-1"><div class="fuel-grid-cell"></div>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"No Builds</a></div><div class="fuel-menu-item disabled fuel-menu-item-background-color-grey"><a class="fuel-menu-item-link">"#),
+        "{page}"
     );
     test_db.drop_databases().await;
 }
@@ -4439,6 +4467,10 @@ async fn commit_revisions_render(test_db: &TestDatabase, hash: &str) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, its fallbacks, then a commit still parsing"
+)]
 async fn commit_pages_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -4506,10 +4538,6 @@ async fn commit_pages_render_in_the_phabricator_style() {
         (format!("/R1:{hash}?diff=1"), "query parameters"),
         ("/R1:20fb56".to_owned(), "abbreviated commit hashes"),
         (
-            "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c".to_owned(),
-            "a commit not imported yet, or unknown",
-        ),
-        (
             "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5".to_owned(),
             "empty commits",
         ),
@@ -4517,6 +4545,14 @@ async fn commit_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, &path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // A commit Git doesn't know: PHP's 404.
+    let response = get(
+        &test_db,
+        "/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     commit_revisions_render(&test_db, hash).await;
     test_db
         .execute(
@@ -4527,6 +4563,23 @@ async fn commit_pages_render_in_the_phabricator_style() {
         .await;
     let response = get(&test_db, &format!("/R1:{hash}"), Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "commits with audits");
+    // A commit Git knows which the repository hasn't imported.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_repository`.repository_commit \
+             WHERE commitIdentifier = '85948bd7ad4beca2df6fabad0d7f08b90365eff5'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/R1:85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+        &[
+            "<title>Commit Still Parsing</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> 85948bd7ad4b</span> </span>"#,
+            r#"<h1 class="phui-info-view-head">Commit Still Parsing</h1><div class="phui-info-view-body">Failed to load the commit because the commit has not been parsed yet.</div>"#,
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
@@ -5935,6 +5988,30 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    // A comparison alone: the changeset's new file against its old one,
+    // ephemeral (no ID on either side), with its comment.
+    assert_page_contains(
+        &test_db,
+        "/differential/changeset/?ref=101/-1",
+        &[
+            "<title>\u{2699} Changeset View</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> src/main.c</span> </span>"#,
+            r#"<span class="phui-header-header">Standalone View</span>"#,
+            "&quot;left&quot;:null,&quot;right&quot;:null,&quot;renderURI&quot;:&quot;\\/differential\\/changeset\\/&quot;,&quot;ref&quot;:&quot;101\\/-1&quot;",
+            "<div class=\"phabricator-remarkup\"><p>Look <strong>here</strong>.</p></div>",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/differential/changeset/?ref=101/-1&x=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the standalone page of comparisons"
+    );
     test_db.drop_databases().await;
 }
 
@@ -7363,6 +7440,48 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
         "{body}"
     );
     assert!(body.contains("Comment History"), "{body}");
+    // An emptied comment (`isDeleted` 1) keeps its history, whose last
+    // version reads "This comment has been deleted."; a removed one (2)
+    // is `Aphront400Response`.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-edited003', 'PHID-XACT-DREV-edited001', '{BOB_PHID}', 'public', \
+               '{BOB_PHID}', 3, '', '{{\"source\":\"web\"}}', 1, 1250, 1250, \
+               'PHID-DREV-two', NULL, 0, 0, 0, NULL, 0, NULL, '{{}}'); \
+             UPDATE `{{ns}}_differential`.differential_transaction SET \
+               commentPHID = 'PHID-XCMT-edited003', commentVersion = 3 \
+               WHERE phid = 'PHID-XACT-DREV-edited001'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-edited001/",
+        &[
+            "<p>Second <strong>take</strong></p>",
+            r#"<span class="comment-deleted" data-sigil="transaction-comment" data-meta="0_"#,
+            ">This comment has been deleted.</span>",
+        ],
+    )
+    .await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 2 \
+             WHERE phid = 'PHID-XCMT-edited003'",
+        )
+        .await;
+    let response = get(
+        &test_db,
+        "/transactions/history/PHID-XACT-DREV-edited001/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(text(response).await.contains("400 Bad Request"));
     test_db.drop_databases().await;
 }
 
@@ -8820,6 +8939,107 @@ async fn the_chrome_shows_footers_fonts_and_unverified_addresses() {
         ],
     )
     .await;
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_activity_logs_settings_and_edit_engine_lists_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    assert_both_styles(
+        &test_db,
+        "/transactions/editengine/",
+        "Query: All Edit Engines",
+        &[
+            r#"<span href="" class="phui-crumb-view phui-crumb-has-icon"><span class="visual-only phui-icon-view phui-font-fa fa-puzzle-piece""#,
+            r#"<a href="/transactions/editengine/" class="phui-crumb-view"><span class="phui-crumb-name"> Edit Engines</span> </a>"#,
+            r#"href="query/advanced/?query=all""#,
+            r#"<div class="phui-oi-status-icon"><span class="visual-only phui-icon-view phui-font-fa fa-cog" data-meta="0_"#,
+            r#"<a href="/transactions/editengine/differential.revision/" class="phui-oi-link" title="Configure Revision Forms">Configure Revision Forms</a></div><div class="phui-oi-content"><ul class="phui-oi-attributes"><li class="phui-oi-attribute">Configure creation and editing revision forms in Differential.</li></ul>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/editengine/query/all/",
+        &[r#"<span class="phui-header-header">All Edit Engines</span>"#],
+    )
+    .await;
+
+    // The pages for administrators.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 1 WHERE userName = 'alice'; \
+             INSERT INTO `{{ns}}_user`.user_log (id, actorPHID, userPHID, action, oldValue, \
+               newValue, details, remoteAddr, session, dateCreated, dateModified) VALUES \
+             (1, NULL, '{ALICE_PHID}', 'login', 'null', 'null', '{{}}', '10.0.0.1', \
+               'abcdef123456', 1700000000, 1700000000), \
+             (2, '{ALICE_PHID}', '{BOB_PHID}', 'mystery', 'null', 'null', '{{}}', \
+               '10.0.0.2', NULL, 1700000100, 1700000100)"
+        ))
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/people/logs/",
+        "\u{265f} Query: All",
+        &[
+            r#"<a href="/people/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed application-search-results">"#,
+            r#"href="/people/query/advanced/?query=all""#,
+            r#"<input name="actorPHIDs" class="jx-tokenizer-input""#,
+            r#"<input type="text" name="sessions" value="" id="UQ0_"#,
+            r#"<tr><td>2</td><td class="wide"><a href="/people/logs/2/">mystery</a></td><td><a href="/p/alice/" class="phui-handle phui-link-person">alice</a></td><td><a href="/p/bob/" class="phui-handle phui-link-person">bob</a></td><td><a href="/people/logs/?ip=10.0.0.2#R">10.0.0.2</a></td><td class="n"></td>"#,
+            r#"<td class="n">abcdef</td>"#,
+            r#"<span class="phui-list-item-name">Edit Queries...</span>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/people/logs/?ip=10.0.0.1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+    // One entry: its header and "Details", under the People menu.
+    assert_both_styles(
+        &test_db,
+        "/people/logs/2/",
+        "\u{265f} Activity Log 2",
+        &[
+            r#"<a href="/people/logs/" class="phui-crumb-view"><span class="phui-crumb-name"> Activity Logs</span> </a>"#,
+            r#"<span class="phui-header-header">Activity Log 2</span>"#,
+            r#"<div class="phui-side-column"></div>"#,
+            "phui-box-blue-property",
+            r#"<dt class="phui-property-list-key">Acting User </dt><dd class="phui-property-list-value"><a href="/p/alice/" class="phui-handle phui-link-person">alice</a> </dd>"#,
+            r#"<dt class="phui-property-list-key">Remote Address </dt><dd class="phui-property-list-value">10.0.0.2 </dd>"#,
+            r"class=\&quot;phabricator-action-view-item\&quot;\u003eEmail Invitations\u003c",
+        ],
+    )
+    .await;
+
+    let response = get(&test_db, "/settings/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>Query: All Settings</title>",
+        r#"<a href="/settings/builtin/global/" class="phui-crumbs-action" data-sigil="">"#,
+        r#"<div class="phui-oi-image" style="background-image: url(http://phab-rust-1.tail153c3.ts.net/file/data/alice/profile.png)">"#,
+        r#"<a href="/settings/user/alice/" class="phui-oi-link" title="Personal Account Settings">Personal Account Settings</a>"#,
+        r#"<li class="phui-oi-attribute">Edit settings for your personal account.</li>"#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // The modern style has no such list.
+    let response = get(&test_db, "/settings/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "the settings of every user");
+    // Global defaults are listed by PHP.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{}', 1, 1, 'global')",
+        )
+        .await;
+    let response = get(&test_db, "/settings/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "global default settings");
     test_db.drop_databases().await;
 }
 
