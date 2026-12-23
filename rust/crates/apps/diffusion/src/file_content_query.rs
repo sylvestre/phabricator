@@ -80,7 +80,7 @@ impl QueryMethod for FileContentQuery {
                     Ok(json!({"tooSlow": false, "tooHuge": true, "filePHID": null}))
                 }
                 file_future::Upload::File(prepared) => {
-                    let phid = file_future::write(request, drequest, prepared).await?;
+                    let phid = file_future::write(request, drequest, *prepared).await?;
                     Ok(json!({"tooSlow": false, "tooHuge": false, "filePHID": phid.as_str()}))
                 }
             }

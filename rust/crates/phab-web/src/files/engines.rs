@@ -522,7 +522,12 @@ impl RenderingEngine<'_> {
 }
 
 /// `newDocument()` of the selected engine, for the engines Rust renders:
-/// the image, audio, video, void, hexdump and source engines.
+/// the image, audio, video, void, hexdump, PDF, JSON, Remarkup and
+/// source engines.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per engine, as PHP's classes"
+)]
 fn document(
     resources: &mut Resources,
     engine: Engine,
@@ -865,6 +870,31 @@ fn view_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_is_formatted_as_phutil_json_formats_it() {
+        let value: Value =
+            serde_json::from_str(r#"{"a": [1, {"b": null}, []], "c": {}, "d": "x/\u00e9\""}"#)
+                .unwrap();
+        assert_eq!(
+            json_formatted(&value, 0).unwrap(),
+            "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    },\n    []\n  ],\n  \
+             \"c\": {},\n  \"d\": \"x/\\u00e9\\\"\"\n}"
+        );
+        let float: Value = serde_json::from_str("[1.5]").unwrap();
+        assert!(matches!(
+            json_formatted(&float, 0),
+            Err(PageError::Fallback(_))
+        ));
+    }
+
+    #[test]
+    fn file_icons_follow_the_extension() {
+        assert_eq!(file_type_icon("doc.pdf"), "fa-file-pdf-o");
+        assert_eq!(file_type_icon("images/logo.png"), "fa-file-picture-o");
+        assert_eq!(file_type_icon("README"), "fa-file-text-o");
+        assert_eq!(file_type_icon("a.b/c"), "fa-file-text-o");
+    }
 
     #[test]
     fn line_ranges_are_parsed_as_php_parses_them() {

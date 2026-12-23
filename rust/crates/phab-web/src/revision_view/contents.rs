@@ -1115,14 +1115,14 @@ impl ListSource<'_> {
             Self::Standalone {
                 comparison: Some(reference),
                 ..
-            } => (reference.clone(), Value::Null, Value::Null),
+            }
+            | Self::Change { reference, .. } => (reference.clone(), Value::Null, Value::Null),
             Self::Diff { .. } | Self::Standalone { .. } => (id.clone(), json!(id), json!(id)),
             Self::Commit { references, .. } => (
                 references.get(index).cloned().unwrap_or_default(),
                 json!(changeset.id),
                 json!(changeset.id),
             ),
-            Self::Change { reference, .. } => (reference.clone(), Value::Null, Value::Null),
         }
     }
 

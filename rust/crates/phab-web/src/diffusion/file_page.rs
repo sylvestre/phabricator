@@ -298,7 +298,7 @@ async fn raw<S: WebState>(
     let Upload::File(prepared) = upload else {
         return Err(PageError::Fallback("raw files over a byte limit"));
     };
-    let phid = phab_app_diffusion::file_future::write(&request, &drequest, prepared)
+    let phid = phab_app_diffusion::file_future::write(&request, &drequest, *prepared)
         .await
         .map_err(method_error)?;
     let file = load_file(state, &phid).await?;
@@ -346,8 +346,6 @@ async fn decide(
         Engine::Remarkup | Engine::Json if !engine.can_render_complete(&kind) => {
             return Err(PageError::Fallback("documents too large for their engine"));
         }
-        // Rendered by the caller, which knows the viewer.
-        Engine::Remarkup => None,
         Engine::Json => {
             if std::str::from_utf8(data).is_err() {
                 return Err(PageError::Fallback("text which is not UTF-8"));
@@ -374,6 +372,7 @@ async fn decide(
                 .map_err(|error| PageError::Internal(Box::new(error)))??,
             )
         }
+        // Remarkup is rendered by the caller, which knows the viewer.
         _ => None,
     };
     Ok(Document {
@@ -473,7 +472,7 @@ pub(super) async fn render<S: WebState>(
     let file = match upload {
         Upload::TooHuge => None,
         Upload::File(prepared) => {
-            let phid = phab_app_diffusion::file_future::write(&request, &drequest, prepared)
+            let phid = phab_app_diffusion::file_future::write(&request, &drequest, *prepared)
                 .await
                 .map_err(method_error)?;
             Some(load_file(state, &phid).await?)
@@ -572,23 +571,20 @@ pub(super) async fn render<S: WebState>(
         ..Button::link(context.uri("change", Link::default()))
     };
     let mut footer = action_bar(&mut resources, &[last_change], &corpus_buttons);
-    match Params::truthy(params.follow.as_ref()) {
-        Some(follow) => {
-            let text = if follow == "first" {
-                "Unable to continue tracing the history of this file because this commit is \
-                 the first commit in the repository."
-            } else {
-                "Unable to continue tracing the history of this file because this commit \
-                 created the file."
-            };
-            footer.push_str(&crate::phui::layout::info_view_icon(
-                &mut resources,
-                "warning",
-                Some("Unable to Continue"),
-                Some(&escape(text)),
-            ));
-        }
-        None => {}
+    if let Some(follow) = Params::truthy(params.follow.as_ref()) {
+        let text = if follow == "first" {
+            "Unable to continue tracing the history of this file because this commit is \
+             the first commit in the repository."
+        } else {
+            "Unable to continue tracing the history of this file because this commit \
+             created the file."
+        };
+        footer.push_str(&crate::phui::layout::info_view_icon(
+            &mut resources,
+            "warning",
+            Some("Unable to Continue"),
+            Some(&escape(text)),
+        ));
     }
     if let Some(renamed) = Params::truthy(params.renamed.as_ref()) {
         let text = format!(
@@ -602,16 +598,15 @@ pub(super) async fn render<S: WebState>(
             Some(&escape(&text)),
         ));
     }
-    match corpus {
-        Some(document_box) => footer.push_str(&document_box.render(&mut resources)),
-        None => {
-            let limit = threshold.and_then(|threshold| u64::try_from(threshold).ok());
-            let message = format!(
-                "This file is larger than {}, and too large to display in the web UI.",
-                files::format_bytes(limit.unwrap_or_default())
-            );
-            footer.push_str(&error_corpus(&mut resources, &message));
-        }
+    if let Some(document_box) = corpus {
+        footer.push_str(&document_box.render(&mut resources));
+    } else {
+        let limit = threshold.and_then(|threshold| u64::try_from(threshold).ok());
+        let message = format!(
+            "This file is larger than {}, and too large to display in the web UI.",
+            files::format_bytes(limit.unwrap_or_default())
+        );
+        footer.push_str(&error_corpus(&mut resources, &message));
     }
     if let Some(revisions) = &revisions {
         let mut open_box = ObjectBox::new();

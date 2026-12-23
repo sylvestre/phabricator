@@ -133,7 +133,7 @@ pub enum Upload {
     /// `tooHuge`: the output is over the byte limit.
     TooHuge,
     /// The file, ready to be written.
-    File(storage::Prepared),
+    File(Box<storage::Prepared>),
 }
 
 /// The file `respondToConduitRequest()` would store for the command's
@@ -170,9 +170,9 @@ pub async fn prepare(
         view_policy: Some("no-one"),
         ..Properties::default()
     };
-    Ok(Upload::File(
+    Ok(Upload::File(Box::new(
         storage::from_data(request, data, &properties, mime).await?,
-    ))
+    )))
 }
 
 /// Writes the file [`prepare()`] made and attaches it to the repository
@@ -217,7 +217,7 @@ pub async fn respond(
     match prepare(request, mime, (name, data), limits).await? {
         Upload::TooHuge => Ok(json!({"tooSlow": false, "tooHuge": true, "filePHID": null})),
         Upload::File(prepared) => {
-            let phid = write(request, drequest, prepared).await?;
+            let phid = write(request, drequest, *prepared).await?;
             Ok(json!({"tooSlow": false, "tooHuge": false, "filePHID": phid.as_str()}))
         }
     }

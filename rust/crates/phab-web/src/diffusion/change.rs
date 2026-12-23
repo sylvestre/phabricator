@@ -131,7 +131,7 @@ pub(super) async fn effective_changeset<S: WebState>(
     .await
     .map_err(method_error)?
     .unwrap_or(0);
-    let changeset = commit::changeset(&context, &effective, &against, &context.path, path_id)
+    let changeset = commit::changeset(context, &effective, &against, &context.path, path_id)
         .await?
         .ok_or(PageError::NotFound)?;
     Ok((effective, changeset))
