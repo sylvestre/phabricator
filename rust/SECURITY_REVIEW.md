@@ -861,3 +861,10 @@ Fichiers : `rust/crates/phab-web/src/{error_pages,viewer,changeset_view,diff_pag
 - **Utilisateurs, transactions des transcriptions de projets** (`/herald/transcript/<id>/xactions/`, `UsersOnly`) : objet de la transcription vérifié visible d'abord (exception de politique sinon) ; seules les transactions de cet objet sont lues (sinon PHP), de politique `public` ou `users` (sinon PHP), et seules les créations sont titrées (« … created this project. ») ; une transaction absente montre son PHID, comme PHP.
 
 Pas de question ouverte.
+
+## Relecture de `wip/logged-out-4` (2026-12-23)
+
+Relecture indépendante de `ce4c8a9e7c...0eacdd0350` (pages 404 et 500 des visiteurs là où PHP leur montre la même, listes d'applications des visiteurs, requêtes intégrées réservées aux utilisateurs, historiques de commentaires ; transactions des transcriptions Herald de projets pour les utilisateurs). Rien de grave ni de moyen : spectateur anonyme partout, marqueur des pages d'erreur limité aux GET/HEAD de pages simples, `PageError::Internal` jamais dessinée pour un visiteur, objet caché et objet absent indiscernables là où PHP les confond, listes filtrées avant pagination, curseurs hors liste laissés à PHP.
+
+- Faible, corrigé après la fusion : les pages de requêtes de Herald et de Files montraient « Save Query » aux visiteurs ; PHP ne le montre qu'aux utilisateurs connectés (`$user->isLoggedIn()`).
+- Faible, comme PHP : un GET de visiteur avec des paramètres sur `/herald/` ou `/file/` enregistre une requête (`search_savedquery`), comme `processSearchRequest()` ; installation en lecture seule vérifiée.
