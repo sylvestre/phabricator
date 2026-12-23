@@ -320,6 +320,7 @@ async fn render_files<S: WebState>(
     if pager.is_some() && base.is_empty() {
         return Err(PageError::Fallback("pager links Rust can't write"));
     }
+    let logged_out = viewer.is_anonymous();
     let query = search_page::Query {
         key,
         title,
@@ -338,7 +339,7 @@ async fn render_files<S: WebState>(
         pager,
         results: Box::new(move |resources: &mut Resources| {
             let children =
-                crate::home_page::global_upload_target(resources, config, storage, false);
+                crate::home_page::global_upload_target(resources, config, storage, logged_out);
             ObjectList {
                 items,
                 children,
@@ -545,7 +546,10 @@ async fn render_saved<S: WebState>(
             _ => {}
         }
     }
-    if let Some(last) = controls.last_mut() {
+    // `$user->isLoggedIn()`: visitors get no "Save Query".
+    if let Some(last) = controls.last_mut()
+        && !viewer.is_anonymous()
+    {
         *last = crate::search_form::save_query_button(key);
     }
     render_files(

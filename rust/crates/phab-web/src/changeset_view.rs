@@ -154,11 +154,9 @@ async fn revision<S: WebState>(
     .pop())
 }
 
-/// `GET|POST /differential/changeset/`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the controller's branches, in PHP's order"
-)]
+/// `GET|POST /differential/changeset/`. Its 404s and unhandled
+/// exceptions are the same page for logged-out visitors as for users
+/// ([`crate::error_pages::ShownToVisitors`]).
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -168,7 +166,22 @@ pub(crate) async fn view<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    crate::error_pages::shown_to_visitors(
+        view_request(state.as_ref(), viewer, (method, uri, style), headers, body).await,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's branches, in PHP's order"
+)]
+async fn view_request<S: WebState>(
+    state: &S,
+    viewer: WebUser,
+    (method, uri, style): (Method, Uri, crate::style::Style),
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, application::DIFFERENTIAL)
         .await?;

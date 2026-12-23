@@ -238,35 +238,56 @@ impl WebUser {
         parts: &Parts,
         posts: bool,
     ) -> Result<Self, PageError> {
-        match Self::from_headers(state, &parts.headers).await {
+        Self::public_from_with(
+            state,
+            (&parts.method, &parts.uri, &parts.headers),
+            parts.extensions.get::<PendingAnonymousSession>(),
+            posts,
+        )
+        .await
+    }
+
+    /// [`Self::public_from_parts()`] of a request's method, URI and
+    /// headers, and the anonymous session [`anonymous_session()`] gave it.
+    pub(crate) async fn public_from<S: WebState>(
+        state: &S,
+        (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),
+        pending: Option<&PendingAnonymousSession>,
+    ) -> Result<Self, PageError> {
+        Self::public_from_with(state, (method, uri, headers), pending, false).await
+    }
+
+    /// [`Self::public_from()`], for a visitor's posts too when `posts`.
+    async fn public_from_with<S: WebState>(
+        state: &S,
+        (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),
+        pending: Option<&PendingAnonymousSession>,
+        posts: bool,
+    ) -> Result<Self, PageError> {
+        match Self::from_headers(state, headers).await {
             Err(PageError::Fallback("logged out")) => {}
             other => return other,
         }
         let config = state.config();
         // PHP shows the login page to logged-out visitors of private
         // installs, and to logged-out posts Rust doesn't port.
-        if !config.allow_public() || !(posts || matches!(parts.method, Method::GET | Method::HEAD))
-        {
+        if !config.allow_public() || !(posts || matches!(*method, Method::GET | Method::HEAD)) {
             return Err(PageError::Fallback("logged out"));
         }
         // A cookie which loads no session (stale, or an anonymous one) is
         // the visitor's token; without one, the token the answer sets.
         // `getCookie()`: the value decoded, a deleted cookie missing.
-        let token = if let Some(token) =
-            crate::cookies::request_cookie(&parts.headers, SESSION_COOKIE)
-                .filter(|token| !token.is_empty())
+        let token = if let Some(token) = crate::cookies::request_cookie(headers, SESSION_COOKIE)
+            .filter(|token| !token.is_empty())
         {
             token
         } else {
-            let pending = parts
-                .extensions
-                .get::<PendingAnonymousSession>()
-                .ok_or(PageError::Fallback("logged out"))?;
+            let pending = pending.ok_or(PageError::Fallback("logged out"))?;
             pending.used.store(true, Ordering::SeqCst);
             pending.token.clone()
         };
         let mut viewer = Self::anonymous(state, token).await?;
-        let path = parts.uri.path();
+        let path = uri.path();
         // `getPath()`, which `replaceQueryParam()` encodes: Rust writes
         // the paths whose only escaped characters are the slash and the
         // colon (of commit monograms, `/R2:<hash>`).

@@ -84,6 +84,13 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
             "authored",
         ],
     ),
+    ("HarbormasterBuildableSearchEngine", &[]),
+    ("HarbormasterBuildPlanSearchEngine", &[]),
+    ("PhabricatorDashboardSearchEngine", &["authored"]),
+    ("PhabricatorAppSearchEngine", &[]),
+    ("PhabricatorConduitSearchEngine", &[]),
+    ("PhabricatorFlagSearchEngine", &[]),
+    ("PhabricatorEditEngineSearchEngine", &[]),
 ];
 
 impl Engine<'_> {
@@ -94,6 +101,39 @@ impl Engine<'_> {
             .iter()
             .find(|(class, _)| *class == self.class)
             .map(|(_, keys)| *keys)
+    }
+
+    /// A logged-out visitor's request for a builtin query PHP lists only
+    /// for logged-in viewers: `processSearchRequest()` looks the key up
+    /// among saved queries (`PhabricatorSavedQueryQuery`), PHP's 404 when
+    /// none has it (after the application's checks). `Ok(())` for other
+    /// requests; a saved query with the key, or a query string, is PHP's.
+    pub(crate) async fn check_hidden_builtin<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        key: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<(), PageError> {
+        let Some(key) = key.filter(|key| {
+            viewer.is_anonymous()
+                && self
+                    .logged_in_builtins()
+                    .is_some_and(|hidden| hidden.contains(key))
+        }) else {
+            return Ok(());
+        };
+        if query.is_some_and(|query| !query.is_empty()) {
+            return Err(PageError::Fallback("logged out"));
+        }
+        viewer
+            .require_application(state, self.application.class)
+            .await?;
+        match crate::search_form::SavedQuery::load_any(state, self.class, key).await {
+            Err(PageError::NotFound) => Err(PageError::NotFound),
+            Err(PageError::Internal(error)) => Err(PageError::Internal(error)),
+            _ => Err(PageError::Fallback("logged out")),
+        }
     }
 
     /// The builtin queries of the viewer: [`Self::builtins`], without
@@ -366,6 +406,7 @@ impl Engine<'_> {
         viewer
             .require_application(state, self.application.class)
             .await?;
+        self.check_hidden_builtin(state, viewer, key, query).await?;
         let builtin = if viewer.is_anonymous() {
             if self.logged_in_builtins().is_none() {
                 return Err(PageError::Fallback("logged out"));

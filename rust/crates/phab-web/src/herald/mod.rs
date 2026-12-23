@@ -62,6 +62,9 @@ pub(crate) const APPLICATION: &str = application::HERALD;
 /// The adapter whose rules and transcripts the pages render.
 const REVISIONS: &str = "differential";
 
+/// `PhabricatorProjectHeraldAdapter`'s content type.
+const PROJECTS: &str = "PhabricatorProjectHeraldAdapter";
+
 /// The ID of a rule monogram (`/H(?P<id>[1-9]\d*)`).
 pub(crate) fn parse_rule_monogram(monogram: &str) -> Option<i64> {
     monogram

@@ -870,15 +870,19 @@ pub(crate) async fn query<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator && key != "advanced" {
-        return crate::project_search::render(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            uri.path(),
-            Some(&key),
-            query.as_deref(),
-        )
-        .await;
+        // The 404 of a query a logged-out visitor doesn't have is the
+        // same page as for users.
+        return crate::error_pages::shown_to_visitors(
+            crate::project_search::render(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                uri.path(),
+                Some(&key),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     viewer
         .require_application(&*state, application::PROJECT)

@@ -394,11 +394,25 @@ pub(crate) async fn dashboards<S: WebState>(
             order(),
             submit(),
         ],
-        crumb_actions: vec![create_action(
-            "Create Dashboard",
-            "/dashboard/edit/form/default/",
-            "fa-plus",
-        )],
+        // `newCreateActionSpecifications()`: a logged-out visitor can't
+        // create (the policy is "users"), and gets the enabled `nocreate/`
+        // workflow (the login dialog).
+        crumb_actions: vec![if viewer.is_anonymous() {
+            CrumbAction {
+                workflow: true,
+                ..create_action(
+                    "Create Dashboard",
+                    "/dashboard/edit/nocreate/",
+                    "fa-plus-square",
+                )
+            }
+        } else {
+            create_action(
+                "Create Dashboard",
+                "/dashboard/edit/form/default/",
+                "fa-plus",
+            )
+        }],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

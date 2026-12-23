@@ -1006,6 +1006,72 @@ pub(crate) async fn load_titles<S: WebState>(
     Ok((titled, handles))
 }
 
+/// The transactions among `phids` of `project`, which the Herald
+/// transcripts of `PhabricatorProjectHeraldAdapter` list (as the viewer,
+/// who sees the project), with their titles and the handles the titles
+/// render: the creation (`core:create`, and `project:name` from nothing),
+/// "<author> created this project." (`PhabricatorProjectTransaction`,
+/// `PhabricatorProjectNameTransaction` through it). Other transactions, rows with
+/// other policies than `public` and `users`, and transactions of another
+/// object go to PHP.
+pub(crate) async fn load_project_titles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    project: &Phid,
+    phids: &[Phid],
+) -> Result<(HashMap<Phid, TitledTransaction>, Handles), PageError> {
+    let database = state.database();
+    let mut found = Vec::new();
+    if !phids.is_empty() {
+        let sql = format!(
+            "SELECT id, phid, objectPHID, authorPHID, viewPolicy, transactionType, oldValue, \
+               dateCreated FROM {} WHERE phid IN ({}) ORDER BY id",
+            database.table("project", "project_transaction"),
+            phab_db::placeholders(phids.len())
+        );
+        found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+    }
+    let mut titled = HashMap::new();
+    let mut handle_phids = Vec::new();
+    for row in &found {
+        if rows::text(row, "objectPHID")? != project.as_str() {
+            return Err(PageError::Fallback("transactions of another object"));
+        }
+        if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
+            return Err(PageError::Fallback("transactions with custom policies"));
+        }
+        let created = match rows::text(row, "transactionType")?.as_str() {
+            "core:create" => true,
+            "project:name" => rows::json(row, "oldValue")?.is_null(),
+            _ => false,
+        };
+        if !created {
+            return Err(PageError::Fallback("project transactions Rust can't title"));
+        }
+        let author = Phid::new(rows::text(row, "authorPHID")?);
+        handle_phids.push(author.clone());
+        titled.insert(
+            Phid::new(rows::text(row, "phid")?),
+            TitledTransaction {
+                id: rows::int(row, "id")?,
+                date: rows::int(row, "dateCreated")?,
+                // `PhabricatorProjectTransaction::getTitle()` renders the
+                // author's link first, which it throws away for these.
+                pieces: vec![
+                    Piece::Discard(author.clone()),
+                    Piece::Link(author),
+                    Piece::Text(" created this project.".to_owned()),
+                ],
+            },
+        );
+    }
+    let handles = super::load_handles(state, viewer, &handle_phids).await?;
+    Ok((titled, handles))
+}
+
 /// `renderValue()`.
 fn value_span(value: &str) -> String {
     phutil_tag(

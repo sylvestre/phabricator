@@ -140,7 +140,7 @@ async fn display_phid<S: WebState>(state: &S, object: &Phid) -> Result<Phid, Pag
 /// `GET /harbormaster/`.
 pub(crate) async fn buildables<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, HeaderMap),
@@ -150,6 +150,8 @@ pub(crate) async fn buildables<S: WebState>(
         return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
             .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     Ok(show_buildables(state, viewer, query, uri)
         .await?
         .into_response())
@@ -183,7 +185,7 @@ fn require_unconstrained(saved: &crate::search_form::SavedQuery) -> Result<(), P
 /// queries which constrain nothing.
 pub(crate) async fn buildable_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
@@ -194,6 +196,8 @@ pub(crate) async fn buildable_query<S: WebState>(
         return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
             .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     if key != "all" {
         viewer
             .require_application(&*state, super::APPLICATION)
@@ -287,7 +291,7 @@ async fn show_buildables<S: WebState>(
 /// `GET /harbormaster/plan/`.
 pub(crate) async fn plans<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, HeaderMap),
@@ -296,6 +300,8 @@ pub(crate) async fn plans<S: WebState>(
         let context = (None, query.as_deref());
         return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
@@ -308,7 +314,7 @@ pub(crate) async fn plans<S: WebState>(
 /// `GET /harbormaster/plan/query/<key>/`: the builtin queries.
 pub(crate) async fn plan_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(key): Path<String>,
     RawQuery(query): RawQuery,
@@ -318,6 +324,8 @@ pub(crate) async fn plan_query<S: WebState>(
         let context = (Some(key.as_str()), query.as_deref());
         return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer
         .require_application(&*state, super::APPLICATION)
         .await?;
