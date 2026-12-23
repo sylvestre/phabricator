@@ -10959,6 +10959,10 @@ async fn logged_out_visitors_see_public_objects_only() {
 /// disabled. Functions of the viewer and the modern style stay PHP's,
 /// before anything is written.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one public install, its queries and Manage page in turn"
+)]
 async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
     let Some(test_db) = setup().await else {
         return;
