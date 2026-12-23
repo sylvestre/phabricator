@@ -147,6 +147,22 @@ impl<S: WebState> FromRequestParts<Arc<S>> for PublicViewer {
     }
 }
 
+/// [`PublicViewer`] for a route whose posts a logged-out visitor may
+/// make too (Diffusion's file page Ajax): the handler gives the posts it
+/// doesn't serve them to PHP.
+#[derive(Debug, Clone)]
+pub struct PublicPostViewer(pub WebUser);
+
+impl<S: WebState> FromRequestParts<Arc<S>> for PublicPostViewer {
+    type Rejection = PageError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, PageError> {
+        WebUser::public_from_parts_with(state.as_ref(), parts, true)
+            .await
+            .map(Self)
+    }
+}
+
 /// The viewer of a page PHP shows only to logged-in users
 /// (`shouldAllowPublic()` false): a logged-out visitor of a public install
 /// (a `GET` or `HEAD`) gets the login page `willBeginExecution()`
@@ -212,6 +228,16 @@ impl WebUser {
         state: &S,
         parts: &Parts,
     ) -> Result<Self, PageError> {
+        Self::public_from_parts_with(state, parts, false).await
+    }
+
+    /// [`Self::public_from_parts()`], for a visitor's posts too when
+    /// `posts` (the handler decides which it serves them).
+    async fn public_from_parts_with<S: WebState>(
+        state: &S,
+        parts: &Parts,
+        posts: bool,
+    ) -> Result<Self, PageError> {
         match Self::from_headers(state, &parts.headers).await {
             Err(PageError::Fallback("logged out")) => {}
             other => return other,
@@ -219,7 +245,8 @@ impl WebUser {
         let config = state.config();
         // PHP shows the login page to logged-out visitors of private
         // installs, and to logged-out posts Rust doesn't port.
-        if !config.allow_public() || !matches!(parts.method, Method::GET | Method::HEAD) {
+        if !config.allow_public() || !(posts || matches!(parts.method, Method::GET | Method::HEAD))
+        {
             return Err(PageError::Fallback("logged out"));
         }
         // A cookie which loads no session (stale, or an anonymous one) is

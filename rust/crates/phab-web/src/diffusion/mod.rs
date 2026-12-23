@@ -875,6 +875,11 @@ async fn dispatch<S: WebState>(
         | "diff" | "uri" | "edit" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
+    // A logged-out visitor posts only the file pages' Ajax requests;
+    // PHP answers their other posts.
+    if viewer.is_anonymous() && request.body.is_some() && !matches!(action, "blame" | "document") {
+        viewer.require_logged_in()?;
+    }
     // The "Manage" pages (`DiffusionRepositoryManagePanelsController`,
     // `manage/` and `manage/<panel>/`) are for users: a logged-out visitor
     // gets the login page `willBeginExecution()` delegates to.
@@ -1408,10 +1413,12 @@ pub(crate) async fn diffusion<S: WebState>(
     .await
 }
 
-/// `POST /source/{short}/{rest}`: only `lastmodified/` reads posts.
+/// `POST /source/{short}/{rest}`: the posts of `lastmodified/`,
+/// `document/`, `diff/`, `uri/`, `edit/` and `blame/`; a logged-out
+/// visitor's only for `blame/` and `document/`.
 pub(crate) async fn source_post<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path((short, rest)): Path<(String, String)>,
     uri: Uri,
     headers: HeaderMap,
@@ -1435,11 +1442,10 @@ pub(crate) async fn source_post<S: WebState>(
     .await
 }
 
-/// `POST /diffusion/{identifier}/{rest}`: only `lastmodified/` reads
-/// posts.
+/// `POST /diffusion/{identifier}/{rest}`: as [`source_post()`].
 pub(crate) async fn diffusion_post<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path((identifier, rest)): Path<(String, String)>,
     uri: Uri,
     headers: HeaderMap,
