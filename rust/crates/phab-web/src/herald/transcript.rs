@@ -1157,7 +1157,7 @@ async fn list_handles<S: WebState>(
         ));
     }
     let phids: Vec<Phid> = phids.iter().map(|phid| Phid::new(phid.as_str())).collect();
-    PageHandles::load(state, viewer, &phids).await
+    super::page_handles(state, viewer, &phids).await
 }
 
 /// `PHUIHandleListView` of `values` through the page's handles.

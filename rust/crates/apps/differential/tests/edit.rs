@@ -20,6 +20,7 @@ const DATABASES: &[&str] = &[
     "herald",
     "worker",
     "harbormaster",
+    "flag",
 ];
 
 /// Mozilla's secure revision rules (H1, H2).
@@ -1730,6 +1731,90 @@ async fn edits_parents_and_children() {
             order
         );
     }
+
+    test_db.drop_databases().await;
+}
+
+/// Herald's rules with the actions of `wip/herald-tail`: alice's flag, a
+/// webhook, Review Helper's task and a build plan forbidden on an edit
+/// which doesn't update the diff.
+#[tokio::test]
+async fn applies_flags_webhooks_and_review_requests_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, \
+               isApproved, accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (3, 'Flag', 'PHID-USER-alice', 'differential', 1, 38, 1, 1, 'every', 'personal', \
+               'PHID-HRUL-three', 0, NULL), \
+             (4, 'Hooks and review', 'PHID-USER-admin', 'differential', 1, 38, 1, 1, 'every', \
+               'global', 'PHID-HRUL-four', 0, NULL); \
+             INSERT INTO `{ns}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES (4, 3, 'always', 'unconditionally', 'null'), \
+             (5, 4, 'comment.content', 'contains', '\"tail\"'); \
+             INSERT INTO `{ns}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (3, 3, 'flag', '\"3\"'), (4, 4, 'webhook', '[\"PHID-HWBH-one\"]'), \
+             (5, 4, 'reviewhelper.request', 'null'), \
+             (6, 5, 'harbormaster.build', '[\"PHID-HMCP-one\"]'); \
+             INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (5, 'Build', 'PHID-USER-admin', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-five', 0, NULL); \
+             INSERT INTO `{ns}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES (6, 5, 'always', 'unconditionally', 'null')",
+        )
+        .await;
+
+    let Response::Envelope(Envelope {
+        error_code: None, ..
+    }) = edit(&context, comment("A tail comment.")).await
+    else {
+        panic!("expected an answer");
+    };
+    let value = |sql: &'static str| one_value(&test_db, sql);
+    assert_eq!(
+        value("SELECT CONCAT(ownerPHID, ' ', type, ' ', reasonPHID, ' ', color) AS value FROM `{ns}_flag`.flag WHERE objectPHID = 'PHID-DREV-1'").await,
+        "PHID-USER-alice DREV PHID-HRUL-three 3"
+    );
+    assert_eq!(
+        value("SELECT GROUP_CONCAT(taskClass ORDER BY id) AS value FROM `{ns}_worker`.worker_activetask").await,
+        "ReviewHelperAutoRequestWorker,PhabricatorApplicationTransactionPublishWorker"
+    );
+    let data =
+        value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id LIMIT 1").await;
+    assert_eq!(data, r#"{"revisionPHID":"PHID-DREV-1"}"#);
+    let data =
+        value("SELECT data AS value FROM `{ns}_worker`.worker_taskdata ORDER BY id DESC LIMIT 1")
+            .await;
+    let data: Value = serde_json::from_str(data.as_str().expect("data")).expect("JSON");
+    assert_eq!(
+        data["state"]["webhookMap"],
+        json!({"PHID-HWBH-one": ["PHID-HRUL-four"]})
+    );
+    // The build plan is forbidden on an edit of no diff: H5 doesn't match.
+    let applied = value(
+        "SELECT CAST(applyTranscripts AS CHAR) AS value FROM `{ns}_herald`.herald_transcript",
+    )
+    .await;
+    let applied = applied.as_str().expect("transcripts");
+    assert!(
+        applied.contains("s:22:\"differential.unchanged\""),
+        "{applied}"
+    );
+    assert!(
+        applied.contains("s:7:\"do.flag\";s:4:\"data\";s:1:\"3\""),
+        "{applied}"
+    );
+    assert!(applied.contains("do.call-webhook"), "{applied}");
+    assert!(applied.contains("do.reviewhelper.request"), "{applied}");
 
     test_db.drop_databases().await;
 }

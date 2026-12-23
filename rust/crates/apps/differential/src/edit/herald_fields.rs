@@ -17,6 +17,9 @@ pub(super) const FIELDS: &[&str] = &[
     "new-object",
     "rule",
     "projects",
+    "projects.added",
+    "projects.removed",
+    "comment.content",
     "always",
     "contentsource",
     "herald.acting-user",
@@ -54,6 +57,15 @@ pub(super) struct Input<'a> {
     pub(super) subscribed: Vec<String>,
     /// The projects the edit tags, in the order of their edges.
     pub(super) tagged: Vec<String>,
+    /// The projects the edit untags, in the revision's order.
+    pub(super) untagged: Vec<String>,
+    /// The texts of the comments the edit adds, in the order of their
+    /// transactions (the comment, then the inline comments); `None` when
+    /// Rust doesn't know them (the test console's transactions).
+    pub(super) comments: Option<Vec<String>>,
+    /// Whether the edit updates the diff (`differential.revision.update`),
+    /// and with a commit's (`isCommitUpdate`).
+    pub(super) diff_update: Option<bool>,
     /// The changesets of the diff the edit attaches when it isn't saved
     /// yet (a commit's), with their paths, in the order they are saved.
     pub(super) diff: Option<&'a [(String, Changeset)]>,
@@ -96,6 +108,18 @@ pub(super) async fn values(
             "contentsource" => Php::str(input.source),
             "herald.acting-user" => Php::str(input.actor),
             "projects" => phid_list(&facts.projects),
+            // getAddedPHIDs() and getRemovedPHIDs() of the edit's tags
+            // transaction (`getAppliedEdgeTransactionOfType()`).
+            "projects.added" => phid_list(&input.tagged),
+            "projects.removed" => phid_list(&input.untagged),
+            "comment.content" => match &input.comments {
+                Some(comments) => Php::list(comments.iter().map(|text| Php::str(text))),
+                None => {
+                    return Err(MethodError::Unsupported(
+                        "Herald comment fields of transactions Rust doesn't load",
+                    ));
+                }
+            },
             "cc" => phid_list(&facts.subscribers),
             "differential.revision.title" => Php::str(&revision.title),
             "revision.status" => Php::str(&revision.status),

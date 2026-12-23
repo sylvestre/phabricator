@@ -1,0 +1,602 @@
+[
+ {
+  "name": "Herald requests an AI review of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-ai"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (201, 'Tail: AI review', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000201', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (901, 201, 'differential.revision.title', 'contains', '\"tail-ai\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (902, 201, 'reviewhelper.request', 'null')"
+  ]
+ },
+ {
+  "name": "Herald's AI review rule is forbidden on draft D9101",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D9101",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1002 - Mozphab draft tail-ai"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (201, 'Tail: AI review', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000201', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (903, 201, 'differential.revision.title', 'contains', '\"tail-ai\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (904, 201, 'reviewhelper.request', 'null')"
+  ]
+ },
+ {
+  "name": "Herald's AI review of private D1 is ineligible",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D1",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "D1 tail-ai"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (201, 'Tail: AI review', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000201', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (905, 201, 'differential.revision.title', 'contains', '\"tail-ai\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (906, 201, 'reviewhelper.request', 'null')"
+  ]
+ },
+ {
+  "name": "Herald's AI review only the first time, on D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-ai"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (201, 'Tail: AI review', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'first', 'global', 'PHID-HRUL-tail0000000000000201', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (907, 201, 'differential.revision.title', 'contains', '\"tail-ai\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (908, 201, 'reviewhelper.request', 'null')"
+  ]
+ },
+ {
+  "name": "Herald's AI review in a personal rule is the wrong rule type",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-ai"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (201, 'Tail: AI review', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000201', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (909, 201, 'differential.revision.title', 'contains', '\"tail-ai\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (910, 201, 'reviewhelper.request', 'null')"
+  ]
+ },
+ {
+  "name": "Herald calls a webhook about D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-hook"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (202, 'Tail: webhook', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000202', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (911, 202, 'differential.revision.title', 'contains', '\"tail-hook\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (912, 202, 'webhook', '[\"PHID-HWBH-tailhook00000001\"]')"
+  ]
+ },
+ {
+  "name": "Herald calls two webhooks from two rules about D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-hook"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (202, 'Tail: webhook', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000202', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (913, 202, 'differential.revision.title', 'contains', '\"tail-hook\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (914, 202, 'webhook', '[\"PHID-HWBH-tailhook00000001\", \"PHID-HWBH-tailhook00000002\"]')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (203, 'Tail: webhook again', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000203', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (915, 203, 'differential.revision.title', 'contains', '\"tail-hook\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (916, 203, 'webhook', '[\"PHID-HWBH-tailhook00000001\"]')"
+  ]
+ },
+ {
+  "name": "Herald's webhook in a personal rule is the wrong rule type",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-hook"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (202, 'Tail: webhook', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000202', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (917, 202, 'differential.revision.title', 'contains', '\"tail-hook\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (918, 202, 'webhook', '[\"PHID-HWBH-tailhook00000001\"]')"
+  ]
+ },
+ {
+  "name": "Herald flags D50 for alice",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: flag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (919, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (920, 204, 'flag', '\"3\"')"
+  ]
+ },
+ {
+  "name": "Herald flags D50 for alice, with a color which is a number",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: flag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (921, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (922, 204, 'flag', '5')"
+  ]
+ },
+ {
+  "name": "Herald's flag of D50 alice flagged already",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: flag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (923, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (924, 204, 'flag', '\"3\"')",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'DREV', 'PHID-DREV-paritypublic00', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, '', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "Herald removes alice's flag of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: unflag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (925, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (926, 204, 'unflag', '\"2\"')",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'DREV', 'PHID-DREV-paritypublic00', 'PHID-USER-smtgbo5evsea6efnaz7m', 2, '', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "Herald leaves alice's flag of D50 of another color",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: unflag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (927, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (928, 204, 'unflag', '\"4\"')",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'DREV', 'PHID-DREV-paritypublic00', 'PHID-USER-smtgbo5evsea6efnaz7m', 2, '', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "Herald leaves alice's red flag of D50 of another color",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: unflag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (929, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (930, 204, 'unflag', '\"4\"')",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'DREV', 'PHID-DREV-paritypublic00', 'PHID-USER-smtgbo5evsea6efnaz7m', 0, '', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "Herald's unflag of D50 with a color which is a number",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: unflag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (931, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (932, 204, 'unflag', '2')",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'DREV', 'PHID-DREV-paritypublic00', 'PHID-USER-smtgbo5evsea6efnaz7m', 2, '', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "Herald's unflag of D50, which alice didn't flag",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: unflag', 'PHID-USER-smtgbo5evsea6efnaz7m', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (933, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (934, 204, 'unflag', '\"2\"')"
+  ]
+ },
+ {
+  "name": "Herald's flag in a global rule is the wrong rule type",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-flag"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (204, 'Tail: flag', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000204', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (935, 204, 'differential.revision.title', 'contains', '\"tail-flag\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (936, 204, 'flag', '\"3\"')"
+  ]
+ },
+ {
+  "name": "Herald's build plan rule is forbidden on a title edit of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-build"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (937, 205, 'differential.revision.title', 'contains', '\"tail-build\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (938, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald's build plan rule which also subscribes, on a title edit of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-build act-subscribe"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (939, 205, 'differential.revision.title', 'contains', '\"tail-build\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (940, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (941, 205, 'nothing', 'null')"
+  ]
+ },
+ {
+  "name": "Herald runs a build plan on D3's new diff, which has a buildable",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (942, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (943, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald runs a build plan on D3's new diff, which has no buildable",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (944, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (945, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald runs a build plan twice on D3's new diff",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (946, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (947, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (206, 'Tail: build again', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000206', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (948, 206, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (949, 206, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald's build plans of D3 which are invalid or don't exist",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (950, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (951, 205, 'harbormaster.build', '[\"PHID-USER-smtgbo5evsea6efnaz7m\", \"PHID-HMCP-tailmissing000001\", \"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald's build plan of D3 with no plan",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (952, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (953, 205, 'harbormaster.build', '[]')"
+  ]
+ },
+ {
+  "name": "Herald's disabled build plan on D3",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET planStatus = 'disabled' WHERE id = 1",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (954, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (955, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald's build plan of D3 with an auto key",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D3",
+   "transactions": [
+    {
+     "type": "update",
+     "value": "PHID-DIFF-parityupdate0001"
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_diff SET revisionID = NULL WHERE id IN (9001, 9002, 9003)",
+   "UPDATE phabricator_differential.differential_diff SET viewPolicy = 'users' WHERE id = 9001",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildable (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) VALUES ('PHID-HMBB-paritydiffbb001', 'PHID-DIFF-parityupdate0001', NULL, 'preparing', 1700000000, 1700000000, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_buildplan SET planAutoKey = 'tail-auto' WHERE id = 1",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (205, 'Tail: build', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000205', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (956, 205, 'differential.revision.title', 'contains', '\"Bug 1890003\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (957, 205, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')"
+  ]
+ },
+ {
+  "name": "Herald reads the tags D50's edit adds",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "projects.add",
+     "value": [
+      "PHID-PROJ-sv7lxylfx3dmjxbkjkt4",
+      "PHID-PROJ-fw4ppopw3mj73juscyek"
+     ]
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (207, 'Tail: tags added', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000207', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (958, 207, 'projects.added', 'any', '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (959, 207, 'nothing', 'null')"
+  ]
+ },
+ {
+  "name": "Herald reads the tags D50's edit removes",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "projects.remove",
+     "value": [
+      "PHID-PROJ-sv7lxylfx3dmjxbkjkt4"
+     ]
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (207, 'Tail: tags removed', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000207', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (960, 207, 'projects.removed', 'any', '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (961, 207, 'nothing', 'null')",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-DREV-paritypublic00', 41, 'PHID-PROJ-sv7lxylfx3dmjxbkjkt4', 1700000000, 0, NULL)",
+   "INSERT INTO phabricator_project.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-PROJ-sv7lxylfx3dmjxbkjkt4', 42, 'PHID-DREV-paritypublic00', 1700000000, 0, NULL)"
+  ]
+ },
+ {
+  "name": "Herald's tag fields of a title edit of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-tags"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (207, 'Tail: tags', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 0, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000207', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (962, 207, 'projects.added', 'exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (963, 207, 'projects.removed', '!exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (964, 207, 'nothing', 'null')"
+  ]
+ },
+ {
+  "name": "Herald reads the comment of an edit of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "A tail-comment here."
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (208, 'Tail: comment', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000208', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (965, 208, 'comment.content', 'contains', '\"tail-comment\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (966, 208, 'nothing', 'null')"
+  ]
+ },
+ {
+  "name": "Herald's comment field of a title edit of D50",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D50",
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Public parity tail-comment"
+    }
+   ]
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (208, 'Tail: comment', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-tail0000000000000208', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (967, 208, 'comment.content', '!exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (968, 208, 'nothing', 'null')"
+  ]
+ }
+]
