@@ -358,8 +358,9 @@ def ajax_requests():
                 else:
                     first.append((rev, "changeset ?vs= -1", "/differential/changeset/",
                                   {**workflow, "ref": f"{cid}/-1", "device": "2up"}))
-        # The page's order: the newest changeset first.
-        ids = ",".join(str(cid) for cid, _ in reversed(changesets[latest]))
+        # The page's order (`getSortKey()`: by path, headers first).
+        ids = ",".join(str(cid) for cid, _ in sorted(
+            changesets[latest], key=lambda c: (c[1].replace(".h", ".!h").encode(), c[0])))
         view = json_text({"left": latest, "right": latest, "old": ids, "new": ids})
         first.append((rev, "show older", f"/transactions/showolder/{phid}/"
                       f"?quoteTargetID=UQ0_2&quoteRef=D{rev}", {**workflow, "viewData": view}))
