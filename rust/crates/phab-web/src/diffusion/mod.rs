@@ -196,6 +196,18 @@ impl Context {
     /// `callConduitWithDiffusionRequest()`: `method` with `params`, and the
     /// repository and branch of the page where the method takes them.
     async fn call(&self, method: &dyn Method, params: Value) -> Result<Value, PageError> {
+        self.call_as(method, params, phab_auth::Writes::Skipped)
+            .await
+    }
+
+    /// [`Self::call()`] for the methods which write on a read pathway
+    /// (`diffusion.rawdiffquery` stores its file, unguarded).
+    async fn call_as(
+        &self,
+        method: &dyn Method,
+        params: Value,
+        writes: phab_auth::Writes,
+    ) -> Result<Value, PageError> {
         let Value::Object(mut params) = params else {
             return Err(harbormaster::internal(std::io::Error::other(
                 "parameters which are not a map",
@@ -210,10 +222,9 @@ impl Context {
         if takes.contains(&"branch") {
             params.entry("branch").or_insert_with(|| json!(self.branch));
         }
-        method
-            .execute(&self.scope.request_with(params))
-            .await
-            .map_err(method_error)
+        let mut request = self.scope.request_with(params);
+        request.writes = writes;
+        method.execute(&request).await.map_err(method_error)
     }
 
     /// `DiffusionCommitController::buildRawDiffResponse()`: the raw diff
@@ -249,7 +260,11 @@ impl Context {
             ),
         );
         let answer = self
-            .call(&method, json!({"commit": commit, "path": null}))
+            .call_as(
+                &method,
+                json!({"commit": commit, "path": null}),
+                phab_auth::Writes::Allowed,
+            )
             .await
             .map_err(|error| match error {
                 PageError::Fallback(reason) => PageError::Fallback(reason),
