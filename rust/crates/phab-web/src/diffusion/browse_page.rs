@@ -378,12 +378,30 @@ pub(super) async fn render<S: WebState>(
     context: Context,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    let (offset, offsets, others) = read_offset(query)?;
-    let checked = if offsets { None } else { query };
-    phabricator::check_browse(&context, checked)?;
-    if context.commit.is_some() {
-        return Err(PageError::Fallback("browsing a symbolic commit"));
+    // A search (`grep`) first, then `diffusion.browsequery` tells files
+    // from directories; their pages read different parameters.
+    if form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .any(|(key, value)| key == "grep" && !value.is_empty())
+    {
+        return Err(PageError::Fallback("code searches (grep)"));
     }
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    phabricator::check(&context, None)?;
+    // `PHUIPagerView::readFromRequest()`: an offset PHP reads oddly is
+    // left to it, for files too.
+    let offset = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key == "offset")
+        .last()
+        .map(|(_, value)| value.into_owned());
+    let offset = match offset.as_deref() {
+        None | Some("") => 0,
+        Some(value) => Some(value)
+            .filter(|value| value.len() <= 9 && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|value| value.parse::<i64>().ok())
+            .ok_or(PageError::Fallback("an unusual offset"))?,
+    };
     let stable = context.stable().await?;
     let result = context
         .call(
@@ -396,6 +414,18 @@ pub(super) async fn render<S: WebState>(
             }),
         )
         .await?;
+    let reason = result
+        .get("reasonForEmptyResultSet")
+        .and_then(Value::as_str);
+    if reason == Some("is-file") {
+        return super::file_page::render(state, viewer, headers, &context, (&stable, query)).await;
+    }
+    let (offset, offsets, others) = read_offset(query)?;
+    let checked = if offsets { None } else { query };
+    phabricator::check_browse(&context, checked)?;
+    if context.commit.is_some() {
+        return Err(PageError::Fallback("browsing a symbolic commit"));
+    }
     // `sliceResults()`.
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
     let mut result = result;
@@ -408,12 +438,6 @@ pub(super) async fn render<S: WebState>(
     }
     if has_more && others {
         return Err(PageError::Fallback("pager links Rust can't write"));
-    }
-    let reason = result
-        .get("reasonForEmptyResultSet")
-        .and_then(Value::as_str);
-    if reason == Some("is-file") {
-        return Err(PageError::Fallback("files (the document engines)"));
     }
     let paths = listing(state, &context, &result).await?;
     let revisions = super::browse::open_revision_list(state, viewer, &context).await?;

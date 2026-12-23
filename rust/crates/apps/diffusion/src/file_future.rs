@@ -126,15 +126,24 @@ fn command_exception(argv: &[String], output: &crate::git::Output) -> Option<Met
     )))
 }
 
-/// `respondToConduitRequest()` with the command's output: the file, unless
-/// the output is over the byte limit.
-pub async fn respond(
+/// What `respondToConduitRequest()` stores, before it does: nothing
+/// when the output is over the byte limit (`tooHuge`), or the file.
+#[derive(Debug, Clone)]
+pub enum Upload {
+    /// `tooHuge`: the output is over the byte limit.
+    TooHuge,
+    /// The file, ready to be written.
+    File(storage::Prepared),
+}
+
+/// The file `respondToConduitRequest()` would store for the command's
+/// output, without writing it (the pages decide what they draw first).
+pub async fn prepare(
     request: &ApiRequest<'_>,
-    drequest: &DiffusionRequest,
     mime: Option<&MimeCommand>,
     (name, data): (&str, &[u8]),
     limits: Limits,
-) -> Result<Value, MethodError> {
+) -> Result<Upload, MethodError> {
     storage::require_writes(request)?;
     let length = i64::try_from(data.len()).map_err(MethodError::internal)?;
     let engines = Engines::from_config(&request.context.config)?;
@@ -150,7 +159,7 @@ pub async fn respond(
                 "chunked output over the byte limit",
             ));
         }
-        return Ok(json!({"tooSlow": false, "tooHuge": true, "filePHID": null}));
+        return Ok(Upload::TooHuge);
     }
     if threshold.is_some_and(|threshold| length > threshold) {
         return Err(MethodError::Unsupported("output stored in chunks"));
@@ -161,7 +170,18 @@ pub async fn respond(
         view_policy: Some("no-one"),
         ..Properties::default()
     };
-    let prepared = storage::from_data(request, data, &properties, mime).await?;
+    Ok(Upload::File(
+        storage::from_data(request, data, &properties, mime).await?,
+    ))
+}
+
+/// Writes the file [`prepare()`] made and attaches it to the repository
+/// (`attachToObject()`). Returns its PHID.
+pub async fn write(
+    request: &ApiRequest<'_>,
+    drequest: &DiffusionRequest,
+    prepared: storage::Prepared,
+) -> Result<phab_core::Phid, MethodError> {
     let database = &request.context.database;
     let mut transaction = database.pool().begin().await?;
     let phid = prepared
@@ -182,7 +202,25 @@ pub async fn respond(
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok(json!({"tooSlow": false, "tooHuge": false, "filePHID": phid.as_str()}))
+    Ok(phid)
+}
+
+/// `respondToConduitRequest()` with the command's output: the file, unless
+/// the output is over the byte limit.
+pub async fn respond(
+    request: &ApiRequest<'_>,
+    drequest: &DiffusionRequest,
+    mime: Option<&MimeCommand>,
+    (name, data): (&str, &[u8]),
+    limits: Limits,
+) -> Result<Value, MethodError> {
+    match prepare(request, mime, (name, data), limits).await? {
+        Upload::TooHuge => Ok(json!({"tooSlow": false, "tooHuge": true, "filePHID": null})),
+        Upload::File(prepared) => {
+            let phid = write(request, drequest, prepared).await?;
+            Ok(json!({"tooSlow": false, "tooHuge": false, "filePHID": phid.as_str()}))
+        }
+    }
 }
 
 #[cfg(test)]

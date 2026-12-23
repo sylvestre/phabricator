@@ -118,6 +118,23 @@ impl File {
         })
     }
 
+    /// A file not written yet, as far as its name, MIME type and size
+    /// tell: what the document engines check before a page stores it.
+    pub fn unwritten(name: &str, mime_type: &str, byte_size: u64) -> Self {
+        Self {
+            id: 0,
+            phid: Phid::new(""),
+            name: name.to_owned(),
+            mime_type: mime_type.to_owned(),
+            byte_size,
+            author_phid: None,
+            secret_key: String::new(),
+            view_policy: String::new(),
+            is_partial: false,
+            metadata: serde_json::Map::new(),
+        }
+    }
+
     /// `getMonogram()`.
     pub fn monogram(&self) -> String {
         format!("F{}", self.id)

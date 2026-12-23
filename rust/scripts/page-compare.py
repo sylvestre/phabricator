@@ -1393,6 +1393,22 @@ CLIENT_ID = re.compile(r"phcid=[a-z0-9]{16}")
 OAUTH_STATE = re.compile(r'name="state" value="[0-9a-f]{40}"')
 # The session argument of a logged-out visitor: no `phsid` cookie.
 ANONYMOUS = "none"
+# Diffusion's file pages store the file on each visit, PHP's and Rust's
+# alike (`diffusion.filecontentquery`): the PHIDs of files and the secret
+# keys of their URIs are named in the order the page shows them, on the
+# lists of `NEW_FILE_LISTS` (or any list, with `PAGE_COMPARE_NAME_FILES=1`).
+FILE_PHID = re.compile(r"PHID-FILE-[a-z0-9]{20}")
+FILE_KEY = re.compile(r"(/file/data/(?:@[^/]+/)?)[a-z0-9]{20}/")
+NEW_FILE_LISTS = ("diffusion-files", "diffusion-files-anonymous")
+NORMALIZE_FILES = os.environ.get("PAGE_COMPARE_NAME_FILES") == "1"
+
+
+def name_files(body):
+    """The page with its file PHIDs and keys named in order."""
+    named = {}
+    body = FILE_PHID.sub(lambda found: named.setdefault(
+        found.group(0), f"PHID-FILE-<{len(named) + 1}>"), body)
+    return FILE_KEY.sub(r"\1<key>/", body)
 
 
 def fetch_phabricator(path, phsid, rust):
@@ -1416,10 +1432,14 @@ def fetch_phabricator(path, phsid, rust):
         served = reason
     body = BRAND.sub("BRAND", re.sub(r"B@[a-z0-9]+", "CSRF", body), count=1)
     body = OAUTH_STATE.sub('name="state" value="STATE"', body)
+    if NORMALIZE_FILES:
+        body = name_files(body)
     if status.startswith("3"):
         # A redirect's body is empty: compare where it goes.
         location = next((line.split(":", 1)[1].strip() for line in head.split("\r\n")
                          if line.lower().startswith("location:")), None)
+        if NORMALIZE_FILES and location:
+            location = name_files(location)
         body = f"Location: {location}\n{body}"
     cookies = [NEXT_URI_TIME.sub("next_uri=<time>%2C", CLIENT_ID.sub("phcid=<client>", ANONYMOUS_TOKEN.sub(
                    "phsid=<anonymous>",
@@ -1476,8 +1496,12 @@ def phabricator_pages(args):
 
 def listed_pages(args):
     """The session and pages of the arguments after the options."""
+    global NORMALIZE_FILES
+    NORMALIZE_FILES = NORMALIZE_FILES or (
+        args[:1] == ["--viewer-pages"] and args[1:2] and args[1] in NEW_FILE_LISTS)
     pages = PHABRICATOR_PAGES
-    if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"]):
+    if args[:1] == ["--viewer-pages"] and args[1:2] in (
+            ["anonymous"], ["realdata-anonymous"], ["diffusion-files-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]

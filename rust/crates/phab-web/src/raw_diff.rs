@@ -91,7 +91,7 @@ async fn patch<S: WebState>(
 
 /// `PhabricatorFile::getRedirectResponse()`: a redirect to the file, with
 /// the headers of PHP's `AphrontRedirectResponse`.
-fn redirect<S: WebState>(state: &S, request: &HeaderMap, location: &str) -> Response {
+pub(crate) fn redirect<S: WebState>(state: &S, request: &HeaderMap, location: &str) -> Response {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = StatusCode::FOUND;
     let headers = response.headers_mut();

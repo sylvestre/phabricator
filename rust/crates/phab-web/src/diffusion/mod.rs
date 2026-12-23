@@ -27,6 +27,7 @@ mod default;
 mod dialogs;
 mod document;
 mod edit;
+mod file_page;
 mod global;
 pub(crate) mod graph;
 mod history;
