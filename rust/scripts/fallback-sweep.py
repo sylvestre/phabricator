@@ -5,7 +5,7 @@ viewers, and counts the pages it hands to PHP, by reason.
 
     eval "$(rust/scripts/parity-copy.sh env fab60)"
     rust/scripts/fallback-sweep.py [--viewers alice,admin,emilio,valentin]
-        [--tsv <file>] [--jobs 8] [--only <regex>]
+        [--tsv <file>] [--jobs 8] [--only <regex>] [--file-ajax]
 
 The objects come from the copy's database (`PHAB_COMPARE_DB`): every
 revision (`/D<id>`, each of its diffs `?id=`, a comparison of its first
@@ -33,6 +33,11 @@ and PHP draws one page first, so the favicon PHP composes once per install
 is cached (`cache_general`), as it is in production: without it, every
 page of a fresh copy falls back for that reason alone.
 
+`--file-ajax` adds the Ajax requests the Diffusion file pages send (the
+blame of the source view, each engine's `document/` of "View Options"),
+as Rust's page of each file at a branch tip names them for the first
+viewer, posted as `JX.Request` posts them.
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -47,6 +52,7 @@ viewer; `--tsv` writes every request (viewer, URL, status, reason).
 
 import argparse
 import collections
+import html
 import os
 import random
 import re
@@ -295,7 +301,8 @@ def widened(kinds, revisions, users):
 # prints the id, the status, the reason of Rust's answer and whether it is
 # in the Phabricator style (`X-Phab-Style`).
 ASK = (
-    'h=$(curl -s -o /dev/null -D - --max-time 120 -H "Host: %s" -b "$2" "%s$3"); '
+    'if [ "$4" = - ]; then d=""; else d="--data-raw $4"; fi; '
+    'h=$(curl -s -o /dev/null -D - --max-time 120 -H "Host: %s" -b "$2" $d "%s$3"); '
     's=$(printf "%%s" "$h" | head -n 1 | cut -d " " -f 2); '
     'r=$(printf "%%s" "$h" | grep -i "^x-phab-fallback:" | cut -d : -f 2- | tr -d "\\r" '
     '| sed "s/^ //"); y=$(printf "%%s" "$h" | grep -ic "^x-phab-style:"); '
@@ -309,10 +316,12 @@ def ask_rust(requests, jobs):
     falling back). The requests are sent from the copy's nginx container,
     as nginx sends them (through the proxy, the `Host` header would be
     the service's)."""
-    lines = "".join(f"{index} phsid={phsid} {path}\n"
-                    for index, (path, phsid) in enumerate(requests))
+    lines = "".join(f"{index} phsid={phsid} {path} {data}\n"
+                    for index, (path, phsid, data) in enumerate(
+                        request if len(request) == 3 else (*request, "-")
+                        for request in requests))
     done = subprocess.run(
-        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "4", "sh", "-c",
          ASK % (HOST, RUST_URL), "_"],
         input=lines, capture_output=True, text=True, errors="replace", check=True)
     answers = {}
@@ -329,6 +338,29 @@ def ask_rust(requests, jobs):
             reason = f"(Rust failed: {status})"
         answers[int(index)] = (status, reason)
     return [answers.get(index, ("000", "(no answer)")) for index in range(len(requests))]
+
+
+def file_ajax(urls, phsid):
+    """The Ajax requests the file pages among `urls` send as they load and
+    as their "View Options" switch engines: the blame of the source view
+    (`blame/`) and each engine's `document/` (`engineURI`), as Rust's page
+    names them for the viewer `phsid`, posted as `JX.Request` posts them
+    (`__ajax__`, `__metablock__`). Each page visit stores the file, as
+    PHP's does."""
+    found = []
+    for url in urls:
+        done = subprocess.run(
+            ["docker", "exec", NGINX, "curl", "-s", "--max-time", "120", "-H",
+             f"Host: {HOST}", "-b", f"phsid={phsid}", RUST_URL + url],
+            capture_output=True, text=True, errors="replace", check=False)
+        body = html.unescape(done.stdout).replace("\\/", "/")
+        uris = re.findall(r'"engineURI":"([^"]+)"', body)
+        uris += [uri for uri in re.findall(r'"uri":"([^"]+)"', body) if "/blame/" in uri]
+        found += [uri for uri in dict.fromkeys(uris) if uri not in found]
+    return found
+
+
+AJAX_DATA = "__ajax__=true&__metablock__=1"
 
 
 def cold_caches():
@@ -351,6 +383,9 @@ def main():
     parser.add_argument("--tsv")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--only", help="only the URLs matching this regex")
+    parser.add_argument("--file-ajax", action="store_true",
+                        help="also post the Ajax requests of the file pages "
+                        "(blame, each engine's document)")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -362,9 +397,16 @@ def main():
     kinds = pages()
     urls = [(kind, url) for kind, listed in kinds.items() for url in listed
             if not args.only or re.search(args.only, url)]
+    if args.file_ajax:
+        first = next(viewer for viewer in viewers if viewer != "anonymous") \
+            if any(viewer != "anonymous" for viewer in viewers) else viewers[0]
+        tips = [url for kind, url in urls if kind == "file at a branch tip"]
+        urls += [("file page Ajax", uri) for uri in file_ajax(tips, minted[first])]
     jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
     print(f"{len(urls)} URLs, {len(jobs)} requests", file=sys.stderr)
-    answers = ask_rust([(url, minted[viewer]) for viewer, _, url in jobs], args.jobs)
+    answers = ask_rust(
+        [(url, minted[viewer], AJAX_DATA if kind == "file page Ajax" else "-")
+         for viewer, kind, url in jobs], args.jobs)
     results = [(viewer, kind, url, status, reason)
                for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
     if args.tsv:
