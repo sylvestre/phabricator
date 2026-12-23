@@ -2495,8 +2495,13 @@ async fn referenced_files<S: WebState>(
     }
     let mut files = Vec::new();
     for row in &rows {
-        let raw_diff =
-            |name: &str| name.ends_with(".diff") && !name.contains('/') && name.starts_with('D');
+        // "D123.1692295858.diff": `FileTypeIcon` has no icon for `diff`.
+        let raw_diff = |name: &str| {
+            name.rsplit_once('.')
+                .is_some_and(|(_, extension)| extension == "diff")
+                && !name.contains('/')
+                && name.starts_with('D')
+        };
         match (
             rows::text(row, "attachmentMode")?.as_str(),
             rows::opt_int(row, "id")?,
