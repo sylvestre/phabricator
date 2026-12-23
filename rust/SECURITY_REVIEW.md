@@ -885,3 +885,14 @@ Relecture indépendante de `5b33bfe7a7...7e93495b69` (pages Manage des personnes
 
 - Faible, corrigé après la fusion : une requête `HEAD` avec des paramètres enregistrait la requête ; PHP ne le fait que pour un `GET` (`isHTTPGet()`). Un `HEAD` avec une chaîne de requête va maintenant à PHP dans `style::resolve`, avant tout gestionnaire (test `head_requests_with_query_data_go_to_php_unhandled`).
 - Informatif : pas de limite de taille des paramètres au-delà de celle de l'URI, comme PHP ; nginx la borne devant Rust.
+
+## Ajouts du 23 décembre, fin de Differential (`wip/differential-tail`)
+
+Fichiers : `rust/crates/apps/differential/src/{edit.rs,edit/inlines.rs}`, `rust/crates/phab-web/src/{web_edit,inline_edit,changeset_inlines,changeset_view,raw_diff}.rs`, `revision_view/timeline.rs`, `rust/crates/phab-diff/src/git_patch.rs` ; corpus `parity/web-writes/{previews-alice,differential-inline-editor-alice,raw-files}.json`, `parity/ajax/inline-changesets.json`.
+
+- **Aperçu d'un commentaire avec des brouillons de commentaires en ligne** (`__preview__`) : les brouillons sont ceux que l'éditeur trouve pour l'acteur (`withPublishableComments()` : auteur = spectateur, révision chargée avec sa politique), comme PHP ; la liste de l'aperçu (`previewContent`) recharge chaque brouillon par PHID et renvoie à PHP (`421`) un commentaire d'un autre auteur ou déjà publié, avant de dessiner quoi que ce soit. Rien n'est écrit au-delà de ce que l'aperçu écrivait déjà (le brouillon versionné, transaction de l'éditeur annulée). Brouillons avec suggestion ou moteur de document : PHP.
+- **Confirmation de `refdelete`** (« Really delete comment? ») : dessinée avant de charger le commentaire, comme PHP (le dialogue ne montre que l'ID posté), après la vérification du jeton CSRF ; la suppression confirmée suit le chemin existant (auteur seulement). Avec `__hisec__` : PHP.
+- **Réponse Ajax d'exception** (`TypeError` de PHP sur le contexte de certains commentaires) : le même dialogue que PHP, comparé octet pour octet (`parity/ajax/inline-changesets.json`, 5 cas) : rien de plus que ce que PHP montre ; seulement quand aucun état de vue n'est à enregistrer.
+- **« Download Raw Diff » sans dépôt Git ou Mercurial** (`toUnifiedDiff()`) : même écriture que le chemin Git déjà porté (fichier temporaire 24 h, politique « no one », attaché à la révision, révision et diff chargés avec la politique du spectateur) ; une sortie vide va à PHP avant d'écrire ; installation en lecture seule refusée avant d'écrire.
+
+Pas de question ouverte.
