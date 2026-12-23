@@ -236,6 +236,18 @@ pub(crate) async fn bucket_groups_paged<S: WebState>(
     bucket: Bucket,
     cursor: Option<crate::search_page::PageCursor>,
 ) -> Result<(Vec<BucketGroup>, Option<i64>, Option<i64>), PageError> {
+    bucket_groups_sized(state, viewer, bucket, cursor, BUCKET_PAGE_SIZE).await
+}
+
+/// [`bucket_groups_paged()`] with pages of `size` revisions (a query
+/// panel's limit, `setPageSize()`).
+pub(crate) async fn bucket_groups_sized<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    bucket: Bucket,
+    cursor: Option<crate::search_page::PageCursor>,
+    size: usize,
+) -> Result<(Vec<BucketGroup>, Option<i64>, Option<i64>), PageError> {
     let phids: Vec<Phid> = responsible(state, viewer).await?.into_iter().collect();
     let mut revisions = storage::load_responsible_revisions(state.database(), &phids).await?;
     // The search engine's first builtin order, "newest" (`buildQueryFromSavedQuery()`).
@@ -257,7 +269,7 @@ pub(crate) async fn bucket_groups_paged<S: WebState>(
         &revisions,
         |revision| revision.id,
         cursor,
-        BUCKET_PAGE_SIZE,
+        size,
     )?;
     let next = sliced.next.as_ref().map(|revision| revision.id);
     let previous = sliced.previous.as_ref().map(|revision| revision.id);

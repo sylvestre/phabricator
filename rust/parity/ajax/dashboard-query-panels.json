@@ -1,0 +1,2052 @@
+[
+ {
+  "name": "W1 (DifferentialRevisionSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W1 (DifferentialRevisionSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W2 (DifferentialRevisionSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W2 (DifferentialRevisionSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W3 (DifferentialRevisionSearchEngine action-with-needs-changes) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W3 (DifferentialRevisionSearchEngine action-with-needs-changes) with its name as header",
+  "path": "/dashboard/panel/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W4 (DifferentialRevisionSearchEngine action-with-needs-changes limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/4/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W4 (DifferentialRevisionSearchEngine action-with-needs-changes limit 3) with its name as header",
+  "path": "/dashboard/panel/render/4/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W5 (DifferentialRevisionSearchEngine action-not-accepted) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/5/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W5 (DifferentialRevisionSearchEngine action-not-accepted) with its name as header",
+  "path": "/dashboard/panel/render/5/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W6 (DifferentialRevisionSearchEngine action-not-accepted limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W6 (DifferentialRevisionSearchEngine action-not-accepted limit 3) with its name as header",
+  "path": "/dashboard/panel/render/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W7 (DifferentialRevisionSearchEngine authored) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/7/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W7 (DifferentialRevisionSearchEngine authored) with its name as header",
+  "path": "/dashboard/panel/render/7/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W8 (DifferentialRevisionSearchEngine authored limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/8/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W8 (DifferentialRevisionSearchEngine authored limit 3) with its name as header",
+  "path": "/dashboard/panel/render/8/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W9 (DifferentialRevisionSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/9/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W9 (DifferentialRevisionSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/9/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W10 (DifferentialRevisionSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/10/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W10 (DifferentialRevisionSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/10/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W11 (PhabricatorCommitSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/11/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W11 (PhabricatorCommitSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/11/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W12 (PhabricatorCommitSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/12/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W12 (PhabricatorCommitSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/12/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W13 (PhabricatorCommitSearchEngine authored) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/13/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W13 (PhabricatorCommitSearchEngine authored) with its name as header",
+  "path": "/dashboard/panel/render/13/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W14 (PhabricatorCommitSearchEngine authored limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/14/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W14 (PhabricatorCommitSearchEngine authored limit 3) with its name as header",
+  "path": "/dashboard/panel/render/14/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W15 (PhabricatorCommitSearchEngine audited) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/15/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W15 (PhabricatorCommitSearchEngine audited) with its name as header",
+  "path": "/dashboard/panel/render/15/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W16 (PhabricatorCommitSearchEngine audited limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/16/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W16 (PhabricatorCommitSearchEngine audited limit 3) with its name as header",
+  "path": "/dashboard/panel/render/16/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W17 (PhabricatorCommitSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/17/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W17 (PhabricatorCommitSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/17/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W18 (PhabricatorCommitSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/18/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W18 (PhabricatorCommitSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/18/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W19 (PhabricatorFeedSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/19/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:3}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W19 (PhabricatorFeedSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/19/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W20 (PhabricatorFeedSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/20/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:3}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W20 (PhabricatorFeedSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/20/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W21 (PhabricatorFeedSearchEngine projects) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/21/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:3}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W21 (PhabricatorFeedSearchEngine projects) with its name as header",
+  "path": "/dashboard/panel/render/21/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W22 (PhabricatorFeedSearchEngine projects limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/22/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:3}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W22 (PhabricatorFeedSearchEngine projects limit 3) with its name as header",
+  "path": "/dashboard/panel/render/22/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W23 (PhabricatorProjectSearchEngine joined) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/23/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W23 (PhabricatorProjectSearchEngine joined) with its name as header",
+  "path": "/dashboard/panel/render/23/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W24 (PhabricatorProjectSearchEngine joined limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/24/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W24 (PhabricatorProjectSearchEngine joined limit 3) with its name as header",
+  "path": "/dashboard/panel/render/24/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W25 (PhabricatorProjectSearchEngine watching) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/25/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W25 (PhabricatorProjectSearchEngine watching) with its name as header",
+  "path": "/dashboard/panel/render/25/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W26 (PhabricatorProjectSearchEngine watching limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/26/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W26 (PhabricatorProjectSearchEngine watching limit 3) with its name as header",
+  "path": "/dashboard/panel/render/26/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W27 (PhabricatorProjectSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/27/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W27 (PhabricatorProjectSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/27/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W28 (PhabricatorProjectSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/28/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W28 (PhabricatorProjectSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/28/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W29 (PhabricatorProjectSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/29/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W29 (PhabricatorProjectSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/29/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W30 (PhabricatorProjectSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/30/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:4}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W30 (PhabricatorProjectSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/30/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W31 (HeraldRuleSearchEngine authored) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/31/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W31 (HeraldRuleSearchEngine authored) with its name as header",
+  "path": "/dashboard/panel/render/31/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W32 (HeraldRuleSearchEngine authored limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W32 (HeraldRuleSearchEngine authored limit 3) with its name as header",
+  "path": "/dashboard/panel/render/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W33 (HeraldRuleSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/33/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W33 (HeraldRuleSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/33/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W34 (HeraldRuleSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/34/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W34 (HeraldRuleSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/34/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W35 (HeraldRuleSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/35/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W35 (HeraldRuleSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/35/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W36 (HeraldRuleSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/36/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:5}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W36 (HeraldRuleSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/36/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W37 (PhabricatorPeopleSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/37/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:6}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W37 (PhabricatorPeopleSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/37/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W38 (PhabricatorPeopleSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/38/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:6}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W38 (PhabricatorPeopleSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/38/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W39 (PhabricatorPeopleSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/39/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:6}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W39 (PhabricatorPeopleSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/39/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W40 (PhabricatorPeopleSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/40/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:6}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W40 (PhabricatorPeopleSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/40/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W41 (PhabricatorRepositorySearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/41/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:7}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W41 (PhabricatorRepositorySearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/41/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W42 (PhabricatorRepositorySearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/42/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:7}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W42 (PhabricatorRepositorySearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/42/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W43 (PhabricatorRepositorySearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/43/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:7}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W43 (PhabricatorRepositorySearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/43/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W44 (PhabricatorRepositorySearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/44/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:7}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W44 (PhabricatorRepositorySearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/44/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W45 (HarbormasterBuildSearchEngine initiated) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/45/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W45 (HarbormasterBuildSearchEngine initiated) with its name as header",
+  "path": "/dashboard/panel/render/45/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W46 (HarbormasterBuildSearchEngine initiated limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/46/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W46 (HarbormasterBuildSearchEngine initiated limit 3) with its name as header",
+  "path": "/dashboard/panel/render/46/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W47 (HarbormasterBuildSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/47/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W47 (HarbormasterBuildSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/47/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W48 (HarbormasterBuildSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/48/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W48 (HarbormasterBuildSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/48/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W49 (HarbormasterBuildSearchEngine waiting) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/49/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W49 (HarbormasterBuildSearchEngine waiting) with its name as header",
+  "path": "/dashboard/panel/render/49/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W50 (HarbormasterBuildSearchEngine waiting limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/50/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W50 (HarbormasterBuildSearchEngine waiting limit 3) with its name as header",
+  "path": "/dashboard/panel/render/50/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W51 (HarbormasterBuildSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/51/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W51 (HarbormasterBuildSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/51/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W52 (HarbormasterBuildSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/52/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W52 (HarbormasterBuildSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/52/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W53 (HarbormasterBuildSearchEngine completed) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/53/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W53 (HarbormasterBuildSearchEngine completed) with its name as header",
+  "path": "/dashboard/panel/render/53/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W54 (HarbormasterBuildSearchEngine completed limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/54/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:8}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W54 (HarbormasterBuildSearchEngine completed limit 3) with its name as header",
+  "path": "/dashboard/panel/render/54/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W55 (HarbormasterBuildableSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/55/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:9}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W55 (HarbormasterBuildableSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/55/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W56 (HarbormasterBuildableSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/56/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:9}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W56 (HarbormasterBuildableSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/56/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W57 (HarbormasterBuildPlanSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/57/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:10}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W57 (HarbormasterBuildPlanSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/57/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W58 (HarbormasterBuildPlanSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/58/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:10}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W58 (HarbormasterBuildPlanSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/58/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W59 (HarbormasterBuildPlanSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/59/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:10}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W59 (HarbormasterBuildPlanSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/59/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W60 (HarbormasterBuildPlanSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/60/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:10}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W60 (HarbormasterBuildPlanSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/60/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W61 (PhabricatorFlagSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/61/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:11}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W61 (PhabricatorFlagSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/61/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W62 (PhabricatorFlagSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/62/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:11}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W62 (PhabricatorFlagSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/62/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W63 (PhabricatorNotificationSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/63/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:12}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W63 (PhabricatorNotificationSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/63/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W64 (PhabricatorNotificationSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/64/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:12}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W64 (PhabricatorNotificationSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/64/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W65 (PhabricatorNotificationSearchEngine unread) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/65/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:12}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W65 (PhabricatorNotificationSearchEngine unread) with its name as header",
+  "path": "/dashboard/panel/render/65/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W66 (PhabricatorNotificationSearchEngine unread limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/66/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:12}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W66 (PhabricatorNotificationSearchEngine unread limit 3) with its name as header",
+  "path": "/dashboard/panel/render/66/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W67 (DiffusionRepositoryIdentitySearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/67/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:13}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W67 (DiffusionRepositoryIdentitySearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/67/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W68 (DiffusionRepositoryIdentitySearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/68/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:13}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W68 (DiffusionRepositoryIdentitySearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/68/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W69 (HeraldWebhookSearchEngine active) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/69/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:14}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W69 (HeraldWebhookSearchEngine active) with its name as header",
+  "path": "/dashboard/panel/render/69/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W70 (HeraldWebhookSearchEngine active limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/70/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:14}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W70 (HeraldWebhookSearchEngine active limit 3) with its name as header",
+  "path": "/dashboard/panel/render/70/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W71 (HeraldWebhookSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/71/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:14}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W71 (HeraldWebhookSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/71/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W72 (HeraldWebhookSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/72/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:14}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W72 (HeraldWebhookSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/72/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W73 (PhabricatorDashboardPortalSearchEngine all) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/73/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:15}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W73 (PhabricatorDashboardPortalSearchEngine all) with its name as header",
+  "path": "/dashboard/panel/render/73/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W74 (PhabricatorDashboardPortalSearchEngine all limit 3) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/74/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:15}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W74 (PhabricatorDashboardPortalSearchEngine all limit 3) with its name as header",
+  "path": "/dashboard/panel/render/74/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W75 (saved DifferentialRevisionSearchEngine) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/75/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W75 (saved DifferentialRevisionSearchEngine) with its name as header",
+  "path": "/dashboard/panel/render/75/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W76 (saved DifferentialRevisionSearchEngine limit 2) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/76/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W76 (saved DifferentialRevisionSearchEngine limit 2) with its name as header",
+  "path": "/dashboard/panel/render/76/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W77 (saved DifferentialRevisionSearchEngine) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/77/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W77 (saved DifferentialRevisionSearchEngine) with its name as header",
+  "path": "/dashboard/panel/render/77/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W78 (saved DifferentialRevisionSearchEngine limit 2) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/78/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:1}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W78 (saved DifferentialRevisionSearchEngine limit 2) with its name as header",
+  "path": "/dashboard/panel/render/78/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W79 (saved PhabricatorCommitSearchEngine) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/79/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W79 (saved PhabricatorCommitSearchEngine) with its name as header",
+  "path": "/dashboard/panel/render/79/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W80 (saved PhabricatorCommitSearchEngine limit 2) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/80/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:2}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W80 (saved PhabricatorCommitSearchEngine limit 2) with its name as header",
+  "path": "/dashboard/panel/render/80/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W81 (Read Me) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/81/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:16}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W81 (Read Me) with its name as header",
+  "path": "/dashboard/panel/render/81/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ },
+ {
+  "name": "W82 (Revision Tabs) on its dashboard, as its async panel asks it",
+  "path": "/dashboard/panel/render/82/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "edit",
+   "contextPHID": "{dashboard:16}",
+   "panelKey": "parity01",
+   "movable": "true"
+  }
+ },
+ {
+  "name": "W82 (Revision Tabs) with its name as header",
+  "path": "/dashboard/panel/render/82/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "parentPanelPHIDs": "",
+   "headerMode": "normal"
+  }
+ }
+]

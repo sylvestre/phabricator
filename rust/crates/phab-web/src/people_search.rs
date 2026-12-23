@@ -272,18 +272,24 @@ async fn enrolled_in_multi_factor<S: WebState>(
 }
 
 /// The users of the builtin query `key`, as `renderResultList()` lists
-/// them, for a dashboard's query panel.
+/// them, for a dashboard's query panel: the first page of `limit` users
+/// (the pager's page size otherwise), and whether there are more.
 pub(crate) async fn items<S: WebState>(
     state: &S,
     viewer: &WebUser,
     chrome: &crate::phui::page::Chrome,
     key: &str,
-) -> Result<Vec<ObjectItem>, PageError> {
-    let (items, result) = items_paged(state, viewer, chrome, key, None).await?;
-    if !result["cursor"]["after"].is_null() {
-        return Err(PageError::Fallback("more than a page of users"));
-    }
-    Ok(items)
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    let (items, result) = items_sized(
+        state,
+        viewer,
+        chrome,
+        key,
+        (None, limit.unwrap_or(crate::search_form::PAGE_SIZE)),
+    )
+    .await?;
+    Ok((items, !result["cursor"]["after"].is_null()))
 }
 
 /// [`items()`] of the page the pager's `cursor` names, and the answer of
@@ -295,6 +301,24 @@ async fn items_paged<S: WebState>(
     key: &str,
     cursor: Option<search_page::PageCursor>,
 ) -> Result<(Vec<ObjectItem>, Value), PageError> {
+    items_sized(
+        state,
+        viewer,
+        chrome,
+        key,
+        (cursor, crate::search_form::PAGE_SIZE),
+    )
+    .await
+}
+
+/// [`items_paged()`] with pages of `size` users.
+async fn items_sized<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    chrome: &crate::phui::page::Chrome,
+    key: &str,
+    (cursor, size): (Option<search_page::PageCursor>, usize),
+) -> Result<(Vec<ObjectItem>, Value), PageError> {
     let is_approval = key == "approval";
     let mut constraints = Map::new();
     if key == "active" || is_approval {
@@ -305,7 +329,7 @@ async fn items_paged<S: WebState>(
     }
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
-    params.insert("limit".to_owned(), json!(crate::search_form::PAGE_SIZE));
+    params.insert("limit".to_owned(), json!(size));
     items_with(state, viewer, chrome, (params, is_approval), cursor).await
 }
 
