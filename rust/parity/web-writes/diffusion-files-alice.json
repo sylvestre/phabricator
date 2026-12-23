@@ -1,0 +1,10 @@
+[
+  {"name": "diffusion file: README at master's tip (the source engine stores the file)", "path": "/diffusion/2/browse/master/README", "method": "GET"},
+  {"name": "diffusion file: README at its first commit", "path": "/diffusion/2/browse/master/README;d61f24fe3e14bb3307532a9bc02968d7462cb336", "method": "GET"},
+  {"name": "diffusion file: a file of another branch, lines highlighted", "path": "/diffusion/2/browse/feature/dir/a.txt$1", "method": "GET"},
+  {"name": "diffusion file: a symbolic link", "path": "/diffusion/2/browse/master/link", "method": "GET"},
+  {"name": "diffusion file: the hexdump engine, without blame", "path": "/diffusion/2/browse/master/README", "method": "GET", "fields": {"as": "hexdump", "blame": "off"}},
+  {"name": "diffusion file: the PDF engine's link", "path": "/diffusion/2/browse/master/dir/b.txt", "method": "GET", "fields": {"as": "pdf"}},
+  {"name": "diffusion file: the raw file's redirect", "path": "/diffusion/2/browse/master/README", "method": "GET", "fields": {"view": "raw"}},
+  {"name": "diffusion change: README's last change (no write)", "path": "/diffusion/2/change/master/README", "method": "GET"}
+]

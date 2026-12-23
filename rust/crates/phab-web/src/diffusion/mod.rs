@@ -796,13 +796,13 @@ async fn dispatch<S: WebState>(
         viewer.require_login()?;
     }
     // A logged-out visitor of a public install: the repository home,
-    // browse, history, branches, tags and commit pages Rust draws in the
-    // Phabricator style; the other pages are PHP's for them.
+    // browse, history, branches, tags, commit and change pages Rust draws
+    // in the Phabricator style; the other pages are PHP's for them.
     if viewer.is_anonymous()
         && (request.style != Style::Phabricator
             || !matches!(
                 action,
-                "repository" | "browse" | "history" | "branches" | "tags" | "commit"
+                "repository" | "browse" | "history" | "branches" | "tags" | "commit" | "change"
             ))
     {
         viewer.require_logged_in()?;

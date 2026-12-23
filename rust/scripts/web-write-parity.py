@@ -436,8 +436,14 @@ LOCATION_KEY = re.compile(r"([?&](?:key|state)=)[A-Za-z0-9]+")
 LOCATION_ACCOUNT_KEY = re.compile(r"(/auth/(?:register|confirmlink)/)[a-z2-7]{32}/")
 
 
+# The secret key of a file each side stores (Diffusion's file pages store
+# the file they show), in its data URI.
+FILE_DATA_KEY = re.compile(r"(/file/data/(?:@[^/]+/)?)[a-z0-9]{20}/")
+
+
 def normalize_location(location):
     location = LOCATION_ACCOUNT_KEY.sub(r"\1<account key>/", location)
+    location = FILE_DATA_KEY.sub(r"\1<key>/", new_phids(location))
     return LOCATION_KEY.sub(r"\1<random>", location)
 
 
@@ -501,8 +507,9 @@ def new_phids(body):
 
 def page(body):
     """A page as the sides are compared: its CSRF tokens, the tokens
-    it shows, the PHIDs it made up and its brand replaced."""
-    body = new_phids(body)
+    it shows, the PHIDs it made up, the keys of new files and its brand
+    replaced."""
+    body = FILE_DATA_KEY.sub(r"\1<key>/", new_phids(body))
     body = SHOWN_TOKEN.sub(
         lambda found: "".join(part or "" for part in (
             found.group(1), found.group(3), "TOKEN", found.group(2),
