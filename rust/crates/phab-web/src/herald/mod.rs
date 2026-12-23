@@ -1165,4 +1165,65 @@ mod tests {
         assert_eq!(flag_color(&Php::Int(6)), "Purple");
         assert_eq!(flag_color(&Php::Int(9)), "Unknown");
     }
+
+    /// The effects of the actions `wip/herald-tail` ported, as
+    /// `getActionEffectMap()` and `renderActionEffectDescription()` say.
+    #[test]
+    fn tail_effects_render_like_php() {
+        let mut list = |values: &[String]| Ok(values.join("|"));
+        let build = effect(
+            "harbormaster.build",
+            "do.build",
+            &Php::Array(vec![(
+                phab_db::phpser::Key::from("PHID-HMCP-1"),
+                Php::str("PHID-HMCP-1"),
+            )]),
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(
+            (build.icon, build.color, build.name),
+            (Some("fa-play"), Some("green"), Some("Building"))
+        );
+        assert_eq!(
+            build.description_html.as_deref(),
+            Some("Started a build: PHID-HMCP-1.")
+        );
+        let hooks = effect(
+            "webhook",
+            "do.call-webhook",
+            &Php::list([Php::str("PHID-HWBH-1"), Php::str("PHID-HWBH-2")]),
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(
+            hooks.description_html.as_deref(),
+            Some("Called webhooks: PHID-HWBH-1|PHID-HWBH-2.")
+        );
+        let flagged = effect("flag", "do.flag", &Php::str("3"), &mut list).unwrap();
+        assert_eq!((flagged.icon, flagged.color), (Some("fa-flag"), None));
+        assert_eq!(
+            flagged.description_html.as_deref(),
+            Some("Marked with &quot;Green&quot; flag.")
+        );
+        // "0" (red) is falsy: "Not marked with any flag."
+        let red = effect("unflag", "do.ignore-unflag", &Php::str("0"), &mut list).unwrap();
+        assert_eq!(
+            red.description_html.as_deref(),
+            Some("Not marked with any flag.")
+        );
+        let wrong = effect("unflag", "do.ignore-unflag", &Php::str("4"), &mut list).unwrap();
+        assert_eq!(
+            wrong.description_html.as_deref(),
+            Some("Marked with flag of the wrong color (&quot;Blue&quot;).")
+        );
+        let review = effect(
+            "reviewhelper.request",
+            "do.reviewhelper.ineligible",
+            &Php::Null,
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(review.name, Some("Not Eligible for AI Review"));
+    }
 }
