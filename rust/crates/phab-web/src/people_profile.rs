@@ -647,7 +647,10 @@ pub(crate) async fn render<S: WebState>(
 /// curtain (`buildCurtain()` and the flag's action, the "Referenced
 /// Files" panel), the custom fields' "Details" and the user's
 /// transactions. Users with transactions, a blurb, files or a flag of the
-/// viewer go to PHP.
+/// viewer go to PHP. Logged-out visitors of a public install see it too
+/// (`shouldAllowPublic()`, users being public objects): their curtain's
+/// actions are disabled, "Flag For Later" too, and their navigation has
+/// no "Edit Queries...". "Browse User Directory" isn't checked, as in PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP builds the page in one method, whose order the metadata follows"
@@ -867,6 +870,8 @@ pub(crate) async fn manage<S: WebState>(
         Action {
             icon: Some("fa-flag".to_owned()),
             workflow: true,
+            // No flags for a logged-out visitor.
+            disabled: viewer.is_anonymous(),
             ..Action::link("Flag For Later", format!("/flag/edit/{user_phid}/"))
         },
     ]);
@@ -888,7 +893,7 @@ pub(crate) async fn manage<S: WebState>(
     let page = frame.page(
         format!("Manage User \u{b7} {}", user.user_name),
         ("Manage", Some("Manage")),
-        crate::people_search::navigation(viewer.user.is_admin),
+        crate::people_search::navigation_for(viewer),
     );
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))

@@ -210,12 +210,9 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // A logged-out visitor: the builtin queries PHP gives them ("Active",
-    // "All") and their pages; saved queries and queries built from the
-    // parameters are PHP's.
-    if viewer.is_anonymous()
-        && ((key.is_none() && search_page::has_query_data(query))
-            || key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()))
-    {
+    // "All") and their pages, and queries built from the parameters (which
+    // PHP saves for them too); saved queries are PHP's.
+    if viewer.is_anonymous() && key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()) {
         return Err(PageError::Fallback("logged out"));
     }
     if key.is_none() && search_page::has_query_data(query) {
@@ -575,7 +572,12 @@ async fn saved_query<S: WebState>(
     viewer: &WebUser,
     saved: &crate::search_form::SavedQuery,
 ) -> Result<phab_app_project::web::SavedQuery, PageError> {
-    let filters = crate::projects::saved_filters_for(saved, Some(viewer.user.phid.as_str()))?;
+    // A logged-out visitor's `viewer()` (no PHID in PHP) stays a function,
+    // which is PHP's.
+    let filters = crate::projects::saved_filters_for(
+        saved,
+        (!viewer.is_anonymous()).then_some(viewer.user.phid.as_str()),
+    )?;
     if filters
         .members
         .iter()
@@ -635,7 +637,10 @@ async fn saved_controls<S: WebState>(
             _ => {}
         }
     }
-    if let Some(last) = controls.last_mut() {
+    // `$user->isLoggedIn()`: visitors get no "Save Query".
+    if let Some(last) = controls.last_mut()
+        && !viewer.is_anonymous()
+    {
         *last = crate::search_form::save_query_button(&saved.key);
     }
     Ok(controls)

@@ -10952,6 +10952,146 @@ async fn logged_out_visitors_see_public_objects_only() {
     test_db.drop_databases().await;
 }
 
+/// A logged-out visitor of a public install: the review queue a profile
+/// links to and a user's projects (queries built from the parameters,
+/// saved as PHP saves them for any viewer) list only public objects,
+/// without "Save Query"; a user's "Manage" page with its actions
+/// disabled. Functions of the viewer and the modern style stay PHP's,
+/// before anything is written.
+#[tokio::test]
+async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Both fixtures cache Bob's picture.
+    test_db.execute("DELETE FROM `{ns}_user`.user_cache").await;
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (3, 'Gamma', 'PHID-PROJ-gamma', 'x', 1, 1, '0', 'public', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{{}}', 'default', 'gamma'); \
+             INSERT INTO `{{ns}}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-gamma', 60, '{ALICE_PHID}', 1, 0); \
+             INSERT INTO `{{ns}}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('{ALICE_PHID}', 14, 'PHID-PROJ-alpha', 1, 0), \
+             ('{ALICE_PHID}', 14, 'PHID-PROJ-gamma', 1, 0); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Bug 9 - Hidden', 'PHID-DREV-hidden', 'needs-review', '', '', '{BOB_PHID}', \
+               1, 1, '{{}}', 'k', 'users', 'users', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_differential`.differential_reviewer (id, revisionPHID, \
+               reviewerPHID, reviewerStatus, dateCreated, dateModified, options) VALUES \
+             (3, 'PHID-DREV-hidden', '{ALICE_PHID}', 'added', 1, 1, '{{}}')"
+        ))
+        .await;
+    let saved = |engine: &'static str| {
+        let test_db = &test_db;
+        async move {
+            rows(
+                test_db,
+                &format!(
+                    "SELECT CAST(CONCAT(queryKey, ' ', parameters) AS CHAR) AS line \
+                     FROM `{{ns}}_search`.search_savedquery \
+                     WHERE engineClassName = '{engine}'"
+                ),
+            )
+            .await
+        }
+    };
+    let queue = format!(
+        "/differential/?responsiblePHIDs%5B0%5D={ALICE_PHID}&statuses%5B0%5D=open()\
+         &order=newest&bucket=action"
+    );
+    let response = get_logged_out(&test_db, &queue, None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("Bug 123 - Two"), "{page}");
+    assert!(page.contains("Ready to Review"), "{page}");
+    assert!(!page.contains("Hidden"), "{page}");
+    assert!(!page.contains("Save Query"), "{page}");
+    assert!(
+        page.contains(&format!("{BASE}auth/start/?next=%2Fdifferential%2F")),
+        "{page}"
+    );
+    let queries = saved("DifferentialRevisionSearchEngine").await;
+    assert_eq!(queries.len(), 1, "{queries:?}");
+    assert!(
+        queries[0].contains(&format!(
+            r#"{{"responsiblePHIDs":["{ALICE_PHID}"],"authorPHIDs":[]"#
+        )),
+        "{queries:?}"
+    );
+    // The same parameters: the same row.
+    let response = get_logged_out(&test_db, &queue, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await, queries);
+
+    let response = get_logged_out(&test_db, &format!("/project/?member={ALICE_PHID}"), None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("Gamma"), "{page}");
+    assert!(!page.contains("Alpha"), "{page}");
+    assert!(!page.contains("Save Query"), "{page}");
+    assert_eq!(saved("PhabricatorProjectSearchEngine").await.len(), 1);
+
+    // The viewer's functions, and the modern style, are PHP's, before
+    // anything is written.
+    for (path, cookie) in [
+        (
+            "/differential/?responsiblePHIDs%5B0%5D=viewer()&bucket=action".to_owned(),
+            None,
+        ),
+        ("/differential/?authorPHIDs=viewer()".to_owned(), None),
+        ("/project/?member=viewer()".to_owned(), None),
+        (queue.replace("newest", "oldest"), Some("phab_style=modern")),
+        ("/people/manage/5/".to_owned(), Some("phab_style=modern")),
+    ] {
+        let response = get_logged_out(&test_db, &path, cookie).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 1);
+    assert_eq!(saved("PhabricatorProjectSearchEngine").await.len(), 1);
+
+    // Bob's "Manage" page: every action disabled, flags too, and no "Edit
+    // Queries..." in the navigation.
+    let response = get_logged_out(&test_db, "/people/manage/5/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>\u{265f} Manage User \u{b7} bob</title>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            r#"<li id="UQ0_3" class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/people/editprofile/5/" class="phabricator-action-view-item" data-sigil="workflow">"#
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            r#"class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/flag/edit/PHID-USER-gjsswwcaxvzc2p3qhkkk/""#
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("Edit Queries..."), "{page}");
+    assert!(
+        page.contains(&format!("{BASE}auth/start/?next=%2Fpeople%2Fmanage%2F5%2F")),
+        "{page}"
+    );
+    test_db.drop_databases().await;
+}
+
 /// A logged-out visitor of a public install, with Rust login on: the
 /// pages PHP shows only to users (`shouldAllowPublic()` false) give PHP's
 /// login page at the page's URI, with the `next_uri` cookie

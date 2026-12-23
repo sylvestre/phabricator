@@ -657,15 +657,13 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     // A logged-out visitor: the builtin queries PHP gives them ("All
-    // Revisions") and their pages, and PHP's 404 for the builtin queries
-    // of logged-in viewers; saved queries, queries built from the
-    // parameters and the forms are PHP's.
+    // Revisions") and their pages, PHP's 404 for the builtin queries of
+    // logged-in viewers, and queries built from the parameters (which PHP
+    // saves for them too); saved queries and the forms are PHP's.
     ENGINE
         .check_hidden_builtin(state, viewer, key, query)
         .await?;
-    if viewer.is_anonymous()
-        && (key.is_some_and(|key| key != "all") || search_page::has_query_data(query))
-    {
+    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") {
         return Err(PageError::Fallback("logged out"));
     }
     if let Some(saved) = key
@@ -901,7 +899,8 @@ async fn render_saved_of<S: WebState>(
         }
         None => Results::List(revisions),
     };
-    let filled = saved_controls(state, viewer, &saved, true).await?;
+    // `$user->isLoggedIn()`: visitors get no "Save Query".
+    let filled = saved_controls(state, viewer, &saved, !viewer.is_anonymous()).await?;
     render_results(
         state,
         viewer,
