@@ -675,7 +675,8 @@ async fn documents(test_db: &TestDatabase) {
     let markup = document_markup(test_db, ajax("/file/document/source/PHID-FILE-1/", ALICE)).await;
     assert!(markup.contains("hello world, hello files"), "{markup}");
     // A file which doesn't exist: PHP's error.
-    let markup = document_markup(test_db, ajax("/file/document/source/PHID-FILE-404/", ALICE)).await;
+    let markup =
+        document_markup(test_db, ajax("/file/document/source/PHID-FILE-404/", ALICE)).await;
     assert!(
         markup.ends_with(
             " This file (&quot;PHID-FILE-404&quot;) does not exist or could not be loaded.</div>"

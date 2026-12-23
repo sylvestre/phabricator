@@ -1355,16 +1355,13 @@ async fn ajax_endpoints(fixture: &Fixture) {
         text
     );
     check!(text.contains("\"javelin_resources\":[\"http:"), text);
-    for (body, reason) in [
-        (
-            "as=hexdump&filePHID=PHID-FILE-readme",
-            "the standalone document page",
-        ),
-    ] {
-        let (status, found, _) = answer(fixture, ajax_request(document, body)).await;
-        check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
-        check_eq!(found, reason);
-    }
+    let (status, found, _) = answer(
+        fixture,
+        ajax_request(document, "as=hexdump&filePHID=PHID-FILE-readme"),
+    )
+    .await;
+    check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    check_eq!(found, "the standalone document page");
     // The source engine, and PHP's error for a file which doesn't exist.
     for (body, expected) in [
         ("__ajax__=1&as=source&filePHID=PHID-FILE-readme", "hello"),
