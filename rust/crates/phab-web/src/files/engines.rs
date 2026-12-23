@@ -276,14 +276,18 @@ fn is_probably_json(snippet: &[u8], byte_size: u64) -> Result<bool, PageError> {
     }
 }
 
-/// The source engine's document (`PhabricatorSourceDocumentEngine`): its
-/// messages and its lines, highlighted with Pygments unless the file is
-/// larger than [`HIGHLIGHT_BYTE_LIMIT`]. Runs Pygments: call it from a
-/// blocking task.
+/// What the text engines render before the view is drawn: the source
+/// engine's document (`PhabricatorSourceDocumentEngine`), its messages
+/// and its lines, highlighted with Pygments unless the file is larger
+/// than [`HIGHLIGHT_BYTE_LIMIT`]; the JSON engine's formatted lines; the
+/// Remarkup engine's HTML. Pygments runs: call the constructors of
+/// source and JSON from a blocking task.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SourceText {
     messages: String,
     lines: Vec<String>,
+    /// The Remarkup engine's rendering, its marks not numbered yet.
+    remarkup: Option<String>,
 }
 
 impl SourceText {
@@ -302,8 +306,8 @@ impl SourceText {
                 .highlight_source(Some(language.as_bytes()), data)
                 .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
             return Ok(Self {
-                messages: String::new(),
                 lines: crate::phui::source::split_lines(&content),
+                ..Self::default()
             });
         }
         if data.len() > HIGHLIGHT_BYTE_LIMIT {
@@ -314,6 +318,7 @@ impl SourceText {
             return Ok(Self {
                 messages: div("document-engine-error", &escape(&message)),
                 lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(data)),
+                remarkup: None,
             });
         }
         // `highlightWithFilename()`.
@@ -323,10 +328,114 @@ impl SourceText {
             .highlight_source(language.as_deref(), data)
             .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
         Ok(Self {
-            messages: String::new(),
             lines: crate::phui::source::split_lines(&content),
+            ..Self::default()
         })
     }
+
+    /// `PhabricatorJSONDocumentEngine`: the document formatted by
+    /// `PhutilJSON` and highlighted as JSON. Documents PHP explains with
+    /// a message (invalid JSON, an empty list) are left to it, as are
+    /// numbers `json_decode()` and serde read differently (floats, large
+    /// integers).
+    pub(crate) fn json(data: &[u8], config: &Config) -> Result<Self, PageError> {
+        let unusual = || PageError::Fallback("JSON documents PHP formats with a message");
+        let value: Value = serde_json::from_slice(data).map_err(|_| unusual())?;
+        let formatted = match &value {
+            // `if (!$data)`: an empty list is PHP's parse error.
+            Value::Array(items) if items.is_empty() => return Err(unusual()),
+            Value::Array(_) | Value::Object(_) => json_formatted(&value, 0)?,
+            _ => return Err(unusual()),
+        };
+        // `preg_match('/^\s*\[/')` chooses `encodeAsList()`, which the
+        // value's own kind gives here.
+        let engine = crate::syntax::engine(config)?;
+        let content = engine
+            .highlight_source(Some(b"json"), format!("{formatted}\n").as_bytes())
+            .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
+        Ok(Self {
+            lines: crate::phui::source::split_lines(&content),
+            ..Self::default()
+        })
+    }
+
+    /// The Remarkup engine's document: `html`, a `PHUIRemarkupView` whose
+    /// marks are still to number.
+    pub(crate) fn remarkup(html: String) -> Self {
+        Self {
+            remarkup: Some(html),
+            ..Self::default()
+        }
+    }
+}
+
+/// `PhutilJSON::encodeFormattedValue()`: objects and lists indented by two
+/// spaces, scalars as `json_encode()` with `JSON_UNESCAPED_SLASHES` writes
+/// them.
+fn json_formatted(value: &Value, depth: usize) -> Result<String, PageError> {
+    let pre = "  ".repeat(depth);
+    let inner = "  ".repeat(depth + 1);
+    Ok(match value {
+        Value::Array(items) if items.is_empty() => "[]".to_owned(),
+        Value::Object(entries) if entries.is_empty() => "{}".to_owned(),
+        Value::Array(items) => {
+            let lines: Vec<String> = items
+                .iter()
+                .map(|item| Ok(format!("{inner}{}", json_formatted(item, depth + 1)?)))
+                .collect::<Result<_, PageError>>()?;
+            format!("[\n{}\n{pre}]", lines.join(",\n"))
+        }
+        Value::Object(entries) => {
+            let lines: Vec<String> = entries
+                .iter()
+                .map(|(key, item)| {
+                    Ok(format!(
+                        "{inner}{}: {}",
+                        json_string(key),
+                        json_formatted(item, depth + 1)?
+                    ))
+                })
+                .collect::<Result<_, PageError>>()?;
+            format!("{{\n{}\n{pre}}}", lines.join(",\n"))
+        }
+        Value::Null => "null".to_owned(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(number) => match number.as_i64() {
+            Some(integer) => integer.to_string(),
+            None => {
+                return Err(PageError::Fallback("JSON numbers PHP reads as floats"));
+            }
+        },
+        Value::String(text) => json_string(text),
+    })
+}
+
+/// `json_encode()` of a string with `JSON_UNESCAPED_SLASHES`: quotes,
+/// backslashes and control characters escaped, other characters than
+/// ASCII as UTF-16 escapes.
+fn json_string(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut output = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\u{8}' => output.push_str("\\b"),
+            '\u{c}' => output.push_str("\\f"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if u32::from(character) < 0x20 || !character.is_ascii() => {
+                let mut units = [0u16; 2];
+                for unit in character.encode_utf16(&mut units) {
+                    let _ = write!(output, "\\u{unit:04x}");
+                }
+            }
+            character => output.push(character),
+        }
+    }
+    output.push('"');
+    output
 }
 
 /// `getEnginesForRef()` of a file which isn't text: the engines which can
@@ -515,8 +624,32 @@ fn document(
         // `PhabricatorPDFDocumentEngine`: a `PhabricatorFileLinkView` of
         // the file, without its PHID (no lightbox).
         Engine::Pdf => div("document-engine-pdf", &file_link(resources, file, &source)),
-        Engine::Remarkup | Engine::Json => {
-            return Err(PageError::Fallback("a document engine Rust doesn't run"));
+        // `newTextDocumentContent()` of the formatted JSON, without blame.
+        Engine::Json => {
+            let text = source_text.ok_or(PageError::Fallback("JSON Rust didn't format"))?;
+            let view = crate::phui::source::render_view(
+                resources,
+                &text.lines,
+                &crate::phui::source::SourceView {
+                    uri: None,
+                    highlights: lines,
+                    blame: false,
+                    symbols: rendering.symbols.clone(),
+                },
+            );
+            div("document-engine-text", &view)
+        }
+        // A `PHUIRemarkupView` of the text.
+        Engine::Remarkup => {
+            let mut html = source_text
+                .and_then(|text| text.remarkup.clone())
+                .ok_or(PageError::Fallback("Remarkup Rust didn't render"))?;
+            crate::remarkup::number_marks(resources, &mut html);
+            resources.require("phabricator-remarkup-css");
+            div(
+                "document-engine-remarkup",
+                &div("phabricator-remarkup", &html),
+            )
         }
         Engine::Jupyter => unreachable!("rendered later"),
     })

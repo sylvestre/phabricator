@@ -16,7 +16,8 @@
 //! PHP (`421`) stores nothing. Left to PHP: what [`super::phabricator`]
 //! leaves it, the `before` redirects (the history's "previous commit"),
 //! `lint`, the `encode` setting and text which is not UTF-8 (PHP converts
-//! it), the PDF, Remarkup and JSON engines, coverage, the viewer's
+//! it), JSON PHP explains with a message or whose numbers are floats,
+//! Remarkup PHP hasn't cached views of, coverage, the viewer's
 //! external editor, `follow` values PHP shows no text for, unusual query
 //! strings (lists, repeated keys) and what the storage leaves to PHP
 //! ([`phab_app_diffusion::file_future`]: chunks, other engines, MIME types
@@ -342,8 +343,21 @@ async fn decide(
     let kind = Kind::of(&probe, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
     let engine = engines::selected_engine(&kind, params.engine.as_deref())?;
     let source = match engine {
-        Engine::Remarkup | Engine::Json => {
-            return Err(PageError::Fallback("a document engine Rust doesn't run"));
+        Engine::Remarkup | Engine::Json if !engine.can_render_complete(&kind) => {
+            return Err(PageError::Fallback("documents too large for their engine"));
+        }
+        // Rendered by the caller, which knows the viewer.
+        Engine::Remarkup => None,
+        Engine::Json => {
+            if std::str::from_utf8(data).is_err() {
+                return Err(PageError::Fallback("text which is not UTF-8"));
+            }
+            let (config, data) = (config.clone(), data.to_vec());
+            Some(
+                tokio::task::spawn_blocking(move || SourceText::json(&data, &config))
+                    .await
+                    .map_err(|error| PageError::Internal(Box::new(error)))??,
+            )
         }
         Engine::Source if engine.can_render_complete(&kind) => {
             // `loadTextData()` converts other encodings.
@@ -429,7 +443,18 @@ pub(super) async fn render<S: WebState>(
         Upload::TooHuge => None,
         Upload::File(prepared) => {
             let mime_type = prepared.mime_type().unwrap_or_default().to_owned();
-            let document = decide(config, (&name, &mime_type, &data), &params).await?;
+            let mut document = decide(config, (&name, &mime_type, &data), &params).await?;
+            if document.engine == Engine::Remarkup {
+                // `phutil_utf8ize()` replaces what isn't UTF-8.
+                let text = std::str::from_utf8(&data)
+                    .map_err(|_| PageError::Fallback("text which is not UTF-8"))?;
+                let html =
+                    crate::remarkup::render_phui_views(state, &viewer.user.viewer(), &[text])
+                        .await?
+                        .pop()
+                        .unwrap_or_default();
+                document.source = Some(SourceText::remarkup(html));
+            }
             // `willRenderRef()`: coverage shows in the source view.
             if has_coverage(state, context).await? {
                 return Err(PageError::Fallback("coverage of the file"));
