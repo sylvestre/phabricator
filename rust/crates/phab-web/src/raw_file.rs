@@ -55,7 +55,11 @@ const SERIALIZED: [&str; 4] = ["metadata", "oldProperties", "newProperties", "aw
 
 /// The metadata key of the stored side.
 fn metadata_key(is_new: bool) -> &'static str {
-    if is_new { "raw:new:phid" } else { "raw:old:phid" }
+    if is_new {
+        "raw:new:phid"
+    } else {
+        "raw:old:phid"
+    }
 }
 
 /// `buildRawFileResponse()`: a redirect to the stored side of `changeset`
