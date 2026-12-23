@@ -37,9 +37,10 @@ use crate::viewer::WebUser;
 const BLAME_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How much of `git blame`'s output Rust reads: each line of the file
-/// with its commit. The file pages ask blame only of files they show,
-/// at most the source engine's 8 MiB.
-const BLAME_OUTPUT_CAP: usize = 64 * 1024 * 1024;
+/// with its commit (about 50 bytes a line with `-s -l`). Anyone may ask
+/// blame of any path, visitors of public repositories included: past
+/// what the source engine's 8 MiB of short lines gives, PHP answers.
+const BLAME_OUTPUT_CAP: usize = 24 * 1024 * 1024;
 
 /// What a handle shows in blame: its name, URI and picture.
 struct Handle {
@@ -153,12 +154,13 @@ pub(crate) async fn render<S: WebState>(
     if blame.is_empty() {
         return Err(PageError::Fallback("a path Git doesn't blame"));
     }
-    let mut identifiers: Vec<&str> = Vec::new();
-    for line in &blame {
-        if !identifiers.contains(&line.as_str()) {
-            identifiers.push(line);
-        }
-    }
+    // In the order lines name them, each once.
+    let mut seen = std::collections::HashSet::new();
+    let identifiers: Vec<&str> = blame
+        .iter()
+        .map(String::as_str)
+        .filter(|identifier| seen.insert(*identifier))
+        .collect();
     // PHP's array keys: an identifier of digits alone would be an integer.
     if identifiers.iter().any(|identifier| {
         !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_digit())
@@ -196,12 +198,15 @@ pub(crate) async fn render<S: WebState>(
         .iter()
         .map(|revision| (&revision.phid, revision))
         .collect();
-    let revision_of = |commit: &Commit| {
-        revision_edges
-            .iter()
-            .filter(|edge| edge.src == commit.phid)
-            .find_map(|edge| revisions.get(&edge.dst).copied())
-    };
+    // The first visible revision of each commit, in the edges' order,
+    // looked up once rather than for each line.
+    let mut revision_by_commit = HashMap::new();
+    for edge in &revision_edges {
+        if let Some(revision) = revisions.get(&edge.dst).copied() {
+            revision_by_commit.entry(&edge.src).or_insert(revision);
+        }
+    }
+    let revision_of = |commit: &Commit| revision_by_commit.get(&commit.phid).copied();
 
     // A commit without an author adds no handle PHP would show.
     let mut handle_phids: Vec<Phid> = loaded
