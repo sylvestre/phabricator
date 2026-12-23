@@ -76,6 +76,7 @@ mod project_search;
 mod projects;
 mod queue;
 mod raw_diff;
+mod raw_file;
 mod relationships;
 pub mod remarkup;
 mod response;

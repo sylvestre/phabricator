@@ -436,8 +436,22 @@ LOCATION_KEY = re.compile(r"([?&](?:key|state)=)[A-Za-z0-9]+")
 LOCATION_ACCOUNT_KEY = re.compile(r"(/auth/(?:register|confirmlink)/)[a-z2-7]{32}/")
 
 
+# A file's data URI (the raw files and diffs stored on a GET): the new
+# file's random secret key, and its PHID unless the file was there before.
+LOCATION_FILE = re.compile(
+    r"(/file/(?:data|download)/(?:@[^/]+/)?)[a-z2-7]{20}/(PHID-FILE-[a-z0-9]{20})/")
+
+# The expiry in the name of a revision's raw diff (`D123.<ttl>.diff`).
+LOCATION_TTL_NAME = re.compile(r"\.\d{10}\.diff$")
+
+
 def normalize_location(location):
     location = LOCATION_ACCOUNT_KEY.sub(r"\1<account key>/", location)
+    location = LOCATION_FILE.sub(
+        lambda found: found.group(1) + "<key>/" + (
+            found.group(2) if found.group(2) in KNOWN_PHIDS
+            else "PHID-FILE-<new>") + "/", location)
+    location = LOCATION_TTL_NAME.sub(".<ttl>.diff", location)
     return LOCATION_KEY.sub(r"\1<random>", location)
 
 

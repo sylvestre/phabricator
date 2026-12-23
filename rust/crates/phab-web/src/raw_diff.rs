@@ -32,7 +32,7 @@ const RELATIVE_TTL: i64 = 24 * 60 * 60;
 /// `PhabricatorFileAttachment::MODE_ATTACH`.
 const MODE_ATTACH: &str = "attach";
 
-fn method_error(error: MethodError) -> PageError {
+pub(crate) fn method_error(error: MethodError) -> PageError {
     match error {
         MethodError::Unsupported(reason) => PageError::Fallback(reason),
         MethodError::Conduit { .. } => PageError::Fallback("files PHP refuses to store"),
@@ -40,7 +40,7 @@ fn method_error(error: MethodError) -> PageError {
     }
 }
 
-fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
+pub(crate) fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {
     PageError::Internal(Box::new(error))
 }
 
@@ -179,12 +179,22 @@ pub(crate) async fn download<S: WebState>(
         .await?
         .pop()
         .ok_or_else(|| internal(std::io::Error::other("the new file did not load")))?;
+    Ok(redirect_to_file(state, request_headers, &file))
+}
+
+/// `PhabricatorFile::getRedirectResponse()`: a redirect to the file's best
+/// URI; a local one (the file's page) is made absolute.
+pub(crate) fn redirect_to_file<S: WebState>(
+    state: &S,
+    request: &HeaderMap,
+    file: &phab_app_files::File,
+) -> Response {
+    let config = state.config();
     let uri = file.best_uri(config);
-    // A local URI (the file's page) is made absolute.
     let location = if uri.starts_with('/') {
         config.uri(&uri).unwrap_or(uri)
     } else {
         uri
     };
-    Ok(redirect(state, request_headers, &location))
+    redirect(state, request, &location)
 }

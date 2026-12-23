@@ -8079,3 +8079,45 @@ logged-in viewers, then the URLs real users reach which the sweep didn't ask.
   (63 / 16 / 0), `realdata` (as admin) 355 / 0 / 4 of 359 (302 / 0 / 4 of 306); every DIFFERENT
   is D9115's. Sweeps on fresh copies: fab80 warm, fab81 `--cold-caches`, the same tables.
   Workspace tests with MySQL 2176 passed / 0 failed, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-23 (raw files)
+
+Branch `wip/raw-files`, from `rust-port` 5cf1077952: the biggest family of the widened census,
+the raw files of changesets (`/differential/changeset/?view=old|new`, 1,715 URLs, 6,720
+requests) and the raw diffs of commits (`?diff=1`, 5 URLs).
+
+- **What PHP writes on these `GET`s**: a changeset's side rebuilt from its hunks becomes a
+  temporary file (`newFromFileData()`: the path as its name, `text/plain`, 24 hours, view policy
+  "no one", no author, not an explicit upload; a `file_storageblob` row, or the storage of a file
+  with the same content hash), queued for indexing, attached to the diff, and the changeset is
+  saved with the file's PHID in its metadata (`raw:new:phid` / `raw:old:phid`; `save()` encodes
+  the serialized columns again, sets `dateModified` and gives a PHID to a changeset without one);
+  a stored file the viewer sees is redirected to without writing. A commit's raw diff is
+  `diffusion.rawdiffquery`'s file (48 hours, attached to the repository). Both redirect to the
+  file's data URI. Rust now does the same (`raw_file.rs`, `diffusion/mod.rs`
+  `Context::raw_diff()`, `diffusion/commit.rs`), row for row, for users and for logged-out
+  visitors of a public install (PHP writes the same for them), on
+  `/diffusion/<x>/commit/<hash>/?diff=`, `/R<id>:<hash>?diff=` and `/r<CALLSIGN><hash>?diff=` too.
+- **Files attached to diffs** are visible to whoever sees the diff in every file query Rust runs
+  (`DifferentialDiffQuery`): the raw files PHP and Rust store had sent `/file/query/all/` to PHP.
+- Left to PHP before writing: viewers who can't see Files, unknown views, stored files attached
+  to objects Rust doesn't check, unusual metadata, read-only installs, what `newFromFileData()`
+  and `diffusion.rawdiffquery` leave to PHP, raw diffs through non-canonical URIs, Mercurial.
+- **Parity**: `parity/web-writes/raw-files.json` (admin) and `raw-files-alice.json` (alice); the
+  new file's secret key and PHID in `Location`, and the expiry in the name of a revision's raw
+  diff, are normalized (`web-write-parity.py`, `write-parity.py`).
+  `parity/web-writes-public/raw-files-anonymous.json` for a copy made public
+  (`seed-public-install.sh`): 5 same, 1 left to PHP.
+- Shared files touched: `changeset_view.rs`, `raw_diff.rs`, `diffusion/mod.rs`,
+  `diffusion/commit.rs`, `apps/files/src/search.rs`, `tests/changeset_pages.rs`,
+  `tests/diffusion.rs`, `scripts/web-write-parity.py`, `scripts/write-parity.py`.
+- **Census** (`fallback-sweep.py`, default viewers, fresh copies): raw files 1,715 URLs / 6,720
+  requests → 0, `?diff=1` 5 / 20 → 0 (6,740 redirects, 148 404s of hidden diffs); every reason
+  1,783 URLs / 6,992 requests → 63 / 252.
+- **Checks** (release build of 6c94549f46's code): full `parity-all.sh` on two fresh copies
+  (fab62, fab63): writes 1194 / 9 / 0 (1203), web-writes 2070 / 56 / 0 (2126: the 35 new
+  scenarios, 33 same and 2 left to PHP by design), verdicts == scenarios. page-compare on a fresh
+  fab64: alice 854 / 6 / 4 (853 / 7 / 4 before), admin 915 / 13 / 4 (912 / 16 / 4), common
+  64 / 15 / 0, `realdata` (as admin) 355 / 0 / 4; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2177 passed / 0 failed (`styles.rs`'s raw diff case updated after
+  the first run), nginx routing ok, fmt and clippy clean.

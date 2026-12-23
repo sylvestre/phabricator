@@ -566,6 +566,140 @@ async fn the_attach_form_redirects_to_the_revision_edit_form() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one file stored, found again, reused and refused"
+)]
+async fn raw_files_are_stored_and_redirected_to() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let database = test_db.database();
+    let response = get(&test_db, "/differential/changeset/?view=new&ref=10").await;
+    let stored = location(&response).to_owned();
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE].to_str().unwrap(),
+        "text/html; charset=UTF-8"
+    );
+    assert!(
+        stored.starts_with("http://phab.test/file/data/") && stored.ends_with("/src_a.c"),
+        "{stored}"
+    );
+    let file = |side: &'static str| {
+        let sql = format!(
+            "SELECT f.phid, f.name, f.mimeType, f.ttl, f.viewPolicy, f.authorPHID,              f.isExplicitUpload, b.data FROM {} f JOIN {} b ON b.id = f.storageHandle WHERE              f.phid = (SELECT JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.\"raw:{side}:phid\"')) FROM              {} WHERE id = 10)",
+            database.table("file", "file"),
+            database.table("file", "file_storageblob"),
+            database.table("differential", "differential_changeset"),
+        );
+        async move {
+            phab_db::sqlx::query(&sql)
+                .fetch_one(database.pool())
+                .await
+                .unwrap()
+        }
+    };
+    let row = file("new").await;
+    let column = |name: &str| phab_db::rows::opt_text(&row, name).unwrap();
+    assert_eq!(column("name").as_deref(), Some("src/a.c"));
+    assert_eq!(column("mimeType").as_deref(), Some("text/plain"));
+    assert_eq!(column("viewPolicy").as_deref(), Some("no-one"));
+    assert_eq!(column("authorPHID"), None);
+    assert_eq!(
+        phab_db::rows::opt_int(&row, "isExplicitUpload").unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        phab_db::rows::opt_int(&row, "ttl").unwrap(),
+        Some(NOW + 86_400)
+    );
+    let data: Vec<u8> = phab_db::sqlx::Row::try_get(&row, "data").unwrap();
+    assert_eq!(data, b"int x;\nint y = 2;\n");
+    let file_phid = column("phid").unwrap();
+    assert!(stored.contains(&format!("/{file_phid}/")), "{stored}");
+    let attached = phab_db::sqlx::query(&format!(
+        "SELECT objectPHID FROM {} WHERE filePHID = ? AND attachmentMode = 'attach'",
+        database.table("file", "file_attachment")
+    ))
+    .bind(&file_phid)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        phab_db::rows::text(&attached, "objectPHID").unwrap(),
+        "PHID-DIFF-seven"
+    );
+    let changeset = phab_db::sqlx::query(&format!(
+        "SELECT metadata, dateModified FROM {} WHERE id = 10",
+        database.table("differential", "differential_changeset")
+    ))
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        phab_db::rows::text(&changeset, "metadata").unwrap(),
+        format!("{{\"raw:new:phid\":\"{file_phid}\"}}")
+    );
+    assert_eq!(phab_db::rows::int(&changeset, "dateModified").unwrap(), NOW);
+
+    // Asked again: the stored file, nothing written.
+    let again = get(&test_db, "/differential/changeset/?view=new&ref=10").await;
+    assert_eq!(location(&again), stored);
+    let count = |table: &'static str| {
+        let sql = format!(
+            "SELECT COUNT(*) AS n FROM {}",
+            database.table("file", table)
+        );
+        async move {
+            let row = phab_db::sqlx::query(&sql)
+                .fetch_one(database.pool())
+                .await
+                .unwrap();
+            phab_db::rows::int(&row, "n").unwrap()
+        }
+    };
+    assert_eq!(count("file").await, 1);
+
+    // The old side; then the comparison's old side is the other
+    // changeset's new side, whose content the first file has: its storage
+    // is reused.
+    let old = get(&test_db, "/differential/changeset/?view=old&ref=10").await;
+    assert_ne!(location(&old), stored);
+    let row = file("old").await;
+    let data: Vec<u8> = phab_db::sqlx::Row::try_get(&row, "data").unwrap();
+    assert_eq!(data, b"int x;\nint y = 1;\n");
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_hunk SET data = ' int x;\\n-int y =              1;\\n+int y = 2;\\n' WHERE id = 23",
+        )
+        .await;
+    let versus = get(&test_db, "/differential/changeset/?view=old&ref=10/12").await;
+    location(&versus);
+    assert_eq!(count("file").await, 3);
+    assert_eq!(count("file_storageblob").await, 2);
+
+    // A changeset the viewer can't see, a comparison with one which
+    // doesn't exist.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'no-one',              authorPHID = 'PHID-USER-other' WHERE id = 8",
+        )
+        .await;
+    for path in [
+        "/differential/changeset/?view=new&ref=11",
+        "/differential/changeset/?view=new&ref=10/99",
+    ] {
+        assert_eq!(
+            get(&test_db, path).await.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(count("file").await, 3);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn changesets_are_shown_alone() {
     let Some(test_db) = setup().await else {
         return;
@@ -584,8 +718,8 @@ async fn changesets_are_shown_alone() {
             "the standalone page of comparisons",
         ),
         (
-            "/differential/changeset/?ref=10&view=new",
-            "raw files, which PHP may store",
+            "/differential/changeset/?ref=10&view=both",
+            "unknown views of a changeset",
         ),
         (
             "/differential/changeset/?ref=10&range=0-2",

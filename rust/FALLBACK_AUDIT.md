@@ -330,6 +330,36 @@ Evidence: `page-compare.py --viewer-pages realdata`, which now adds the ported U
 
 Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2037 / 54 / 0 (2091); page-compare on a fresh copy alice 853 / 7 / 4, admin 912 / 16 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4.
 
+## Raw files and raw diffs (`wip/raw-files`)
+
+From `rust-port` 5cf1077952. The biggest family of the widened census: the raw files of changesets (`/differential/changeset/?view=old|new&ref=<id>`, 1,715 URLs, 6,720 requests) and the raw diffs of commits (`?diff=1`, 5 URLs, 20 requests).
+
+What PHP writes, on a `GET`, for any viewer who sees the object (`AphrontWriteGuard::beginScopedUnguardedWrites()`):
+
+- **A changeset's side** (`DifferentialChangesetViewController::buildRawFileResponse()`): when the changeset's metadata names no stored file the viewer can see (`raw:new:phid`, `raw:old:phid`, `PhabricatorFileQuery` with the viewer, deleted files included), the side rebuilt from the hunks (`makeNewFile()`, `makeOldFile()`) as a file (`PhabricatorFile::newFromFileData()`: the changeset's path as its name, `text/plain`, a TTL of 24 hours, view policy "no one", no author, not an explicit upload; a `file_storageblob` row, or the storage of a file with the same content hash, `newFileFromContentHash()`), queued for indexing (`worker_activetask`, `worker_taskdata`), attached to the diff (`file_attachment`, `attachToObject()`), then the changeset saved (`save()`: its serialized columns encoded again, `dateModified`, a PHID for a changeset without one) with the file's PHID in its metadata. A binary side goes to `/file/info/<phid>/`; `?ref=<id>/<vs>` takes the old side from the other changeset's new side.
+- **A commit's raw diff** (`DiffusionCommitController::buildRawDiffResponse()`): `diffusion.rawdiffquery` (Rust's since `wip/conduit-diffusion`: the diff stored as a temporary file, 48 hours, "no one", the MIME type `file` detects, attached to the repository), then the file loaded with the viewer.
+- Both redirect to the file's best URI (`getRedirectResponse()`: `/file/data/<secret>/<phid>/<name>` on the CDN or base URI, absolute).
+
+Ported (`raw_file.rs`, `diffusion/mod.rs` `Context::raw_diff()`, `diffusion/commit.rs`): both, as PHP writes them, for users and for logged-out visitors of a public install (PHP writes the same with the anonymous viewer), in either style: `/differential/changeset/?view=`, and `?diff=` on `/diffusion/<x>/commit/<hash>/`, `/R<id>:<hash>` and `/r<CALLSIGN><hash>`. The redirect is `raw_diff.rs`'s (`AphrontRedirectResponse`'s headers), shared with "Download Raw Diff" (`/D<id>?download=true`). Files attached to diffs are now visible to whoever sees the diff in every file query Rust runs (`file.search`, `/file/`, `/F<id>`, `visible_objects()` through `DifferentialDiffQuery`), which the raw files make common: the sweep's own raw files had sent `/file/query/all/` to PHP ("files attached to other objects", 1 URL on the first run after the port).
+
+Left to PHP, before anything is written: viewers who can't see Files (PHP never finds its own file and stores another on every visit; a commit's raw diff fails), stored files attached to objects Rust doesn't check, metadata which isn't a dictionary, columns which aren't JSON, unknown views (PHP's 400) and `view=0`, read-only installs, what `newFromFileData()` and `diffusion.rawdiffquery` leave to PHP (other storage engines, encryption, files too large for MySQL, outputs stored in chunks, a missing `PHAB_MIME_COMMAND`), raw diffs through a URI which isn't the commit's canonical one, Mercurial repositories, and the 404 of a visitor (PHP's, as elsewhere).
+
+Evidence: `parity/web-writes/raw-files.json` (admin, 29 scenarios: both sides stored, the empty side of an added file, a content hash's storage reused, a stored file attached, deleted, not attached, gone or for the other side, a changeset without a PHID, serialized columns encoded again, comparisons, 404s, a binary side, a name beyond ASCII, commits' raw diffs through each URI, "Download Raw Diff", the file list with raw files) and `raw-files-alice.json` (alice, 6): 33 same and 2 left to PHP by design (an unknown view, a Mercurial commit); every row PHP writes (`file`, `file_storageblob`, `file_attachment`, the worker task, `differential_changeset`) the same, and the same `Location` once the new file's secret key and PHID are set aside. `parity/web-writes-public/raw-files-anonymous.json` on a copy made public with `seed-public-install.sh`: 5 same, 1 left to PHP (a visitor's 404).
+
+Census (`fallback-sweep.py`, default viewers, fresh copies: fab60 before, fab64 after):
+
+| | URLs | Requests |
+|---|---|---|
+| raw files, before | 1,715 | 6,720 |
+| `?diff=1`, before | 5 | 20 |
+| raw files and `?diff=1`, after | 0 | 0 (6,740 redirects, 148 404s of diffs the viewer can't see) |
+| every reason, before | 1,783 | 6,992 |
+| every reason, after (fab64, the final build) | 63 | 252 |
+
+What is left (63 URLs, the same for the four viewers) is the tail `wip/sweep-tail` listed: Herald's transactions view of project transcripts, Mercurial commits, Diffusion files and files at a commit, `/{repo}/change/` in the Phabricator style, the seeded commits.
+
+Checks: `parity-all.sh` on two fresh copies (fab62, fab63), writes 1194 / 9 / 0 (1203, as before), web-writes 2070 / 56 / 0 (2126: 2037 / 54 / 0 before, plus the 35 raw file scenarios); page-compare on a fresh copy (fab64) alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4 (D9115's 4); the file pages a stored raw file reaches are Rust's now.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

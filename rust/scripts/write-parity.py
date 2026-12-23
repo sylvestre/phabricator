@@ -110,6 +110,9 @@ REVISION_MAIL_KEY = re.compile(r"(?:_binary )?'[a-z2-7]{40}'")
 # A new file's random secret and mail keys, the handles of chunked data,
 # and the content hash of a chunked file allocated without a hash.
 FILE_KEY = re.compile(r"'[a-z2-7]{20}'")
+# The expiry in the name of a revision's raw diff (`D123.<ttl>.diff`),
+# the integer the match itself is.
+TTL_NAME = re.compile(r"(?<=\.)\d{10}(?=\.diff')")
 CHUNK_HANDLE = re.compile(r"'[0-9a-zA-Z._]{12}'")
 CHUNK_HASH = re.compile(r"_binary '[0-9a-f]{38}-C(?:\\0)*'")
 # The alphabet of `PhabricatorHash::digestForIndex()`.
@@ -604,6 +607,8 @@ def normalize(changes, known, started, finished):
             values = REVISION_MAIL_KEY.sub("'<mail key>'", values)
         if table == "phabricator_file.file":
             values = FILE_KEY.sub("'<key>'", values)
+            # "D123.<ttl>.diff": the raw diff of a revision names its expiry.
+            values = TTL_NAME.sub(now, values)
             values = CHUNK_HASH.sub("_binary '<chunk hash>'", values)
         if table in ("phabricator_file.file", "phabricator_file.file_chunk"):
             values = CHUNK_HANDLE.sub("'<handle>'", values)
