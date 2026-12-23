@@ -1360,18 +1360,23 @@ async fn ajax_endpoints(fixture: &Fixture) {
             "as=hexdump&filePHID=PHID-FILE-readme",
             "the standalone document page",
         ),
-        (
-            "__ajax__=1&as=source&filePHID=PHID-FILE-readme",
-            "a document engine Rust doesn't run",
-        ),
-        (
-            "__ajax__=1&as=hexdump&filePHID=PHID-FILE-nope",
-            "document errors in Ajax",
-        ),
     ] {
         let (status, found, _) = answer(fixture, ajax_request(document, body)).await;
         check_eq!(status, StatusCode::MISDIRECTED_REQUEST);
         check_eq!(found, reason);
+    }
+    // The source engine, and PHP's error for a file which doesn't exist.
+    for (body, expected) in [
+        ("__ajax__=1&as=source&filePHID=PHID-FILE-readme", "hello"),
+        (
+            "__ajax__=1&as=hexdump&filePHID=PHID-FILE-nope",
+            "PHID-FILE-nope&quot;) does not exist or could not be loaded.",
+        ),
+    ] {
+        let (status, found, text) = answer(fixture, ajax_request(document, body)).await;
+        check_eq!(status, StatusCode::OK);
+        check_eq!(found, "");
+        check!(text.contains(expected), text);
     }
 
     check_eq!(
