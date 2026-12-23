@@ -1002,6 +1002,52 @@ REF_PAGES = [
     "/diffusion/2/browse/wide/wide/?offset=30", "/diffusion/2/browse/master/?offset=",
 ]
 
+# `wip/diffusion-files`: Diffusion's files and changes, on a copy seeded by
+# `seed-diffusion-files.sh` (R2's branch `files`) once the other lists are
+# compared: each file at the branch's tip in the view of the engine PHP
+# picks, older versions, the views of `?as=`, line ranges, blame, the
+# `highlight` setting, the notices of `follow` and `renamed`, the raw
+# file's redirect, and each path's change. Each visit stores the file (PHP
+# and Rust alike): the file PHIDs and keys are named in order. As alice:
+# `--viewer-pages diffusion-files <phsid>`.
+SEEDED_FILES = [
+    "Makefile", "README", "README.md", "bin/blob.bin", "bin/large.bin", "crlf.txt",
+    "data.json", "dir%20with%20space/a%20file.txt", "dir/b.txt", "doc.pdf", "doc.remarkup",
+    "empty.txt", "images/icon.svg", "images/logo.png", "images/pixel.gif", "large.txt",
+    "latin1.txt", "link", "list.json", "no-newline.c", "notebook.ipynb", "notes.txt",
+    "odd/dollar%24%24sign.c", "odd/percent%2520.txt", "odd/semi%3B%3Bcolon.txt",
+    "src/app.js", "src/index.php", "src/lib.rs", "src/main.c", "src/many.py",
+    "src/page.html", "src/script.sh", "src/style.css", "src/tool.py",
+]
+SEEDED_FIRST = "42259b14f5694486357190bf4ff5662a03bde1bf"
+DIFFUSION_FILE_PAGES = [
+    f"/diffusion/2/{action}/files/{name}" for action in ("browse", "change")
+    for name in SEEDED_FILES
+] + [
+    f"/diffusion/2/{action}/files/{name};{SEEDED_FIRST}" for action in ("browse", "change")
+    for name in ("src/main.c", "notes.txt", "images/logo.png", "bin/blob.bin")
+] + [
+    f"/diffusion/2/browse/files/src/main.c{suffix}" for suffix in (
+        "$3", "$2-5", "$5-2", "$1-9999", "?blame=off", "?as=hexdump", "?as=void",
+        "?as=source", "?as=pdf", "?as=bogus", "?highlight=python", "?highlight=",
+        "?follow=first", "?follow=created", "?renamed=src/old.c", "?view=raw",
+        "?view=other", "?utm=1", "?offset=0", "?grep=", "?as=source&blame=off")
+] + [
+    "/diffusion/2/browse/files/notes.txt?as=source", "/diffusion/2/browse/files/notes.txt?as=pdf",
+    "/diffusion/2/browse/files/notes.txt?as=hexdump", "/diffusion/2/browse/files/notes.txt?as=remarkup",
+    "/diffusion/2/browse/files/notes.txt$2", "/diffusion/2/browse/files/images/logo.png?as=hexdump",
+    "/diffusion/2/browse/files/images/logo.png?as=pdf", "/diffusion/2/browse/files/images/logo.png?as=void",
+    "/diffusion/2/browse/files/large.txt$2", "/diffusion/2/browse/files/bin/large.bin?as=hexdump",
+    "/diffusion/2/browse/files/notebook.ipynb?as=source", "/diffusion/2/browse/files/data.json$2-3",
+    "/diffusion/2/browse/files/notebook.ipynb?as=json", "/diffusion/2/browse/files/README.md?as=remarkup",
+    "/diffusion/2/browse/files/doc.remarkup?as=source",
+    "/diffusion/2/browse/master/README", "/diffusion/2/browse/feature/dir/a.txt",
+    "/diffusion/2/browse/master/README;d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    "/diffusion/2/change/master/README", "/diffusion/2/change/feature/dir/a.txt",
+    "/diffusion/2/change/master/README;d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    "/diffusion/2/change/master/nonexistent", "/diffusion/2/change/master/README?x=1",
+]
+
 # `wip/real-data`: the pages of the Mozilla sample `fallback-sweep.py` found
 # Rust handing to PHP, once ported. As admin (projects 3-5 are visible to
 # members of secure-revision only), alice or emilio: the changesets with a
@@ -1339,6 +1385,9 @@ VIEWER_PAGES = {
     "leftovers": LEFTOVER_PAGES,
     # Not a viewer: Diffusion's long lists, after `seed-wide-refs.sh`.
     "refs": REF_PAGES,
+    # Not a viewer: Diffusion's files and changes, after
+    # `seed-diffusion-files.sh`, as alice.
+    "diffusion-files": DIFFUSION_FILE_PAGES,
     # Not a viewer: the pages of `wip/real-data`, as admin, alice or emilio.
     "realdata": REALDATA_PAGES,
     # The pages of `wip/real-data` for a logged-out visitor.

@@ -40,48 +40,7 @@ pub(crate) async fn page<S: WebState>(
     if offset != 0 {
         return Err(PageError::Fallback("a query string the pages don't read"));
     }
-    // getEffectiveCommit(): the commit which last changed the path.
-    let stable = context.stable().await?;
-    let mut paths = serde_json::Map::new();
-    paths.insert(context.path.clone(), json!(stable.hash));
-    let modified = context
-        .call(&Query(LastModifiedQuery), json!({"paths": paths}))
-        .await?;
-    let effective = modified
-        .get(&context.path)
-        .and_then(Value::as_str)
-        .filter(|hash| !hash.is_empty())
-        .map(str::to_owned)
-        .ok_or(PageError::NotFound)?;
-
-    // DiffusionGitRawDiffQuery: against the first parent, or the empty
-    // tree for a root commit.
-    let parents = context
-        .drequest
-        .copy
-        .execx(
-            ["log", "-n", "1", "--format=%P", &effective, "--"]
-                .map(str::to_owned)
-                .to_vec(),
-            None,
-        )
-        .await
-        .map_err(method_error)?;
-    let against = if String::from_utf8_lossy(&parents).trim().is_empty() {
-        EMPTY_TREE.to_owned()
-    } else {
-        format!("{effective}^")
-    };
-    let path_id = phab_app_diffusion::history::path_id(
-        state.database(),
-        &phab_app_diffusion::history::normalize_path(&context.path),
-    )
-    .await
-    .map_err(method_error)?
-    .unwrap_or(0);
-    let changeset = commit::changeset(&context, &effective, &against, &context.path, path_id)
-        .await?
-        .ok_or(PageError::NotFound)?;
+    let (effective, changeset) = effective_changeset(state, &context).await?;
     if matches!(changeset.file_type, FileType::Binary | FileType::Image) {
         return Err(PageError::Fallback("a binary or image change"));
     }
@@ -124,4 +83,56 @@ pub(crate) async fn page<S: WebState>(
         changeset: rendered,
     })
     .into_response())
+}
+
+/// `diffusion.diffquery`: the commit which last changed the path at the
+/// page's commit (`getEffectiveCommit()`), and the first change of its
+/// diff against its first parent; `NotFound` when either is missing.
+pub(super) async fn effective_changeset<S: WebState>(
+    state: &S,
+    context: &Context,
+) -> Result<(String, phab_diff::Changeset), PageError> {
+    // getEffectiveCommit(): the commit which last changed the path.
+    let stable = context.stable().await?;
+    let mut paths = serde_json::Map::new();
+    paths.insert(context.path.clone(), json!(stable.hash));
+    let modified = context
+        .call(&Query(LastModifiedQuery), json!({"paths": paths}))
+        .await?;
+    let effective = modified
+        .get(&context.path)
+        .and_then(Value::as_str)
+        .filter(|hash| !hash.is_empty())
+        .map(str::to_owned)
+        .ok_or(PageError::NotFound)?;
+
+    // DiffusionGitRawDiffQuery: against the first parent, or the empty
+    // tree for a root commit.
+    let parents = context
+        .drequest
+        .copy
+        .execx(
+            ["log", "-n", "1", "--format=%P", &effective, "--"]
+                .map(str::to_owned)
+                .to_vec(),
+            None,
+        )
+        .await
+        .map_err(method_error)?;
+    let against = if String::from_utf8_lossy(&parents).trim().is_empty() {
+        EMPTY_TREE.to_owned()
+    } else {
+        format!("{effective}^")
+    };
+    let path_id = phab_app_diffusion::history::path_id(
+        state.database(),
+        &phab_app_diffusion::history::normalize_path(&context.path),
+    )
+    .await
+    .map_err(method_error)?
+    .unwrap_or(0);
+    let changeset = commit::changeset(&context, &effective, &against, &context.path, path_id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    Ok((effective, changeset))
 }
