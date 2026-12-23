@@ -1418,6 +1418,67 @@ VISITOR_PAGES = """
     /differential/query/action-not-accepted/ /feed/query/projects/
 """.split()
 
+# The users of the sample, whose profiles link their review queue
+# (`/differential/?responsiblePHIDs[0]=…`), their projects
+# (`/project/?member=…`) and their "Manage" page: `wip/logged-out-5`
+# draws them for logged-out visitors (queries saved as PHP saves them).
+SAMPLE_USERS = """
+    PHID-USER-2wl62w2vw6j2caiw7ok7 PHID-USER-3g2kq3neiuzb4ldrbvof
+    PHID-USER-3ibzz27ppp2udrcwduzg PHID-USER-3ucy5iajyhcclu5bwjaw
+    PHID-USER-56vhtin2imoezgfoafoj PHID-USER-5fhrwkaff4cbtd44svtw
+    PHID-USER-5m4udx336jysxfinojss PHID-USER-5v55agd5rv4srfqinp5g
+    PHID-USER-5waexigjh6osuwktofx7 PHID-USER-5yh4sustcqahibdapjrn
+    PHID-USER-655d7hysnautq27ki4df PHID-USER-6lwqsnjuus22hfnlcsab
+    PHID-USER-74pahl43zx45wcxxmpmc PHID-USER-76piaebpqirkseojy5wa
+    PHID-USER-7e6dibwhy52icx7icf4u PHID-USER-7j5gfspzxry7vmz6q7n4
+    PHID-USER-7rvjynxtyilbayx2zjgt PHID-USER-aiz4hjhx5q42oijoincd
+    PHID-USER-any5lra6nkivgnfw2p5u PHID-USER-au5ul46vgfzwdrppebg4
+    PHID-USER-bohtbnsmgxqe5umqcfcw PHID-USER-cgdjdfg3a4ml4xxxyi7h
+    PHID-USER-cqdhzix2gdrkegxqxk7e PHID-USER-dblsgaqinvtotfwmtxyj
+    PHID-USER-dfwv6iqoo6x3njc4johl PHID-USER-e3xedcqtjf7u4wch54wo
+    PHID-USER-e3xwi7eoywow7ipl4ivj PHID-USER-eoin2sdgfblpmoxlf2qe
+    PHID-USER-f5dwwixierfliiwr22pf PHID-USER-fbau7cb66alxfkmbzbkh
+    PHID-USER-fif5kbialmk5jf3cg56r PHID-USER-fprow4zvojjdqzkumdnp
+    PHID-USER-fxgukikorsldfe4elsiv PHID-USER-gjsswwcaxvzc2p3qhkkk
+    PHID-USER-grrtggury77tasrlhghw PHID-USER-h4aqihzqsnytz7nsegsr
+    PHID-USER-h7jlzfll5zr4tna2dcju PHID-USER-hilo7jew6nspuabtc4d5
+    PHID-USER-htw4vold6mq46rudnm43 PHID-USER-iub7lauvhf2rhjup4msp
+    PHID-USER-ivblwkn7s53wzsrxw5rz PHID-USER-ivdcvl2hrb4thyf2baed
+    PHID-USER-jhr2xmsrwr3pczuu2b6p PHID-USER-jkudhyp5nqgqgqe2f2d2
+    PHID-USER-kc2yvi5y6br2shvv3c44 PHID-USER-kt4yrzahq5gfksa6ubo5
+    PHID-USER-kxlbw73w3gsykpyegwne PHID-USER-lfia6en3qduckqnil6p7
+    PHID-USER-lsbq3b33gcbkdwuthkdp PHID-USER-ltvxekknz2suvalqauf6
+    PHID-USER-mkhsjy3z67uuih4trfcs PHID-USER-mlu3j2gd5ikvupistm2c
+    PHID-USER-mn32c2jec6enrvm3c3pm PHID-USER-mockit22mov4ia7e5fbz
+    PHID-USER-mwlkcksxqmp3afnwzmo2 PHID-USER-ndic5hqwau2hf52k56my
+    PHID-USER-nlb2mzzoecbx664q7cur PHID-USER-nstjtwjtvuiykafczolg
+    PHID-USER-nyjf6z76bwygd5aki2kh PHID-USER-oqf26aifqpk7nzcvsy75
+    PHID-USER-orb3njcr2xtx76taemai PHID-USER-os4cfnzc4ipy73yai4a4
+    PHID-USER-oysstoyazxpqjkckesqg PHID-USER-p2ejxxxls4jnndhjs4qb
+    PHID-USER-pqrura4qgwvlp2kwlwx5 PHID-USER-q47q7yf6v6vz3uuzglhr
+    PHID-USER-qbdooesefsjpfiwuxtdu PHID-USER-qo6hffberaksfqif7bis
+    PHID-USER-qtho2qargwhzuh5wzjaj PHID-USER-r3qk5w5q3cmfqcd3rq72
+    PHID-USER-s2yymgitjbw5nolcvldg PHID-USER-sb3xlkb7oriyzc6ikhsp
+    PHID-USER-smtgbo5evsea6efnaz7m PHID-USER-tbd4zlc3s75dwzssmmm2
+    PHID-USER-umwveyfi36lvnwlcz4lv PHID-USER-utlzagkd5frtc7a4dx7i
+    PHID-USER-uvkfdu47q6ipynu4p2ue PHID-USER-uxah5d65cmisb4docwkx
+    PHID-USER-viicfay33brqe5s2vrwp PHID-USER-vl3shxj74gcedvwx76zu
+    PHID-USER-vlx53dke3srgc7ldqzun PHID-USER-vshijt65jv466nu2mvm5
+    PHID-USER-vy7dwaball6sxllpe6no PHID-USER-w6q5l3kaxetnw3ll5gbd
+    PHID-USER-wptczpbzdxbexnqofovs PHID-USER-xa47raj45vdmjq5ckpms
+    PHID-USER-y44tow5tj5i6n72iafgr PHID-USER-yguber7aq4nx6uqlrs3w
+    PHID-USER-yykyf5w6ildw3nub46m4 PHID-USER-z2iwsx5hy5bhy65l3quz
+    PHID-USER-zozul2sarep4bj4e3zvy PHID-USER-zpssbpc2bbrwtewt5nrx
+""".split()
+SAMPLE_USER_IDS = range(1, 93)
+SAMPLE_USER_PAGES = [f"/people/manage/{id}/" for id in SAMPLE_USER_IDS] + [
+    f"/differential/?responsiblePHIDs%5B0%5D={phid}&statuses%5B0%5D=open()"
+    "&order=newest&bucket=action" for phid in SAMPLE_USERS
+] + [f"/project/?member={phid}" for phid in SAMPLE_USERS]
+VISITOR_PAGES += SAMPLE_USER_PAGES
+# Ten users' pages of each kind as a logged-in viewer (`realdata`).
+REALDATA_PAGES += SAMPLE_USER_PAGES[:10] + SAMPLE_USER_PAGES[92:102] + SAMPLE_USER_PAGES[184:194]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 VIEWER_PAGES = {
