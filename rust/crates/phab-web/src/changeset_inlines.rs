@@ -1585,6 +1585,10 @@ fn render_detail(
 /// below a comment form's preview: not editable, without an owner
 /// (`setObjectOwnerPHID()` of nothing), its side unknown, with the
 /// "View" link and the "Delete" button instead of the menu.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the preview detail view in PHP's order: its link, done state, tag, delete button and metadata"
+)]
 pub(crate) fn render_preview_detail(
     resources: &mut Resources,
     (viewer, author): (&Phid, &str),

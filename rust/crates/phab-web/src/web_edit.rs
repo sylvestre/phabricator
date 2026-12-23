@@ -1576,6 +1576,10 @@ pub(crate) async fn comment_form<S: WebState>(
 /// are left to PHP too. The answer is the comment form's Ajax protocol,
 /// whatever the style: in the modern style PHP's fallback gave the same
 /// JSON.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the preview in the edit engine's order: the draft, the editor run, then the timeline and its inline comments"
+)]
 async fn preview<S: WebState>(
     state: &S,
     viewer: &WebUser,
