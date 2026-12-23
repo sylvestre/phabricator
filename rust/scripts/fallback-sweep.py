@@ -261,14 +261,15 @@ def widened(kinds, revisions, users):
             for branch in branches
             for name in git(path, "ls-tree", "-r", "--name-only", branch)]
         kinds["path history, browse"] += [
-            f"/diffusion/{repo}/{page}/{head}/{name}" for name in git(
+            f"/diffusion/{repo}/{page}/{branch_component(head)}/{path_component(name)}"
+            for name in git(
                 path, "ls-tree", "-r", "-t", "--name-only", "HEAD")
             for page in ("history", "browse")]
         for commit in git(path, "log", "--all", "--format=%H"):
             kinds["working copy commit"] += [
                 f"/R{repo}:{commit}", f"/diffusion/{repo}/commit/{commit}/?diff=1"]
             kinds["commit change"] += [
-                f"/diffusion/{repo}/{page}/{head}/{name};{commit}"
+                f"/diffusion/{repo}/{page}/{branch_component(head)}/{path_component(name)};{commit}"
                 for name in git(path, "show", "--name-only", "--format=", commit)
                 for page in ("change", "browse")]
     # `HeraldTranscriptController`'s side navigation.
