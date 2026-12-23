@@ -7,7 +7,8 @@
 # hexdump engine's megabyte), text larger than the highlighting limit,
 # text which isn't UTF-8, an empty file, CRLF lines and names with
 # spaces, semicolons and dollars; then a second commit which changes
-# some of them (for `change/` and `browse/<path>;<commit>`).
+# some of them (for `change/` and `browse/<path>;<commit>`), and a branch
+# `json` with JSON documents of floats and an empty list.
 #
 #   source /tmp/parity-<prefix>/env.sh
 #   rust/scripts/seed-diffusion-files.sh
@@ -121,6 +122,18 @@ for path, data in sorted(changed.items()):
     git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
 second = git("commit-tree", git("write-tree"), "-p", first, "-m", "Change some files")
 git("branch", "-f", "files", second)
+# A branch `json` on `files` with JSON the engine writes floats of, and an
+# empty list PHP explains with a message.
+more = {
+    "floats.json": b"{\"pi\": 3.14159, \"big\": 1e25, \"small\": 1.5e-7, \"half\": -0.5,"
+                   b" \"one\": 1.0, \"large\": 12345678901234567890}\n",
+    "empty-list.json": b"[]\n",
+}
+for path, data in sorted(more.items()):
+    blob = git("hash-object", "-w", "--stdin", data=data)
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+third = git("commit-tree", git("write-tree"), "-p", second, "-m", "Add JSON documents")
+git("branch", "-f", "json", third)
 os.remove("/tmp/seed-diffusion-files.index")
-print(f"seed-diffusion-files: branch files at {second} (first commit {first})")
+print(f"seed-diffusion-files: branch files at {second} (first commit {first}), json at {third}")
 EOF

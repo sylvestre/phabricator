@@ -7,5 +7,8 @@
   {"name": "path validation of a directory of R2", "path": "/diffusion/services/path/validate/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "path": "/dir"}},
   {"name": "path validation of the root of R2", "path": "/diffusion/services/path/validate/", "fields": {"__ajax__": "true", "__metablock__": "2", "repositoryPHID": "PHID-REPO-paritygit000000", "path": ""}},
   {"name": "an inline diff of R2 (left to PHP)", "path": "/diffusion/2/diff/", "fields": {"__ajax__": "true", "ref": "master/README"}},
-  {"name": "a document of R2 as source (left to PHP)", "path": "/diffusion/2/document/master/README", "fields": {"__ajax__": "true", "as": "source", "filePHID": "PHID-FILE-nope"}}
+  {"name": "a document of R2 whose file doesn't exist", "path": "/diffusion/2/document/master/README", "fields": {"__ajax__": "true", "as": "source", "filePHID": "PHID-FILE-nope"}},
+  {"name": "the blame of README on R2's master", "path": "/diffusion/2/blame/master/README", "fields": {"__ajax__": "true", "__metablock__": "1"}},
+  {"name": "the blame of a path R2 doesn't have", "path": "/diffusion/2/blame/master/nonexistent", "fields": {"__ajax__": "true", "__metablock__": "1"}},
+  {"name": "a document of R2 with an unknown engine", "path": "/diffusion/2/document/master/README", "fields": {"__ajax__": "true", "__metablock__": "1", "as": "bogus", "filePHID": "PHID-FILE-nope"}}
 ]

@@ -451,6 +451,45 @@ What stays PHP's, and why: for users and visitors, the seeded commits (6 URLs: `
 
 Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 276 visitor URLs (`VISITOR_PAGES`, `SAMPLE_USER_PAGES`), 276 / 276 same on the public copy; `--viewer-pages realdata` 30 of them as admin.
 
+## Diffusion's file pages, their Ajax and encodings (`wip/diffusion-files-2`)
+
+From `rust-port` 3cabd53de4. `fallback-sweep.py --file-ajax` also posts, for each file at a branch tip, the requests its page makes: the blame (`blame/`) and the document of every engine "View Options" offers (`document/?as=<engine>&filePHID=…`). Before, on a copy seeded with `seed-diffusion-files.sh` (`--only '^/diffusion/|^/R[0-9]'`, four viewers): 414 URLs, 194 fall back (1656 requests, 776):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| a document engine Rust doesn't run | 140 | 560 | `/diffusion/2/document/files/README;acbc8b7a5b05…?as=source&filePHID=…` |
+| a form post (the blame) | 41 | 164 | `/diffusion/2/blame/files/src/main.c;acbc8b7a5b05…` |
+| Mercurial repositories | 5 | 20 | `/R1:53c316589a07…` |
+| a commit Git can't read | 4 | 16 | seeded |
+| unpublished commits | 2 | 8 | seeded |
+| a diff which isn't UTF-8 | 1 | 4 | `/diffusion/2/change/files/latin1.txt` |
+| a Git failure PHP rethrows | 1 | 4 | `/diffusion/2/browse/master/dir/a.txt;20fb56cd8ff0…` |
+
+Ported:
+
+1. **`blame/`** in the Phabricator style (`diffusion/blame_answer.rs`): PHP's Ajax answer, byte for byte: per line the "Skip Past This Commit" link, the author (profile picture, tooltip), the commit and the revision links, the epochs; `git blame` read with a cap and written to PHP's immutable cache as PHP writes it. Also for visitors.
+2. **`document/`** of Diffusion and **`/file/document/`**: every engine of the shared renderer (`files::render_response()`), and PHP's errors for an unknown engine or a file which doesn't exist. Also for visitors.
+3. **`?before=<commit>`**: the redirect to the file's previous commit (renames, `follow=first`/`created`).
+4. **`?encode=`** for ISO-8859-1 and Windows-1252 (mbstring's tables, PHP's message), on pages and documents; on `change/`, a hunk which isn't UTF-8 makes the change binary, or is converted from the repository's encoding.
+5. **JSON**: floats as `json_encode()` writes them, PHP's message for an empty list.
+
+After, on a fresh copy with the same seed (its new branch `json` adds 236 URLs): 650 URLs, 77 fall back (2600 requests, 308; per viewer 573 Rust / 77 PHP). On the 410 URLs both runs asked, 193 → 48:
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| JSON documents PHP formats with a message | 59 | 236 | `?as=json` of files which aren't JSON (`PhutilJSONParser`'s message) |
+| text which is not UTF-8 | 6 | 24 | `latin1.txt` without `encode` (PHP guesses with `mb_detect_encoding()`) |
+| Mercurial repositories | 5 | 20 | `/R1:53c316589a07…` |
+| a commit Git can't read | 4 | 16 | seeded |
+| unpublished commits | 2 | 8 | seeded |
+| a Git failure PHP rethrows | 1 | 4 | the file its commit deleted (PHP's 500) |
+
+What stays PHP's, and why: invalid JSON (the message quotes `PhutilJSONParser`, a port of jsonlint); text which isn't UTF-8 without `encode` (`mb_detect_encoding()`'s scoring among JIS, EUC-JP, SJIS and ISO-8859-1) and encodings other than ISO-8859-1 and Windows-1252; `before` with a line (PHP maps it through the raw diff) or through commits Diffusion hasn't imported; blames with SVN-style numeric identifiers, larger than 64 MiB, or whose authors' pictures PHP would compose; read-only installs (the blame cache write); `lint` and coverage (no copy has lint messages or coverage, so nothing to compare against); Remarkup whose marks PHP numbers when it fills its cache; files PHP's controller fails on (a deleted file at its deleting commit: PHP's 500); Mercurial.
+
+Evidence: `page-compare.py --viewer-pages diffusion-files` (132 pages: encodings, the `json` branch, `before`): alice 127 / 5 / 0, admin 127 / 5 / 0, a logged-out visitor of a public copy 102 / 30 / 0 (91 / 29 / 0 of 120 before), and the visitor's blame and documents of six files compared by hand (same, or left to PHP for the reasons above); the 41 blame URLs of the sweep compared byte for byte with the cache rows they write (same, with PHP's TTL and format), the 183 document URLs and 51 variants (`blame=off`, `highlight=`, encodings, unknown engines, missing files) same or left to PHP; `parity/ajax/diffusion-services.json` 8 / 4 / 0, `file-documents.json` 6 / 0 / 0, `file-notebooks.json` 7 / 0 / 0.
+
+Checks: `parity-all.sh` on two fresh copies (fab83, fab84), writes 1194 / 9 / 0 (1203), web-writes 2078 / 56 / 0 (2134); page-compare on a fresh copy alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4, on a public copy `anonymous` 56 / 5 / 0, `realdata-anonymous` 281 / 0 / 5 (D9115's).
+
 ## Differential's tail: what reviewers do on revision pages (`wip/differential-tail`)
 
 From `rust-port` 4befa005f6. The GET sweep had no Differential URL left (18 URLs / 72 requests, Mercurial, Git and Herald's), so the census widened to what a reviewer's browser sends from a revision page:
