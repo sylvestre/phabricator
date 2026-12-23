@@ -248,6 +248,54 @@ async fn load_inline_where<S: WebState>(
     Ok(inline)
 }
 
+/// `newCommentPreviewContent()` of `DifferentialRevisionEditEngine`: the
+/// viewer's draft inline comments `phids` which a comment form's preview
+/// publishes, reloaded (`withIDs()`, newest first) and drawn by
+/// `PHUIDiffInlineCommentPreviewListView` with their own markup engine, in
+/// `<div id="inline-comment-preview">`; nothing without any. Drafts with
+/// suggestions or of document engines are left to PHP.
+pub(crate) async fn preview_content<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    phids: &[String],
+) -> Result<String, PageError> {
+    if phids.is_empty() {
+        return Ok(String::new());
+    }
+    let mut inlines = Vec::with_capacity(phids.len());
+    for phid in phids {
+        let inline = load_inline_by_phid(state, viewer, phid).await?;
+        if inline.author_phid != viewer.user.phid || inline.transaction_phid.is_some() {
+            return Err(PageError::Fallback("previews of other inline comments"));
+        }
+        inlines.push(inline.view());
+    }
+    inlines.sort_by_key(|inline| std::cmp::Reverse(inline.id));
+    inlines.dedup_by_key(|inline| inline.id);
+    if inlines
+        .iter()
+        .any(|inline| inline.has_suggestion() || inline.has_document_engine())
+    {
+        return Err(PageError::Fallback(
+            "previews of inline comments with suggestions",
+        ));
+    }
+    let markup = changeset_inlines::markup(state, viewer, resources, &inlines).await?;
+    let author = (&viewer.user.phid, viewer.user.user_name.as_str());
+    let mut views = String::new();
+    for inline in &inlines {
+        views.push_str(&changeset_inlines::render_preview_detail(
+            resources, author, &markup, inline,
+        )?);
+    }
+    Ok(phutil_tag(
+        "div",
+        &Attrs::new().with("id", "inline-comment-preview"),
+        Some(&views),
+    ))
+}
+
 /// The revision with this ID, if the viewer can see it; PHP fails on the
 /// others.
 async fn visible_revision<S: WebState>(
@@ -1265,6 +1313,35 @@ async fn done<S: WebState>(
     })))
 }
 
+/// `refdelete` before its confirmation: PHP's dialog, which it draws
+/// before loading the comment (the preview's workflow); other requests
+/// are PHP's.
+async fn confirm_deletion<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    if !request.exists("__wflow__") || crate::workflow::is_quicksand(request) {
+        return Err(PageError::Fallback("the confirmation of a deletion"));
+    }
+    // `addHiddenInput('id', getInt('id'))`: `null` renders no value.
+    let id = int_param(request, "id")?;
+    let dialog = crate::phui::views::Dialog {
+        title: "Really delete comment?".to_owned(),
+        submit_uri: Some(request.uri.path().to_owned()),
+        hidden: vec![
+            ("id".to_owned(), id.map(|id| id.to_string())),
+            ("op".to_owned(), Some("refdelete".to_owned())),
+        ],
+        paragraphs: vec!["Delete this inline comment?".to_owned()],
+        submit: Some("Delete".to_owned()),
+        cancel_uri: "#".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    crate::workflow::dialog(state, viewer, request, &dialog).await
+}
+
 /// `delete`, `undelete`, `refdelete` (confirmed), `cancel` and `draft` of
 /// the viewer's draft on revision `revision_id`.
 async fn edit_draft<S: WebState>(
@@ -1276,8 +1353,12 @@ async fn edit_draft<S: WebState>(
 ) -> Result<Response, PageError> {
     // isFormPost(): otherwise the dialog asks first.
     let confirmed = request.exists("__form__") && !request.exists("__via__");
-    if op == "refdelete" && !confirmed {
+    if op == "refdelete" && request.exists("__hisec__") {
+        // Not a form post for PHP (`isFormPost()`) whatever `__form__`.
         return Err(PageError::Fallback("the confirmation of a deletion"));
+    }
+    if op == "refdelete" && !confirmed {
+        return confirm_deletion(state, viewer, request).await;
     }
     if op == "cancel" && !request.bool("hasContentState") {
         // updateCommentContentState() throws.

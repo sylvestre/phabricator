@@ -426,14 +426,30 @@ async fn raw_diffs_are_stored_and_redirected_to() {
         "attach"
     );
 
-    // Without a repository, PHP makes a unified diff.
+    // Without a repository, a unified diff.
     test_db
         .execute(
-            "UPDATE `{ns}_differential`.differential_diff SET repositoryPHID = NULL WHERE id = 9",
+            "UPDATE `{ns}_differential`.differential_diff SET repositoryPHID = NULL WHERE id = 7",
         )
         .await;
-    let response = get(&test_db, "/D1?download=true").await;
-    assert_eq!(fallback_reason(&response), "raw diffs as unified diffs");
+    let response = get(&test_db, "/D1?download=true&id=7").await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    let data: Vec<u8> = phab_db::sqlx::query_scalar(&format!(
+        "SELECT b.data FROM {} f JOIN {} b ON b.id = f.storageHandle ORDER BY f.id DESC LIMIT 1",
+        database.table("file", "file"),
+        database.table("file", "file_storageblob")
+    ))
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(data).unwrap(),
+        format!(
+            "Index: src/a.c\n{}\n--- src/a.c\n+++ src/a.c\n@@ -1,2 +1,2 @@\n int x;\n-int y = \
+             1;\n+int y = 2;\n",
+            "=".repeat(67)
+        )
+    );
     test_db.drop_databases().await;
 }
 

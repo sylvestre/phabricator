@@ -323,7 +323,7 @@ impl Inline {
         self.content_state()["hasSuggestion"] == json!(true)
     }
 
-    fn has_document_engine(&self) -> bool {
+    pub(crate) fn has_document_engine(&self) -> bool {
         self.attributes
             .get("documentEngineKey")
             .is_some_and(|key| !key.is_null())
@@ -1578,6 +1578,140 @@ fn render_detail(
         ),
     );
     Ok(format!("{anchor_tag}{markup}{summary}"))
+}
+
+/// `PHUIDiffInlineCommentDetailView::render()` with `setPreview(true)`,
+/// as `PHUIDiffInlineCommentPreviewListView` draws a draft of the viewer
+/// below a comment form's preview: not editable, without an owner
+/// (`setObjectOwnerPHID()` of nothing), its side unknown, with the
+/// "View" link and the "Delete" button instead of the menu.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the preview detail view in PHP's order: its link, done state, tag, delete button and metadata"
+)]
+pub(crate) fn render_preview_detail(
+    resources: &mut Resources,
+    (viewer, author): (&Phid, &str),
+    markup: &HashMap<String, String>,
+    inline: &Inline,
+) -> Result<String, PageError> {
+    if inline.synthetic_author.is_some() || inline.ghost.is_some() || &inline.author != viewer {
+        return Err(unsupported("previews of other inline comments"));
+    }
+    resources.require("phui-inline-comment-view-css");
+    let mut metadata = inline.metadata(false);
+    metadata.insert("on_right".to_owned(), Value::Null);
+    let mut classes = vec!["differential-inline-comment", "inline-comment-preview"];
+    let view_link = javelin_tag(
+        resources,
+        "a",
+        Attrs::new()
+            .with("class", "inline-button-divider pml msl")
+            .with("meta", json!({"inlineCommentID": inline.id.to_string()}))
+            .with("sigil", "differential-inline-preview-jump"),
+        Some("View"),
+    );
+    if inline.reply_to.is_some() {
+        classes.push("inline-comment-is-reply");
+    }
+    // The viewer's draft, which they may mark done: its state, without
+    // the checkbox.
+    let (is_done, draft_state) = match inline.fixed_state() {
+        "draft" => (true, true),
+        "undraft" => (false, true),
+        "done" => (true, false),
+        _ => (false, false),
+    };
+    if is_done {
+        classes.push("inline-is-done");
+    }
+    if draft_state {
+        classes.push("inline-state-is-draft");
+    }
+    let done = if is_done {
+        let icon = Icon::new("fa-check sky msr").render(resources);
+        div("done-label button-done", &format!("{icon}Done"))
+    } else {
+        div("done-label button-not-done", "Not Done")
+    };
+    let body_html = markup
+        .get(&inline.content)
+        .ok_or(unsupported("inline comments Rust hasn't marked up"))?;
+    if inline.is_draft() {
+        classes.push("inline-state-is-draft");
+    }
+    let draft_text = slim_tag("Unsubmitted", "red", "mml inline-draft-text").render(resources);
+    let group_left = div(
+        "inline-head-left",
+        &format!("{}{draft_text}", escape(author)),
+    );
+    // `PHUIButtonBarView` of the "Delete" button (`setMustCapture()`).
+    resources.require("phui-button-bar-css");
+    resources.require("phui-button-css");
+    resources.require("phui-button-simple-css");
+    resources.init_behavior("phabricator-tooltips");
+    resources.require("aphront-tooltip-css");
+    let delete = crate::phui::javelin_tag_lazy(
+        resources,
+        "a",
+        Attrs::new()
+            .with("class", "button has-icon phui-button-default ")
+            .with("role", "button")
+            .with("sigil", "has-tooltip differential-inline-delete")
+            .with("meta", json!({"tip": "Delete"}))
+            .with("mustcapture", true),
+        |resources| {
+            let icon = Icon::new("fa-trash-o").render(resources);
+            Some(format!("<span class=\"aural-only\">Delete</span>{icon}"))
+        },
+    );
+    let actions = TagView {
+        classes: vec!["inline-button-divider".to_owned()],
+        ..TagView::default()
+    }
+    .render(
+        resources,
+        "span",
+        Attrs::new().with("class", "phui-button-bar phui-button-bar-borderless"),
+        Some(&delete),
+    );
+    let group_right = div("inline-head-right", &format!("{done}{view_link}{actions}"));
+    let snippet = phab_core::text::truncate(&inline.content, None, Some(96));
+    metadata.insert("snippet".to_owned(), json!(format!("{author}: {snippet}")));
+    metadata.insert("menuItems".to_owned(), json!([]));
+    let head = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", "differential-inline-comment-head grouped")
+            .with("sigil", "differential-inline-header"),
+        Some(&format!("{group_left}{group_right}")),
+    );
+    let body = div(
+        "differential-inline-comment-content",
+        &div("phabricator-remarkup", body_html),
+    );
+    let markup = javelin_tag(
+        resources,
+        "div",
+        Attrs::new()
+            .with("class", classes.join(" "))
+            .with(
+                "sigil",
+                "differential-inline-comment differential-inline-comment-preview",
+            )
+            .with("meta", Value::Object(metadata)),
+        Some(&format!("{head}{body}")),
+    );
+    let summary = div(
+        "differential-inline-summary",
+        &format!(
+            "<strong>{}</strong> {}",
+            escape(&format!("{author}:")),
+            escape(&snippet)
+        ),
+    );
+    Ok(format!("{markup}{summary}"))
 }
 
 /// `PHUIDiffRevealIconView`.

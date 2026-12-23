@@ -1313,17 +1313,7 @@ pub(crate) async fn render<S: WebState>(
     let ai_change = crate::ai_change::load(database, &revision).await?;
     let ai_change_diff = crate::ai_change::approvable_diff(&ai_change, &revision, user);
     let ai_box = ai_box::load(state, viewer, &revision, &ai_change).await?;
-    if exists(
-        state,
-        "file",
-        "file_attachment",
-        "objectPHID = ?",
-        &[revision.phid.as_str()],
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("referenced files"));
-    }
+    let files = referenced_files(state, &revision.phid).await?;
     if exists(
         state,
         "flag",
@@ -1792,6 +1782,8 @@ pub(crate) async fn render<S: WebState>(
                     }),
                 muted,
                 projects: &projects,
+                files: &files,
+                chrome: &chrome,
                 subscribers: &subscribers,
                 viewer: &user.phid,
                 logged_out,
@@ -2395,6 +2387,150 @@ fn diff_detail_box(resources: &mut Resources, tabs: Vec<DetailTab<'_>>) -> Strin
     detail.render(resources)
 }
 
+/// `$visible_limit` of `PhabricatorFilesCurtainExtension`.
+const VISIBLE_FILES: usize = 8;
+
+/// `$exact_limit`: past it, "View All Files" without a count.
+const EXACT_FILES: usize = 100;
+
+/// The panel's files: the first eight, and how many attachments loaded
+/// (at most 101).
+struct ReferencedFiles {
+    visible: Vec<ReferencedFile>,
+    loaded: usize,
+}
+
+/// A file of the "Referenced Files" panel: the attachment's date, the
+/// file's ID and name.
+struct ReferencedFile {
+    id: i64,
+    name: String,
+    epoch: i64,
+}
+
+impl ReferencedFile {
+    /// `PHUICurtainObjectRefView` of the file's handle (`F<id>: <name>`,
+    /// `FileTypeIcon::getFileIcon()`'s icon for a raw diff), with the
+    /// attachment's date.
+    fn render(&self, resources: &mut Resources, chrome: &Chrome) -> String {
+        let uri = format!("/F{}", self.id);
+        TagView::default().render_lazy(
+            resources,
+            "div",
+            Attrs::new().with("class", "phui-curtain-object-ref-view"),
+            |resources| {
+                resources.require("phui-curtain-object-ref-view-css");
+                let epoch = chrome.dual_datetime(resources, self.epoch);
+                let epoch = phutil_tag(
+                    "tr",
+                    &Attrs::new(),
+                    Some(&phutil_tag(
+                        "td",
+                        &Attrs::new().with("class", "phui-curtain-object-ref-view-epoch-cell"),
+                        Some(&epoch),
+                    )),
+                );
+                let icon = Icon::new("fa-file-text-o").render(resources);
+                let image = javelin_tag(
+                    resources,
+                    "a",
+                    Attrs::new()
+                        .with("href", &uri)
+                        .with("class", "phui-curtain-object-ref-view-icon-image")
+                        .with("aural", false),
+                    Some(&icon),
+                );
+                let title = format!(
+                    r#"<a href="{uri}" class="phui-handle">F{}: {}</a>"#,
+                    self.id,
+                    escape(&self.name)
+                );
+                let row = phutil_tag(
+                    "tr",
+                    &Attrs::new().with("class", "phui-curtain-object-ref-view-with-content"),
+                    Some(&format!(
+                        "{}{}",
+                        phutil_tag(
+                            "td",
+                            &Attrs::new()
+                                .with("rowspan", "2")
+                                .with("class", "phui-curtain-object-ref-view-image-cell"),
+                            Some(&image),
+                        ),
+                        phutil_tag(
+                            "td",
+                            &Attrs::new().with("class", "phui-curtain-object-ref-view-title-cell"),
+                            Some(&title),
+                        ),
+                    )),
+                );
+                Some(phutil_tag(
+                    "table",
+                    &Attrs::new(),
+                    Some(&phutil_tag(
+                        "tbody",
+                        &Attrs::new(),
+                        Some(&format!("{row}{epoch}")),
+                    )),
+                ))
+            },
+        )
+    }
+}
+
+/// The files attached to the revision (`PhabricatorFileAttachmentQuery`,
+/// newest first): the raw diffs "Download Raw Diff" stores, attached in
+/// the `attach` mode, which lets whoever sees the revision see them.
+/// Past eight, the "View All" link. Other modes among the eight shown
+/// (the "File Not Attached" check) and files which are gone, deleted or
+/// which `FileTypeIcon` gives another icon go to PHP.
+async fn referenced_files<S: WebState>(
+    state: &S,
+    revision: &Phid,
+) -> Result<ReferencedFiles, PageError> {
+    let database = state.database();
+    let rows = phab_db::sqlx::query(&format!(
+        "SELECT a.attachmentMode, a.dateCreated, f.id, f.name, f.isDeleted FROM {} a \
+         LEFT JOIN {} f ON f.phid = a.filePHID WHERE a.objectPHID = ? ORDER BY a.id DESC LIMIT ?",
+        database.table("file", "file_attachment"),
+        database.table("file", "file")
+    ))
+    .bind(revision.as_str())
+    .bind(EXACT_FILES as u64 + 1)
+    .fetch_all(database.pool())
+    .await
+    .map_err(DbError::from)?;
+    let mut files = Vec::new();
+    for row in rows.iter().take(VISIBLE_FILES) {
+        // "D123.1692295858.diff": `FileTypeIcon` has no icon for `diff`.
+        let raw_diff = |name: &str| {
+            name.rsplit_once('.')
+                .is_some_and(|(_, extension)| extension == "diff")
+                && !name.contains('/')
+                && name.starts_with('D')
+        };
+        match (
+            rows::text(row, "attachmentMode")?.as_str(),
+            rows::opt_int(row, "id")?,
+            rows::opt_text(row, "name")?,
+            rows::opt_int(row, "isDeleted")?,
+        ) {
+            ("attach", Some(id), Some(name), Some(0)) if raw_diff(&name) => {
+                files.push(ReferencedFile {
+                    id,
+                    name,
+                    epoch: rows::int(row, "dateCreated")?,
+                });
+            }
+            _ => return Err(PageError::Fallback("referenced files")),
+        }
+    }
+    Ok(ReferencedFiles {
+        visible: files,
+        loaded: rows.len(),
+    })
+}
+
 /// What the curtain shows.
 struct CurtainFacts<'a> {
     revision: &'a Revision,
@@ -2409,6 +2545,9 @@ struct CurtainFacts<'a> {
     auto_subscribed: bool,
     muted: bool,
     projects: &'a [Phid],
+    /// The "Referenced Files" panel's files.
+    files: &'a ReferencedFiles,
+    chrome: &'a Chrome,
     subscribers: &'a [Phid],
     viewer: &'a Phid,
     /// A logged-out visitor: "New Changes", "Subscribe", "Mute
@@ -2615,14 +2754,38 @@ fn curtain(
         )
     };
     panels.push(("Tags", tags));
+    let mut refs = String::new();
+    for file in &facts.files.visible {
+        refs.push_str(&file.render(resources, facts.chrome));
+    }
+    // "View All N Files": the tail of the list.
+    let mut tail = String::new();
+    if facts.files.visible.len() < facts.files.loaded {
+        let text = if facts.files.loaded > EXACT_FILES {
+            "View All Files".to_owned()
+        } else {
+            format!("View All {} Files", facts.files.loaded)
+        };
+        // `PHUILinkView`, an `AphrontTagView`: its empty class is kept.
+        let link = format!(
+            r#"<a href="/file/ui/curtain/list/{}/" class="" data-sigil="workflow">{}</a>"#,
+            escape(revision.phid.as_str()),
+            escape(&text)
+        );
+        tail = div("phui-curtain-object-ref-list-view-tail", &link);
+    }
     resources.require("phui-curtain-object-ref-view-css");
-    let empty = TagView::default().render(
+    if refs.is_empty() {
+        refs = div("phui-curtain-object-ref-list-view-empty", "None");
+    }
+    refs.push_str(&tail);
+    let files = TagView::default().render(
         resources,
         "div",
         Attrs::new().with("class", "phui-curtain-object-ref-list-view"),
-        Some(&div("phui-curtain-object-ref-list-view-empty", "None")),
+        Some(&refs),
     );
-    panels.push(("Referenced Files", empty));
+    panels.push(("Referenced Files", files));
     // `sortSubscriberPHIDs()`: the viewer first, then by name.
     let mut subscribers: Vec<(bool, String, &Phid)> = Vec::new();
     for subscriber in facts.subscribers {

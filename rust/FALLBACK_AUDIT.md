@@ -490,6 +490,38 @@ Evidence: `page-compare.py --viewer-pages diffusion-files` (132 pages: encodings
 
 Checks: `parity-all.sh` on two fresh copies (fab83, fab84), writes 1194 / 9 / 0 (1203), web-writes 2078 / 56 / 0 (2134); page-compare on a fresh copy alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4, on a public copy `anonymous` 56 / 5 / 0, `realdata-anonymous` 281 / 0 / 5 (D9115's).
 
+## Differential's tail: what reviewers do on revision pages (`wip/differential-tail`)
+
+From `rust-port` 4befa005f6. The GET sweep had no Differential URL left (18 URLs / 72 requests, Mercurial, Git and Herald's), so the census widened to what a reviewer's browser sends from a revision page:
+
+- `fallback-sweep.py --ajax`: for every revision with diffs and each default viewer who sees it (`/D<id>` without "You Shall Not Pass" or 404), the changeset loads of each diff (2up and 1up), `?vs=` comparisons (by path, `<id>/-1` otherwise), Show Context with the ranges the first answers carry, Show Older (`viewData` in the page's order, `getSortKey()`), hovercards, `?after=` of timelines past 100 transactions, the raw, history and quote dialogs of the last 300 comments, `/differential/preview/`, then the view options (`highlight`, `encoding`, `renderer`, `hidden`, `engine`, `discard`) and the comment preview, one at a time (they save view state and drafts).
+- `fallback-sweep.py --write-corpus USER[:author]`: a `web-write-parity.py` corpus of what the JavaScript posts (`DiffInline.js`, `behavior-comment-actions.js`) on the real revisions: inline comments created on either side, in both renderers, replies, hide and show, done, a draft's edit, save, cancel, delete, undelete, the preview's delete confirmation and its confirmed delete, comments, comments publishing drafts, previews (with the page's `viewData`), with an inline draft and with an accept, reviewers, subscribers and tags added, and the actions of the author and of reviewers.
+- The GET sweep also asks each revision's raw diffs (`?download=true`, every diff), every comparison its history offers and each diff's changeset list.
+
+Before (old binary; the Ajax sweep's first run also asked revisions the viewer can't see, 302 requests of artefacts set aside here): Ajax 432 requests fall back: `engine=source` (238, "view state changes Rust doesn't render"), changesets with comments whose context PHP fails to read (148, PHP's `TypeError`), Show Older with view data in the wrong order (40, the sweep's), previews on drafts (6). Writes on real data, alice's corpus: 430 same, 17 left to PHP ("previews of inline comments"). GET, widened: 187 URLs / 680 requests, of which the raw diffs of revisions without a Git or Mercurial repository (148 / 567, "raw diffs as unified diffs"), the revision pages after the sweep's own downloads (12 / 32, "referenced files"), the changeset list of diffs without a revision (9, PHP fails on its crumbs).
+
+Ported:
+
+1. **Previews with draft inline comments** (`web_edit.rs`, `inline_edit.rs::preview_content`, `changeset_inlines.rs::render_preview_detail`, `apps/differential/src/edit.rs`, `edit/inlines.rs`): the editor's captured transactions sorted as `sortTransactions()` sorts them (the comment after the others, the inline comments last), "added inline comments" in the timeline, and `previewContent`, the drafts' `PHUIDiffInlineCommentPreviewListView` (`inline-comment-preview`; each draft's `PHUIDiffInlineCommentDetailView` in preview mode: "View" jump, done state, "Unsubmitted", the delete button), its metadata numbered after the editor's markup passes and before the events, as PHP numbers it. Drafts with suggestions or document engines stay PHP's.
+2. **The preview's delete confirmation** (`inline_edit.rs::confirm_deletion`): `refdelete` without `__form__` answers "Really delete comment?" before the comment loads, as PHP does.
+3. **PHP's exception dialog in changeset Ajax answers** (`changeset_view.rs`): the `TypeError` PHP throws on the context of comments on some deleted files, answered as PHP answers it when no view state is to be saved.
+4. **Download Raw Diff without a Git or Mercurial repository** (`raw_diff.rs`, `phab_diff::git_patch::to_unified_diff`): `toUnifiedDiff()` (`Index:`, the `=` rule, `---`/`+++` with the new path on both lines for moves, changes without hunks left out), stored and redirected to as the Git path is. Empty raw diffs stay PHP's.
+5. **"Referenced Files" on the revision page** (`revision_view/mod.rs`): the raw diffs those downloads attach (24 hours, `attach` mode, so whoever sees the revision sees them) made every page of the revision PHP's until the file expired. The panel now lists them (`PHUICurtainObjectRefView`: `F<id>: <name>`, the file icon, the attachment's date), newest first, eight at most, then "View All N Files". Other attachment modes, other files and files gone or deleted stay PHP's.
+
+Evidence: `parity/web-writes/previews-alice.json` (+9: one and two drafts on D3, a done one, a reply, mentions, with an accept, the author's own, real data on D9131 and D9155), `differential-inline-editor-alice.json` (+4: the confirmation with and without an ID, on real data, confirmed), `raw-files.json` (+12: unified raw diffs of real revisions, older diffs, deleted files; revision pages with one, two and ten raw diffs referenced, and another mode, left to PHP), `parity/ajax/inline-changesets.json` (+5, PHP's `TypeError`); every unified raw diff of the dump (148: 146 same, 2 empty ones left to PHP); the write census on half of the real revisions (alice, 749 scenarios): 749 same.
+
+After:
+
+| | before | after |
+|---|---|---|
+| Ajax, requests (fab67, 12,186 asked) | 432 | 272: `engine=source` 238, view state changes PHP fails on 28, previews on drafts 6 (the 40 of the sweep's view data are Rust's in the page's order) |
+| writes on real data, alice | 430 same / 17 PHP | 749 same / 0 PHP |
+| GET widened, URLs / requests (6,117 URLs, fab67) | 187 / 680 | 30 / 88: the 18 URLs of before (Mercurial, Git, Herald), PHP's failing changeset lists 9, empty raw diffs 3 |
+
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159; the new "another mode" scenario is the one more left to PHP); page-compare on fresh copies alice 855 / 5 / 4, admin 916 / 12 / 4, common 64 / 15 / 0, `realdata` 416 / 0 / 4, anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT D9115's); no page was added to `realdata`: what this branch ports is Ajax answers and writes, checked by the corpora above.
+
+What stays PHP's, and why: `engine=source` and the other document engines the viewer picks (238 requests; the engines are `files/engines.rs`, `wip/diffusion-files-2`'s); the view state changes of the changesets PHP fails on (28, D9124: PHP saves the view state then throws, an order Rust would have to copy write for write); previews on draft revisions (6: the draft's notices in the preview); Show Older without the page's view data; the changeset lists of diffs without a revision (PHP fails); empty raw diffs; files referenced in other modes.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

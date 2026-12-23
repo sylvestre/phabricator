@@ -16,7 +16,8 @@ transcript, repository (home, browse, history, branches, tags, manage),
 Harbormaster buildable, the change details of edited summaries and test
 plans, the history of edited comments, every feed story, and the main
 lists; then the pages real users reach from those (`widened()`: changeset
-comparisons and raw files, the pages of Git working copies and of their
+comparisons and raw files, the revisions' raw diffs, every comparison of
+their history tables and each diff's changeset list, the pages of Git working copies and of their
 commits and paths, Herald transcripts' side pages, users' activity log
 entries, "Manage" pages and profile links). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
 from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
@@ -37,6 +38,17 @@ page of a fresh copy falls back for that reason alone.
 blame of the source view, each engine's `document/` of "View Options"),
 as Rust's page of each file at a branch tip names them for the first
 viewer, posted as `JX.Request` posts them.
+
+`--ajax` asks instead what a reviewer's browser asks on the revision
+pages (`ajax_requests()`): the Ajax loads of every changeset of each
+revision's diffs (side by side and unified, the comparisons of `?vs=`,
+then "Show Context" with the ranges the first answers offer), the
+timeline's "Show Older", the hovercards of the revision and its author,
+the remarkup previews and the transaction dialogs, then the view options a
+reviewer picks (highlighting, encoding, renderer, hiding) and the comment
+form's preview, which save the viewer's view state and comment draft: a
+copy only. These are posts with the viewer's CSRF token (from PHP's `/D1`), as
+`JX.Request` sends them.
 
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
@@ -239,6 +251,23 @@ def widened(kinds, revisions, users):
                 "JOIN phabricator_differential.differential_changeset l "
                 f"ON l.filename = r.filename AND l.diffID = {int(diffs[0])} "
                 f"WHERE r.diffID = {int(diffs[-1])} ORDER BY r.id")]
+    # The revision page's other links: "Download Raw Diff" of each diff
+    # (which stores the patch as a file, then redirects to it), every
+    # comparison the history table offers (each diff against the latest,
+    # and against the one before it), and each diff's changeset list.
+    kinds["revision download"] = []
+    kinds["revision ?vs= pairs"] = []
+    for rev, diffs in revisions:
+        diffs = [d for d in (diffs or "").split(",") if d and d != "NULL"]
+        if not diffs:
+            continue
+        kinds["revision download"].append(f"/D{rev}?download=true")
+        kinds["revision download"] += [f"/D{rev}?id={d}&download=true" for d in diffs[:-1]]
+        pairs = {(old, diffs[-1]) for old in diffs[1:-1]}
+        pairs |= {(diffs[i - 1], diffs[i]) for i in range(1, len(diffs) - 1)}
+        kinds["revision ?vs= pairs"] += [f"/D{rev}?vs={a}&id={b}" for a, b in sorted(pairs)]
+    kinds["diff changesets"] = [f"/differential/diff/{d}/changesets/" for (d,) in query(
+        "SELECT id FROM phabricator_differential.differential_diff ORDER BY id")]
     kinds["changeset raw file"] = [
         f"/differential/changeset/?view={side}&ref={c}"
         for c, change in query(
@@ -297,36 +326,413 @@ def widened(kinds, revisions, users):
         f"/calendar/?invited={name}")]
 
 
-# Run in the copy's nginx container for each request (`id cookie path`):
-# prints the id, the status, the reason of Rust's answer and whether it is
-# in the Phabricator style (`X-Phab-Style`).
+def ajax_requests():
+    """The Ajax requests of a reviewer's browser on the revision pages, as
+    `(revision, kind, path, fields)`, grouped in phases: the second phase's "Show
+    Context" ranges come from the first's answers (`{ranges}`), the last
+    phase saves view state. `JX.Request` adds `__ajax__`, `__metablock__`
+    and the CSRF token (`ask_ajax()`)."""
+    revisions = query(
+        "SELECT r.id, r.phid, r.authorPHID, GROUP_CONCAT(d.id ORDER BY d.id) "
+        "FROM phabricator_differential.differential_revision r "
+        "JOIN phabricator_differential.differential_diff d ON d.revisionID = r.id "
+        "GROUP BY r.id ORDER BY r.id")
+    changesets = collections.defaultdict(list)
+    for cid, diff, filename in query(
+            "SELECT c.id, c.diffID, c.filename FROM phabricator_differential.differential_changeset c "
+            "JOIN phabricator_differential.differential_diff d ON d.id = c.diffID "
+            "WHERE d.revisionID IS NOT NULL ORDER BY c.id"):
+        changesets[diff].append((cid, filename))
+    first, last = [], []
+    workflow = {"__wflow__": "true"}
+    for rev, phid, author, diffs in revisions:
+        diffs = diffs.split(",")
+        latest = diffs[-1]
+        for diff in diffs:
+            for cid, _ in changesets[diff]:
+                for device in ("2up", "1up"):
+                    kind = "changeset" if diff == latest else "changeset ?id="
+                    first.append((rev, f"{kind} {device}", "/differential/changeset/",
+                                  {**workflow, "ref": cid, "device": device}))
+        if len(diffs) > 1:
+            by_name = dict((name, cid) for cid, name in changesets[diffs[0]])
+            for cid, name in changesets[latest]:
+                if name in by_name:
+                    first.append((rev, "changeset ?vs=", "/differential/changeset/",
+                                  {**workflow, "ref": f"{cid}/{by_name[name]}",
+                                   "device": "2up"}))
+                else:
+                    first.append((rev, "changeset ?vs= -1", "/differential/changeset/",
+                                  {**workflow, "ref": f"{cid}/-1", "device": "2up"}))
+        # The page's order (`getSortKey()`: by path, headers first).
+        ids = ",".join(str(cid) for cid, _ in sorted(
+            changesets[latest], key=lambda c: (c[1].replace(".h", ".!h").encode(), c[0])))
+        view = json_text({"left": latest, "right": latest, "old": ids, "new": ids})
+        first.append((rev, "show older", f"/transactions/showolder/{phid}/"
+                      f"?quoteTargetID=UQ0_2&quoteRef=D{rev}", {**workflow, "viewData": view}))
+        first.append((rev, "hovercard", "/search/hovercard/", {
+            "cards[0][objectPHID]": phid, "cards[1][objectPHID]": author}))
+        # View options (`PhabricatorChangesetViewStateEngine`), on the
+        # first changeset of the latest diff: they save view state.
+        if changesets[latest]:
+            cid = changesets[latest][0][0]
+            for option in ({"highlight": "python"}, {"highlight": "text"},
+                           {"encoding": "ISO-8859-1"}, {"renderer": "1up"},
+                           {"renderer": "2up"}, {"hidden": "1"}, {"hidden": "0"},
+                           {"engine": "source"}, {"discard": "1"}):
+                key = next(iter(option))
+                last.append((rev, f"view option {key}", "/differential/changeset/",
+                             {**workflow, "ref": cid, "device": "2up", **option}))
+    # Long timelines: the page after the first hundred transactions.
+    for rev, phid, after in query(
+            "SELECT (SELECT r.id FROM phabricator_differential.differential_revision r "
+            "WHERE r.phid = t.objectPHID), objectPHID, (SELECT t2.id FROM phabricator_differential.differential_transaction t2 "
+            "WHERE t2.objectPHID = t.objectPHID ORDER BY t2.id DESC LIMIT 99, 1) "
+            "FROM phabricator_differential.differential_transaction t GROUP BY objectPHID "
+            "HAVING COUNT(*) > 100"):
+        first.append((rev, "show older ?after=", f"/transactions/showolder/{phid}/?after={after}",
+                      {**workflow, "viewData": "{}"}))
+    # The timeline's dialogs of comments, and the previews of the
+    # comment form and of inline comments.
+    for rev, xphid in query(
+            "SELECT r.id, c.transactionPHID "
+            "FROM phabricator_differential.differential_transaction_comment c "
+            "JOIN phabricator_differential.differential_revision r ON r.phid = c.revisionPHID "
+            "WHERE c.transactionPHID IS NOT NULL AND c.changesetID IS NULL "
+            "ORDER BY c.id DESC LIMIT 300"):
+        for dialog in ("raw", "history", "quote"):
+            first.append((rev, f"transaction {dialog}", f"/transactions/{dialog}/{xphid}/",
+                          {**workflow}))
+    for rev, _, _, _ in revisions[::max(1, len(revisions) // 60)]:
+        first.append((rev, "preview", "/differential/preview/", {**workflow, "text": f"See D{rev}."}))
+        # The comment form's preview, which saves the comment's draft.
+        last.append((rev, "comment preview", f"/differential/revision/edit/{rev}/comment/", {
+            "__form__": "1", "__preview__": "1", "draft.version": "1000000",
+            "editengine.actions": "[]", "comment": f"Looks fine, see D{rev}.",
+            "comment_metadata": "{}"}))
+    return first, last
+
+
+DRAFT = (
+    "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, "
+    "transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, "
+    "contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, "
+    "lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) "
+    "SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, "
+    "'Nit: rename this.', '{{\"source\":\"legacy\",\"params\":[]}}', 0, 1, 1, '{{D{rev}}}', "
+    "{changeset}, {is_new}, {line}, 0, NULL, 0, {reply}, '{{\"editing\":{editing}}}' "
+    "FROM phabricator_user.user u WHERE u.userName = '{user}'")
+
+
+def write_corpus(user, author=False):
+    """A web-write corpus of what a reviewer (`user`) does on every revision
+    of the copy's real data (the revisions imported from Mozilla's
+    Phabricator, by users other than the seeded ones), for
+    `web-write-parity.py` run with `user`'s session, posted as the
+    revision page's scripts post them (`DiffInline.js`: `JX.Request` for
+    new comments, replies, restores and drafts, `JX.Workflow` for the
+    others): the inline editor's operations on each revision's changesets
+    (new comments on either side and unified, replies, hiding published
+    ones, then on a draft of `user`'s: opening, typing, saving,
+    cancelling, deleting, restoring, deleting from the preview with its
+    confirmation, marking done), and the comment form's previews,
+    comments, comments publishing a draft, accepting and requesting
+    changes. With `author`, the revisions are `user`'s own and the
+    operations are an author's (marking reviewers' comments done,
+    replying)."""
+    seeded = ("alice", "bob", "carol", "dave", "admin")
+    rows = query(
+        "SELECT r.id, u.userName, d.id FROM phabricator_differential.differential_revision r "
+        "JOIN phabricator_user.user u ON u.phid = r.authorPHID "
+        "JOIN phabricator_differential.differential_diff d ON d.phid = r.activeDiffPHID "
+        "ORDER BY r.id")
+    scenarios = []
+    empty_state = {"hasContentState": "1", "text": "", "suggestionText": "",
+                   "hasSuggestion": "false"}
+
+    def inline(rev, name, fields, sql=None, workflow=True):
+        sent = {"__ajax__": "true", "__metablock__": "3"}
+        if workflow:
+            sent["__wflow__"] = "true"
+        scenario = {"name": f"realdata: D{rev}: {name}",
+                    "path": f"/differential/comment/inline/edit/{rev}/",
+                    "fields": {**sent, **fields}, "csrf_header": True}
+        # `JX.Request` sends its token in a header, and no `__form__`
+        # unless a dialog's form is submitted.
+        if "__form__" not in fields:
+            scenario["omit"] = ["__form__", "__csrf__"]
+        if sql:
+            scenario["sql"] = [sql]
+        scenarios.append(scenario)
+
+    def comment(rev, name, fields, sql=None):
+        scenario = {"name": f"realdata: D{rev}: {name}",
+                    "path": f"/differential/revision/edit/{rev}/comment/",
+                    "fields": {"editengine.actions": [], "comment_metadata": "{}", **fields}}
+        if sql:
+            scenario["sql"] = [sql]
+        scenarios.append(scenario)
+
+    def js_bool(value):
+        return "true" if value else "false"
+
+    for rev, owner, diff in rows:
+        if owner in seeded or (author and owner != user) or (not author and owner == user):
+            continue
+        hunks = query(
+            "SELECT c.id, c.changeType, MIN(h.oldOffset), MIN(h.newOffset) "
+            "FROM phabricator_differential.differential_changeset c "
+            "JOIN phabricator_differential.differential_hunk h ON h.changesetID = c.id "
+            f"WHERE c.diffID = {int(diff)} GROUP BY c.id ORDER BY c.id")
+        published = query(
+            "SELECT c.id, c.phid, c.changesetID, c.isNewFile, c.lineNumber, c.lineLength "
+            "FROM phabricator_differential.differential_transaction_comment c "
+            "JOIN phabricator_differential.differential_revision r ON r.phid = c.revisionPHID "
+            f"WHERE r.id = {int(rev)} AND c.changesetID IS NOT NULL "
+            "AND c.transactionPHID IS NOT NULL AND c.isDeleted = 0 ORDER BY c.id DESC LIMIT 2")
+        if not hunks:
+            continue
+        cid, change, old, new = hunks[0]
+        side_new = change != "3"
+        line = new if side_new else old
+        # `_newRequestData()` of a draft bound to its row.
+        mine = {"is_new": js_bool(side_new), "on_right": str(int(side_new)), "id": "990001"}
+        draft = DRAFT.format(rev=rev, changeset=cid, is_new=int(side_new), line=line,
+                             reply="NULL", editing="true", user=user)
+        draft_done = DRAFT.format(rev=rev, changeset=cid, is_new=int(side_new), line=line,
+                                  reply="NULL", editing="false", user=user)
+        if not author:
+            for renderer, length in (("2up", "0"), ("1up", "1")):
+                inline(rev, f"a new inline comment ({renderer}, {int(length) + 1} lines)", {
+                    "op": "new", "is_new": js_bool(side_new), "on_right": str(int(side_new)),
+                    "renderer": renderer, "changesetID": cid, "number": line,
+                    "length": length, **empty_state}, workflow=False)
+            for other in hunks[1:3]:
+                ocid, ochange, oold, onew = other
+                left = ochange in ("2", "3", "5")
+                inline(rev, f"a new inline comment on the {'left' if left else 'right'} side "
+                       f"of changeset {ocid}", {
+                           "op": "new", "is_new": js_bool(not left),
+                           "on_right": "0" if left else "1", "renderer": "2up",
+                           "changesetID": ocid, "number": oold if left else onew,
+                           "length": "0", **empty_state}, workflow=False)
+        for pid, pphid, pcid, pnew, pline, plength in published:
+            on_right = pnew
+            inline(rev, f"a reply to inline comment {pid}", {
+                "op": "new", "is_new": js_bool(pnew == "1"), "on_right": on_right,
+                "renderer": "2up", "changesetID": pcid, "replyToCommentPHID": pphid,
+                "number": pline, "length": plength, **empty_state}, workflow=False)
+            inline(rev, f"a quoting reply to inline comment {pid}", {
+                "op": "new", "is_new": js_bool(pnew == "1"), "on_right": on_right,
+                "renderer": "2up", "changesetID": pcid, "replyToCommentPHID": pphid,
+                "number": pline, "length": plength, **empty_state,
+                "text": "> Quoted.\n\n"}, workflow=False)
+            inline(rev, f"hide inline comment {pid}", {"op": "hide", "ids": pid})
+            inline(rev, f"show inline comment {pid}", {"op": "show", "ids": pid})
+            if author:
+                inline(rev, f"mark inline comment {pid} done", {"op": "done", "id": pid})
+            reply = DRAFT.format(rev=rev, changeset=pcid, is_new=pnew, line=pline,
+                                 reply=f"'{pphid}'", editing="true", user=user)
+            inline(rev, f"save a draft reply to inline comment {pid}", {
+                "op": "save", "is_new": js_bool(pnew == "1"), "on_right": on_right,
+                "renderer": "2up", "id": "990001", "hasContentState": "1", "text": "Agreed.",
+                "suggestionText": "", "hasSuggestion": "false"}, reply)
+            break
+        inline(rev, "open a draft's editor", {
+            "op": "edit", **mine, "renderer": "2up"}, draft)
+        inline(rev, "open a draft's editor with its state", {
+            "op": "edit", **mine, "renderer": "2up", "hasContentState": "1",
+            "text": "Nit: rename this.", "suggestionText": "", "hasSuggestion": "false"},
+            draft_done)
+        inline(rev, "type in a draft", {
+            "op": "draft", "id": "990001", "text": "Nit: rename.", "suggestionText": "",
+            "hasSuggestion": "false"}, draft, workflow=False)
+        for renderer in ("2up", "1up"):
+            inline(rev, f"save a draft ({renderer})", {
+                "op": "save", **mine, "renderer": renderer, "hasContentState": "1",
+                "text": "Nit: rename it.", "suggestionText": "", "hasSuggestion": "false"},
+                draft)
+        inline(rev, "cancel a draft's edit", {
+            "op": "cancel", **mine, "renderer": "2up", "hasContentState": "1",
+            "text": "Nit: rename this.", "suggestionText": "", "hasSuggestion": "false"}, draft)
+        inline(rev, "delete a draft", {"op": "delete", **mine, "renderer": "2up"}, draft_done)
+        inline(rev, "restore a deleted draft", {"op": "undelete", **mine, "renderer": "2up"},
+               draft_done.replace("}', 0, 1, 1, '{D", "}', 1, 1, 1, '{D"), workflow=False)
+        inline(rev, "delete a draft from the preview (the confirmation)", {
+            "op": "refdelete", "id": "990001"}, draft_done)
+        inline(rev, "delete a draft from the preview (confirmed)", {
+            "op": "refdelete", "id": "990001", "__form__": "1", "__dialog__": "1"}, draft_done)
+        inline(rev, "mark a draft done", {"op": "done", "id": "990001"}, draft_done)
+        comment(rev, "a comment", {"comment": "Thanks, looks good to me."})
+        comment(rev, "a comment publishing an inline draft", {"comment": "See inline."},
+                draft_done)
+        comment(rev, "an inline draft alone", {"comment": ""}, draft_done)
+        # The page's view data (`DifferentialRevisionViewController`): the
+        # diff on both sides, its changesets newest first.
+        ids = ",".join(c for (c,) in query(
+            "SELECT id FROM phabricator_differential.differential_changeset "
+            f"WHERE diffID = {int(diff)} ORDER BY id DESC"))
+        view = json_text({"left": diff, "right": diff, "old": ids, "new": ids})
+        preview = {"__ajax__": "true", "__metablock__": "3", "__preview__": "1",
+                   "draft.version": "1000000", "viewData": view}
+        comment(rev, "a comment preview", {**preview, "comment": "Half writ"})
+        comment(rev, "a comment preview with an inline draft", {
+            **preview, "comment": "See inline."}, draft_done)
+        comment(rev, "a preview of an accept with an inline draft", {
+            **preview, "comment": "", "editengine.actions": [
+                {"type": "accept", "value": True, "initialValue": None}]}, draft_done)
+        def edge_list(kind):
+            return [dst for (dst,) in query(
+                "SELECT e.dst FROM phabricator_differential.edge e "
+                "JOIN phabricator_differential.differential_revision r ON r.phid = e.src "
+                f"WHERE r.id = {int(rev)} AND e.type = {kind} ORDER BY e.seq, e.dst")]
+        reviewers = [phid for (phid,) in query(
+            "SELECT v.reviewerPHID FROM phabricator_differential.differential_reviewer v "
+            "JOIN phabricator_differential.differential_revision r ON r.phid = v.revisionPHID "
+            f"WHERE r.id = {int(rev)} AND v.reviewerStatus != 'resigned' ORDER BY v.id")]
+        # The comment form's tokenizers post their whole list, the tokens
+        # the page drew as its initial value.
+        for key, current, label in (("reviewers", reviewers, "a reviewer"),
+                                    ("subscriberPHIDs", edge_list(21), "a subscriber"),
+                                    ("projectPHIDs", edge_list(41), "a project tag")):
+            added = "PHID-PROJ-fw4ppopw3mj73juscyek" if key == "projectPHIDs" else "{@bob}"
+            comment(rev, f"add {label}", {"comment": "", "editengine.actions": [
+                {"type": key, "value": current + [added], "initialValue": current}]})
+        if author:
+            for action in ("plan-changes", "request-review", "abandon"):
+                comment(rev, action, {"comment": "", "editengine.actions": [
+                    {"type": action, "value": True, "initialValue": None}]})
+        if not author:
+            comment(rev, "commandeer", {"comment": "", "editengine.actions": [
+                {"type": "commandeer", "value": True, "initialValue": None}]})
+            comment(rev, "accept", {"comment": "", "editengine.actions": [
+                {"type": "accept", "value": True, "initialValue": None}]})
+            comment(rev, "request changes", {"comment": "Please fix the nit.",
+                                             "editengine.actions": [
+                {"type": "reject", "value": True, "initialValue": None}]}, draft_done)
+    return scenarios
+
+
+def json_text(value):
+    import json
+    return json.dumps(value, separators=(",", ":"))
+
+
+def csrf_token(phsid):
+    """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
+    done = subprocess.run(
+        ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={phsid}",
+         STACK + "/D1"], capture_output=True, text=True, check=False)
+    found = re.search(r'name="__csrf__" value="([^"]+)"', done.stdout)
+    return found.group(1) if found else ""
+
+
+def ask_ajax(phases, viewers, minted, jobs):
+    """Asks each phase's requests of every viewer (`ajax_requests()`);
+    the ranges the first phase's changeset answers offer make the "Show
+    Context" requests of a phase in between. Returns `(viewer, kind, url,
+    status, reason)` rows."""
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in viewers}
+    first, last = phases
+    results = []
+    # Only the revisions whose page the viewer sees: their browser asks
+    # nothing of the others.
+    # (A policy exception is a page too: "You Shall Not Pass".)
+    revisions = sorted({str(request[0]) for request in first + last}, key=int)
+    asked = [(viewer, rev) for viewer in viewers for rev in revisions]
+    lines = "".join(f"{index} phsid={minted[viewer]} /D{rev}\n"
+                    for index, (viewer, rev) in enumerate(asked))
+    done = subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         'printf "%%s\\t%%s\\n" "$1" "$(curl -s --max-time 120 -H "Host: %s" -b "$2" '
+         '"%s$3" | grep -c "<title>You Shall Not Pass\\|<title>404 Not Found")"'
+         % (HOST, RUST_URL), "_"],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    seen = set()
+    for line in done.stdout.splitlines():
+        index, denied = line.split("\t")
+        if denied == "0":
+            seen.add(asked[int(index)])
+
+    def run(requests, jobs=jobs):
+        posts = []
+        for viewer, kind, path, fields in requests:
+            body = {"__ajax__": "true", "__metablock__": "1", **fields,
+                    "__csrf__": tokens[viewer]}
+            posts.append((path, minted[viewer], urllib.parse.urlencode(body), tokens[viewer]))
+        answers = ask_rust(posts, jobs)
+        found = ask_rust.ranges
+        for index, ((viewer, kind, path, fields), (status, reason)) in enumerate(
+                zip(requests, answers)):
+            shown = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
+            results.append((viewer, kind, f"POST {path} {shown}", status, reason))
+        return found
+
+    requests = [(viewer, kind, path, fields) for viewer in viewers
+                for rev, kind, path, fields in first if (viewer, str(rev)) in seen]
+    print(f"phase 1: {len(requests)} requests", file=sys.stderr)
+    found = run(requests)
+    ranged = []
+    for index, (viewer, kind, path, fields) in enumerate(requests):
+        if kind.startswith("changeset") and fields.get("device") == "2up":
+            ranged += [(viewer, "show context", path, {**fields, "range": spec})
+                       for spec in found.get(index, [])]
+    print(f"phase 2: {len(ranged)} requests", file=sys.stderr)
+    run(ranged)
+    requests = [(viewer, kind, path, fields) for viewer in viewers
+                for rev, kind, path, fields in last if (viewer, str(rev)) in seen]
+    # One at a time: a browser saves one viewer's state at once, and
+    # concurrent saves of the comment drafts deadlock (PHP's as Rust's).
+    print(f"phase 3: {len(requests)} requests", file=sys.stderr)
+    run(requests, 1)
+    return results
+
+
+# Run in the copy's nginx container for each request (`id cookie path data
+# token`, `-` for none): a GET without data, else a post of `data` (with
+# the CSRF token in `X-Phabricator-Csrf` when one is given). Prints the
+# id, the status, the reason of Rust's answer, whether it is in the
+# Phabricator style (`X-Phab-Style`) and the ranges of the "Show Context"
+# links of the answer (`"range":"…"` in the metadata of a changeset's
+# answer), comma-separated.
 ASK = (
     'if [ "$4" = - ]; then d=""; else d="--data-raw $4"; fi; '
-    'h=$(curl -s -o /dev/null -D - --max-time 120 -H "Host: %s" -b "$2" $d "%s$3"); '
+    'if [ "$5" = - ]; then t=""; else t="X-Phabricator-Csrf: $5"; fi; '
+    'b=$(mktemp); h=$(curl -s -o "$b" -D - --max-time 120 -H "Host: %s" -b "$2" '
+    '${t:+-H "$t"} $d "%s$3"); '
     's=$(printf "%%s" "$h" | head -n 1 | cut -d " " -f 2); '
     'r=$(printf "%%s" "$h" | grep -i "^x-phab-fallback:" | cut -d : -f 2- | tr -d "\\r" '
     '| sed "s/^ //"); y=$(printf "%%s" "$h" | grep -ic "^x-phab-style:"); '
-    'printf "%%s\\t%%s\\t%%s\\t%%s\\n" "$1" "${s:-000}" "$r" "$y"'
+    'g=$(tr -d "\\\\" < "$b" | grep -o "\\"range\\":\\"[0-9/-]*\\"" | cut -d \\" -f 4 | sort -u '
+    '| head -n 4 | tr "\\n" ","); rm -f "$b"; '
+    'printf "%%s\\t%%s\\t%%s\\t%%s\\t%%s\\n" "$1" "${s:-000}" "$r" "$y" "$g"'
 )
 
 
 def ask_rust(requests, jobs):
-    """The status and the reason of Rust's answer to each `(path, phsid)`
-    of `requests`: no reason when Rust drew the page (or answered without
+    """The status and the reason of Rust's answer to each `(path, phsid)`,
+    or `(path, phsid, data[, token])` for a post (`-` or `None` for no data
+    or no CSRF token), of `requests`: no reason when Rust drew the page (or answered without
     falling back). The requests are sent from the copy's nginx container,
     as nginx sends them (through the proxy, the `Host` header would be
     the service's)."""
-    lines = "".join(f"{index} phsid={phsid} {path} {data}\n"
-                    for index, (path, phsid, data) in enumerate(
-                        request if len(request) == 3 else (*request, "-")
-                        for request in requests))
+    if not requests:
+        # `xargs` would run the command once without arguments.
+        ask_rust.ranges = {}
+        return []
+    lines = "".join(
+        f"{index} phsid={phsid} {path} {data or '-'} {token or '-'}\n"
+        for index, (path, phsid, data, token) in enumerate(
+            (*request, "-", "-")[:4] for request in requests))
     done = subprocess.run(
-        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "4", "sh", "-c",
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "5", "sh", "-c",
          ASK % (HOST, RUST_URL), "_"],
         input=lines, capture_output=True, text=True, errors="replace", check=True)
     answers = {}
+    ranges = {}
     for line in done.stdout.splitlines():
-        index, status, reason, styled = (line.split("\t") + ["", "", ""])[:4]
+        index, status, reason, styled, found = (line.split("\t") + ["", "", "", ""])[:5]
+        ranges[int(index)] = [r for r in found.split(",") if r]
         reason = reason or None
         if status == "421" and reason is None:
             reason = "(421 without a reason)"
@@ -337,6 +743,7 @@ def ask_rust(requests, jobs):
             # Rust (an exception PHP doesn't handle).
             reason = f"(Rust failed: {status})"
         answers[int(index)] = (status, reason)
+    ask_rust.ranges = ranges
     return [answers.get(index, ("000", "(no answer)")) for index in range(len(requests))]
 
 
@@ -383,32 +790,50 @@ def main():
     parser.add_argument("--tsv")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--only", help="only the URLs matching this regex")
+    parser.add_argument("--ajax", action="store_true",
+                        help="the Ajax requests of the revision pages instead (posts)")
+    parser.add_argument("--write-corpus", metavar="USER[:author]",
+                        help="print a web-write corpus of a reviewer's (or with :author, an "
+                        "author's) writes on the real revisions, for web-write-parity.py")
     parser.add_argument("--file-ajax", action="store_true",
                         help="also post the Ajax requests of the file pages "
                         "(blame, each engine's document)")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
+    if args.write_corpus:
+        import json
+        user, _, role = args.write_corpus.partition(":")
+        print(json.dumps(write_corpus(user, role == "author"), indent=1))
+        return
     viewers = args.viewers.split(",")
     minted = sessions(viewers)
     if args.cold_caches:
         cold_caches()
     warm_favicon(next(iter(minted.values())))
-    kinds = pages()
-    urls = [(kind, url) for kind, listed in kinds.items() for url in listed
-            if not args.only or re.search(args.only, url)]
-    if args.file_ajax:
-        first = next(viewer for viewer in viewers if viewer != "anonymous") \
-            if any(viewer != "anonymous" for viewer in viewers) else viewers[0]
-        tips = [url for kind, url in urls if kind == "file at a branch tip"]
-        urls += [("file page Ajax", uri) for uri in file_ajax(tips, minted[first])]
-    jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
-    print(f"{len(urls)} URLs, {len(jobs)} requests", file=sys.stderr)
-    answers = ask_rust(
-        [(url, minted[viewer], AJAX_DATA if kind == "file page Ajax" else "-")
-         for viewer, kind, url in jobs], args.jobs)
-    results = [(viewer, kind, url, status, reason)
-               for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
+    if args.ajax:
+        first, last = ajax_requests()
+        keep = (lambda listed: [r for r in listed if not args.only
+                                or re.search(args.only, r[2] + " " + str(r[3]))])
+        results = ask_ajax((keep(first), keep(last)),
+                           [v for v in viewers if v != "anonymous"], minted, args.jobs)
+        urls = sorted({r[2] for r in results})
+    else:
+        kinds = pages()
+        urls = [(kind, url) for kind, listed in kinds.items() for url in listed
+                if not args.only or re.search(args.only, url)]
+        if args.file_ajax:
+            first = next(viewer for viewer in viewers if viewer != "anonymous") \
+                if any(viewer != "anonymous" for viewer in viewers) else viewers[0]
+            tips = [url for kind, url in urls if kind == "file at a branch tip"]
+            urls += [("file page Ajax", uri) for uri in file_ajax(tips, minted[first])]
+        jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
+        print(f"{len(urls)} URLs, {len(jobs)} requests", file=sys.stderr)
+        answers = ask_rust(
+            [(url, minted[viewer], AJAX_DATA if kind == "file page Ajax" else None)
+             for viewer, kind, url in jobs], args.jobs)
+        results = [(viewer, kind, url, status, reason)
+                   for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
     if args.tsv:
         with open(args.tsv, "w") as out:
             for viewer, kind, url, status, reason in results:

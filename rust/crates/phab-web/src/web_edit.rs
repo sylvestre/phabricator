@@ -1576,6 +1576,10 @@ pub(crate) async fn comment_form<S: WebState>(
 /// are left to PHP too. The answer is the comment form's Ajax protocol,
 /// whatever the style: in the modern style PHP's fallback gave the same
 /// JSON.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the preview in the edit engine's order: the draft, the editor run, then the timeline and its inline comments"
+)]
 async fn preview<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1654,6 +1658,16 @@ async fn preview<S: WebState>(
     }
     let preview = crate::revision_view::timeline::preview(state, viewer, &revision, &rows).await?;
     let mut resources = crate::phui::Resources::new(block);
+    // The editor marks up, then the engine draws the inline comments, then
+    // the response the events.
+    preview.editor_markup(&mut resources);
+    let preview_content = crate::inline_edit::preview_content(
+        state,
+        viewer,
+        &mut resources,
+        preview.inline_comments(),
+    )
+    .await?;
     let events = preview.render(&mut resources)?;
     let aural = crate::phui::phutil_tag(
         "h3",
@@ -1664,7 +1678,7 @@ async fn preview<S: WebState>(
         "header": aural,
         "xactions": events,
         "spacer": crate::phui::div("phui-timeline-event-view phui-timeline-spacer", ""),
-        "previewContent": "",
+        "previewContent": preview_content,
     });
     let map =
         crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
