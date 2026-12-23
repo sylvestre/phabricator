@@ -265,12 +265,7 @@ pub(crate) async fn bucket_groups_sized<S: WebState>(
         .config()
         .value("differential.sticky-accept")
         .is_none_or(phab_core::php::is_truthy);
-    let sliced = crate::search_page::page_list(
-        &revisions,
-        |revision| revision.id,
-        cursor,
-        size,
-    )?;
+    let sliced = crate::search_page::page_list(&revisions, |revision| revision.id, cursor, size)?;
     let next = sliced.next.as_ref().map(|revision| revision.id);
     let previous = sliced.previous.as_ref().map(|revision| revision.id);
     Ok((

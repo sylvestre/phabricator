@@ -8,10 +8,13 @@
 //! Menus without an item to show (none, or none matching the URI) show
 //! `newNoContentView()`'s "No Content" in the "Empty" page.
 //!
-//! Left to PHP (`421`): items of other kinds (the home page, links,
-//! labels, "Manage Portal"), archived or invalid dashboards and menus
-//! without any item, on top of what the dashboard, the navigation and the
-//! chrome leave it (projects' pictures, subprojects).
+//! Items without page content (links, labels, applications...) show the
+//! item's empty view ("Empty"; nothing on the home menu, whose content is
+//! its upload target), archived and invalid dashboards theirs.
+//!
+//! Left to PHP (`421`): the builtin home page and "Manage Portal" items
+//! and menus without any item, on top of what the dashboard, the
+//! navigation and the chrome leave it (projects' pictures, subprojects).
 
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
@@ -136,13 +139,29 @@ pub(crate) async fn item_page_with_classes<S: WebState>(
         // PHP adds an empty label to draw the menu.
         return Err(PageError::Fallback("a menu without items"));
     }
+    // `newPageContent()`: a dashboard, the item's empty view, or nothing.
+    let mut empty = None;
     let dashboard = match selected {
         None => None,
         Some(selected) => match &resolved[selected].content {
             ItemContent::Dashboard(Some(dashboard)) if !dashboard.is_archived() => {
                 Some(dashboard.clone())
             }
-            _ => return Err(PageError::Fallback("menu items other than dashboards")),
+            ItemContent::Dashboard(Some(_)) => {
+                empty = Some(("Archived Dashboard", "This dashboard has been archived."));
+                None
+            }
+            ItemContent::Dashboard(None) => {
+                empty = Some((
+                    "Invalid Dashboard",
+                    "This dashboard is invalid and could not be loaded.",
+                ));
+                None
+            }
+            ItemContent::Nothing => None,
+            ItemContent::Home | ItemContent::ManagePortal => {
+                return Err(PageError::Fallback("menu items other than dashboards"));
+            }
         },
     };
     let title = selected.map(|selected| resolved[selected].name.clone());
@@ -161,8 +180,9 @@ pub(crate) async fn item_page_with_classes<S: WebState>(
     if image.is_some() {
         resources.require("people-picture-menu-item-css");
     }
-    let mut body = match &dashboard {
-        Some(dashboard) => {
+    let is_home = matches!(engine.owner, Owner::Home);
+    let mut body = match (&dashboard, selected, empty) {
+        (Some(dashboard), _, _) => {
             crate::dashboards::render_phabricator_dashboard(
                 state,
                 viewer,
@@ -171,14 +191,26 @@ pub(crate) async fn item_page_with_classes<S: WebState>(
             )
             .await?
         }
-        None => crate::phui::views::info_view(
+        (None, Some(_), Some((title, message))) => {
+            crate::phui::views::info_view(&mut resources, "nodata", Some(title), message)
+        }
+        // The home menu's content is never empty: it holds the upload
+        // target.
+        (None, Some(_), None) if is_home => String::new(),
+        (None, Some(_), None) => crate::phui::views::info_view(
+            &mut resources,
+            "nodata",
+            Some("Empty"),
+            "There is nothing here.",
+        ),
+        (None, None, _) => crate::phui::views::info_view(
             &mut resources,
             "nodata",
             Some("No Content"),
             "No visible menu items can render content.",
         ),
     };
-    if let (Some(storage), Some(_)) = (storage, &dashboard) {
+    if let (Some(storage), Some(_)) = (storage, selected) {
         // `PhabricatorHomeProfileMenuEngine::buildItemViewContent()`.
         body.push_str(&crate::home_page::global_upload_target(
             &mut resources,

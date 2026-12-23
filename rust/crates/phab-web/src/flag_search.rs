@@ -238,6 +238,28 @@ async fn items<S: WebState>(
     Ok(items)
 }
 
+/// The results of a query panel of "Flagged": the first `limit` flags
+/// (the pager's page size otherwise), as the list shows them, and whether
+/// there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    chrome: &crate::phui::page::Chrome,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    if viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
+    }
+    let size = limit.unwrap_or(PAGE_SIZE);
+    if size > PAGE_SIZE {
+        return Err(PageError::Fallback("query panels with a limit"));
+    }
+    let mut flags = load_flags(state, viewer).await?;
+    let has_more = flags.len() > size;
+    flags.truncate(size);
+    Ok((items(state, viewer, chrome, &flags).await?, has_more))
+}
+
 /// `/flag/` (`key` is `None`) or `/flag/query/all/` in the Phabricator
 /// style.
 pub(crate) async fn render<S: WebState>(

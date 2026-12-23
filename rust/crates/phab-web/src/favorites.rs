@@ -31,13 +31,13 @@ pub(crate) const EDIT_FORM: &str = "editengine";
 const PROJECT: &str = "project";
 
 /// A builtin quick-create form: its engine, application, create
-/// capability and its default, form name and URI.
+/// capability and its default, form name and URI (its icon is
+/// [`BUILTIN_FORMS`]').
 pub(crate) struct QuickCreate {
     pub(crate) engine: &'static str,
     pub(crate) application: &'static str,
     pub(crate) capability: (&'static str, &'static str),
     pub(crate) name: &'static str,
-    pub(crate) icon: &'static str,
     pub(crate) uri: &'static str,
 }
 
@@ -49,7 +49,6 @@ pub(crate) const QUICK_CREATE: &[QuickCreate] = &[
         application: "PhabricatorProjectApplication",
         capability: ("project.create", phab_policy::POLICY_USER),
         name: "Create Project",
-        icon: "fa-briefcase",
         uri: "/project/edit/form/default/",
     },
     QuickCreate {
@@ -57,10 +56,329 @@ pub(crate) const QUICK_CREATE: &[QuickCreate] = &[
         application: "PhabricatorDiffusionApplication",
         capability: ("diffusion.create", POLICY_ADMIN),
         name: "Create Repository",
-        icon: "fa-code",
         uri: "/diffusion/edit/form/default/",
     },
 ];
+
+/// The builtin form of an edit engine (see [`BUILTIN_FORMS`]).
+pub(crate) struct BuiltinForm {
+    pub(crate) engine: &'static str,
+    pub(crate) application: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) icon: &'static str,
+    pub(crate) uri: Option<&'static str>,
+}
+
+/// The builtin `default` form of every edit engine
+/// (`newBuiltinEngineConfigurations()`), as an `editengine` menu item shows
+/// it: its engine, application, name (`getObjectCreateShortText()`), icon
+/// (the application's) and create URI (none when `getCreateURI()` fails),
+/// by engine key.
+pub(crate) const BUILTIN_FORMS: &[BuiltinForm] = &[
+    // AlmanacBindingEditEngine
+    BuiltinForm {
+        engine: "almanac.binding",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Binding",
+        icon: "fa-server",
+        uri: Some("/almanac/binding/edit/form/default/"),
+    },
+    // AlmanacBindingPropertyEditEngine
+    BuiltinForm {
+        engine: "almanac.binding.property",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Property",
+        icon: "fa-server",
+        uri: Some("/almanac/edit/form/default/"),
+    },
+    // AlmanacDeviceEditEngine
+    BuiltinForm {
+        engine: "almanac.device",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Device",
+        icon: "fa-server",
+        uri: Some("/almanac/device/edit/form/default/"),
+    },
+    // AlmanacDevicePropertyEditEngine
+    BuiltinForm {
+        engine: "almanac.device.property",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Property",
+        icon: "fa-server",
+        uri: Some("/almanac/edit/form/default/"),
+    },
+    // AlmanacInterfaceEditEngine
+    BuiltinForm {
+        engine: "almanac.interface",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Interface",
+        icon: "fa-server",
+        uri: Some("/almanac/interface/edit/form/default/"),
+    },
+    // AlmanacNamespaceEditEngine
+    BuiltinForm {
+        engine: "almanac.namespace",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Namespace",
+        icon: "fa-server",
+        uri: Some("/almanac/namespace/edit/form/default/"),
+    },
+    // AlmanacNetworkEditEngine
+    BuiltinForm {
+        engine: "almanac.network",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Network",
+        icon: "fa-server",
+        uri: Some("/almanac/network/edit/form/default/"),
+    },
+    // AlmanacServiceEditEngine
+    BuiltinForm {
+        engine: "almanac.service",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Service",
+        icon: "fa-server",
+        uri: Some("/almanac/service/edit/form/default/"),
+    },
+    // AlmanacServicePropertyEditEngine
+    BuiltinForm {
+        engine: "almanac.service.property",
+        application: "PhabricatorAlmanacApplication",
+        name: "Create Property",
+        icon: "fa-server",
+        uri: Some("/almanac/edit/form/default/"),
+    },
+    // PhabricatorApplicationEditEngine
+    BuiltinForm {
+        engine: "application.application",
+        application: "PhabricatorApplicationsApplication",
+        name: "Create Application",
+        icon: "fa-globe",
+        uri: Some("/applications/edit/form/default/"),
+    },
+    // PhabricatorAuthFactorProviderEditEngine
+    BuiltinForm {
+        engine: "auth.factor.provider",
+        application: "PhabricatorAuthApplication",
+        name: "Create MFA Provider",
+        icon: "fa-key",
+        uri: Some("/auth/mfa/edit/form/default/"),
+    },
+    // PhabricatorAuthMessageEditEngine
+    BuiltinForm {
+        engine: "auth.message",
+        application: "PhabricatorAuthApplication",
+        name: "Create Auth Message",
+        icon: "fa-key",
+        uri: Some("/auth/message/edit/form/default/"),
+    },
+    // PhabricatorCalendarEventEditEngine
+    BuiltinForm {
+        engine: "calendar.event",
+        application: "PhabricatorCalendarApplication",
+        name: "Create Event",
+        icon: "fa-calendar",
+        uri: Some("/calendar/event/edit/form/default/"),
+    },
+    // PhabricatorCalendarExportEditEngine
+    BuiltinForm {
+        engine: "calendar.export",
+        application: "PhabricatorCalendarApplication",
+        name: "Create Export",
+        icon: "fa-calendar",
+        uri: Some("/calendar/export/edit/form/default/"),
+    },
+    // PhabricatorCalendarImportEditEngine
+    BuiltinForm {
+        engine: "calendar.import",
+        application: "PhabricatorCalendarApplication",
+        name: "Create Import",
+        icon: "fa-calendar",
+        uri: Some("/calendar/import/edit/form/default/"),
+    },
+    // PhabricatorDashboardPanelEditEngine
+    BuiltinForm {
+        engine: "dashboard.panel",
+        application: "PhabricatorDashboardApplication",
+        name: "Edit Panel",
+        icon: "fa-dashboard",
+        uri: Some("/dashboard/edit/form/default/"),
+    },
+    // PhabricatorDashboardEditEngine
+    BuiltinForm {
+        engine: "dashboard",
+        application: "PhabricatorDashboardApplication",
+        name: "Create Dashboard",
+        icon: "fa-dashboard",
+        uri: Some("/dashboard/edit/form/default/"),
+    },
+    // DifferentialRevisionEditEngine
+    BuiltinForm {
+        engine: "differential.revision",
+        application: "PhabricatorDifferentialApplication",
+        name: "Create Revision",
+        icon: "fa-cog",
+        uri: Some("/differential/diff/create/"),
+    },
+    // DiffusionCommitEditEngine
+    BuiltinForm {
+        engine: "diffusion.commit",
+        application: "PhabricatorDiffusionApplication",
+        name: "Create Commit",
+        icon: "fa-code",
+        uri: Some("/diffusion/commit/edit/form/default/"),
+    },
+    // DiffusionRepositoryEditEngine
+    BuiltinForm {
+        engine: "diffusion.repository",
+        application: "PhabricatorDiffusionApplication",
+        name: "Create Repository",
+        icon: "fa-code",
+        uri: Some("/diffusion/edit/form/default/"),
+    },
+    // DiffusionURIEditEngine
+    BuiltinForm {
+        engine: "diffusion.uri",
+        application: "PhabricatorDiffusionApplication",
+        name: "Create Repository URI",
+        icon: "fa-code",
+        uri: Some("/diffusion/edit/form/default/"),
+    },
+    // PhabricatorFileEditEngine
+    BuiltinForm {
+        engine: "files.file",
+        application: "PhabricatorFilesApplication",
+        name: "Create File",
+        icon: "fa-file",
+        uri: Some("/file/edit/form/default/"),
+    },
+    // HarbormasterBuildableEditEngine
+    BuiltinForm {
+        engine: "harbormaster.buildable",
+        application: "PhabricatorHarbormasterApplication",
+        name: "Create Buildable",
+        icon: "fa-ship",
+        uri: Some("/harbormaster/buildable/edit/form/default/"),
+    },
+    // HarbormasterBuildEditEngine
+    BuiltinForm {
+        engine: "harbormaster.build",
+        application: "PhabricatorHarbormasterApplication",
+        name: "Create Build",
+        icon: "fa-ship",
+        uri: Some("/harbormaster/build/edit/form/default/"),
+    },
+    // HarbormasterBuildPlanEditEngine
+    BuiltinForm {
+        engine: "harbormaster.buildplan",
+        application: "PhabricatorHarbormasterApplication",
+        name: "Create Build Plan",
+        icon: "fa-ship",
+        uri: Some("/harbormaster/plan/edit/form/default/"),
+    },
+    // HarbormasterBuildStepEditEngine
+    BuiltinForm {
+        engine: "harbormaster.buildstep",
+        application: "PhabricatorHarbormasterApplication",
+        name: "Create Build Step",
+        icon: "fa-ship",
+        uri: Some("/harbormaster/step/edit/form/default/"),
+    },
+    // HeraldWebhookEditEngine
+    BuiltinForm {
+        engine: "herald.webhook",
+        application: "PhabricatorHeraldApplication",
+        name: "Create Webhook",
+        icon: "fa-bullhorn",
+        uri: Some("/herald/webhook/edit/form/default/"),
+    },
+    // PhabricatorUserEditEngine
+    BuiltinForm {
+        engine: "people.user",
+        application: "PhabricatorPeopleApplication",
+        name: "Create User",
+        icon: "fa-users",
+        uri: Some("/people/edit/form/default/"),
+    },
+    // PhabricatorDashboardPortalEditEngine
+    BuiltinForm {
+        engine: "portal",
+        application: "PhabricatorDashboardApplication",
+        name: "Create Portal",
+        icon: "fa-dashboard",
+        uri: Some("/portal/edit/form/default/"),
+    },
+    // PhabricatorProjectEditEngine
+    BuiltinForm {
+        engine: "projects.project",
+        application: "PhabricatorProjectApplication",
+        name: "Create Project",
+        icon: "fa-briefcase",
+        uri: Some("/project/edit/form/default/"),
+    },
+    // PhabricatorRepositoryIdentityEditEngine
+    BuiltinForm {
+        engine: "repository.identity",
+        application: "PhabricatorDiffusionApplication",
+        name: "Create Identity",
+        icon: "fa-code",
+        uri: Some("/diffusion/identity/edit/form/default/"),
+    },
+    // PhabricatorProfileMenuEditEngine
+    BuiltinForm {
+        engine: "search.profilemenu",
+        application: "PhabricatorSearchApplication",
+        name: "Edit Menu Item",
+        icon: "fa-search",
+        uri: Some("/search/edit/form/default/"),
+    },
+    // PhabricatorSettingsEditEngine
+    BuiltinForm {
+        engine: "settings.settings",
+        application: "PhabricatorSettingsApplication",
+        name: "Create Settings",
+        icon: "fa-wrench",
+        uri: None,
+    },
+    // PhabricatorEditEngineConfigurationEditEngine
+    BuiltinForm {
+        engine: "transactions.editengine.config",
+        application: "PhabricatorTransactionsApplication",
+        name: "Create Form",
+        icon: "fa-puzzle-piece",
+        uri: Some("/transactions/editengine/transactions.editengine.config/edit/form/default/"),
+    },
+];
+
+/// The builtin form an `editengine` item's `formKey` names
+/// (`<engineKey>/default`): other forms (stored ones, by ID) are PHP's.
+pub(crate) fn builtin_form(form_key: &str) -> Option<&'static BuiltinForm> {
+    let engine = form_key.strip_suffix("/default")?;
+    BUILTIN_FORMS.iter().find(|form| form.engine == engine)
+}
+
+/// Whether the builtin forms of `engines` are configured (stored with
+/// their builtin key, which may rename or disable them).
+pub(crate) async fn has_configured_defaults<S: WebState>(
+    state: &S,
+    engines: &[&str],
+) -> Result<bool, PageError> {
+    if engines.is_empty() {
+        return Ok(false);
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE engineKey IN ({}) AND builtinKey = 'default' LIMIT 1",
+        database.table("search", "search_editengineconfiguration"),
+        phab_db::placeholders(engines.len())
+    );
+    Ok(
+        phab_db::bind_all(phab_db::sqlx::query(&sql), engines.iter().copied())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .is_some(),
+    )
+}
 
 /// An entry of the menu.
 pub(crate) enum Entry {
@@ -234,20 +552,20 @@ async fn entries<S: WebState>(
             }
             EDIT_FORM => {
                 let form_key = item.property("formKey").unwrap_or_default();
-                let Some(form) = QUICK_CREATE
-                    .iter()
-                    .find(|form| form_key == format!("{}/default", form.engine))
-                else {
+                let Some(form) = builtin_form(form_key) else {
                     return Err(PageError::Fallback("favorites with other forms"));
                 };
+                if has_configured_defaults(state, &[form.engine]).await? {
+                    return Err(PageError::Fallback("configured quick-create forms"));
+                }
                 // The builtin forms are visible to everyone who can use
                 // their application (`initializeNewConfiguration()`), whether
                 // or not they may create objects.
                 let usable = harbormaster::can_use(state, viewer, form.application).await?;
-                usable.then(|| Entry::Link {
+                form.uri.filter(|_| usable).map(|uri| Entry::Link {
                     name: named(item, form.name),
                     icon: form.icon.to_owned(),
-                    uri: form.uri.to_owned(),
+                    uri: uri.to_owned(),
                 })
             }
             _ => return Err(PageError::Fallback("favorites of types not ported")),

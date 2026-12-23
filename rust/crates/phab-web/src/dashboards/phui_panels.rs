@@ -234,6 +234,21 @@ fn object_list_results<'a>(
     Box::new(move |resources: &mut Resources| list.render(resources))
 }
 
+/// The list PHP adds after the results of engines which return no object
+/// list, for its "View All Results" button (`newTailButton()`), when the
+/// pager has more.
+fn more_list(resources: &mut Resources, more: Option<&str>) -> String {
+    match more {
+        Some(href) => crate::phui::views::ObjectList {
+            allow_empty: true,
+            tail: vec![("View All Results".to_owned(), href.to_owned())],
+            ..crate::phui::views::ObjectList::default()
+        }
+        .render(resources),
+        None => String::new(),
+    }
+}
+
 /// A query panel's limit, which replaces the pager's page size
 /// (`(int)$panel->getProperty('limit')` when the property is truthy):
 /// positive integers, as numbers or digits; other values are PHP's.
@@ -246,13 +261,15 @@ fn panel_limit(panel: &Panel) -> Result<Option<usize>, PageError> {
     }
     let limit = match value {
         Value::Number(number) => number.as_u64(),
-        Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) && text.len() < 10 => {
+        Value::String(text)
+            if text.bytes().all(|byte| byte.is_ascii_digit()) && text.len() < 10 =>
+        {
             text.parse().ok()
         }
         _ => None,
     };
     limit
-        .filter(|limit| *limit > 0 && *limit < 0xFFFF)
+        .filter(|limit| *limit > 0 && *limit < 0xffff)
         .and_then(|limit| usize::try_from(limit).ok())
         .map(Some)
         .ok_or(PageError::Fallback("query panels with unusual limits"))
@@ -501,22 +518,121 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         let chrome = self
             .chrome
             .ok_or(PageError::Fallback("the results of query panels"))?;
-        if engine.class == "PhabricatorPeopleSearchEngine" {
-            return self.people_query(panel, chrome).await;
+        let (state, viewer) = (self.state, self.viewer);
+        // `canViewerUseQueryApplication()`: the query finds nothing for a
+        // viewer who can't use its application.
+        let application = match engine.class {
+            "DifferentialRevisionSearchEngine" => "PhabricatorDifferentialApplication",
+            "PhabricatorPeopleSearchEngine" => "PhabricatorPeopleApplication",
+            "PhabricatorRepositorySearchEngine" | "PhabricatorCommitSearchEngine" => {
+                "PhabricatorDiffusionApplication"
+            }
+            "PhabricatorProjectSearchEngine" => "PhabricatorProjectApplication",
+            "PhabricatorFlagSearchEngine" => "PhabricatorFlagsApplication",
+            "PhabricatorFeedSearchEngine" => "PhabricatorFeedApplication",
+            "HarbormasterBuildableSearchEngine"
+            | "HarbormasterBuildSearchEngine"
+            | "HarbormasterBuildPlanSearchEngine" => "PhabricatorHarbormasterApplication",
+            _ => return Err(PageError::Fallback("the results of query panels")),
+        };
+        if !crate::harbormaster::can_use(state, viewer, application).await? {
+            return Err(PageError::Fallback(
+                "query panels of applications the viewer can't use",
+            ));
         }
-        if engine.class == "PhabricatorRepositorySearchEngine" {
-            return self.repository_query(resources, panel, chrome).await;
+        let key = query_key(panel)?;
+        let limit = panel_limit(panel)?;
+        // `getQueryResultsPageURI()`, for "View All Results".
+        let more = |has_more: bool| has_more.then(|| format!("{}query/{key}/", engine.uri));
+        match engine.class {
+            "PhabricatorPeopleSearchEngine" => return self.people_query(panel, chrome).await,
+            "PhabricatorRepositorySearchEngine" => {
+                return self.repository_query(resources, panel, chrome).await;
+            }
+            "DifferentialRevisionSearchEngine" => {}
+            "PhabricatorProjectSearchEngine" => {
+                let (items, has_more) =
+                    crate::project_search::panel_results(state, viewer, &key, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No projects found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorFlagSearchEngine" => {
+                let (items, has_more) =
+                    crate::flag_search::panel_results(state, viewer, chrome, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No flags found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorCommitSearchEngine" => {
+                let (lists, has_more) = crate::diffusion::commit_list::panel_results(
+                    state, viewer, resources, &key, limit,
+                )
+                .await?;
+                let tail = more(has_more);
+                return Ok(Box::new(move |resources: &mut Resources| {
+                    let mut html: String =
+                        lists.iter().map(|list| list.render(resources)).collect();
+                    html.push_str(&more_list(resources, tail.as_deref()));
+                    html
+                }));
+            }
+            "PhabricatorFeedSearchEngine" => {
+                return self.feed_query(resources, chrome, &key, limit).await;
+            }
+            "HarbormasterBuildableSearchEngine" if key == "all" && !viewer.is_anonymous() => {
+                let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
+                let (items, page) =
+                    crate::harbormaster::list_pages::buildable_items(state, viewer, &paging)
+                        .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No buildables found.",
+                    more(page.next.is_some()),
+                ));
+            }
+            "HarbormasterBuildSearchEngine"
+                if crate::search_engines::BUILDS.iter().any(|(k, _)| *k == key)
+                    && !viewer.is_anonymous() =>
+            {
+                let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
+                let (items, page) = crate::harbormaster::list_pages::build_items(
+                    state,
+                    viewer,
+                    (chrome, resources),
+                    &key,
+                    &paging,
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No builds found.",
+                    more(page.next.is_some()),
+                ));
+            }
+            "HarbormasterBuildPlanSearchEngine"
+                if matches!(key.as_str(), "active" | "all") && !viewer.is_anonymous() =>
+            {
+                let (items, ids) = crate::harbormaster::list_pages::plan_items(
+                    state,
+                    viewer,
+                    &key,
+                    (None, limit.unwrap_or(100)),
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No build plans found.",
+                    more(ids.next.is_some()),
+                ));
+            }
+            _ => return Err(PageError::Fallback("the results of query panels")),
         }
-        if engine.class != "DifferentialRevisionSearchEngine" {
-            return Err(PageError::Fallback("the results of query panels"));
-        }
-        let results = crate::revision_list::QueryPanel::load(
-            self.state,
-            self.viewer,
-            &query_key(panel)?,
-            panel_limit(panel)?,
-        )
-        .await?;
+        let results = crate::revision_list::QueryPanel::load(state, viewer, &key, limit).await?;
         Ok(results.render_results(resources, chrome))
     }
 
@@ -569,8 +685,53 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         Ok(object_list_results(
             items,
             "No repositories found for this query.",
-            ids.next.is_some().then(|| format!("/diffusion/query/{key}/")),
+            ids.next
+                .is_some()
+                .then(|| format!("/diffusion/query/{key}/")),
         ))
+    }
+
+    /// The results of a query panel of `PhabricatorFeedSearchEngine`: the
+    /// stories of the builtin query `key` (the viewer's projects' for
+    /// "Tags", every story when they have none), the first page of the
+    /// panel's limit, in the feed's frame, as the home page shows them.
+    async fn feed_query(
+        &self,
+        resources: &mut Resources,
+        chrome: &'a Chrome,
+        key: &str,
+        limit: Option<usize>,
+    ) -> Result<Box<dyn FnOnce(&mut Resources) -> String + Send + 'a>, PageError> {
+        if self.viewer.is_anonymous() {
+            return Err(PageError::Fallback("logged out"));
+        }
+        let references = match key {
+            "all" => Vec::new(),
+            "projects" => crate::feed::viewer_projects(self.state, self.viewer).await?,
+            _ => return Err(PageError::Fallback("the results of saved queries")),
+        };
+        let mut feed = crate::feed_builder::load(
+            self.state,
+            self.viewer,
+            crate::feed_builder::Query {
+                keys: None,
+                references: (!references.is_empty()).then_some(&references[..]),
+                after: None,
+                before: None,
+                limit: limit.unwrap_or(100),
+                pager: true,
+            },
+        )
+        .await?;
+        feed.render_markup(resources);
+        let feed_box = feed.build_view(resources, chrome, "No Stories.")?;
+        let frame = crate::phui::div("phabricator-feed-frame", &feed_box.render(resources));
+        let tail = feed.has_more.then(|| format!("/feed/query/{key}/"));
+        Ok(Box::new(move |resources: &mut Resources| {
+            let mut html = frame;
+            html.push_str(&more_list(resources, tail.as_deref()));
+            html
+        }))
     }
 
     /// `PhabricatorDashboardTextPanelType::renderPanelContent()`: the
