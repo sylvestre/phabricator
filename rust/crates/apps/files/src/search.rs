@@ -4,7 +4,7 @@
 //! Ported: the `authorPHIDs`, `explicit`, `createdStart`, `createdEnd`,
 //! `ids` and `phids` constraints, the `newest` and `oldest` orders, paging
 //! and the fields. Visibility follows `PhabricatorFileQuery::loadPage()`
-//! for files attached to revisions and repositories, and thumbnails of
+//! for files attached to revisions, diffs, repositories and projects, and thumbnails of
 //! visible files. Left to PHP: the `name` constraint (ngrams), files
 //! attached to other objects or thumbnails of thumbnails. Saved and
 //! builtin queries and the vectors of the builtin orders are ported.
@@ -153,9 +153,9 @@ impl OtherObjects {
     }
 }
 
-/// The objects of these PHIDs the viewer can see: revisions, repositories
-/// and projects, and the `others` the caller checked; other objects are
-/// left to PHP.
+/// The objects of these PHIDs the viewer can see: revisions, diffs,
+/// repositories and projects, and the `others` the caller checked; other
+/// objects are left to PHP.
 async fn visible_objects(
     request: &ApiRequest<'_>,
     phids: &[Phid],
@@ -173,7 +173,7 @@ async fn visible_objects(
     if phids.iter().any(|phid| {
         !matches!(
             phid.phid_type(),
-            PhidType::REVISION | PhidType::REPOSITORY | PhidType::PROJECT
+            PhidType::REVISION | PhidType::DIFF | PhidType::REPOSITORY | PhidType::PROJECT
         ) && !others.checks(phid)
     }) {
         return Err(MethodError::Unsupported("files attached to other objects"));
@@ -195,6 +195,13 @@ async fn visible_objects(
     .map_err(MethodError::internal)?
     {
         visible.insert(revision.phid);
+    }
+    // Diffs (the raw files of their changesets): `DifferentialDiffQuery`,
+    // which hides the diffs of revisions the viewer can't see.
+    for (_, phid) in
+        phab_app_differential::diff_search::visible_diffs(request, &of_type(PhidType::DIFF)).await?
+    {
+        visible.insert(phid);
     }
     let repositories = repository::load(database, &of_type(PhidType::REPOSITORY)).await?;
     for repo in repository::visible(

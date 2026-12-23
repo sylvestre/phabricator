@@ -16,12 +16,11 @@
 //! have none). Left to PHP (`421`, before anything is written): viewers
 //! who can't see Files (PHP's query of the stored file finds nothing for
 //! them, so PHP stores another file on every visit), stored files attached
-//! to objects Rust doesn't check, metadata which isn't a dictionary,
+//! to objects Rust doesn't check (other than revisions, diffs,
+//! repositories and projects), metadata which isn't a dictionary,
 //! columns which aren't JSON, read-only installs, and what
 //! [`storage::from_data()`] leaves to PHP (other storage engines,
 //! encryption, files too large for MySQL).
-
-use std::collections::HashSet;
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -86,7 +85,7 @@ pub(crate) async fn changeset<S: WebState>(
         Some(_) => return Err(PageError::Fallback("raw file PHIDs which aren't strings")),
     };
     if let Some(phid) = stored
-        && let Some(file) = visible_file(state, viewer, diff, &phid).await?
+        && let Some(file) = visible_file(state, viewer, &phid).await?
     {
         return Ok(redirect_to_file(state, headers, &file));
     }
@@ -148,12 +147,11 @@ pub(crate) async fn changeset<S: WebState>(
 }
 
 /// The stored file, if the viewer sees it (`PhabricatorFileQuery` with
-/// the viewer, deleted files included): files attached to the diff are
+/// the viewer, deleted files included): files attached to a diff are
 /// visible to whoever sees the diff.
 async fn visible_file<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    diff: &VisibleDiff,
     phid: &Phid,
 ) -> Result<Option<phab_app_files::File>, PageError> {
     let database = state.database();
@@ -161,23 +159,10 @@ async fn visible_file<S: WebState>(
     if candidates.is_empty() {
         return Ok(None);
     }
-    let attached = phab_app_files::attached_objects(database, &candidates).await?;
-    // Other diffs would need their own policy checks.
-    if attached
-        .values()
-        .flatten()
-        .any(|object| object.phid_type() == PhidType::DIFF && *object != diff.phid)
-    {
-        return Err(PageError::Fallback("raw files attached to other diffs"));
-    }
-    let others = OtherObjects {
-        types: vec!["DIFF"],
-        visible: HashSet::from([diff.phid.clone()]),
-    };
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
     Ok(
-        file_search::visible_files_with(&request, candidates, &others)
+        file_search::visible_files_with(&request, candidates, &OtherObjects::default())
             .await
             .map_err(method_error)?
             .pop(),
