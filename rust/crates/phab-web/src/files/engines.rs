@@ -4,9 +4,11 @@
 //! Diffusion's file pages, whose rendering engines differ in their URIs,
 //! their blame and their symbols ([`RenderingEngine`]).
 //!
-//! Rust renders the image, audio, video, void, hexdump and source
-//! engines, and the Jupyter engine's loading state; the PDF, Remarkup and
-//! JSON engines, and the `encode` setting, are left to PHP.
+//! Rust renders every engine: image, audio, video, void, hexdump,
+//! source, PDF (its link), JSON (what `PhutilJSON` formats without a
+//! message), Remarkup, and the Jupyter engine's loading state on pages
+//! and its notebook in Ajax answers ([`response_document()`]); the
+//! `encode` setting for ISO-8859-1 and Windows-1252 ([`text_data()`]).
 
 use phab_app_files::{self as files, File};
 use phab_core::Config;
@@ -288,6 +290,67 @@ pub(crate) struct SourceText {
     lines: Vec<String>,
     /// The Remarkup engine's rendering, its marks not numbered yet.
     remarkup: Option<String>,
+    /// The text engines' encoding message (`loadTextData()`), shown above
+    /// the lines.
+    encoding: String,
+}
+
+/// The windows-1252 characters of the bytes 0x80 to 0x9F, as mbstring
+/// converts them (the five bytes it doesn't define are their C1
+/// controls).
+const WINDOWS_1252: [char; 32] = [
+    '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}', '\u{8f}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
+];
+
+/// `PhabricatorTextDocumentEngine::loadTextData()` of `data`: the text,
+/// converted from the `encode` setting (`mb_convert_encoding()`, for the
+/// single-byte encodings whose tables Rust has: ISO-8859-1 and
+/// Windows-1252) with PHP's message. Other settings, and text which isn't
+/// UTF-8 without one (mbstring guesses its encoding), are left to PHP.
+pub(crate) fn text_data(
+    data: &[u8],
+    encode: Option<&str>,
+) -> Result<(Vec<u8>, Option<String>), PageError> {
+    match encode.filter(|encode| !encode.is_empty()) {
+        None => {
+            if std::str::from_utf8(data).is_err() {
+                return Err(PageError::Fallback("text which is not UTF-8"));
+            }
+            Ok((data.to_vec(), None))
+        }
+        Some(encoding) => {
+            let text = single_byte_to_utf8(data, encoding)
+                .ok_or(PageError::Fallback("text encodings Rust doesn't convert"))?;
+            Ok((
+                text.into_bytes(),
+                Some(format!(
+                    "This document was converted from {encoding} to UTF8 for display."
+                )),
+            ))
+        }
+    }
+}
+
+/// `mb_convert_encoding($data, 'UTF-8', $encoding)` for ISO-8859-1 and
+/// Windows-1252, the encodings named as mbstring lists them; `None` for
+/// the others.
+pub(crate) fn single_byte_to_utf8(data: &[u8], encoding: &str) -> Option<String> {
+    let windows = match encoding {
+        "ISO-8859-1" => false,
+        "Windows-1252" => true,
+        _ => return None,
+    };
+    Some(
+        data.iter()
+            .map(|&byte| match byte {
+                0x80..=0x9f if windows => WINDOWS_1252[usize::from(byte - 0x80)],
+                byte => char::from(byte),
+            })
+            .collect(),
+    )
 }
 
 impl SourceText {
@@ -318,7 +381,7 @@ impl SourceText {
             return Ok(Self {
                 messages: div("document-engine-error", &escape(&message)),
                 lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(data)),
-                remarkup: None,
+                ..Self::default()
             });
         }
         // `highlightWithFilename()`.
@@ -334,16 +397,34 @@ impl SourceText {
     }
 
     /// `PhabricatorJSONDocumentEngine`: the document formatted by
-    /// `PhutilJSON` and highlighted as JSON. Documents PHP explains with
-    /// a message (invalid JSON, an empty list) are left to it, as are
-    /// numbers `json_decode()` and serde read differently (floats, large
-    /// integers).
+    /// `PhutilJSON` and highlighted as JSON, floats as `json_encode()`
+    /// writes them, and an empty list with PHP's message. Other documents
+    /// PHP explains with a message (invalid JSON, whose message is
+    /// `PhutilJSONParser`'s) are left to it.
     pub(crate) fn json(data: &[u8], config: &Config) -> Result<Self, PageError> {
         let unusual = || PageError::Fallback("JSON documents PHP formats with a message");
         let value: Value = serde_json::from_slice(data).map_err(|_| unusual())?;
         let formatted = match &value {
-            // `if (!$data)`: an empty list is PHP's parse error.
-            Value::Array(items) if items.is_empty() => return Err(unusual()),
+            // `if (!$data)`: an empty list is PHP's parse error, the text
+            // shown as it is under the message.
+            Value::Array(items) if items.is_empty() => {
+                let text = std::str::from_utf8(data).map_err(|_| unusual())?;
+                return Ok(Self {
+                    messages: div(
+                        "document-engine-error",
+                        &escape(
+                            "Unable to parse this document as JSON: Failed to \
+                             \"json_decode(...)\" JSON document after successfully \
+                             decoding it with \"phutil_json_decode(...).",
+                        ),
+                    ),
+                    lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(text)),
+                    ..Self::default()
+                });
+            }
+            // `json_decode($raw, false)` refuses object properties which
+            // start with a NUL byte.
+            _ if has_nul_key(&value) => return Err(unusual()),
             Value::Array(_) | Value::Object(_) => json_formatted(&value, 0)?,
             _ => return Err(unusual()),
         };
@@ -359,6 +440,15 @@ impl SourceText {
         })
     }
 
+    /// The text with the encoding message of [`text_data()`], if any.
+    #[must_use]
+    pub(crate) fn with_encoding(mut self, message: Option<&str>) -> Self {
+        if let Some(message) = message {
+            self.encoding = div("document-engine-error", &escape(message));
+        }
+        self
+    }
+
     /// The Remarkup engine's document: `html`, a `PHUIRemarkupView` whose
     /// marks are still to number.
     pub(crate) fn remarkup(html: String) -> Self {
@@ -366,6 +456,17 @@ impl SourceText {
             remarkup: Some(html),
             ..Self::default()
         }
+    }
+}
+
+/// Whether an object of `value` has a key starting with a NUL byte.
+fn has_nul_key(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(has_nul_key),
+        Value::Object(entries) => entries
+            .iter()
+            .any(|(key, item)| key.starts_with('\0') || has_nul_key(item)),
+        _ => false,
     }
 }
 
@@ -400,14 +501,63 @@ fn json_formatted(value: &Value, depth: usize) -> Result<String, PageError> {
         }
         Value::Null => "null".to_owned(),
         Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => integer.to_string(),
-            None => {
-                return Err(PageError::Fallback("JSON numbers PHP reads as floats"));
+        // `json_decode()` reads integers beyond PHP's as floats.
+        Value::Number(number) => match (number.as_i64(), number.as_f64()) {
+            (Some(integer), _) => integer.to_string(),
+            (None, Some(float)) => {
+                php_float(float).ok_or(PageError::Fallback("JSON numbers PHP can't encode"))?
             }
+            (None, None) => return Err(PageError::Fallback("JSON numbers PHP reads as floats")),
         },
         Value::String(text) => json_string(text),
     })
+}
+
+/// `json_encode()` of a float (`php_gcvt()` with `serialize_precision`
+/// -1): the shortest digits which read back as the value, in fixed
+/// notation from 1e-4 to 1e17, else as `1.5e+20` (`.0` after a single
+/// digit). Infinities and NaN, which JSON doesn't write, are `None`.
+fn php_float(value: f64) -> Option<String> {
+    if !value.is_finite() {
+        return None;
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    // Rust's shortest representation, as `zend_dtoa()` mode 0 gives it.
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific.split_once('e')?;
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let decpt = exponent.parse::<i64>().ok()? + 1;
+    let mut out = String::from(sign);
+    if value == 0.0 {
+        out.push('0');
+        return Some(out);
+    }
+    if !(-3..=17).contains(&decpt) {
+        let exponent = decpt - 1;
+        out.push_str(&digits[..1]);
+        out.push('.');
+        out.push_str(if digits.len() == 1 { "0" } else { &digits[1..] });
+        out.push('e');
+        out.push(if exponent < 0 { '-' } else { '+' });
+        out.push_str(&exponent.abs().to_string());
+    } else if decpt < 0 {
+        out.push_str("0.");
+        out.push_str(&"0".repeat(usize::try_from(-decpt).ok()?));
+        out.push_str(digits);
+    } else {
+        let decpt = usize::try_from(decpt).ok()?;
+        if digits.len() <= decpt {
+            out.push_str(digits);
+            out.push_str(&"0".repeat(decpt - digits.len()));
+        } else {
+            out.push_str(if decpt == 0 { "0" } else { &digits[..decpt] });
+            out.push('.');
+            out.push_str(&digits[decpt..]);
+        }
+    }
+    Some(out)
 }
 
 /// `json_encode()` of a string with `JSON_UNESCAPED_SLASHES`: quotes,
@@ -495,9 +645,9 @@ pub(crate) fn parse_lines(range: &str) -> Result<Option<(u64, u64)>, PageError> 
 /// the symbols of the source view (`willRenderRef()`).
 pub(crate) struct RenderingEngine<'a> {
     /// `newRefRenderURI()` of an engine key.
-    pub(crate) engine_uri: &'a dyn Fn(&str) -> String,
+    pub(crate) engine_uri: &'a (dyn Fn(&str) -> String + Sync),
     /// `newRefViewURI()` of an engine key.
-    pub(crate) view_uri: &'a dyn Fn(&str) -> String,
+    pub(crate) view_uri: &'a (dyn Fn(&str) -> String + Sync),
     /// `getBlameURI()`: Diffusion's `blame` action.
     pub(crate) blame_uri: Option<String>,
     /// `$request->getStr('blame') !== 'off'`.
@@ -512,7 +662,12 @@ pub(crate) struct RenderingEngine<'a> {
 
 impl RenderingEngine<'_> {
     /// `PhabricatorFileDocumentRenderingEngine` of a file.
-    pub(crate) fn file_uris(file: &File) -> (impl Fn(&str) -> String, impl Fn(&str) -> String) {
+    pub(crate) fn file_uris(
+        file: &File,
+    ) -> (
+        impl Fn(&str) -> String + Sync,
+        impl Fn(&str) -> String + Sync,
+    ) {
         let (phid, id) = (file.phid.as_str().to_owned(), file.id);
         (
             move |key: &str| format!("/file/document/{key}/{phid}/"),
@@ -591,8 +746,8 @@ fn document(
             "document-engine-message",
             "No document engine can render the contents of this file.",
         ),
-        // `newTextDocumentContent()`, without an encoding message: every
-        // line blamed when there is a blame URI and blame is on.
+        // `newTextDocumentContent()`: every line blamed when there is a
+        // blame URI and blame is on.
         Engine::Source => {
             let text = source_text.ok_or(PageError::Fallback("text Rust didn't highlight"))?;
             let view = crate::phui::source::render_view(
@@ -605,7 +760,11 @@ fn document(
                     symbols: rendering.symbols.clone(),
                 },
             );
-            format!("{}{}", text.messages, div("document-engine-text", &view))
+            format!(
+                "{}{}",
+                text.messages,
+                div("document-engine-text", &format!("{}{view}", text.encoding))
+            )
         }
         // `PhabricatorHexdumpDocumentEngine`: the first bytes of the larger
         // files.
@@ -629,7 +788,8 @@ fn document(
         // `PhabricatorPDFDocumentEngine`: a `PhabricatorFileLinkView` of
         // the file, without its PHID (no lightbox).
         Engine::Pdf => div("document-engine-pdf", &file_link(resources, file, &source)),
-        // `newTextDocumentContent()` of the formatted JSON, without blame.
+        // `newTextDocumentContent()` of the formatted JSON (or of the text,
+        // under PHP's message), without blame.
         Engine::Json => {
             let text = source_text.ok_or(PageError::Fallback("JSON Rust didn't format"))?;
             let view = crate::phui::source::render_view(
@@ -642,7 +802,11 @@ fn document(
                     symbols: rendering.symbols.clone(),
                 },
             );
-            div("document-engine-text", &view)
+            format!(
+                "{}{}",
+                text.messages,
+                div("document-engine-text", &format!("{}{view}", text.encoding))
+            )
         }
         // A `PHUIRemarkupView` of the text.
         Engine::Remarkup => {
@@ -658,6 +822,61 @@ fn document(
         }
         Engine::Jupyter => unreachable!("rendered later"),
     })
+}
+
+/// `newErrorResponse()`'s content: the message after a red warning icon.
+pub(crate) fn error_markup(resources: &mut Resources, message: &str) -> String {
+    let icon = Icon::new("fa-exclamation-triangle red").render(resources);
+    div(
+        "document-engine-error",
+        &format!("{icon} {}", escape(message)),
+    )
+}
+
+/// The engine `newRenderResponse()` renders: the request's key among the
+/// engines which can render the file, or PHP's error message.
+pub(crate) fn response_engine(kind: &Kind, key: &str) -> Result<Engine, String> {
+    engines_for(kind)
+        .into_iter()
+        .find(|engine| engine.key() == key)
+        .ok_or_else(|| {
+            format!("The engine (\"{key}\") is unknown, or unable to render this document.")
+        })
+}
+
+/// `newRenderResponse()`'s content for an engine of [`response_engine()`]
+/// (`newDocument()`, without highlighted lines): the Jupyter engine's
+/// notebook is `notebook`, which the caller rendered.
+pub(crate) fn response_document(
+    resources: &mut Resources,
+    (engine, kind): (Engine, &Kind),
+    (file, config, data): (&File, &Config, &[u8]),
+    (source_text, rendering): (Option<&SourceText>, &RenderingEngine<'_>),
+    notebook: Option<String>,
+) -> Result<String, PageError> {
+    if engine == Engine::Jupyter && engine.can_render_complete(kind) {
+        return notebook.ok_or(PageError::Fallback("notebooks Rust didn't render"));
+    }
+    if engine == Engine::Jupyter {
+        // Too large: `newDocument()`'s message.
+        return Ok(format!(
+            "<div class=\"document-engine-error\">{}</div>",
+            escape(&format!(
+                "This document is too large to be rendered inline. (The document is {} \
+                 bytes, the limit for this engine is {} bytes.)",
+                files::group_thousands(file.byte_size),
+                files::group_thousands(engine.byte_limit().unwrap_or_default())
+            ))
+        ));
+    }
+    document(
+        resources,
+        engine,
+        kind,
+        (file, config, data),
+        (source_text, rendering),
+        None,
+    )
 }
 
 /// `FileTypeIcon::getFileIcon()`: by the extension of `pathinfo()`.
@@ -881,11 +1100,57 @@ mod tests {
             "{\n  \"a\": [\n    1,\n    {\n      \"b\": null\n    },\n    []\n  ],\n  \
              \"c\": {},\n  \"d\": \"x/\\u00e9\\\"\"\n}"
         );
-        let float: Value = serde_json::from_str("[1.5]").unwrap();
-        assert!(matches!(
-            json_formatted(&float, 0),
-            Err(PageError::Fallback(_))
-        ));
+        let floats: Value =
+            serde_json::from_str("[1.5, 1.0, -0.25, 1e-5, 0.0001, 1e25, 12345678901234567890]")
+                .unwrap();
+        assert_eq!(
+            json_formatted(&floats, 0).unwrap(),
+            "[\n  1.5,\n  1,\n  -0.25,\n  1.0e-5,\n  0.0001,\n  1.0e+25,\n  \
+             1.2345678901234567e+19\n]"
+        );
+    }
+
+    #[test]
+    fn text_is_converted_as_mbstring_converts_it() {
+        assert_eq!(
+            text_data(b"caf\xe9 \x80", Some("ISO-8859-1")).unwrap(),
+            (
+                "caf\u{e9} \u{80}".as_bytes().to_vec(),
+                Some("This document was converted from ISO-8859-1 to UTF8 for display.".into())
+            )
+        );
+        assert_eq!(
+            text_data(b"\x80\x81\x8d\x8f\x90\x9d\x9f\xe9", Some("Windows-1252"))
+                .unwrap()
+                .0,
+            "\u{20ac}\u{81}\u{8d}\u{8f}\u{90}\u{9d}\u{178}\u{e9}".as_bytes()
+        );
+        assert_eq!(
+            text_data(b"plain", Some("")).unwrap(),
+            (b"plain".to_vec(), None)
+        );
+        assert!(text_data(b"caf\xe9", None).is_err());
+        assert!(text_data(b"x", Some("SJIS")).is_err());
+    }
+
+    #[test]
+    fn floats_are_written_as_php_writes_them() {
+        for (value, php) in [
+            (0.1, "0.1"),
+            (100.0, "100"),
+            (1e16, "10000000000000000"),
+            (1e17, "1.0e+17"),
+            (1e18, "1.0e+18"),
+            (0.5, "0.5"),
+            (-0.0, "-0"),
+            (0.0, "0"),
+            (123.456, "123.456"),
+            (1.5e-7, "1.5e-7"),
+            (2.5e300, "2.5e+300"),
+        ] {
+            assert_eq!(php_float(value).unwrap(), php, "{value}");
+        }
+        assert_eq!(php_float(f64::NAN), None);
     }
 
     #[test]

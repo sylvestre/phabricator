@@ -405,9 +405,47 @@ pub(crate) async fn changeset(
     if raw.is_empty() {
         return Ok(None);
     }
-    let raw =
-        String::from_utf8(raw).map_err(|_| PageError::Fallback("a diff which isn't UTF-8"))?;
-    let changes = match phab_diff::arcanist::parse_diff(&raw) {
+    // `getDefaultParser()` detects binary files: a hunk which isn't UTF-8
+    // makes its change binary, without the hunk (`parseHunkTarget()`),
+    // unless the repository names an encoding to try, which converts the
+    // hunk if it has no NUL byte.
+    let (raw, binary) = match String::from_utf8(raw) {
+        Ok(raw) => (raw, false),
+        Err(error) => {
+            let raw = error.into_bytes();
+            let unsupported = || PageError::Fallback("a diff which isn't UTF-8");
+            // One hunk (the whole file's context, its `@@` line ASCII),
+            // after headers which are text.
+            let start = raw
+                .windows(4)
+                .position(|window| window == b"\n@@ ")
+                .ok_or_else(unsupported)?
+                + 1;
+            let (head, hunk) = raw.split_at(start);
+            let header_end = hunk
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .ok_or_else(unsupported)?;
+            let head = std::str::from_utf8(head).map_err(|_| unsupported())?;
+            if !hunk[..header_end].is_ascii() || hunk.windows(4).any(|window| window == b"\n@@ ") {
+                return Err(unsupported());
+            }
+            let encoding = context
+                .repository
+                .detail("encoding")
+                .filter(|encoding| phab_core::php::is_truthy(encoding));
+            match encoding {
+                Some(encoding) if !hunk.contains(&0) => {
+                    let encoding = encoding.as_str().ok_or_else(unsupported)?;
+                    let hunk = crate::files::single_byte_to_utf8(hunk, encoding)
+                        .ok_or(PageError::Fallback("diffs in a repository's encoding"))?;
+                    (format!("{head}{hunk}"), false)
+                }
+                _ => (String::from_utf8_lossy(&raw).into_owned(), true),
+            }
+        }
+    };
+    let mut changes = match phab_diff::arcanist::parse_diff(&raw) {
         Ok(changes) => changes,
         Err(phab_diff::arcanist::ParseError::Empty) => return Ok(None),
         Err(phab_diff::arcanist::ParseError::Unsupported(reason)) => {
@@ -417,6 +455,16 @@ pub(crate) async fn changeset(
             return Err(PageError::Fallback("diffs the parser refuses"));
         }
     };
+    if binary {
+        let [change] = changes.as_mut_slice() else {
+            return Err(PageError::Fallback("a diff which isn't UTF-8"));
+        };
+        if change.hunks.len() != 1 {
+            return Err(PageError::Fallback("a diff which isn't UTF-8"));
+        }
+        change.file_type = phab_diff::arcanist::FILE_BINARY;
+        change.hunks.clear();
+    }
     let (changesets, _) = phab_diff::build::changesets(&changes)
         .map_err(|phab_diff::build::Unsupported(reason)| PageError::Fallback(reason))?;
     Ok(changesets

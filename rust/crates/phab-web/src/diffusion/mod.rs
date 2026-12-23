@@ -13,6 +13,7 @@
 //! and query strings other than the pager's.
 
 mod ajax;
+mod blame_answer;
 pub(crate) use ajax::response as ajax_response;
 mod browse;
 mod browse_page;
@@ -888,12 +889,21 @@ async fn dispatch<S: WebState>(
     }
     // A logged-out visitor of a public install: the repository home,
     // browse, history, branches, tags, commit and change pages Rust draws
-    // in the Phabricator style; the other pages are PHP's for them.
+    // in the Phabricator style, and the blame and documents the file pages
+    // load; the other pages are PHP's for them.
     if viewer.is_anonymous()
         && (request.style != Style::Phabricator
             || !matches!(
                 action,
-                "repository" | "browse" | "history" | "branches" | "tags" | "commit" | "change"
+                "repository"
+                    | "browse"
+                    | "history"
+                    | "branches"
+                    | "tags"
+                    | "commit"
+                    | "change"
+                    | "blame"
+                    | "document"
             ))
     {
         viewer.require_logged_in()?;
@@ -901,7 +911,7 @@ async fn dispatch<S: WebState>(
     if request.body.is_some()
         && !matches!(
             action,
-            "lastmodified" | "document" | "diff" | "uri" | "edit"
+            "lastmodified" | "document" | "diff" | "uri" | "edit" | "blame"
         )
     {
         return Err(PageError::Fallback("a form post"));
@@ -1078,7 +1088,8 @@ async fn dispatch<S: WebState>(
                 Err(response) => return Ok(*response),
             };
             return if action == "document" {
-                document::document(&*state, &viewer, (&parameters, &request.headers)).await
+                document::document(&*state, &viewer, &context, (&parameters, &request.headers))
+                    .await
             } else {
                 document::diff(state.config(), &context, &parameters)
             };
@@ -1108,14 +1119,30 @@ async fn dispatch<S: WebState>(
             if !ajax_params(query).is_empty() {
                 return Err(PageError::Fallback("a query string the pages don't read"));
             }
+            // `JX.Request` posts the blame of PHP's file pages.
+            if let Some(body) = &request.body
+                && (action != "blame"
+                    || request.style != Style::Phabricator
+                    || !ajax_params(std::str::from_utf8(body).ok()).is_empty())
+            {
+                return Err(PageError::Fallback("a form post"));
+            }
             let context = match load(blob).await {
                 Ok(context) => context,
                 Err(response) => return Ok(*response),
             };
-            return if action == "blame" {
-                ajax::blame(&*state, &viewer, &context).await
-            } else {
-                ajax::path_tree(&context).await
+            return match action {
+                "blame" if request.style == Style::Phabricator => {
+                    blame_answer::render(
+                        &*state,
+                        &viewer,
+                        &context,
+                        (&request.headers, parameters.get("__metablock__")),
+                    )
+                    .await
+                }
+                "blame" => ajax::blame(&*state, &viewer, &context).await,
+                _ => ajax::path_tree(&context).await,
             };
         }
         "compare" => {

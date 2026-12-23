@@ -1,18 +1,21 @@
 //! The endpoints of a file's browse page which PHP's scripts load:
 //! `document/<blob>` (`DiffusionDocumentController` with
 //! `DiffusionDocumentRenderingEngine`), the file rendered by the engine
-//! the viewer picks ("View as..."), and `diff/` (`DiffusionDiffController`),
+//! the viewer picks in "View Options", and `diff/` (`DiffusionDiffController`),
 //! the inline diff of a path of PHP's commit page.
 //!
-//! `document/` answers the Ajax requests of the engines Rust renders as
-//! PHP does (`hexdump`, `void` and `image`, see [`crate::files`]), with
-//! the Diffusion stylesheet. `diff/` answers its non-Ajax requests (the
-//! "View Standalone" and "View Raw File" links), which redirect.
+//! `document/` answers the Ajax requests of every engine Rust renders
+//! ([`crate::files::render_response()`]: source with Pygments, blame
+//! placeholders, the `highlight` setting and the repository's symbols,
+//! JSON, Remarkup, notebooks, PDF links, images, media, hexdumps and the
+//! void engine) and PHP's errors (an unknown engine, a file which doesn't
+//! exist), with the Diffusion stylesheet. `diff/` answers its non-Ajax
+//! requests (the "View Standalone" and "View Raw File" links), which
+//! redirect.
 //!
-//! Left to PHP (`421`): the standalone document page, the other engines
-//! (`source` with Pygments, `json`, `remarkup`, `jupyter`, `pdf`, `audio`,
-//! `video`), engines chosen by priority (no `as`), the `encode` and
-//! `highlight` settings, PHP's errors, and the Ajax inline diffs, which
+//! Left to PHP (`421`): the standalone document page, the `encode`
+//! setting and text which isn't UTF-8, coverage, files the viewer can't
+//! see, what the engines leave to PHP, and the Ajax inline diffs, which
 //! PHP highlights with Pygments and never caches (an ephemeral changeset).
 
 use std::collections::HashMap;
@@ -23,36 +26,82 @@ use serde_json::json;
 
 use super::{Context, Link};
 use crate::error::PageError;
+use crate::files::engines::RenderingEngine;
+use crate::phui::Resources;
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// `document/<blob>?as=<engine>&filePHID=<phid>`.
+/// `document/<blob>?as=<engine>&filePHID=<phid>`: the Ajax answer of
+/// `newRenderResponse()` with `DiffusionDocumentRenderingEngine`, whose
+/// blame URI is the blob's and whose symbols are the repository's.
 pub(crate) async fn document<S: WebState>(
     state: &S,
     viewer: &WebUser,
+    context: &Context,
     (parameters, headers): (&HashMap<String, String>, &HeaderMap),
 ) -> Result<Response, PageError> {
     let present = |name: &str| parameters.contains_key(name);
-    let nonempty = |name: &str| parameters.get(name).is_some_and(|value| !value.is_empty());
     if !present("__ajax__") || present("__quicksand__") {
         return Err(PageError::Fallback("the standalone document page"));
     }
-    if nonempty("encode") || nonempty("highlight") {
-        return Err(PageError::Fallback("encoding and highlighting settings"));
-    }
     let key = parameters.get("as").map_or("", String::as_str);
-    if !matches!(key, "hexdump" | "void" | "image") {
-        return Err(PageError::Fallback("a document engine Rust doesn't run"));
+    let phid = parameters
+        .get("filePHID")
+        .filter(|phid| !phid.is_empty())
+        .ok_or(PageError::Fallback("document requests without a file"))?;
+    crate::hovercard::viewer_time_zone(state, viewer).await?;
+    let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+    let file = crate::files::load_for_render(state, viewer, phid).await?;
+    // `willRenderRef()`: the symbols, and coverage, which the source view
+    // would show.
+    let symbols = super::file_page::symbols(context)?;
+    if super::file_page::has_coverage(state, context).await? {
+        return Err(PageError::Fallback("coverage of the file"));
     }
-    let phid = parameters.get("filePHID").map_or("", String::as_str);
-    let markup = crate::files::document_ajax_markup(state, viewer, phid, key).await?;
-    super::services::php_answer(
-        state,
-        viewer,
-        (headers, parameters.get("__metablock__")),
-        json!({"markup": markup}),
-    )
-    .await
+    let stable = context.stable().await?;
+    let mut resources = Resources::new(block);
+    resources.require("diffusion-repository-css");
+    let markup = match &file {
+        None => crate::files::engines::error_markup(
+            &mut resources,
+            &format!("This file (\"{phid}\") does not exist or could not be loaded."),
+        ),
+        Some(file) => {
+            let target = |action: &str, key: &str| {
+                let base = super::uri::generate(
+                    &context.repository,
+                    action,
+                    super::uri::Target {
+                        path: &context.path,
+                        branch: &context.branch,
+                        commit: &stable.hash,
+                        line: "",
+                    },
+                );
+                format!("{base}?as={key}")
+            };
+            let engine_uri = |key: &str| target("document", key);
+            let view_uri = |key: &str| target("browse", key);
+            let rendering = RenderingEngine {
+                engine_uri: &engine_uri,
+                view_uri: &view_uri,
+                blame_uri: Some(context.uri(
+                    "blame",
+                    Link {
+                        commit: Some(&stable.hash),
+                        ..Link::default()
+                    },
+                )),
+                blame: parameters.get("blame").map(String::as_str) != Some("off"),
+                encode: parameters.get("encode").cloned(),
+                highlight: parameters.get("highlight").cloned(),
+                symbols,
+            };
+            crate::files::render_response(state, viewer, (file, key), &rendering, &mut resources)
+                .await?
+        }
+    };
+    super::services::resources_answer(state, headers, &resources, json!({"markup": markup}))
 }
 
 /// `diff/?ref=<blob>`: the "View Standalone" and "View Raw File" links

@@ -3,19 +3,19 @@
 //! document engine, as the Ajax answer PHP's file page loads when the
 //! viewer picks "View as ...", or as a standalone page.
 //!
-//! Ported engines: `hexdump`, `void` and `image`, whose markup the Ajax
-//! answer carries byte for byte (they require no static resources), and
-//! `source` on the standalone page: Rust's modern page shows the text
+//! The Ajax answers render every engine Rust renders, as Diffusion's
+//! `document/` does ([`render_response()`], with the `highlight`
+//! setting), and PHP's errors. The standalone page renders `hexdump`,
+//! `void` and `image`, and `source`: Rust's modern page shows the text
 //! without PHP's Pygments highlighting, the Phabricator style highlights
-//! it as PHP does (`PhabricatorSourceCodeView`). Unknown engines and engines which can't
-//! render the file show PHP's error on the page.
+//! it as PHP does (`PhabricatorSourceCodeView`). Unknown engines and
+//! engines which can't render the file show PHP's error on the page.
 //!
-//! Left to PHP (`421`): the other engines (`source` in Ajax, with
-//! `PhabricatorSourceCodeView` and Pygments; `json`, `remarkup`,
-//! `jupyter`, `pdf`, `audio`, `video`), the `encode` and `highlight`
-//! settings, text which is not UTF-8 (PHP guesses its encoding), the Ajax
-//! errors (their icon needs resources), files the viewer can't see (PHP's
-//! policy page), Quicksand requests and storage Rust can't read.
+//! Left to PHP (`421`): on the standalone page the other engines and the
+//! `encode` and `highlight` settings; everywhere text which is not UTF-8
+//! (PHP guesses its encoding), the `encode` setting, files the viewer
+//! can't see (PHP's policy page), Quicksand requests and storage Rust
+//! can't read.
 
 use std::sync::Arc;
 
@@ -141,6 +141,7 @@ struct Request {
     ajax: bool,
     quicksand: bool,
     configured: bool,
+    parameters: std::collections::HashMap<String, String>,
 }
 
 fn read_request(query: Option<&str>, body: &[u8]) -> Request {
@@ -151,7 +152,53 @@ fn read_request(query: Option<&str>, body: &[u8]) -> Request {
         ajax: present("__ajax__"),
         quicksand: present("__quicksand__"),
         configured: nonempty("encode") || nonempty("highlight"),
+        parameters,
     }
+}
+
+/// The Ajax answer of `/file/document/`: [`render_response()`] with
+/// `PhabricatorFileDocumentRenderingEngine`'s URIs, no blame URI and no
+/// symbols, or PHP's error for a file which doesn't exist.
+async fn ajax_answer<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (file, phid, key): (Option<&File>, &str, &str),
+    parameters: &std::collections::HashMap<String, String>,
+) -> Result<Response, PageError> {
+    let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
+    let mut resources = crate::phui::Resources::new(block);
+    let markup = match file {
+        None => super::engines::error_markup(
+            &mut resources,
+            &format!("This file (\"{phid}\") does not exist or could not be loaded."),
+        ),
+        Some(file) => {
+            let (engine_uri, view_uri) = super::engines::RenderingEngine::file_uris(file);
+            let rendering = super::engines::RenderingEngine {
+                engine_uri: &engine_uri,
+                view_uri: &view_uri,
+                blame_uri: None,
+                blame: parameters.get("blame").map(String::as_str) != Some("off"),
+                encode: parameters.get("encode").cloned(),
+                highlight: parameters.get("highlight").cloned(),
+                symbols: json!([]),
+            };
+            render_response(state, viewer, (file, key), &rendering, &mut resources).await?
+        }
+    };
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let answer = resources
+        .ajax_answer(&map, state.config(), "default", json!({"markup": markup}))
+        .ok_or(PageError::Fallback(
+            "resources missing from the Celerity map",
+        ))?;
+    let body = format!(
+        "for (;;);{}",
+        phab_conduit::json::encode(&serde_json::Value::Object(answer))
+    );
+    Ok(datasource::ajax_response(state, headers, body))
 }
 
 /// The rendered document, or PHP's error message.
@@ -188,8 +235,19 @@ pub(crate) async fn document<S: WebState>(
         return Err(PageError::Fallback("a Quicksand request"));
     }
     viewer.require_application(state, APPLICATION).await?;
-    if request.configured {
+    if request.configured && !request.ajax {
         return Err(PageError::Fallback("encoding and highlighting settings"));
+    }
+    if request.ajax {
+        let file = load_for_render(state, &viewer, &phid).await?;
+        return ajax_answer(
+            state,
+            &viewer,
+            &headers,
+            (file.as_ref(), &phid, &key),
+            &request.parameters,
+        )
+        .await;
     }
     let database = state.database();
     let candidates = files::load_by_phids(database, &[Phid::new(phid.as_str())]).await?;
@@ -212,15 +270,6 @@ pub(crate) async fn document<S: WebState>(
         )),
         Some(file) => render(state, file, &key, Engine::from_key(&key), request.ajax).await?,
     };
-    if request.ajax {
-        let Rendered::Markup(markup) = rendered else {
-            return Err(PageError::Fallback("document errors in Ajax"));
-        };
-        // No resources, metadata or behaviors: the answer is the payload.
-        let answer = json!({"error": null, "payload": {"markup": markup}});
-        let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
-        return Ok(datasource::ajax_response(state, &headers, body));
-    }
 
     // `newContentResponse()`: the standalone page. PHP never sets the
     // rendering engine's ref, so the page is always "Document", with the
@@ -334,33 +383,41 @@ async fn phabricator_page<S: WebState>(
     ))
 }
 
-/// The markup an Ajax `newRenderResponse()` carries for the file `phid`
-/// and the engine `key`, as other applications' rendering engines
-/// (Diffusion's `document/`) answer it; what PHP explains with an error
-/// (an unknown file or engine) and what Rust doesn't render are left to
-/// PHP.
-pub(crate) async fn ajax_markup<S: WebState>(
+/// The file a rendering engine's controller loads (`PhabricatorFileQuery`
+/// with the viewer, `executeOne()`): `None` when there is none (PHP's
+/// error); files the viewer can't see (PHP's policy exception), deleted
+/// files and viewers who can't see Files are left to PHP.
+pub(crate) async fn load_for_render<S: WebState>(
     state: &S,
     viewer: &WebUser,
     phid: &str,
-    key: &str,
-) -> Result<String, PageError> {
+) -> Result<Option<File>, PageError> {
+    if !viewer
+        .can_see_applications(state, &["PhabricatorFilesApplication"])
+        .await?
+        .iter()
+        .all(|visible| *visible)
+    {
+        return Err(PageError::Fallback("viewers who can't see Files"));
+    }
     let database = state.database();
-    let candidates = files::load_by_phids(database, &[Phid::new(phid)]).await?;
+    let phid = Phid::new(phid);
+    let candidates = files::load_by_phids(database, std::slice::from_ref(&phid)).await?;
     if candidates.is_empty() {
-        return Err(PageError::Fallback("document errors in Ajax"));
+        return Ok(None);
     }
-    let scope = Scope::new(state, viewer);
-    let file = files::search::visible_files(&scope.request(), candidates)
-        .await
-        .map_err(method_error)?
-        .into_iter()
-        .next()
-        .ok_or(PageError::Fallback("a file the viewer can't see"))?;
-    match render(state, &file, key, Engine::from_key(key), true).await? {
-        Rendered::Markup(markup) => Ok(markup),
-        _ => Err(PageError::Fallback("document errors in Ajax")),
+    if files::details(database, std::slice::from_ref(&phid))
+        .await?
+        .get(&phid)
+        .is_none_or(|details| details.is_deleted)
+    {
+        return Err(PageError::Fallback("deleted files"));
     }
+    Ok(Some(
+        super::visible_with_logs(state, viewer, candidates)
+            .await?
+            .ok_or(PageError::Fallback("a file the viewer can't see"))?,
+    ))
 }
 
 /// `newRenderResponse()` of a file the viewer can see.
@@ -508,6 +565,103 @@ async fn load_data<S: WebState>(state: &S, file: &File) -> Result<Vec<u8>, PageE
         return Err(PageError::Fallback("files outside MySQL"));
     }
     storage.load_data(database).await.map_err(method_error)
+}
+
+/// What a rendering engine's Ajax `newRenderResponse()` sends for a file
+/// the viewer can see: the content of the engine `key`
+/// (`newDocument()`), or PHP's error when no engine of that key can
+/// render the file, rendered with `resources` (the answer carries what
+/// they collect). Shared by `/file/document/` and Diffusion's
+/// `document/`, whose [`super::engines::RenderingEngine`]s differ.
+///
+/// The file must be stored raw in MySQL (bounded by the MySQL engine's
+/// size), as `PhabricatorDocumentRef::loadData()` reads it. Left to PHP:
+/// other storage, text which is not UTF-8 without an `encode` setting
+/// Rust converts (PHP guesses its encoding, [`engines::text_data()`]),
+/// JSON PHP formats with a message, and what the engines leave to it.
+pub(crate) async fn render_response<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (file, key): (&File, &str),
+    rendering: &super::engines::RenderingEngine<'_>,
+    resources: &mut crate::phui::Resources,
+) -> Result<String, PageError> {
+    use super::engines::{self, Engine, Kind, SourceText};
+
+    let database = state.database();
+    let config = state.config();
+    let storage = Storage::load(database, file.phid.as_str())
+        .await
+        .map_err(method_error)?
+        .ok_or(PageError::Fallback("a file without storage"))?;
+    if storage.engine != ENGINE_BLOB || storage.format != files::storage::FORMAT_RAW {
+        return Err(PageError::Fallback("storage Rust doesn't describe"));
+    }
+    let data = storage.load_data(database).await.map_err(method_error)?;
+    let kind = Kind::of(file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
+    let engine = match engines::response_engine(&kind, key) {
+        Ok(engine) => engine,
+        Err(message) => return Ok(engines::error_markup(resources, &message)),
+    };
+    let complete = engine.can_render_complete(&kind);
+    let mut notebook = None;
+    let source = match engine {
+        Engine::Source if complete => {
+            let (text, message) = engines::text_data(&data, rendering.encode.as_deref())?;
+            let highlight = rendering
+                .highlight
+                .clone()
+                .filter(|value| !value.is_empty());
+            let (name, config) = (file.name.clone(), config.clone());
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    SourceText::new(&name, &text, &config, highlight.as_deref())
+                })
+                .await
+                .map_err(|error| PageError::Internal(Box::new(error)))??
+                .with_encoding(message.as_deref()),
+            )
+        }
+        Engine::Json if complete => {
+            let (text, message) = engines::text_data(&data, rendering.encode.as_deref())?;
+            let config = config.clone();
+            Some(
+                tokio::task::spawn_blocking(move || SourceText::json(&text, &config))
+                    .await
+                    .map_err(|error| PageError::Internal(Box::new(error)))??
+                    .with_encoding(message.as_deref()),
+            )
+        }
+        Engine::Remarkup if complete => {
+            // `phutil_utf8ize()` replaces what isn't UTF-8.
+            let text = std::str::from_utf8(&data)
+                .map_err(|_| PageError::Fallback("text which is not UTF-8"))?;
+            let html = crate::remarkup::render_phui_views(state, &viewer.user.viewer(), &[text])
+                .await?
+                .pop()
+                .unwrap_or_default();
+            Some(SourceText::remarkup(html))
+        }
+        Engine::Jupyter if complete => {
+            let engine = crate::syntax::engine(config)?;
+            let data = data.clone();
+            notebook = Some(
+                tokio::task::spawn_blocking(move || crate::jupyter::document(&engine, &data))
+                    .await
+                    .map_err(|_| PageError::Fallback("notebooks Rust failed to render"))?
+                    .map_err(|unsupported| PageError::Fallback(unsupported.0))?,
+            );
+            None
+        }
+        _ => None,
+    };
+    engines::response_document(
+        resources,
+        (engine, &kind),
+        (file, config, &data),
+        (source.as_ref(), rendering),
+        notebook,
+    )
 }
 
 #[cfg(test)]

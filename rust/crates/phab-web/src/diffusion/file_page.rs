@@ -13,10 +13,12 @@
 //! redirects to it.
 //!
 //! Every decision is made before the file is written, so a page left to
-//! PHP (`421`) stores nothing. Left to PHP: what [`super::phabricator`]
-//! leaves it, the `before` redirects (the history's "previous commit"),
-//! `lint`, the `encode` setting and text which is not UTF-8 (PHP converts
-//! it), JSON PHP explains with a message or whose numbers are floats,
+//! PHP (`421`) stores nothing. `?before=` redirects to the previous
+//! commit of the file (blame's "Skip Past This Commit"). Left to PHP:
+//! what [`super::phabricator`] leaves it, `before` with a line or through
+//! commits Diffusion hasn't imported, `lint`, `encode` settings other
+//! than ISO-8859-1 and Windows-1252 and text which is not UTF-8 without
+//! one (PHP guesses its encoding), JSON PHP explains with a message or whose numbers are floats,
 //! Remarkup PHP hasn't cached views of, coverage, the viewer's
 //! external editor, `follow` values PHP shows no text for, unusual query
 //! strings (lists, repeated keys) and what the storage leaves to PHP
@@ -61,6 +63,7 @@ struct Params {
     follow: Option<String>,
     renamed: Option<String>,
     grep: Option<String>,
+    before: Option<String>,
 }
 
 impl Params {
@@ -77,11 +80,7 @@ impl Params {
                 return Err(PageError::Fallback("unusual query strings"));
             }
             let slot = match key.as_str() {
-                "before" if phab_core::php::is_truthy_str(&value) => {
-                    return Err(PageError::Fallback(
-                        "the history's previous commit (before)",
-                    ));
-                }
+                "before" => Some(&mut params.before),
                 "lint" => return Err(PageError::Fallback("lint messages of a branch")),
                 "view" => Some(&mut params.view),
                 "as" => Some(&mut params.engine),
@@ -97,13 +96,6 @@ impl Params {
                 *slot = Some(value.clone());
             }
             params.pairs.push((key, value));
-        }
-        if params
-            .encode
-            .as_deref()
-            .is_some_and(|value| !value.is_empty())
-        {
-            return Err(PageError::Fallback("text encoding settings"));
         }
         // `if ($follow)`: PHP's notice has a text for two values.
         match params.follow.as_deref() {
@@ -172,7 +164,7 @@ fn line_range(line: Option<&str>) -> Result<Option<(u64, u64)>, PageError> {
 /// The symbols of the source view (`getSymbolMetadata()`): the
 /// repository's symbol sources and itself, the path's last extension
 /// and the path.
-fn symbols(context: &Context) -> Result<Value, PageError> {
+pub(super) fn symbols(context: &Context) -> Result<Value, PageError> {
     let mut repositories: Vec<Value> = match context.repository.detail("symbol-sources") {
         None | Some(Value::Null | Value::Bool(false)) => Vec::new(),
         Some(Value::Array(sources)) if sources.iter().all(Value::is_string) => sources.clone(),
@@ -189,7 +181,10 @@ fn symbols(context: &Context) -> Result<Value, PageError> {
 
 /// `loadCoverage()`: whether the branch has coverage of the path, which
 /// the source view would show.
-async fn has_coverage<S: WebState>(state: &S, context: &Context) -> Result<bool, PageError> {
+pub(super) async fn has_coverage<S: WebState>(
+    state: &S,
+    context: &Context,
+) -> Result<bool, PageError> {
     let database = state.database();
     let branch = phab_db::sqlx::query(&format!(
         "SELECT id FROM {} WHERE repositoryID = ? AND name = ?",
@@ -291,6 +286,194 @@ async fn content_request<'a, S: WebState>(
     Ok((request, drequest))
 }
 
+/// `ArcanistDiffChangeType::TYPE_ADD` and `TYPE_MOVE_HERE`.
+const CHANGE_ADD: i64 = 1;
+const CHANGE_MOVE_HERE: i64 = 6;
+
+/// `loadParentCommitOf()`: the first parent of `commit`
+/// (`diffusion.commitparentsquery`, whose failures are PHP's).
+async fn first_parent(context: &Context, commit: &str) -> Result<Option<String>, PageError> {
+    let parents = context
+        .call(
+            &phab_app_diffusion::query::Query(
+                phab_app_diffusion::commit_parents_query::CommitParentsQuery,
+            ),
+            json!({"commit": commit}),
+        )
+        .await?;
+    // `head()` of `preg_split()`, which gives `''` for a root commit:
+    // PHP's `if ($parent)`.
+    Ok(parents
+        .as_array()
+        .and_then(|parents| parents.first())
+        .and_then(Value::as_str)
+        .filter(|parent| phab_core::php::is_truthy_str(parent))
+        .map(str::to_owned))
+}
+
+/// `DiffusionRenameHistoryQuery`'s `loadCommitId()` and
+/// `loadCommitSequence()`: the commit's ID and its first path change's
+/// sequence. A commit Diffusion hasn't imported is PHP's fatal error, one
+/// without path changes its type error.
+async fn commit_sequence<S: WebState>(
+    state: &S,
+    context: &Context,
+    identifier: &str,
+) -> Result<(i64, i64), PageError> {
+    let database = state.database();
+    let commit = super::commits::load(
+        database,
+        context.repository.id,
+        super::commits::Identifiers::Exact(&[identifier.to_owned()]),
+    )
+    .await?
+    .pop()
+    .ok_or(PageError::Fallback("commits Diffusion hasn't imported"))?;
+    let sequence = sequence_of(state, context, commit.id).await?;
+    Ok((commit.id, sequence))
+}
+
+async fn sequence_of<S: WebState>(
+    state: &S,
+    context: &Context,
+    commit_id: i64,
+) -> Result<i64, PageError> {
+    let database = state.database();
+    let row = phab_db::sqlx::query(&format!(
+        "SELECT commitSequence FROM {} WHERE repositoryID = ? AND commitID = ? LIMIT 1",
+        database.table("repository", "repository_pathchange")
+    ))
+    .bind(context.repository.id)
+    .bind(commit_id)
+    .fetch_optional(database.pool())
+    .await
+    .map_err(phab_db::DbError::from)?
+    .ok_or(PageError::Fallback("commits without path changes"))?;
+    Ok(phab_db::rows::int(&row, "commitSequence")?)
+}
+
+/// `DiffusionRenameHistoryQuery::loadOldFilename()` from `old_commit` to
+/// the page's commit: the path the file had then, and whether it was
+/// created since (`getWasCreated()`).
+async fn old_filename<S: WebState>(
+    state: &S,
+    context: &Context,
+    old_commit: &str,
+) -> Result<(Option<String>, bool), PageError> {
+    let database = state.database();
+    let (_, old_sequence) = commit_sequence(state, context, old_commit).await?;
+    let mut path = Some(format!("/{}", context.path));
+    let (mut commit_id, _) = commit_sequence(state, context, &context.commit().await?).await?;
+    let sql = format!(
+        "SELECT pc.changeType, pc.targetCommitID, tp.path FROM {path} p \
+         JOIN {change} pc ON p.id = pc.pathID LEFT JOIN {path} tp ON pc.targetPathID = tp.id \
+         WHERE p.pathHash = ? AND pc.repositoryID = ? AND pc.changeType IN (?, ?) \
+         AND pc.commitSequence BETWEEN ? AND ? ORDER BY pc.commitSequence DESC LIMIT 1",
+        path = database.table("repository", "repository_path"),
+        change = database.table("repository", "repository_pathchange"),
+    );
+    // PHP follows the renames as long as there are; a chain longer than
+    // this is left to it.
+    for _ in 0..1000 {
+        let Some(current) = path.clone() else {
+            return Ok((None, false));
+        };
+        let sequence = sequence_of(state, context, commit_id).await?;
+        let hash = hex::encode(<md5::Md5 as md5::Digest>::digest(current.as_bytes()));
+        let change = phab_db::sqlx::query(&sql)
+            .bind(hash)
+            .bind(context.repository.id)
+            .bind(CHANGE_MOVE_HERE)
+            .bind(CHANGE_ADD)
+            .bind(old_sequence)
+            .bind(sequence)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        let Some(change) = change else {
+            return Ok((path, false));
+        };
+        if phab_db::rows::int(&change, "changeType")? == CHANGE_ADD {
+            return Ok((path, true));
+        }
+        commit_id = phab_db::rows::opt_int(&change, "targetCommitID")?
+            .ok_or(PageError::Fallback("renames without a target commit"))?;
+        path = phab_db::rows::opt_text(&change, "path")?;
+        if path.as_deref() == Some("") {
+            return Ok((path, false));
+        }
+    }
+    Err(PageError::Fallback("rename chains PHP follows further"))
+}
+
+/// `buildBeforeResponse()`: the history's "previous commit" of the file
+/// (blame's "Skip Past This Commit"), a redirect to the file at the
+/// parent of `before`, followed through renames, with PHP's notices when
+/// the history stops there. With a line, PHP finds the line's place in
+/// the raw diff it stores (`diffusion.rawdiffquery`): left to it.
+async fn before_redirect<S: WebState>(
+    state: &S,
+    headers: &HeaderMap,
+    context: &Context,
+    before: &str,
+) -> Result<Response, PageError> {
+    let parent = first_parent(context, before).await?;
+    let (mut old, mut was_created) = (None, false);
+    if let Some(parent) = &parent
+        && let Some(grandparent) = first_parent(context, parent).await?
+    {
+        (old, was_created) = old_filename(state, context, &grandparent).await?;
+    }
+    let (target, follow) = match (&parent, was_created) {
+        (_, true) => (before.to_owned(), Some("created")),
+        (Some(parent), false) => (parent.clone(), None),
+        (None, false) => (before.to_owned(), Some("first")),
+    };
+    if follow.is_none() && context.line.as_deref().is_some_and(|line| !line.is_empty()) {
+        return Err(PageError::Fallback("the previous commit of a line"));
+    }
+    let mut path = context.path.clone();
+    let mut renamed = None;
+    if let Some(old) = old
+        && old != format!("/{}", context.path)
+    {
+        renamed = Some(path);
+        path = old;
+    }
+    let mut uri = super::uri::generate(
+        &context.repository,
+        "browse",
+        super::uri::Target {
+            path: &path,
+            branch: &context.branch,
+            commit: &target,
+            line: "",
+        },
+    );
+    let mut query = Vec::new();
+    if let Some(renamed) = renamed {
+        query.push(format!("renamed={}", raw_encode(&renamed)));
+    }
+    if let Some(follow) = follow {
+        query.push(format!("follow={follow}"));
+    }
+    if !query.is_empty() {
+        uri = format!("{uri}?{}", query.join("&"));
+    }
+    let location = state.config().uri(&uri).unwrap_or(uri);
+    Ok(styled(crate::raw_diff::redirect(state, headers, &location)))
+}
+
+/// A redirect marked as drawn in the Phabricator style, which the parity
+/// scripts compare.
+fn styled(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static("x-phab-style"),
+        axum::http::HeaderValue::from_static("phabricator"),
+    );
+    response
+}
+
 /// `?view=raw`: the whole file, stored, then a redirect to it
 /// (`getRedirectResponse()`).
 async fn raw<S: WebState>(
@@ -319,6 +502,8 @@ async fn raw<S: WebState>(
     } else {
         uri
     };
+    // Unmarked: each answer stores its own file, so the parity scripts
+    // can't compare where they go.
     Ok(crate::raw_diff::redirect(state, headers, &location))
 }
 
@@ -358,29 +543,27 @@ async fn decide(
             return Err(PageError::Fallback("documents too large for their engine"));
         }
         Engine::Json => {
-            if std::str::from_utf8(data).is_err() {
-                return Err(PageError::Fallback("text which is not UTF-8"));
-            }
-            let (config, data) = (config.clone(), data.to_vec());
+            // `loadTextData()`.
+            let (data, message) = engines::text_data(data, params.encode.as_deref())?;
+            let config = config.clone();
             Some(
                 tokio::task::spawn_blocking(move || SourceText::json(&data, &config))
                     .await
-                    .map_err(|error| PageError::Internal(Box::new(error)))??,
+                    .map_err(|error| PageError::Internal(Box::new(error)))??
+                    .with_encoding(message.as_deref()),
             )
         }
         Engine::Source if engine.can_render_complete(&kind) => {
-            // `loadTextData()` converts other encodings.
-            if std::str::from_utf8(data).is_err() {
-                return Err(PageError::Fallback("text which is not UTF-8"));
-            }
+            let (data, message) = engines::text_data(data, params.encode.as_deref())?;
             let highlight = params.highlight.clone().filter(|value| !value.is_empty());
-            let (name, config, data) = (name.to_owned(), config.clone(), data.to_vec());
+            let (name, config) = (name.to_owned(), config.clone());
             Some(
                 tokio::task::spawn_blocking(move || {
                     SourceText::new(&name, &data, &config, highlight.as_deref())
                 })
                 .await
-                .map_err(|error| PageError::Internal(Box::new(error)))??,
+                .map_err(|error| PageError::Internal(Box::new(error)))??
+                .with_encoding(message.as_deref()),
             )
         }
         // Remarkup is rendered by the caller, which knows the viewer.
@@ -419,6 +602,9 @@ pub(super) async fn render<S: WebState>(
     (stable, query): (&Stable, Option<&str>),
 ) -> Result<Response, PageError> {
     let params = Params::read(query)?;
+    if let Some(before) = Params::truthy(params.before.as_ref()) {
+        return before_redirect(state, headers, context, before).await;
+    }
     let config = state.config();
     // `getCommit()`: the symbolic commit, or the stable one.
     let commit = context
@@ -694,9 +880,9 @@ mod tests {
     #[test]
     fn parameters_php_reads_differently_are_left_to_it() {
         assert!(Params::read(Some("as=source&blame=off")).is_ok());
-        assert!(Params::read(Some("before=abc")).is_err());
+        assert!(Params::read(Some("before=abc")).is_ok());
         assert!(Params::read(Some("before=0")).is_ok());
-        assert!(Params::read(Some("encode=latin1")).is_err());
+        assert!(Params::read(Some("encode=ISO-8859-1")).is_ok());
         assert!(Params::read(Some("as=a&as=b")).is_err());
         assert!(Params::read(Some("a[]=1")).is_err());
         assert!(Params::read(Some("follow=other")).is_err());

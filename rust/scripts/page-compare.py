@@ -1047,6 +1047,19 @@ DIFFUSION_FILE_PAGES = [
     "/diffusion/2/change/master/README", "/diffusion/2/change/feature/dir/a.txt",
     "/diffusion/2/change/master/README;d61f24fe3e14bb3307532a9bc02968d7462cb336",
     "/diffusion/2/change/master/nonexistent", "/diffusion/2/change/master/README?x=1",
+    # `wip/diffusion-files-2`: text encodings, JSON of floats and an empty
+    # list (the branch `json`), `?before=` (left to PHP without R2's
+    # imported history).
+    "/diffusion/2/browse/files/latin1.txt?encode=ISO-8859-1",
+    "/diffusion/2/browse/files/latin1.txt?encode=Windows-1252",
+    "/diffusion/2/browse/files/latin1.txt?encode=SJIS",
+    "/diffusion/2/browse/files/README?encode=ISO-8859-1",
+    "/diffusion/2/browse/files/data.json?encode=Windows-1252",
+    "/diffusion/2/browse/files/latin1.txt?as=json&encode=ISO-8859-1",
+    "/diffusion/2/browse/json/floats.json", "/diffusion/2/browse/json/empty-list.json",
+    "/diffusion/2/browse/json/floats.json?as=source", "/diffusion/2/change/json/floats.json",
+    f"/diffusion/2/browse/files/README;{SEEDED_FIRST}?before={SEEDED_FIRST}",
+    "/diffusion/2/browse/master/README?before=d61f24fe3e14bb3307532a9bc02968d7462cb336",
 ]
 
 # `wip/real-data`: the pages of the Mozilla sample `fallback-sweep.py` found
