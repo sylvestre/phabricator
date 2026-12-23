@@ -537,6 +537,11 @@ enum Effects {
     MustEncrypt,
     Reviewers,
     Nothing,
+    Builds,
+    ReviewHelper,
+    Flag,
+    Unflag,
+    Webhooks,
     /// Not ported: transcripts with these actions go to PHP.
     Other,
 }
@@ -632,25 +637,31 @@ const ACTIONS: &[(&str, &str, Description, Effects)] = &[
         "harbormaster.build",
         "Run build plans",
         Description::Targets("Run build plans"),
-        Effects::Other,
+        Effects::Builds,
     ),
     (
         "reviewhelper.request",
         "Request AI review",
         Description::Fixed("Request AI review."),
-        Effects::Other,
+        Effects::ReviewHelper,
     ),
     (
         "flag",
         "Mark with flag",
         Description::Flag("Mark with", "flag."),
-        Effects::Other,
+        Effects::Flag,
     ),
     (
         "unflag",
         "Remove flag",
         Description::Flag("Remove", "flag."),
-        Effects::Other,
+        Effects::Unflag,
+    ),
+    (
+        "webhook",
+        "Call webhooks",
+        Description::Targets("Call webhooks"),
+        Effects::Webhooks,
     ),
 ];
 
@@ -822,6 +833,20 @@ fn effect(
             Some(("fa-user", "green", "Added Blocking Reviewers"))
         }
         (Effects::Nothing, "do.nothing") => Some(("fa-check", "grey", "Did Nothing")),
+        (Effects::Builds, "do.build") => Some(("fa-play", "green", "Building")),
+        (Effects::ReviewHelper, "do.reviewhelper.request") => {
+            Some(("fa-magic", "green", "Requested AI Review"))
+        }
+        (Effects::ReviewHelper, "do.reviewhelper.ineligible") => {
+            Some(("fa-ban", "grey", "Not Eligible for AI Review"))
+        }
+        (Effects::Flag, "do.flagged") => Some(("fa-times", "grey", "Already Marked")),
+        (Effects::Unflag, "do.ignore-unflag") => {
+            Some(("fa-times", "grey", "Did Not Remove Flag"))
+        }
+        (Effects::Webhooks, "do.call-webhook") => {
+            Some(("fa-cloud-upload", "green", "Called Webhooks"))
+        }
         (_, "do.standard.empty") => Some(("fa-ban", "grey", "No Targets")),
         (_, "do.standard.no-effect") => Some(("fa-circle-o", "grey", "No Effect")),
         (_, "do.standard.invalid") => Some(("fa-ban", "red", "Invalid Targets")),
@@ -832,8 +857,49 @@ fn effect(
         (_, "do.standard.forbidden") => Some(("fa-ban", "violet", "Forbidden")),
         _ => None,
     };
+    // "Flagged" and "Removed Flag" have no color.
+    let colorless: Option<(&str, &str)> = match (family, kind) {
+        (Effects::Flag, "do.flag") => Some(("fa-flag", "Flagged")),
+        (Effects::Unflag, "do.unflag") => Some(("fa-flag", "Removed Flag")),
+        _ => None,
+    };
     // The action's own description comes first.
     let own: Option<String> = match (family, kind) {
+        (Effects::Builds, "do.build") => Some(plural(
+            counted()?,
+            "Started a build:",
+            "Started builds:",
+            &list()?,
+        )),
+        (Effects::ReviewHelper, "do.reviewhelper.request") => {
+            Some("Queued a request for an AI review.".to_owned())
+        }
+        (Effects::ReviewHelper, "do.reviewhelper.ineligible") => Some(
+            "Did not request an AI review, since the revision is private or its repository is \
+             not enabled for Review Helper."
+                .to_owned(),
+        ),
+        (Effects::Flag, "do.flagged") => Some(format!(
+            "Already marked with {} flag.",
+            flag_color(data)
+        )),
+        (Effects::Flag, "do.flag") => {
+            Some(format!("Marked with &quot;{}&quot; flag.", flag_color(data)))
+        }
+        (Effects::Unflag, "do.ignore-unflag") => Some(if phab_core_truthy(data) {
+            format!(
+                "Marked with flag of the wrong color (&quot;{}&quot;).",
+                flag_color(data)
+            )
+        } else {
+            "Not marked with any flag.".to_owned()
+        }),
+        (Effects::Unflag, "do.unflag") => {
+            Some(format!("Removed &quot;{}&quot; flag.", flag_color(data)))
+        }
+        (Effects::Webhooks, "do.call-webhook") => {
+            Some(format!("Called webhooks: {}.", list()?))
+        }
         (Effects::Nothing, _) => Some("Did nothing.".to_owned()),
         (Effects::Subscriptions, "do.previously-unsubscribed") => Some(plural(
             counted()?,
@@ -946,6 +1012,14 @@ fn effect(
             _ => None,
         },
     };
+    if let Some((icon, name)) = colorless {
+        return Ok(EffectView {
+            icon: Some(icon),
+            color: None,
+            name: Some(name),
+            description_html,
+        });
+    }
     Ok(EffectView {
         icon: spec.map(|spec| spec.0),
         color: spec.map(|spec| spec.1),
