@@ -216,6 +216,67 @@ impl Context {
             .map_err(method_error)
     }
 
+    /// `DiffusionCommitController::buildRawDiffResponse()`: the raw diff
+    /// of `commit` stored by `diffusion.rawdiffquery` (a temporary file
+    /// attached to the repository), and a redirect to it. Left to PHP
+    /// before anything is written: viewers who can't see Files (PHP
+    /// stores the file, then fails to load it) and what the method leaves
+    /// to PHP or refuses (PHP's exception page).
+    async fn raw_diff<S: WebState>(
+        &self,
+        state: &S,
+        viewer: &WebUser,
+        headers: &HeaderMap,
+        commit: &str,
+    ) -> Result<Response, PageError> {
+        let files = crate::viewer::can_view_applications(
+            state,
+            &viewer.user.viewer(),
+            &["PhabricatorFilesApplication"],
+        )
+        .await?;
+        if files.first() != Some(&true) {
+            return Err(PageError::Fallback(
+                "raw diffs for viewers who can't see Files",
+            ));
+        }
+        if state.config().is_read_only() {
+            return Err(PageError::Fallback("writes on a read-only install"));
+        }
+        let method = phab_app_diffusion::query::Query(
+            phab_app_diffusion::raw_diff_query::RawDiffQuery::new(
+                state.mime_command().map(Arc::new),
+            ),
+        );
+        let answer = self
+            .call(&method, json!({"commit": commit, "path": null}))
+            .await
+            .map_err(|error| match error {
+                PageError::Fallback(reason) => PageError::Fallback(reason),
+                _ => PageError::Fallback("raw diffs the method refuses"),
+            })?;
+        let Some(phid) = answer.get("filePHID").and_then(Value::as_str) else {
+            return Err(PageError::Fallback("raw diffs too large or too slow"));
+        };
+        let request = self.scope.request();
+        let candidates =
+            phab_app_files::load_by_phids(state.database(), &[phab_core::Phid::new(phid)]).await?;
+        let file = phab_app_files::search::visible_files_with(
+            &request,
+            candidates,
+            &phab_app_files::search::OtherObjects::default(),
+        )
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or_else(|| {
+            harbormaster::internal(std::io::Error::other(format!(
+                "Failed to load file (\"{phid}\") returned by \"diffusion.rawdiffquery\"."
+            )))
+        })?;
+        Ok(crate::raw_diff::redirect_to_file(state, headers, &file))
+    }
+
     /// `getStableCommit()`, and how the symbolic commit resolved
     /// (`getSymbolicType()`): `commit`, `branch` or `tag`.
     async fn stable(&self) -> Result<Stable, PageError> {
@@ -708,6 +769,21 @@ fn offset(query: Option<&str>) -> Result<i64, PageError> {
     Ok(offset)
 }
 
+/// Whether the commit page is asked for its raw diff (`?diff=`, truthy
+/// for `getStr()`: the last value, neither empty nor `0`); PHP reads it
+/// before anything else, so the other parameters don't matter.
+fn raw_diff_requested(query: Option<&str>) -> Result<bool, PageError> {
+    let mut requested = false;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key == "diff" {
+            requested = phab_core::php::is_truthy_str(&value);
+        } else if key.starts_with("diff[") {
+            return Err(PageError::Fallback("a query string the pages don't read"));
+        }
+    }
+    Ok(requested)
+}
+
 /// The parameters of an endpoint loaded by scripts: `JX.Request` and
 /// Rust's pages add `__ajax__` (and PHP's `__metablock__`), which change
 /// nothing of the answer.
@@ -856,11 +932,19 @@ async fn dispatch<S: WebState>(
                 ajax::commit_tags(&context).await
             };
         }
-        offset(query)?;
+        let raw_diff = raw_diff_requested(query)?;
+        if !raw_diff {
+            offset(query)?;
+        }
         let context = match load(None).await {
             Ok(context) => context,
             Err(response) => return Ok(*response),
         };
+        if prefix != Prefix::Source && raw_diff {
+            return context
+                .raw_diff(&*state, &viewer, &request.headers, hash)
+                .await;
+        }
         if prefix == Prefix::Source {
             return Ok(redirect(
                 state.config(),

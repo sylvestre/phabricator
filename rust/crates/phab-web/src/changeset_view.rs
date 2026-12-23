@@ -27,9 +27,10 @@
 //! Left to PHP (`421`): the standalone page of a comparison, ranges of the
 //! standalone page (`?range=`), the view state changes of the standalone
 //! page, notebooks with a language the viewer picked, the encoding and
-//! document engine changes (`?encoding=`, `?engine=`), and the raw
-//! files (`?view=old|new`), which PHP stores as files the first time; a
-//! binary file's view goes to its file page, as PHP's does.
+//! document engine changes (`?encoding=`, `?engine=`). The raw files
+//! (`?view=old|new`) are stored and redirected to as PHP does
+//! ([`crate::raw_file`]); a binary file's view goes to its file page, as
+//! PHP's does.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -177,7 +178,9 @@ pub(crate) async fn view<S: WebState>(
     // standalone page in the Phabricator style, which saves no view state
     // and no parse cache (`saveCache()` skips logged-out viewers); the
     // Ajax answers stay PHP's.
-    if viewer.is_anonymous() && (is_ajax || style != crate::style::Style::Phabricator) {
+    // The raw files (`?view=`) are redirects, the same in either style.
+    let raw = request.nonempty_str("view").is_some();
+    if viewer.is_anonymous() && (is_ajax || (style != crate::style::Style::Phabricator && !raw)) {
         return Err(PageError::Fallback("logged out"));
     }
     let Some(reference) = request.str("ref") else {
@@ -197,14 +200,38 @@ pub(crate) async fn view<S: WebState>(
         found => found?,
     };
     if let Some(view) = request.nonempty_str("view") {
+        if !phab_core::php::is_truthy_str(view) {
+            return Err(PageError::Fallback("a view of \"0\""));
+        }
+        // The changeset compared with is loaded first: PHP's 404 when the
+        // viewer doesn't see it.
+        let versus = if vs > 0 {
+            Some(load(state, &viewer, vs).await?)
+        } else {
+            None
+        };
         let binary = changeset
             .metadata
             .get(format!("{view}:binary-phid"))
             .and_then(Value::as_str)
             .filter(|phid| !phid.is_empty());
-        return match binary {
-            Some(phid) => Ok(redirect(state, &format!("/file/info/{phid}/"))),
-            None => Err(PageError::Fallback("raw files, which PHP may store")),
+        if let Some(phid) = binary {
+            return Ok(redirect(state, &format!("/file/info/{phid}/")));
+        }
+        return match (view, &versus) {
+            ("new", _) => {
+                crate::raw_file::changeset(state, &viewer, (&changeset, &diff), true, &headers)
+                    .await
+            }
+            ("old", Some((versus, versus_diff))) => {
+                crate::raw_file::changeset(state, &viewer, (versus, versus_diff), true, &headers)
+                    .await
+            }
+            ("old", None) => {
+                crate::raw_file::changeset(state, &viewer, (&changeset, &diff), false, &headers)
+                    .await
+            }
+            _ => Err(PageError::Fallback("unknown views of a changeset")),
         };
     }
     let changes = ViewStateChanges::from_request(&request)?;
