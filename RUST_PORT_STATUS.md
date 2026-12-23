@@ -8036,3 +8036,10 @@ logged-in viewers, then the URLs real users reach which the sweep didn't ask.
   of a comparison), `revision_view/timeline.rs`, `transactions.rs`, `revision_queries.rs`,
   `diffusion/history_page.rs`, `diffusion/commit_page.rs`, `edit_engines/mod.rs`,
   `people_logs.rs`, `settings/`, `tests/styles.rs`.
+- **Checks** (release build of e197165ee0's code): full `parity-all.sh` on two fresh copies
+  (fab82, fab83): writes 1194 / 9 / 0 (1203), web-writes 2037 / 54 / 0 (2091: the four new
+  scenarios, two same and two left to PHP), verdicts == scenarios. page-compare on a fresh fab84:
+  alice 853 / 7 / 4 (850 / 10 / 4 before), admin 912 / 16 / 4 (908 / 20 / 4), common 64 / 15 / 0
+  (63 / 16 / 0), `realdata` (as admin) 355 / 0 / 4 of 359 (302 / 0 / 4 of 306); every DIFFERENT
+  is D9115's. Sweeps on fresh copies: fab80 warm, fab81 `--cold-caches`, the same tables.
+  Workspace tests with MySQL 2176 passed / 0 failed, nginx routing ok, fmt and clippy clean.

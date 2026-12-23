@@ -297,7 +297,9 @@ The first sweep's URLs: 36 → 31 (97 requests; alice, emilio and valentin 22, a
 
 What stays PHP's, and why: raw files (`?view=old|new`: PHP stores the file, a write, then redirects to it) and `?diff=1` (the same for the raw diff); Herald's transactions view of project transcripts and project timelines (the project timelines are `wip/logged-out-3`'s); Mercurial commits (PHP fails too); the seeded commits (unpublished, or unknown to Git: PHP's "no longer exists" page is not ported); files in Diffusion (the document engines) and therefore files at a commit (`browse/<path>;<hash>`); `/diffusion/<id>/change/` in the Phabricator style (a changeset list of its own, `rendering-ref` loaded by Ajax).
 
-Evidence: `page-compare.py --viewer-pages realdata`, which now adds the ported URLs (the administrators' lists, two log entries, the histories, commits still parsing, 40 comparisons and two `-1` ones).
+Evidence: `page-compare.py --viewer-pages realdata`, which now adds the ported URLs (the administrators' lists, two log entries, the histories, commits still parsing, 40 comparisons and two `-1` ones): 355 / 0 / 4 of 359 as admin on a fresh copy (D9115's 4).
+
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2037 / 54 / 0 (2091); page-compare on a fresh copy alice 853 / 7 / 4, admin 912 / 16 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4.
 
 ## Per area
 
