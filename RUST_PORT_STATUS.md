@@ -8079,3 +8079,47 @@ logged-in viewers, then the URLs real users reach which the sweep didn't ask.
   (63 / 16 / 0), `realdata` (as admin) 355 / 0 / 4 of 359 (302 / 0 / 4 of 306); every DIFFERENT
   is D9115's. Sweeps on fresh copies: fab80 warm, fab81 `--cold-caches`, the same tables.
   Workspace tests with MySQL 2176 passed / 0 failed, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-23 (Diffusion files)
+
+Branch `wip/diffusion-files`, from `rust-port` 5cf1077952: Diffusion's files and the change of a
+path, in the Phabricator style.
+
+- **Files** (`diffusion/file_page.rs`, `DiffusionBrowseController::browseFile()`), at a branch tip
+  or at a commit (`<path>;<commit>`): the file stored as `diffusion.filecontentquery` stores it (a
+  temporary file, 48 hours, viewable by no one, attached to the repository; `file_future::prepare`
+  and `write`, every decision made before the write so a `421` stores nothing), in the view of the
+  document engine the request picks: the engines of `/F<id>` moved to `files/engines.rs` and
+  shared (source with Pygments, blame placeholders, symbol metadata, `$<lines>`, `?highlight=`;
+  image; hexdump; void), plus the PDF engine's link, JSON formatted as `PhutilJSON` formats it and
+  Remarkup PHP has cached. The header (path links, search, commit and branch tags), "Last Change"
+  and "Raw File", the `follow` and `renamed` notices, the too-large box and the open revisions;
+  `?view=raw` stores the whole file and redirects to it. Logged-out visitors of public
+  repositories too.
+- **`change/`** (`diffusion/change_page.rs`, `DiffusionChangeController`): the effective commit's
+  header with the repository's policy, and `DifferentialChangesetListView` of the one ephemeral
+  changeset (`ListSource::Change`: no IDs, raw files in Diffusion, "View History" and "Browse
+  Content"); its content is `diff/`'s. Visitors too.
+- Sweep (`fallback-sweep.py` now asks every file at each branch tip, paths encoded as
+  `generateURI()` writes them): Diffusion on a fresh copy, 80 URLs, 35 → 17 fall back (the rest:
+  Mercurial, `?diff=1`, the seeded commits, a deleted file at its deleting commit). Tables in
+  `FALLBACK_AUDIT.md` ("Diffusion's files and changes").
+- Left to PHP: `before`, `lint`, `encode`, text and diffs which aren't UTF-8, coverage, external
+  editors, JSON PHP explains with a message or with floats, Remarkup PHP hasn't cached, chunked
+  files, query strings on `change/`, paths without a change, Mercurial.
+- New: `seed-diffusion-files.sh` (R2's branch `files`, 33 files of every kind), page-compare
+  `--viewer-pages diffusion-files` (120 pages; file PHIDs and keys named in order),
+  `parity/web-writes/diffusion-files-alice.json` (eight GET scenarios: the rows each page writes);
+  `web-write-parity.py` normalizes the keys of new files.
+- Shared files touched: `files/{page,mod}.rs`, `phui/source.rs` (`SourceView`: blame cells,
+  symbols), `revision_view/contents.rs`, `diffusion/{browse_page,change,mod}.rs`, `raw_diff.rs`,
+  `apps/diffusion/src/{file_future,file_content_query}.rs`, `apps/files/src/lib.rs`
+  (`File::unwritten`), `tests/styles.rs`.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab83,
+  fab84): writes 1194 / 9 / 0 (1203), web-writes 2045 / 54 / 0 (2099: the eight new scenarios
+  same), verdicts == scenarios. page-compare on a fresh fab80: alice 854 / 6 / 4 (853 / 7 / 4
+  before), admin 915 / 13 / 4 (912 / 16 / 4), common 64 / 15 / 0, `realdata` 355 / 0 / 4, `refs`
+  9 / 0 / 0 (after `seed-wide-refs.sh`), `diffusion-files` 116 / 4 / 0 (after
+  `seed-diffusion-files.sh`); then public: `anonymous` 56 / 5 / 0 (55 / 6 / 0), `realdata-anonymous`
+  281 / 0 / 5, `diffusion-files` as a visitor 91 / 29 / 0; every DIFFERENT is D9115's. Workspace
+  tests with MySQL 2180 passed / 0 failed, nginx routing ok, fmt and clippy clean.

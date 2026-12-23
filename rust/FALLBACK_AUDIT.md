@@ -330,6 +330,44 @@ Evidence: `page-compare.py --viewer-pages realdata`, which now adds the ported U
 
 Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2037 / 54 / 0 (2091); page-compare on a fresh copy alice 853 / 7 / 4, admin 912 / 16 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4.
 
+## Diffusion's files and changes (`wip/diffusion-files`)
+
+From `rust-port` 5cf1077952. `fallback-sweep.py` now asks every file at the tip of each branch (`browse/<branch>/<file>`, paths and branches encoded as `generateURI()` writes them). Before, on a fresh copy (`--only '^/diffusion/|^/R[0-9]'`, four viewers): 80 URLs, 35 fall back (320 requests, 152):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| files (the document engines) | 7 | 40 | `/diffusion/2/browse/feature/dir/a.txt` |
+| a page without its Phabricator style | 6 | 24 | `/diffusion/2/change/master/README;d61f24fe3e14…` |
+| browsing a symbolic commit | 6 | 24 | `/diffusion/2/browse/master/README;d61f24fe3e14…` |
+| Mercurial repositories | 5 | 20 | `/R1:53c316589a07…` |
+| a query string the pages don't read | 5 | 20 | `/diffusion/2/commit/…/?diff=1` (`wip/raw-files`') |
+| a commit Git can't read | 4 | 16 | `/R2:9f1c2e3d4b5a…` (seeded) |
+| unpublished commits | 2 | 8 | `/R2:b1c2d3e4f5a6…` (seeded) |
+
+Ported:
+
+1. **Files** (`diffusion/file_page.rs`, `DiffusionBrowseController::browseFile()`), at a branch tip and at a commit (`<path>;<commit>`, which was "browsing a symbolic commit"): the file stored as `diffusion.filecontentquery` stores it (a temporary file attached to the repository, decided before the write, so a `421` stores nothing), the document engines shared with `/F<id>` (`files/engines.rs`: source with Pygments, blame placeholders, symbols and `$<lines>`, text, image, hexdump, void, and now the PDF engine's link, JSON as `PhutilJSON` formats it and Remarkup PHP has cached), `?as=`, `?highlight=`, `?blame=off`, the `follow` and `renamed` notices, the too-large box, the open revisions, `?view=raw` (stored, then redirected to). Also for logged-out visitors of public repositories.
+2. **`change/`** in the Phabricator style (`diffusion/change_page.rs`): the effective commit's header and `DifferentialChangesetListView` of the one ephemeral changeset (`ListSource::Change`), whose content `diff/` loads. Also for visitors.
+
+After, on a fresh copy: 80 URLs, 17 fall back (320 requests, 68; per viewer 63 Rust / 17 PHP, 42 / 38 before):
+
+| Reason | Pages | Requests | Examples |
+|---|---|---|---|
+| Mercurial repositories | 5 | 20 | `/R1:53c316589a07…` |
+| a query string the pages don't read | 5 | 20 | `?diff=1` (`wip/raw-files`') |
+| a commit Git can't read | 4 | 16 | seeded |
+| unpublished commits | 2 | 8 | seeded |
+| a Git failure PHP rethrows | 1 | 4 | `/diffusion/2/browse/master/dir/a.txt;20fb56cd8ff0…` (the file its commit deleted) |
+
+With `seed-diffusion-files.sh` (R2's branch `files`: 33 files of every kind, two commits): 190 URLs, 20 fall back; the files and changes add only `change/master/latin1.txt;…` (a diff which isn't UTF-8).
+
+What stays PHP's, and why: Mercurial (the controller fails too); `before` (the history's "previous commit" redirect), `lint`, the `encode` setting and text which isn't UTF-8 (PHP converts it); coverage; viewers with an external editor ("Open File"); JSON PHP explains with a message or whose numbers are floats, Remarkup PHP hasn't cached views of; chunked or very large files and MIME types without `PHAB_MIME_COMMAND` (`file_future`); diffs which aren't UTF-8 on `change/`; paths without a change (PHP's 404); query strings on `change/`; visitors' pages whose login link Rust can't encode (`;` and `$` in the path). The Diffusion `document/` Ajax answers (switching engines in "View Options") are unchanged.
+
+Evidence: `page-compare.py --viewer-pages diffusion-files` (120 pages, after `seed-diffusion-files.sh`): alice 116 / 4 / 0, admin 116 / 4 / 0, a logged-out visitor of a public copy 91 / 29 / 0; `parity/web-writes/diffusion-files-alice.json`: the rows each page writes and its page, same on both sides (eight scenarios), and the same scenarios as a visitor.
+
+Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2045 / 54 / 0 (2099); page-compare on a fresh copy alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4, `refs` 9 / 0 / 0, `anonymous` 56 / 5 / 0, `realdata-anonymous` 281 / 0 / 5 (D9115's).
+
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
