@@ -878,3 +878,10 @@ Fichiers : `rust/crates/phab-web/src/{people_lists,people_profile,people_search,
 - **Non porté** : les commits de démonstration que Git ne connaît pas (« This commit no longer exists in the repository ») : la notice s'accompagne d'un commit vide, d'un arbre de fichiers désactivé, d'une date d'auteur absente et, pour deux des trois, d'auteurs qui ne sont pas des utilisateurs ; ce n'est pas un élément isolé de la page de commit de Rust. Restent à PHP pour tous.
 
 Pas de question ouverte.
+
+## Relecture de `wip/logged-out-5` (2026-12-23)
+
+Relecture indépendante de `5b33bfe7a7...7e93495b69` (pages Manage des personnes et requêtes enregistrées depuis les paramètres d'un GET — files de revue de Differential, membres de projets — pour les visiteurs). Rien de grave ni de moyen : page Manage identique à celle que PHP montre aux visiteurs (rôles, actions toutes désactivées, compte de la file de revue filtré avec le spectateur anonyme) ; requête enregistrée comme `saveQuery()` (même ligne, clé hachée, doublons ignorés, aucune requête par défaut d'un autre utilisateur touchée), exécutée avec le spectateur anonyme ; jetons d'objets cachés, paquets et fonctions laissés à PHP avant l'écriture.
+
+- Faible, corrigé après la fusion : une requête `HEAD` avec des paramètres enregistrait la requête ; PHP ne le fait que pour un `GET` (`isHTTPGet()`). Un `HEAD` avec une chaîne de requête va maintenant à PHP dans `style::resolve`, avant tout gestionnaire (test `head_requests_with_query_data_go_to_php_unhandled`).
+- Informatif : pas de limite de taille des paramètres au-delà de celle de l'URI, comme PHP ; nginx la borne devant Rust.

@@ -78,6 +78,14 @@ pub(crate) fn unwritten(mut response: Response) -> Response {
 /// answers to a form keep the modern look, as a write may be behind them
 /// (a `503` after PHP timed out).
 pub async fn resolve(mut request: Request, next: Next) -> Response {
+    // PHP saves a query from a request's data only on a `GET`
+    // (`isHTTPGet()`): a `HEAD` with a query string is PHP's, before a
+    // handler could write.
+    if *request.method() == Method::HEAD
+        && request.uri().query().is_some_and(|query| !query.is_empty())
+    {
+        return crate::fallback_response("HEAD requests with query data");
+    }
     let style = Style::from_headers(request.headers());
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
     request.extensions_mut().insert(style);
@@ -264,6 +272,46 @@ mod tests {
             .unwrap();
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn head_requests_with_query_data_go_to_php_unhandled() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let handled = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = handled.clone();
+        let app = axum::Router::new()
+            .route(
+                "/differential/",
+                axum::routing::get(move || {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    async { StatusCode::OK }
+                }),
+            )
+            .layer(axum::middleware::from_fn(resolve));
+        let send = |method: Method, uri: &'static str| {
+            let app = app.clone();
+            async move {
+                let request = axum::http::Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap();
+                app.oneshot(request).await.unwrap().status()
+            }
+        };
+        assert_eq!(
+            send(Method::HEAD, "/differential/?statuses[0]=open()").await,
+            StatusCode::MISDIRECTED_REQUEST
+        );
+        assert_eq!(handled.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(send(Method::HEAD, "/differential/").await, StatusCode::OK);
+        assert_eq!(
+            send(Method::GET, "/differential/?statuses[0]=open()").await,
+            StatusCode::OK
+        );
+        assert_eq!(handled.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
