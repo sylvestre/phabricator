@@ -780,6 +780,32 @@ impl Chrome {
         .await
     }
 
+    /// The chrome of a page without a controller (`Aphront404Response`,
+    /// `Aphront403Response`): [`Self::load()`], but a logged-out visitor's
+    /// "Log In" link has no `next` (`renderLoginMenu()` adds the path of
+    /// the controller's request only).
+    pub(crate) async fn load_without_controller<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        headers: &HeaderMap,
+    ) -> Result<Self, PageError> {
+        if !viewer.is_anonymous() {
+            return Self::load(state, viewer, headers).await;
+        }
+        let config = state.config();
+        if !config.allow_public() {
+            return Err(PageError::Fallback("logged out"));
+        }
+        let login_uri = config.uri("/auth/start/").map_err(internal)?;
+        Self::logged_out_with(
+            state,
+            headers,
+            viewer.csrf_token.clone(),
+            (Some(login_uri), true),
+        )
+        .await
+    }
+
     async fn logged_out_with<S: WebState>(
         state: &S,
         headers: &HeaderMap,

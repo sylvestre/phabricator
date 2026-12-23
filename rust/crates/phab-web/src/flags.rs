@@ -65,10 +65,6 @@ pub(crate) async fn list<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    // A logged-out visitor: the application's policy exception, or PHP.
-    viewer
-        .require_logged_in_for(&*state, "PhabricatorFlagsApplication")
-        .await?;
     if style == Style::Phabricator {
         return crate::flag_search::render(
             state.as_ref(),
@@ -80,6 +76,10 @@ pub(crate) async fn list<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the application's policy exception, or PHP.
+    viewer
+        .require_logged_in_for(&*state, "PhabricatorFlagsApplication")
+        .await?;
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
         &viewer.user.phid,
@@ -95,7 +95,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /flag/query/<key>/`: the builtin query.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -113,6 +113,8 @@ pub(crate) async fn query<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor: the Phabricator style only.
+    viewer.require_logged_in()?;
     if key != "all" {
         return Err(PageError::Fallback("a saved flag query"));
     }

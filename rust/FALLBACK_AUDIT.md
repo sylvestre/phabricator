@@ -397,6 +397,33 @@ Evidence: `page-compare.py --viewer-pages diffusion-files` (120 pages, after `se
 
 Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0, web-writes 2045 / 54 / 0 (2099); page-compare on a fresh copy alice 854 / 6 / 4, admin 915 / 13 / 4, common 64 / 15 / 0, `realdata` 355 / 0 / 4, `refs` 9 / 0 / 0, `anonymous` 56 / 5 / 0, `realdata-anonymous` 281 / 0 / 5 (D9115's).
 
+## Visitors' error pages and lists, project transcripts (`wip/logged-out-4`)
+
+From `rust-port` ce4c8a9e7c. The visitor's fallbacks `wip/logged-out-3` left (PHP's error pages, the application lists, comment histories and buildables) and the users' tail of `wip/sweep-tail` and `wip/raw-files`. Sweeps on fresh copies of `cebu-20261216.sql`, widened census (5,691 URLs as a visitor, 5,697 as users): as a logged-out visitor on a copy made public (`seed-public-install.sh`; fab60 before, fab62 after), and warm as alice, admin, emilio and valentin (fab61 before, fab63 after).
+
+Visitor, before: 449 URLs fell back; "logged out" 434: the review queue links of profiles (`/differential/?responsiblePHIDs[0]=…`, 92), `/project/?member=` (92), `/people/manage/<id>/` (92), raw files (64, PHP's 404), standalone changesets (47: 35 404s, 12 `TypeError` pages), diffs (18, 404s), lists (13), comparisons (6, `TypeError` pages), `/diffusion/2/change/` (6), comment histories (2, PHP's login page), buildables (2, 404s); and the seeded commits and Diffusion files (15, as for users).
+
+What PHP draws for a visitor, checked on the public copy: the same 404 page as for users (`Aphront404Response`, its "Log In" link without `next`: the page has no controller), the same `TypeError` page (under Differential's crumbs, its "Log In" link with the path), the lists with the builtin queries PHP gives visitors (a builtin of logged-in viewers is looked up as a saved query: a 404), the login page for the history of a comment on a revision the visitor can't see.
+
+Ported:
+
+1. **The visitor's 404 and unhandled exceptions** (`error_pages.rs`, `ShownToVisitors`): drawn as for users, in the logged-out chrome, on the pages whose answer was checked against PHP's: standalone changesets, raw files and comparisons (`changeset_view.rs`), diffs (`diff_page.rs`), buildables (`/B<id>`: one whose object the visitor can't see, `willFilterPage()`), and the builtin queries of logged-in viewers (`search_page.rs` `check_hidden_builtin()`, on the revision, file, Herald, dashboard, project, commit and feed engines). Every other 404 of a visitor stays PHP's.
+2. **The application lists** (`PublicViewer`, Phabricator style): Herald, Files (no drag-and-drop upload for visitors), Harbormaster's buildables and plans, dashboards ("Create Dashboard" is the `nocreate/` workflow), applications, Conduit, flags (none for a visitor), `/transactions/editengine/`.
+3. **Comment histories** (`transactions.rs`): the login page for a comment on a revision the visitor can't see; the history of one they see stays PHP's.
+4. **For users, the transactions of project transcripts** (`herald/transcript.rs`, `revision_view/timeline.rs` `load_project_titles()`): `/herald/transcript/<id>/xactions/` of `PhabricatorProjectHeraldAdapter`, the creation (`core:create`, `project:name` from nothing) titled "<author> created this project.", after the author's link `PhabricatorProjectTransaction::getTitle()` throws away; other project transactions stay PHP's.
+
+After:
+
+| | URLs | Requests |
+|---|---|---|
+| visitor, before (fab60) | 449 | 449 |
+| visitor, after (fab62) | 297 | 297 |
+| users, before (fab61) | 63 | 252 |
+| users, after (fab63) | 32 | 128 |
+
+What stays PHP's, and why: for visitors, the review queue links of profiles, `/project/?member=` (queries built from parameters, which PHP saves) and `/people/manage/<id>/` (276 URLs of the widened census, not in this branch's list); `/diffusion/2/change/` and Diffusion files (`wip/diffusion-files`'s); the pages of buildables and comment histories a visitor sees. For users and visitors: Mercurial commits (PHP fails too), the seeded commits (PHP's "This commit no longer exists in the repository" is a notice on the full commit page, unpublished or empty, not a plain page: not ported), the transactions of the Herald rule transcript (`HeraldRuleAdapter`, 1 URL), and what `wip/diffusion-files` ports.
+
+Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 163 visitor URLs of this branch (`VISITOR_PAGES`: the 152 of the sweep and the 11 builtin queries of logged-in viewers), 152 / 152 and 11 / 11 same on the public copy; `--viewer-pages realdata` adds the 31 project transcripts, 31 / 31 same as admin.
 
 ## Per area
 

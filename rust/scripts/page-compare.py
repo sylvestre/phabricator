@@ -1059,7 +1059,8 @@ DIFFUSION_FILE_PAGES = [
 # Rust builds and caches them first). `wip/sweep-tail`: the administrators'
 # lists (activity logs, edit engines, settings; 403 for others), Diffusion
 # histories with commits not imported, commits still parsing, and the
-# standalone pages of comparisons (`?ref=<id>/<vs>`).
+# standalone pages of comparisons (`?ref=<id>/<vs>`). `wip/logged-out-4`:
+# the transactions of project transcripts (`/herald/transcript/<id>/xactions/`).
 REALDATA_PAGES = """
     /differential/changeset/?ref=91284 /differential/changeset/?ref=91285
     /differential/changeset/?ref=91286 /differential/changeset/?ref=91287
@@ -1219,6 +1220,23 @@ REALDATA_PAGES = """
     /differential/changeset/?ref=91990/91924
     /differential/changeset/?ref=92003/91929
     /differential/changeset/?ref=91140/-1 /differential/changeset/?ref=91612/-1
+""".split() + """
+    /herald/transcript/179/xactions/ /herald/transcript/180/xactions/
+    /herald/transcript/181/xactions/ /herald/transcript/182/xactions/
+    /herald/transcript/183/xactions/ /herald/transcript/184/xactions/
+    /herald/transcript/185/xactions/ /herald/transcript/186/xactions/
+    /herald/transcript/187/xactions/ /herald/transcript/188/xactions/
+    /herald/transcript/189/xactions/ /herald/transcript/190/xactions/
+    /herald/transcript/191/xactions/ /herald/transcript/192/xactions/
+    /herald/transcript/193/xactions/ /herald/transcript/194/xactions/
+    /herald/transcript/195/xactions/ /herald/transcript/196/xactions/
+    /herald/transcript/197/xactions/ /herald/transcript/198/xactions/
+    /herald/transcript/199/xactions/ /herald/transcript/200/xactions/
+    /herald/transcript/201/xactions/ /herald/transcript/202/xactions/
+    /herald/transcript/203/xactions/ /herald/transcript/204/xactions/
+    /herald/transcript/205/xactions/ /herald/transcript/206/xactions/
+    /herald/transcript/207/xactions/ /herald/transcript/208/xactions/
+    /herald/transcript/209/xactions/
 """.split()
 
 # The same sample's revision pages with `?id=`, `?vs=` and `/new/` as a
@@ -1272,7 +1290,10 @@ REALDATA_ANONYMOUS_PAGES = """
 # revision inline lists, file info redirects, the restricted reviewers of
 # D9112 and D9125, and PHP's login page for what it shows only to users
 # (feed stories, people's commits, Herald transcripts, project members,
-# mail, identities).
+# mail, identities); then those of `wip/logged-out-4`: PHP's 404s and
+# unhandled exceptions of changesets, raw files, comparisons, diffs and
+# buildables, the application lists (the builtin queries of logged-in
+# viewers are 404s) and the login page of comment histories.
 VISITOR_PAGES = """
     /D9112 /D9112?id=9114 /D9112/new/ /D9125 /differential/changeset/?ref=91224
     /differential/changeset/?ref=91450 /differential/changeset/?ref=91589
@@ -1308,6 +1329,93 @@ VISITOR_PAGES = """
     /project/subprojects/23/ /project/subprojects/3/ /project/subprojects/34/
     /project/subprojects/8/ /project/view/1/ /project/view/2/ /project/view/3/
     /project/view/4/ /project/view/5/ /tag/secure-revision/
+""".split() + """
+    /differential/query/active/ /differential/query/authored/ /herald/
+    /herald/query/all/ /file/ /file/query/all/ /flag/ /harbormaster/ /harbormaster/plan/
+    /dashboard/ /applications/ /conduit/ /transactions/editengine/ /differential/diff/1/
+    /differential/diff/2/ /differential/diff/3/ /differential/diff/4/
+    /differential/diff/5/ /differential/diff/6/ /differential/diff/7/
+    /differential/diff/940/ /differential/diff/950/ /differential/diff/951/
+    /differential/diff/952/ /differential/diff/953/ /differential/diff/9001/
+    /differential/diff/9102/ /differential/diff/9103/ /differential/diff/9105/
+    /differential/diff/9106/ /differential/diff/9112/ /differential/changeset/?ref=1
+    /differential/changeset/?ref=2 /differential/changeset/?ref=3
+    /differential/changeset/?ref=4 /differential/changeset/?ref=5
+    /differential/changeset/?ref=6 /differential/changeset/?ref=7
+    /differential/changeset/?ref=8 /differential/changeset/?ref=9
+    /differential/changeset/?ref=10 /differential/changeset/?ref=11
+    /differential/changeset/?ref=12 /differential/changeset/?ref=13
+    /differential/changeset/?ref=14 /differential/changeset/?ref=15
+    /differential/changeset/?ref=16 /differential/changeset/?ref=17
+    /differential/changeset/?ref=18 /differential/changeset/?ref=19
+    /differential/changeset/?ref=20 /differential/changeset/?ref=21
+    /differential/changeset/?ref=22 /differential/changeset/?ref=90011
+    /differential/changeset/?ref=90012 /differential/changeset/?ref=90021
+    /differential/changeset/?ref=90031 /differential/changeset/?ref=91011
+    /differential/changeset/?ref=91021 /differential/changeset/?ref=91031
+    /differential/changeset/?ref=91041 /differential/changeset/?ref=91051
+    /differential/changeset/?ref=91061 /differential/changeset/?ref=91111
+    /differential/changeset/?ref=91121 /differential/changeset/?ref=91131
+    /differential/changeset/?ref=91284 /differential/changeset/?ref=91285
+    /differential/changeset/?ref=91286 /differential/changeset/?ref=91287
+    /differential/changeset/?ref=91288 /differential/changeset/?ref=91289
+    /differential/changeset/?ref=91290 /differential/changeset/?ref=91291
+    /differential/changeset/?ref=91292 /differential/changeset/?ref=91293
+    /differential/changeset/?ref=91294 /differential/changeset/?ref=91295 /B1 /B2
+    /transactions/history/PHID-XACT-DREV-7gfzpgtdblw5oh6/
+    /transactions/history/PHID-XACT-DREV-s45lwryo7wo7vmq/
+    /differential/changeset/?ref=91290/91284 /differential/changeset/?ref=91291/91285
+    /differential/changeset/?ref=91292/91286 /differential/changeset/?ref=91293/91287
+    /differential/changeset/?ref=91294/91288 /differential/changeset/?ref=91295/91289
+    /differential/changeset/?view=old&ref=1 /differential/changeset/?view=new&ref=1
+    /differential/changeset/?view=new&ref=2 /differential/changeset/?view=old&ref=3
+    /differential/changeset/?view=new&ref=3 /differential/changeset/?view=old&ref=4
+    /differential/changeset/?view=new&ref=4 /differential/changeset/?view=old&ref=5
+    /differential/changeset/?view=new&ref=5 /differential/changeset/?view=old&ref=6
+    /differential/changeset/?view=new&ref=6 /differential/changeset/?view=old&ref=7
+    /differential/changeset/?view=new&ref=7 /differential/changeset/?view=old&ref=8
+    /differential/changeset/?view=new&ref=8 /differential/changeset/?view=old&ref=9
+    /differential/changeset/?view=new&ref=9 /differential/changeset/?view=new&ref=10
+    /differential/changeset/?view=old&ref=11 /differential/changeset/?view=new&ref=11
+    /differential/changeset/?view=old&ref=12 /differential/changeset/?view=new&ref=12
+    /differential/changeset/?view=old&ref=13 /differential/changeset/?view=new&ref=13
+    /differential/changeset/?view=old&ref=14 /differential/changeset/?view=old&ref=15
+    /differential/changeset/?view=new&ref=15 /differential/changeset/?view=old&ref=16
+    /differential/changeset/?view=new&ref=16 /differential/changeset/?view=new&ref=17
+    /differential/changeset/?view=new&ref=18 /differential/changeset/?view=old&ref=19
+    /differential/changeset/?view=new&ref=19 /differential/changeset/?view=old&ref=20
+    /differential/changeset/?view=new&ref=20 /differential/changeset/?view=old&ref=21
+    /differential/changeset/?view=new&ref=21 /differential/changeset/?view=old&ref=22
+    /differential/changeset/?view=new&ref=22 /differential/changeset/?view=old&ref=90011
+    /differential/changeset/?view=new&ref=90011
+    /differential/changeset/?view=new&ref=90012
+    /differential/changeset/?view=old&ref=90021
+    /differential/changeset/?view=new&ref=90021
+    /differential/changeset/?view=old&ref=90031
+    /differential/changeset/?view=new&ref=90031
+    /differential/changeset/?view=old&ref=91011
+    /differential/changeset/?view=new&ref=91011
+    /differential/changeset/?view=old&ref=91021
+    /differential/changeset/?view=new&ref=91021
+    /differential/changeset/?view=old&ref=91031
+    /differential/changeset/?view=new&ref=91031
+    /differential/changeset/?view=old&ref=91041
+    /differential/changeset/?view=new&ref=91041
+    /differential/changeset/?view=old&ref=91051
+    /differential/changeset/?view=new&ref=91051
+    /differential/changeset/?view=old&ref=91061
+    /differential/changeset/?view=new&ref=91061
+    /differential/changeset/?view=old&ref=91111
+    /differential/changeset/?view=new&ref=91111
+    /differential/changeset/?view=old&ref=91121
+    /differential/changeset/?view=new&ref=91121
+    /differential/changeset/?view=old&ref=91131
+    /differential/changeset/?view=new&ref=91131
+    /file/query/authored/ /herald/query/authored/ /dashboard/query/authored/
+    /project/query/joined/ /project/query/watching/ /diffusion/commit/query/active/
+    /diffusion/commit/query/authored/ /diffusion/commit/query/audited/
+    /differential/query/action-with-needs-changes/
+    /differential/query/action-not-accepted/ /feed/query/projects/
 """.split()
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
