@@ -1145,7 +1145,7 @@ pub(super) async fn write_effects(
                     Php::Int(color) => *color,
                     other => php_color(other)?,
                 };
-                phab_db::sqlx::query(&format!(
+                let inserted = phab_db::sqlx::query(&format!(
                     "INSERT INTO {} (ownerPHID, type, objectPHID, reasonPHID, color, note, \
                      dateCreated, dateModified) VALUES (?, 'DREV', ?, ?, ?, '', ?, ?)",
                     database.table("flag", "flag")
@@ -1157,7 +1157,16 @@ pub(super) async fn write_effects(
                 .bind(request.now)
                 .bind(request.now)
                 .execute(&mut *connection)
-                .await?;
+                .await;
+                // `PhabricatorFlagAddFlagHeraldAction` catches the duplicate
+                // key of a flag another edit added meanwhile: the edit goes
+                // on (InnoDB undoes the statement only, not the transaction).
+                match inserted {
+                    Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => {}
+                    other => {
+                        other?;
+                    }
+                }
             }
             Write::Unflag(id) => {
                 phab_db::sqlx::query(&format!(
