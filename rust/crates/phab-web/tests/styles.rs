@@ -11156,6 +11156,12 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         "/B999",
         "/differential/query/active/",
         "/differential/query/authored/",
+        "/file/query/authored/",
+        "/herald/query/authored/",
+        "/dashboard/query/authored/",
+        "/project/query/joined/",
+        "/diffusion/commit/query/audited/",
+        "/feed/query/projects/",
     ] {
         let response = get_logged_out(&test_db, path, None).await;
         let reason = response.headers().get(FALLBACK_HEADER).cloned();

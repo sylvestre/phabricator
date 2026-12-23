@@ -1245,7 +1245,7 @@ REALDATA_ANONYMOUS_PAGES = """
 # (feed stories, people's commits, Herald transcripts, project members,
 # mail, identities); then those of `wip/logged-out-4`: PHP's 404s and
 # unhandled exceptions of changesets, raw files, comparisons, diffs and
-# buildables, the application lists (Differential's queries of logged-in
+# buildables, the application lists (the builtin queries of logged-in
 # viewers are 404s) and the login page of comment histories.
 VISITOR_PAGES = """
     /D9112 /D9112?id=9114 /D9112/new/ /D9125 /differential/changeset/?ref=91224
@@ -1364,6 +1364,11 @@ VISITOR_PAGES = """
     /differential/changeset/?view=new&ref=91121
     /differential/changeset/?view=old&ref=91131
     /differential/changeset/?view=new&ref=91131
+    /file/query/authored/ /herald/query/authored/ /dashboard/query/authored/
+    /project/query/joined/ /project/query/watching/ /diffusion/commit/query/active/
+    /diffusion/commit/query/authored/ /diffusion/commit/query/audited/
+    /differential/query/action-with-needs-changes/
+    /differential/query/action-not-accepted/ /feed/query/projects/
 """.split()
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
