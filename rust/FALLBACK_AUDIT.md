@@ -425,6 +425,32 @@ What stays PHP's, and why: for visitors, the review queue links of profiles, `/p
 
 Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 163 visitor URLs of this branch (`VISITOR_PAGES`: the 152 of the sweep and the 11 builtin queries of logged-in viewers), 152 / 152 and 11 / 11 same on the public copy; `--viewer-pages realdata` adds the 31 project transcripts, 31 / 31 same as admin.
 
+## Visitors' review queues, projects and Manage pages (`wip/logged-out-5`)
+
+From `rust-port` 5b33bfe7a7. The visitor's families `wip/logged-out-4` left: the review queue links of profiles, `/project/?member=` and `/people/manage/<id>/`, then the seeded commits for every viewer. Sweeps on fresh copies of `cebu-20261216.sql`: as a logged-out visitor on a copy made public (`seed-public-install.sh`; fab60 before, fab62 after), and warm as alice, admin, emilio and valentin (fab61 before, fab63 after).
+
+Visitor, before: 294 URLs fell back; "logged out" 276 (`/differential/?responsiblePHIDs[0]=…&statuses[0]=open()&order=newest&bucket=action` 92, `/project/?member=…` 92, `/people/manage/<id>/` 92); the seeded commits (6), Diffusion's "a login link Rust can't encode" (11) and "a Git failure PHP rethrows" (1), which are `wip/diffusion-files-2`'s.
+
+What PHP draws for a visitor, checked on the public copy: the Manage page (`shouldAllowPublic()`, no "Browse User Directory" check), its actions disabled, "Flag For Later" disabled by the flags' listener, the navigation without "Edit Queries..."; the two queries saved (`processSearchRequest()` saves a query built from a GET's parameters for any viewer) and run with the anonymous viewer, without "Save Query".
+
+Ported:
+
+1. **`/people/manage/<id>/`** (`people_lists.rs`, `people_profile.rs`): `PublicViewer`, Phabricator style only.
+2. **Queries built from the parameters** (`revision_list.rs`, `revision_queries.rs`, `project_search.rs`): the save Rust already made for users (`save_from_get`), for visitors: the same `search_savedquery` row as PHP's (the key a hash of the parameters; read-only installs refused before writing), checked with `parity/web-writes-public/search-queries-anonymous.json` (7 same; `viewer()` on both engines left to PHP before writing). Functions of tokenizers but the statuses' `open()`/`closed()` stay PHP's for visitors.
+
+After:
+
+| | URLs | Requests |
+|---|---|---|
+| visitor, before (fab60) | 294 | 294 |
+| visitor, after (fab62) | 18 | 18 |
+| users, before (fab61) | 18 | 72 |
+| users, after (fab63) | 18 | 72 |
+
+What stays PHP's, and why: for users and visitors, the seeded commits (6 URLs: `/R2:9f1c2e3d…`, `/R2:a0b1c2d3…`, `/R2:b1c2d3e4…` and their `/diffusion/2/commit/…/` spellings). PHP's notice ("This commit no longer exists in the repository. It may have been part of a branch which was deleted.", `loadCommitState()` once `diffusion.existsquery` says no) isn't a self-contained part of the commit page Rust draws: these commits are also empty ("Empty Commit" instead of the changes, the file tree disabled so the page has no formation, no "Branches" and "Tags"), have no author date ("Authored on" with nothing), and two of the three are by authors who aren't users ("nobody"), one unpublished (its "Unpublished" tag and hold reasons panel); each is a separate branch of the page. Mercurial commits (10, PHP's by rule), the Herald rule transcript's transactions (1) and Diffusion's paths at a commit (12, `wip/diffusion-files-2`'s) as before.
+
+Evidence: `page-compare.py --viewer-pages realdata-anonymous` adds the 276 visitor URLs (`VISITOR_PAGES`, `SAMPLE_USER_PAGES`), 276 / 276 same on the public copy; `--viewer-pages realdata` 30 of them as admin.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
