@@ -522,6 +522,69 @@ Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203), web-wri
 
 What stays PHP's, and why: `engine=source` and the other document engines the viewer picks (238 requests; the engines are `files/engines.rs`, `wip/diffusion-files-2`'s); the view state changes of the changesets PHP fails on (28, D9124: PHP saves the view state then throws, an order Rust would have to copy write for write); previews on draft revisions (6: the draft's notices in the preview); Show Older without the page's view data; the changeset lists of diffs without a revision (PHP fails); empty raw diffs; files referenced in other modes.
 
+## Dashboards, panels and menus (`wip/dashboards-tail`)
+
+From `rust-port` fbcb50f1d8. The dump has no dashboard, panel or portal (only the 20 global items of the home menu), so the census ran twice on fresh copies of it: as it is, and after `seed-wide-dashboards.php`, which makes what real users make. That means query panels for every builtin query of fifteen engines, without a limit and with limit 3 (W1-W74). It adds alice's saved revision and commit queries as panels without a limit and with limit 2 (W75-W80), a text panel and a tab panel (W81, W82), one dashboard per engine plus alice's "My Reviews", a personal home dashboard set as her default, links in the home and project menus, and a favorites form item.
+
+`fallback-sweep.py --dashboards` asks, as alice, admin, emilio and valentin:
+
+- the home page, `/home/`, `/favorites/`;
+- the dashboard, panel and portal lists and their create forms;
+- every menu's configuration and new-item forms, and every menu item's view, edit and builtin pages;
+- every dashboard, panel (`/W`, edit, render) and portal;
+- the asynchronous panel posts each dashboard's PHP page makes (`dashboard-async-panel`, read from the page's `data-javelin-init-data`).
+
+Before (`rust-port` fbcb50f1d8):
+
+| | URLs / requests | left to PHP |
+|---|---|---|
+| real data (fab65, 4 viewers) | 192 / 768 | 56 / 197: menu configuration pages without their Phabricator style 44 / 155, home menu items other than dashboards (labels, applications) 10 / 40, the edit forms of Diviner and Pholio items 2 / 2 |
+| seeded | 608 / 2344 | 1398 requests: every page of alice's (her favorites form item, 506), query panel results 651, configuration pages 154, panels with a limit 36, menu items 49, others 2 |
+
+Ported:
+
+1. **Query panels' results** (`dashboards/phui_panels.rs`). `PhabricatorDashboardQueryPanelType::renderPanelContent()` for every engine whose list Rust already draws:
+   - revisions (`revision_list.rs::QueryPanel`): builtin, bucketed and saved queries, with empty groups hidden in panel context, "No revisions found.", and a single group reduced to its list;
+   - commits (`diffusion/commit_list.rs`): the "active", "authored", "audited" and "all" buckets, falling back to every commit of the page;
+   - projects, people, repositories and flags;
+   - the feed (all, and the viewer's projects);
+   - Harbormaster's buildables, builds and plans.
+
+   The panel's limit replaces the page size (`setPageSize()`). When there are more results, "View All Results" goes inside the object list, or into the empty list PHP appends after content-based results (revisions, commits, feed). A viewer who can't use the query's application gets a fallback ("query panels of applications the viewer can't use"); PHP shows no results there.
+2. **Menu configuration in the Phabricator style** (`profile_menu/phabricator.rs`). `buildMenuEditModeContent()` and `buildItemConfigureContent()` for the home, favorites, portal and project menus:
+   - "Edit Menu" highlighted, PHP's crumbs ("Configure Menu", then "Personal" or "Global" when both modes are open);
+   - the reorder behavior with its list ID, grippable items with their keys as strings, the "Make Default", "Current Default", "Disable" and "Delete" actions;
+   - the curtain listing the item types and the guide.
+3. **Menu items without page content** (links, labels, applications, forms): `/home/menu/view/<id>/` and the other menus' item pages show the item's "Empty / There is nothing here.", and archived or invalid dashboards show theirs. The home menu shows only its upload target, as PHP does.
+4. **Form items of every engine's builtin form** (`favorites.rs::BUILTIN_FORMS`, generated from PHP's 34 edit engines). This covers favorites and other menus: name, application icon, create URI (none for settings), and "(Restricted/Invalid Form)" hidden when the application isn't usable. A builtin form saved unchanged (same name, enabled, visible to users, as `differential.revision`'s on the dump) counts as builtin. Renamed, disabled or restricted ones stay PHP's.
+
+Evidence:
+
+- `parity/ajax/dashboard-query-panels.json`: 164 posts, two per panel, in edit mode on its dashboard and with its name as header. As admin and as alice: 124 same, 40 left to PHP, 0 DIFFERENT.
+- `page-compare.py --viewer-pages dashboards` (new list, after `seed-wide-dashboards.php`): menus, configuration, item pages, 16 dashboards, 82 panels and their render pages. As admin 156 same / 0 / 42 PHP's, as alice 152 / 0 / 46.
+
+After:
+
+| | before | after |
+|---|---|---|
+| real data, requests left to PHP | 197 | REALAFTER |
+| seeded, requests left to PHP (2344) | 1398 | 247: Herald rule and webhook, notification, identity and portal panels 216, saved commit queries 24, the Diviner and Pholio item forms 2, the builtin home item 4, a form token 1 |
+
+Sites in `fallback-sites.py`: 227 → 231. The new query panels answer with explicit fallbacks (unknown queries, unusual limits, applications the viewer can't use), where the old code had one site for all of them.
+
+Checks: CHECKS
+
+What stays PHP's, and why:
+
+- Herald rule and webhook panels: Herald's item builders are `herald/`'s, which `wip/herald-tail` is changing.
+- Notification, repository identity and portal panels, and saved queries of engines other than Differential: their lists aren't drawn by Rust in a form a panel can reuse yet.
+- Panels with limits above 65535 or which aren't integers.
+- Logged-out viewers' query panels, kept as PHP's until a public install is checked panel by panel.
+- The builtin home page item (`/home/menu/view/3/`) and "Manage Portal".
+- The edit forms of application items of applications Rust doesn't port (Diviner, Pholio).
+- Renamed or restricted builtin forms.
+- Dashboard and panel edit transactions, which no census request hit on the dump or the seeded copy, so nothing was ported without evidence.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

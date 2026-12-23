@@ -929,3 +929,17 @@ Relecture indépendante de `git diff 4befa005f6...d9e3473413 -- rust/crates` : r
 - **Fichiers référencés** : SQL lié au PHID de la révision, comme `PhabricatorFileAttachmentQuery` ; seuls les fichiers en mode `attach`, existants, non supprimés et nommés `D*.diff` sont dessinés, les autres cas vont à PHP ; noms échappés. Le compte « View All N Files » est celui de PHP.
 - **Notes basses** (parité) : les fichiers dont le TTL est passé mais pas encore ramassés restent listés, comme en PHP ; `preview_content` ne revérifie pas `isDeleted` (vérifié juste avant par `drafts()`).
 - Aucun SQL construit depuis la requête ; rien de nouveau pour les visiteurs non connectés.
+
+## Ajouts du 23 décembre, tableaux de bord et menus (`wip/dashboards-tail`)
+
+Fichiers : `rust/crates/phab-web/src/dashboards/phui_panels.rs`, `revision_list.rs` (`QueryPanel`), `queue.rs`, `people_search.rs`, `project_search.rs`, `flag_search.rs`, `diffusion/commit_list.rs`, `harbormaster/list_pages.rs`, `favorites.rs`, `profile_menu/{mod,phabricator,configure}.rs` ; corpus `parity/ajax/dashboard-query-panels.json`, liste `dashboards` de `page-compare.py`.
+
+- **Résultats des panneaux de requête** : chaque moteur réutilise la requête de sa liste, déjà filtrée par la politique du spectateur (révisions, commits, projets avec espaces, personnes, dépôts, flags du seul spectateur, flux, constructions) : un panneau ne montre que ce que le spectateur verrait sur la liste elle-même, comme PHP. Le panneau lui-même et le tableau de bord sont chargés avec leur politique avant (chemin existant), les onglets d'un panneau à onglets restent des panneaux avec leur propre politique (chemin existant). La limite du panneau n'est acceptée qu'entière, positive et sous 65535 (sinon PHP), et ne remplace que la taille de page.
+- **Application de la requête** : PHP rend une liste vide quand le spectateur ne peut pas utiliser l'application de la requête (`canViewerUseQueryApplication()`) ; Rust renvoie ces panneaux à PHP avant toute requête, donc ne montre jamais plus.
+- **Visiteurs non connectés** : les nouveaux panneaux de requête vont à PHP (« logged out ») ; rien ne change pour les installations publiques.
+- **Requêtes enregistrées** : seules celles de Differential, chargées par clé avec `RevisionQuery::load_any` (une requête est lisible par quiconque en connaît la clé, comme en PHP) ; une clé inconnue va à PHP.
+- **Configuration des menus (style Phabricator)** : mêmes contrôles que la page moderne déjà portée : modes ouverts au spectateur (`getViewerEditModes()` : personnel s'il est connecté, global s'il peut modifier l'objet), aucun mode → 404, un seul → redirection ; les actions d'un élément ne sont dessinées que s'il peut le modifier. Les écritures (réordonner, cacher, épingler) restent les chemins existants, avec leur vérification CSRF.
+- **Éléments « formulaire »** : un formulaire n'est montré que si son application est utilisable par le spectateur ; sinon « (Restricted/Invalid Form) » et l'élément est caché, comme PHP. Un formulaire intégré enregistré n'est traité comme intégré que s'il garde son nom, est actif et visible des utilisateurs (`users`) ; sinon PHP.
+- **Éléments sans contenu** : la vue vide ne dépend que du type de l'élément, déjà résolu avec la politique du spectateur (les éléments d'applications qu'il ne voit pas restent cachés).
+
+Pas de question ouverte.

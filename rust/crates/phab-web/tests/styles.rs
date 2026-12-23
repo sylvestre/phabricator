@@ -8446,8 +8446,22 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
              WHERE id = 6",
         )
         .await;
+    // The panel's limit replaces the page size.
     let response = get(&test_db, "/W6", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "query panels with a limit");
+    assert_eq!(response.status(), 200);
+    // Limits PHP's pager would read otherwise are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
+               '{\"class\":\"PhabricatorPeopleSearchEngine\",\"key\":\"active\",\"limit\":\"2x\"}' \
+             WHERE id = 6",
+        )
+        .await;
+    let response = get(&test_db, "/W6", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "query panels with unusual limits"
+    );
     // A text panel's navigation sequences are the one-off's PHP cached
     // (`<digest>:oneoff@…`).
     let text = "See {nav name=Tags}.";
@@ -8492,6 +8506,14 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Panels of engines Rust doesn't list are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
+               '{\"class\":\"PhabricatorNotificationSearchEngine\",\"key\":\"all\"}' \
+             WHERE id = 2",
+        )
+        .await;
     for (path, reason) in [
         ("/W2", "the results of query panels"),
         ("/W1?x=1", "a query string"),
