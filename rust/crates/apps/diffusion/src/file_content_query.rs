@@ -8,11 +8,12 @@
 use std::sync::Arc;
 
 use phab_app_files::mime::MimeCommand;
-use phab_conduit::{ApiRequest, MethodFuture};
+use phab_conduit::{ApiRequest, MethodError, MethodFuture};
 
 use crate::drequest::DiffusionRequest;
 use crate::file_future::{self, Limits};
 use crate::query::QueryMethod;
+use serde_json::json;
 
 /// `diffusion.filecontentquery`.
 pub struct FileContentQuery {
@@ -24,6 +25,31 @@ impl FileContentQuery {
     pub fn new(mime: Option<Arc<MimeCommand>>) -> Self {
         Self { mime }
     }
+}
+
+/// The command's output and the file `diffusion.filecontentquery` stores
+/// for the request's path and commit, not written yet
+/// ([`file_future::write()`] writes it).
+pub async fn prepare(
+    request: &ApiRequest<'_>,
+    drequest: &DiffusionRequest,
+    mime: Option<&MimeCommand>,
+) -> Result<(file_future::Upload, Vec<u8>), MethodError> {
+    let limits = Limits::from_request(request)?;
+    let path = drequest.path()?;
+    let commit = drequest.commit(request).await?;
+    // `cat-file blob -- %s` of `commit:path`, after `--`: no selector
+    // check.
+    let argv = vec![
+        "cat-file".to_owned(),
+        "blob".to_owned(),
+        "--".to_owned(),
+        format!("{commit}:{path}"),
+    ];
+    let data = file_future::run(drequest, argv, limits.timeout).await?;
+    let name = file_future::basename(&path);
+    let upload = file_future::prepare(request, mime, (name, &data), limits).await?;
+    Ok((upload, data))
 }
 
 impl QueryMethod for FileContentQuery {
@@ -49,27 +75,15 @@ impl QueryMethod for FileContentQuery {
         drequest: &'a DiffusionRequest,
     ) -> MethodFuture<'a> {
         Box::pin(async move {
-            let limits = Limits::from_request(request)?;
-            let path = drequest.path()?;
-            let commit = drequest.commit(request).await?;
-            // `cat-file blob -- %s` of `commit:path`, after `--`: no
-            // selector check.
-            let argv = vec![
-                "cat-file".to_owned(),
-                "blob".to_owned(),
-                "--".to_owned(),
-                format!("{commit}:{path}"),
-            ];
-            let data = file_future::run(drequest, argv, limits.timeout).await?;
-            let name = file_future::basename(&path);
-            file_future::respond(
-                request,
-                drequest,
-                self.mime.as_deref(),
-                (name, &data),
-                limits,
-            )
-            .await
+            match prepare(request, drequest, self.mime.as_deref()).await?.0 {
+                file_future::Upload::TooHuge => {
+                    Ok(json!({"tooSlow": false, "tooHuge": true, "filePHID": null}))
+                }
+                file_future::Upload::File(prepared) => {
+                    let phid = file_future::write(request, drequest, *prepared).await?;
+                    Ok(json!({"tooSlow": false, "tooHuge": false, "filePHID": phid.as_str()}))
+                }
+            }
         })
     }
 }

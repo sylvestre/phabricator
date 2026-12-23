@@ -2,13 +2,14 @@
 //! numbers, as the text document engines show them, and the highlighted
 //! text they are made of (`PhabricatorSyntaxHighlighter`).
 //!
-//! Not ported: blame, coverage, highlighted lines and truncated documents,
-//! which the callers leave to PHP.
+//! Blame is drawn as Diffusion's source engine asks for it (every line
+//! its own, the cells a script fills). Not ported: coverage and truncated
+//! documents, which the callers leave to PHP.
 
 use std::fmt::Write as _;
 
 use phab_remarkup::Markup;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Attrs, Resources, div, javelin_tag};
 use crate::diff_html::escape;
@@ -48,6 +49,38 @@ pub(crate) fn render_highlighted(
     uri: Option<&str>,
     highlights: Option<(u64, u64)>,
 ) -> String {
+    render_view(
+        resources,
+        lines,
+        &SourceView {
+            uri,
+            highlights,
+            blame: false,
+            symbols: json!([]),
+        },
+    )
+}
+
+/// What a view shows around its lines.
+pub(crate) struct SourceView<'a> {
+    /// `setURI()`: the lines link to it (`$` and the number).
+    pub(crate) uri: Option<&'a str>,
+    /// `setHighlights()`: the first and last highlighted lines.
+    pub(crate) highlights: Option<(u64, u64)>,
+    /// `setBlameMap()` with every line its own (the source engine's
+    /// `array_fuse(range(1, count($lines)))`).
+    pub(crate) blame: bool,
+    /// `setSymbolMetadata()`: `array()` by default.
+    pub(crate) symbols: Value,
+}
+
+/// `render()` of the view.
+pub(crate) fn render_view(
+    resources: &mut Resources,
+    lines: &[String],
+    view: &SourceView<'_>,
+) -> String {
+    let (uri, highlights) = (view.uri, view.highlights);
     resources.require("phabricator-source-code-view-css");
     resources.require("syntax-highlighting-css");
     resources.init_behavior("phabricator-line-linker");
@@ -69,9 +102,18 @@ pub(crate) fn render_highlighted(
             wrote_anchor = true;
             "<tr class=\"phabricator-source-highlight\" id=\"phabricator-line-linker-anchor\">"
         };
+        let blame = if view.blame {
+            format!(
+                "<th class=\"phabricator-source-blame-skip\" data-blame=\"skip\"></th><th \
+                 class=\"phabricator-source-blame-info\" data-blame=\"info\" \
+                 data-blame-lines=\"{number}\"></th>"
+            )
+        } else {
+            String::new()
+        };
         let _ = write!(
             rows,
-            "{row}<th class=\"phabricator-source-line\"><a{href} data-n=\"{number}\"></a></th><td \
+            "{row}{blame}<th class=\"phabricator-source-line\"><a{href} data-n=\"{number}\"></a></th><td \
              class=\"phabricator-source-code\">{line}</td></tr>"
         );
     }
@@ -87,7 +129,7 @@ pub(crate) fn render_highlighted(
             .with("sigil", "phabricator-source has-symbols")
             .with(
                 "meta",
-                json!({"uri": uri.unwrap_or_default(), "symbols": []}),
+                json!({"uri": uri.unwrap_or_default(), "symbols": view.symbols}),
             ),
         Some(&rows),
     );

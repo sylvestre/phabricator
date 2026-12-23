@@ -53,6 +53,7 @@ import re
 import string
 import subprocess
 import sys
+import urllib.parse
 
 PROXY = os.environ.get("PHAB_COMPARE_PROXY", "http://localhost:1090")
 DB = os.environ.get("PHAB_COMPARE_DB", "phabricator-phabdb-1")
@@ -198,6 +199,17 @@ def git(path, *args):
     return [line for line in done.stdout.splitlines() if line] if done.returncode == 0 else []
 
 
+def branch_component(branch):
+    """`phutil_escape_uri_path_component()`: encoded twice, slashes too."""
+    return urllib.parse.quote(urllib.parse.quote(branch, safe=""), safe="")
+
+
+def path_component(path):
+    """A path as `generateURI()` writes it: `;` and `$` doubled, then
+    `phutil_escape_uri()` (slashes kept)."""
+    return urllib.parse.quote(path.replace(";", ";;").replace("$", "$$"), safe="/")
+
+
 def widened(kinds, revisions, users):
     """The pages real users reach from the census's pages: comparisons of
     changesets and their raw files (the revision's "View Options"), the
@@ -243,15 +255,21 @@ def widened(kinds, revisions, users):
         kinds["working copy"] += [
             f"/diffusion/{repo}/{page}/{branch}/" for branch in branches
             for page in ("history", "browse")]
+        # Every file at the tip of each branch (`browse/<branch>/<file>`).
+        kinds["file at a branch tip"] = kinds.get("file at a branch tip", []) + [
+            f"/diffusion/{repo}/browse/{branch_component(branch)}/{path_component(name)}"
+            for branch in branches
+            for name in git(path, "ls-tree", "-r", "--name-only", branch)]
         kinds["path history, browse"] += [
-            f"/diffusion/{repo}/{page}/{head}/{name}" for name in git(
+            f"/diffusion/{repo}/{page}/{branch_component(head)}/{path_component(name)}"
+            for name in git(
                 path, "ls-tree", "-r", "-t", "--name-only", "HEAD")
             for page in ("history", "browse")]
         for commit in git(path, "log", "--all", "--format=%H"):
             kinds["working copy commit"] += [
                 f"/R{repo}:{commit}", f"/diffusion/{repo}/commit/{commit}/?diff=1"]
             kinds["commit change"] += [
-                f"/diffusion/{repo}/{page}/{head}/{name};{commit}"
+                f"/diffusion/{repo}/{page}/{branch_component(head)}/{path_component(name)};{commit}"
                 for name in git(path, "show", "--name-only", "--format=", commit)
                 for page in ("change", "browse")]
     # `HeraldTranscriptController`'s side navigation.

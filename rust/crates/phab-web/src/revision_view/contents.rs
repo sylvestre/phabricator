@@ -1064,6 +1064,21 @@ pub(crate) enum ListSource<'a> {
     /// A diff without a revision (`/differential/diff/<id>/`): no
     /// formation, no inline comments.
     Diff { id: i64 },
+    /// The change of a path (`DiffusionChangeController`): an ephemeral
+    /// changeset (no ID), its raw files in Diffusion, no formation, no
+    /// inline comments, and a header with the history and browse links.
+    Change {
+        /// The rendering reference (`rendering-ref`).
+        reference: String,
+        /// `getPathURI('diff/')`.
+        render_uri: String,
+        /// `setRawFileURIs()`: `browse/…?view=raw&before=<commit>` and
+        /// `browse/…?view=raw`.
+        raw_uris: (String, String),
+        /// "View History" and "Browse Content".
+        history_uri: String,
+        browse_uri: String,
+    },
     /// A changeset alone (`/differential/changeset/?ref=<id>`,
     /// `setParser()`): its rendering and state from
     /// `newChangesetResponse()`, the inline comment endpoint of its diff's
@@ -1100,7 +1115,8 @@ impl ListSource<'_> {
             Self::Standalone {
                 comparison: Some(reference),
                 ..
-            } => (reference.clone(), Value::Null, Value::Null),
+            }
+            | Self::Change { reference, .. } => (reference.clone(), Value::Null, Value::Null),
             Self::Diff { .. } | Self::Standalone { .. } => (id.clone(), json!(id), json!(id)),
             Self::Commit { references, .. } => (
                 references.get(index).cloned().unwrap_or_default(),
@@ -1158,6 +1174,23 @@ impl ListSource<'_> {
                     uris.push(("rightURI", format!("{render_uri}?view=r&{query}")));
                 }
             }
+            // No standalone URI; the raw files with `ref` appended
+            // (`PhutilURI`: `rawurlencode()`).
+            Self::Change {
+                raw_uris: (left, right),
+                ..
+            } => {
+                let query = format!("ref={}", phab_auth::oauth::rawurlencode(reference));
+                if changeset.change_type != ChangeType::Add {
+                    uris.push(("leftURI", format!("{left}&{query}")));
+                }
+                if !matches!(
+                    changeset.change_type,
+                    ChangeType::Delete | ChangeType::Multicopy
+                ) {
+                    uris.push(("rightURI", format!("{right}&{query}")));
+                }
+            }
         }
         uris
     }
@@ -1167,7 +1200,7 @@ impl ListSource<'_> {
             Self::Revision { .. } | Self::Diff { .. } | Self::Standalone { .. } => {
                 "/differential/changeset/"
             }
-            Self::Commit { render_uri, .. } => render_uri,
+            Self::Commit { render_uri, .. } | Self::Change { render_uri, .. } => render_uri,
         }
     }
 
@@ -1177,6 +1210,7 @@ impl ListSource<'_> {
             Self::Diff { id } => format!("Diff {id}"),
             Self::Standalone { .. } => "Standalone View".to_owned(),
             Self::Commit { title, .. } => title.clone(),
+            Self::Change { .. } => "Changes".to_owned(),
         }
     }
 
@@ -1190,7 +1224,7 @@ impl ListSource<'_> {
             Self::Commit { commit_phid, .. } => {
                 (Some(format!("/diffusion/inline/edit/{commit_phid}/")), None)
             }
-            Self::Diff { .. } => (None, None),
+            Self::Diff { .. } | Self::Change { .. } => (None, None),
             Self::Standalone { revision_id, .. } => (
                 revision_id.map(|id| format!("/differential/comment/inline/edit/{id}/")),
                 None,
@@ -1448,7 +1482,9 @@ pub(crate) fn changeset_list(
     resources.require("aphront-tooltip-css");
     // A list outside a formation view has none.
     let formation = match source {
-        ListSource::Diff { .. } | ListSource::Standalone { .. } => Value::Null,
+        ListSource::Diff { .. } | ListSource::Standalone { .. } | ListSource::Change { .. } => {
+            Value::Null
+        }
         _ => json!(
             formation_id
                 .get_or_insert_with(|| resources.unique_id())
@@ -1482,7 +1518,27 @@ pub(crate) fn changeset_list(
         Some(&output),
     );
     let mut list = ObjectBox::new();
-    list.header = Some(Header::new(source.title()));
+    list.header = Some(match source {
+        ListSource::Change {
+            history_uri,
+            browse_uri,
+            ..
+        } => {
+            let link = |text: &str, href: &str, icon: &str| Button {
+                text: Some(text.to_owned()),
+                icon: Some(Icon::new(icon)),
+                ..Button::link(href)
+            };
+            Header {
+                action_links: vec![
+                    link("View History", history_uri, "fa-clock-o"),
+                    link("Browse Content", browse_uri, "fa-files-o"),
+                ],
+                ..Header::new(source.title())
+            }
+        }
+        _ => Header::new(source.title()),
+    });
     list.background = Some("phui-box-blue-property".to_owned());
     list.collapsed = true;
     list.children = Box::new(move |_| content);

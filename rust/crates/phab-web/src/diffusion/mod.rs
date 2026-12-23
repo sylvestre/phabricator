@@ -17,6 +17,7 @@ pub(crate) use ajax::response as ajax_response;
 mod browse;
 mod browse_page;
 mod change;
+mod change_page;
 mod commit;
 mod commit_edit;
 pub(crate) mod commit_list;
@@ -27,6 +28,7 @@ mod default;
 mod dialogs;
 mod document;
 mod edit;
+mod file_page;
 mod global;
 pub(crate) mod graph;
 mod history;
@@ -885,13 +887,13 @@ async fn dispatch<S: WebState>(
         viewer.require_login()?;
     }
     // A logged-out visitor of a public install: the repository home,
-    // browse, history, branches, tags and commit pages Rust draws in the
-    // Phabricator style; the other pages are PHP's for them.
+    // browse, history, branches, tags, commit and change pages Rust draws
+    // in the Phabricator style; the other pages are PHP's for them.
     if viewer.is_anonymous()
         && (request.style != Style::Phabricator
             || !matches!(
                 action,
-                "repository" | "browse" | "history" | "branches" | "tags" | "commit"
+                "repository" | "browse" | "history" | "branches" | "tags" | "commit" | "change"
             ))
     {
         viewer.require_logged_in()?;
@@ -1132,6 +1134,13 @@ async fn dispatch<S: WebState>(
                 Err(response) => return Ok(*response),
             };
             return browse_page::render(&*state, &viewer, &request.headers, context, query).await;
+        }
+        "change" if request.style == Style::Phabricator => {
+            let context = match load(blob).await {
+                Ok(context) => context,
+                Err(response) => return Ok(*response),
+            };
+            return change_page::render(&*state, &viewer, &request.headers, context, query).await;
         }
         "browse" => {
             let (offset, blame) = browse::params(query)?;

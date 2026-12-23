@@ -15,6 +15,7 @@ mod data;
 mod delete;
 mod document;
 mod edit;
+pub(crate) mod engines;
 mod iconset;
 mod lightbox;
 pub(crate) mod multipart;
@@ -42,9 +43,10 @@ pub(crate) use data::{data, download};
 pub(crate) use delete::delete;
 pub(crate) use document::{ajax_markup as document_ajax_markup, document};
 pub(crate) use edit::edit;
+pub(crate) use engines::{Selection, parse_lines};
 pub(crate) use iconset::select as iconset_select;
 pub(crate) use lightbox::thread;
-pub(crate) use page::{Selection, parse_lines, render as render_phabricator};
+pub(crate) use page::render as render_phabricator;
 pub(crate) use transforms::transforms;
 pub(crate) use upload::{drop_upload, upload, upload_dialog};
 pub(crate) use xform::xform;
@@ -319,7 +321,7 @@ pub(crate) async fn view<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
-        let selection = page::Selection::default();
+        let selection = engines::Selection::default();
         return page::render(
             state.as_ref(),
             &viewer,
@@ -364,9 +366,9 @@ pub(crate) async fn view_selected<S: WebState>(
         None => None,
     };
     let engine = part("engine");
-    let selection = page::Selection {
+    let selection = engines::Selection {
         engine,
-        lines: lines.map(page::parse_lines).transpose()?.flatten(),
+        lines: lines.map(engines::parse_lines).transpose()?.flatten(),
     };
     // The modern page has one view of the file: an engine key changes
     // nothing (PHP shows its default engine for a key it doesn't know);
