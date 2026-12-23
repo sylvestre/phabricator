@@ -356,8 +356,9 @@ pub(crate) fn builtin_form(form_key: &str) -> Option<&'static BuiltinForm> {
     BUILTIN_FORMS.iter().find(|form| form.engine == engine)
 }
 
-/// Whether the builtin forms of `engines` are configured (stored with
-/// their builtin key, which may rename or disable them).
+/// Whether a builtin form of `engines` is configured (stored with its
+/// builtin key) in a way the menus would show: renamed, disabled or with
+/// another view policy.
 pub(crate) async fn has_configured_defaults<S: WebState>(
     state: &S,
     engines: &[&str],
@@ -367,17 +368,33 @@ pub(crate) async fn has_configured_defaults<S: WebState>(
     }
     let database = state.database();
     let sql = format!(
-        "SELECT id FROM {} WHERE engineKey IN ({}) AND builtinKey = 'default' LIMIT 1",
+        "SELECT engineKey, name, isDisabled, viewPolicy FROM {} WHERE engineKey IN ({}) \
+         AND builtinKey = 'default'",
         database.table("search", "search_editengineconfiguration"),
         phab_db::placeholders(engines.len())
     );
-    Ok(
-        phab_db::bind_all(phab_db::sqlx::query(&sql), engines.iter().copied())
-            .fetch_optional(database.pool())
-            .await
-            .map_err(phab_db::DbError::from)?
-            .is_some(),
-    )
+    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), engines.iter().copied())
+        .fetch_all(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    for row in &rows {
+        let engine = phab_db::rows::text(row, "engineKey")?;
+        let name = phab_db::rows::text(row, "name")?;
+        let disabled = phab_db::rows::int(row, "isDisabled")?;
+        let view_policy = phab_db::rows::text(row, "viewPolicy")?;
+        // A saved copy of the builtin form which changed nothing the menu
+        // shows: its name, whether it is enabled and who may see it.
+        let same = BUILTIN_FORMS
+            .iter()
+            .find(|form| form.engine == engine)
+            .is_some_and(|form| form.name == name)
+            && disabled == 0
+            && view_policy == "users";
+        if !same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// An entry of the menu.

@@ -1494,6 +1494,25 @@ REALDATA_PAGES += SAMPLE_USER_PAGES[:10] + SAMPLE_USER_PAGES[92:102] + SAMPLE_US
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
+# The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
+# fresh copy, as admin, alice or emilio: the menus' configuration and item
+# pages, the dashboards of every engine's query panels (W1-W80, with and
+# without limits), the text and tab panels (W81, W82) and alice's personal
+# home dashboard and favorites form.
+DASHBOARD_PAGES = [
+    "/", "/home/", "/favorites/",
+    "/home/menu/configure/", "/home/menu/configure/custom/", "/home/menu/configure/global/",
+    "/favorites/menu/configure/", "/favorites/menu/configure/custom/",
+    "/favorites/menu/configure/global/",
+    "/project/1/item/configure/", "/project/2/item/configure/",
+    "/project/2/item/configure/global/", "/project/3/item/configure/global/",
+    "/home/menu/view/21/", "/home/menu/view/22/", "/home/menu/view/23/",
+    "/project/2/item/view/24/", "/project/2/item/view/25/",
+] + [f"/dashboard/view/{id}/" for id in range(1, 17)] + [
+    f"/W{id}" for id in range(1, 83)
+] + [f"/dashboard/panel/render/{id}/" for id in range(1, 83)]
+
+
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
@@ -1573,6 +1592,9 @@ VIEWER_PAGES = {
     "diffusion-files": DIFFUSION_FILE_PAGES,
     # Not a viewer: the pages of `wip/real-data`, as admin, alice or emilio.
     "realdata": REALDATA_PAGES,
+    # Not a viewer: the pages of `wip/dashboards-tail`, after
+    # `seed-wide-dashboards.php`, as admin, alice or emilio.
+    "dashboards": DASHBOARD_PAGES,
     # The pages of `wip/real-data` for a logged-out visitor.
     "realdata-anonymous": REALDATA_ANONYMOUS_PAGES + VISITOR_PAGES,
 }
