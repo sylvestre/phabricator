@@ -917,3 +917,15 @@ Fichiers : `rust/crates/apps/differential/src/{edit.rs,edit/inlines.rs}`, `rust/
 - **« Referenced Files » de la page de révision** : seuls les fichiers attachés en mode `attach` (les diffs bruts), qu'un spectateur qui voit la révision voit aussi par la politique de PHP (`PhabricatorFile` : objet attaché visible) ; la page n'est dessinée qu'après le chargement de la révision avec la politique du spectateur. Les huit premiers sont listés (nom, ID, date d'attachement), puis « View All N Files » (compte de tous les attachements chargés, comme PHP, jusqu'à 101). Autres modes (où PHP compare les politiques et affiche « File Not Attached »), fichiers supprimés, absents ou d'un autre type : PHP.
 
 Pas de question ouverte.
+
+## Relecture de `wip/differential-tail` (2026-12-23)
+
+Relecture indépendante de `git diff 4befa005f6...d9e3473413 -- rust/crates` : rien de grave ni de moyen ; sur les cinq points Rust fait comme PHP ou plus strict.
+
+- **Brouillons dans les aperçus** : aucun PHID ne vient de la requête ; `drafts()` ne prend que les commentaires de l'auteur courant, non supprimés et non publiés ; chaque brouillon est rechargé par PHID et renvoyé à PHP si l'auteur n'est pas le lecteur ou s'il est publié ; la révision est chargée avec la politique du lecteur, révisions brouillons et installations en lecture seule refusées. En aperçu, rien n'est écrit (ni `purgeDrafts` ni `setHasReplies`).
+- **Dialogue `refdelete`** : après POST, lecture seule et CSRF, comme PHP ; dessiné avant de charger le commentaire, il ne renvoie que l'identifiant entier ; la suppression elle-même reste réservée à l'auteur ; `__hisec__` reste à PHP.
+- **Dialogue d'exception** : le texte fixe du `TypeError` de PHP, sans trace ; seulement quand aucun état de vue n'est en attente, et sur des commentaires que le lecteur voit.
+- **Diff brut sans dépôt** (`toUnifiedDiff()`) : mêmes propriétés que la relecture de `wip/raw-files` (lecture seule refusée avant d'écrire, politique « personne », 24 h, attaché en mode `attach` à cette seule révision, nom tiré du chemin côté serveur, redirection vers le nouveau fichier) ; un diff vide va à PHP avant toute écriture (PHP stocke un fichier vide).
+- **Fichiers référencés** : SQL lié au PHID de la révision, comme `PhabricatorFileAttachmentQuery` ; seuls les fichiers en mode `attach`, existants, non supprimés et nommés `D*.diff` sont dessinés, les autres cas vont à PHP ; noms échappés. Le compte « View All N Files » est celui de PHP.
+- **Notes basses** (parité) : les fichiers dont le TTL est passé mais pas encore ramassés restent listés, comme en PHP ; `preview_content` ne revérifie pas `isDeleted` (vérifié juste avant par `drafts()`).
+- Aucun SQL construit depuis la requête ; rien de nouveau pour les visiteurs non connectés.
