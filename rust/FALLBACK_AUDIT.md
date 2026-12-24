@@ -867,7 +867,7 @@ Ported:
 Evidence:
 
 - `parity/writes/diffusion-search.json` (as admin): 38 scenarios (projects by hashtag, case, PHID, several, a project only members see, unknown, a user, moz-phab's lookup, cursors, attachments; uris of each form; `repository.query`; form limits): 37 same, 1 left to PHP (a function). `parity/writes/diffusion-search-alice.json`: 5 scenarios, 4 same, 1 left to PHP (the cursor of a query on a project alice can't see).
-- page-compare, Phabricator style, as alice on the census's URLs: the 74 histories and directories at a symbolic commit, 64 same (byte for byte) and 10 tags' directories PHP's; the 49 branches, tags and comparisons, 40 same and 9 PHP's (the tags of commits which have none). 24 of them joined the `diffusion-files` list.
+- page-compare, Phabricator style, as alice on the census's URLs: the 74 histories and directories at a symbolic commit, 64 same (byte for byte) and 10 tags' directories PHP's; the 49 branches, tags and comparisons, 40 same and 9 PHP's (the tags of commits which have none). 22 of them joined the `diffusion-files` list.
 - `parity/ajax/diffusion-typeaheads.json`: 32 same as alice, 32 same as admin.
 - `lastmodified` with the header's token: `crates/phab-web/tests/diffusion.rs` (valid token answered, invalid ones and a missing one PHP's).
 
