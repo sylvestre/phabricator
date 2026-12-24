@@ -567,12 +567,12 @@ After:
 
 | | before | after |
 |---|---|---|
-| real data, requests left to PHP | 197 | REALAFTER |
+| real data, requests left to PHP (768, fresh fab68) | 197 (56 URLs) | 6 (3 URLs): the builtin home item 4 (`/home/menu/view/3/`), the edit forms of Diviner and Pholio items 2 |
 | seeded, requests left to PHP (2344) | 1398 | 247: Herald rule and webhook, notification, identity and portal panels 216, saved commit queries 24, the Diviner and Pholio item forms 2, the builtin home item 4, a form token 1 |
 
 Sites in `fallback-sites.py`: 227 → 231. The new query panels answer with explicit fallbacks (unknown queries, unusual limits, applications the viewer can't use), where the old code had one site for all of them.
 
-Checks: CHECKS
+Checks: `parity-all.sh` on two fresh copies (fab66, fab67; a first run on other copies lost its output to a full `/tmp` and was redone): writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159), verdicts == scenarios. page-compare on a fresh fab68: alice 855 / 5 / 4, admin 917 / 11 / 4 (one more page Rust's), common 64 / 15 / 0, `realdata` 416 / 0 / 4; on fab69 after `seed-public-install.sh`: anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2188 passed / 0 failed (2188 announced), nginx routing ok, fmt and clippy clean.
 
 What stays PHP's, and why:
 
