@@ -2622,7 +2622,11 @@ pub(crate) async fn comment_history<S: WebState>(
         .await
         .map_err(DbError::from)?
         .ok_or(PageError::NotFound)?;
-    if !matches!(rows::text(&row, "viewPolicy")?.as_str(), "public" | "users") {
+    // Only "public" and "users" are rendered here; for a logged-out
+    // visitor, "users" (a transaction or any version of its comment the
+    // visitor can't see, which PHP's query filters out) goes to PHP.
+    let shown = |policy: &str| policy == "public" || (policy == "users" && !viewer.is_anonymous());
+    if !shown(rows::text(&row, "viewPolicy")?.as_str()) {
         return Err(PageError::Fallback("transactions with custom policies"));
     }
     let template = Transaction {
@@ -2678,7 +2682,7 @@ pub(crate) async fn comment_history<S: WebState>(
             1 => true,
             _ => return Err(PageError::Fallback("removed comments")),
         };
-        if !matches!(rows::text(row, "viewPolicy")?.as_str(), "public" | "users") {
+        if !shown(rows::text(row, "viewPolicy")?.as_str()) {
             return Err(PageError::Fallback("comments with custom policies"));
         }
         let source = rows::json(row, "contentSource")?;

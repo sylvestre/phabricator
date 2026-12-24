@@ -393,15 +393,17 @@ async fn history_phabricator<S: WebState>(
     use crate::phui::views::{Dialog, LazyHtml};
     let (transaction, revision) = load(state, viewer, phid).await?;
     let version = current_version(state, &transaction).await?;
-    // An emptied comment (`isDeleted` 1) has its history; a removed one
-    // (2) gets `Aphront400Response`.
-    if version.is_deleted && comment_is_removed(state, &transaction).await? {
+    let is_deleted = version.is_deleted;
+    // A comment the viewer can't see is a 404 first, as PHP attaches only
+    // visible comments; an emptied comment (`isDeleted` 1) has its
+    // history; a removed one (2) gets `Aphront400Response`.
+    visible_comment(state, viewer, version).await?;
+    if is_deleted && comment_is_removed(state, &transaction).await? {
         if let Some(request) = workflow {
             crate::workflow::resources(state, viewer, request).await?;
         }
         return Ok(crate::flags::bad_request(state, headers));
     }
-    visible_comment(state, viewer, version).await?;
     let history = crate::revision_view::timeline::comment_history(
         state,
         viewer,
@@ -775,8 +777,8 @@ pub(crate) async fn current_comment<S: WebState>(
 
 /// The comment the dialogs of a transaction show (`getComment()`), if the
 /// viewer can see it: an emptied comment (`isDeleted` 1) is shown, empty;
-/// a removed one (2) gets PHP's `Aphront400Response`, before anything
-/// else, for pages and workflow requests alike (`Err(Ok(response))`).
+/// a removed one (2) gets PHP's `Aphront400Response` once the comment is
+/// known visible, for pages and workflow requests alike (`Err(Ok(response))`).
 pub(crate) async fn shown_comment<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -784,13 +786,17 @@ pub(crate) async fn shown_comment<S: WebState>(
     transaction: &Transaction,
 ) -> Result<Result<storage::Comment, Response>, PageError> {
     let version = current_version(state, transaction).await?;
-    if version.is_deleted && comment_is_removed(state, transaction).await? {
+    let is_deleted = version.is_deleted;
+    // A comment the viewer can't see is a 404 before the removed check, as
+    // PHP attaches only visible comments.
+    let comment = visible_comment(state, viewer, version).await?;
+    if is_deleted && comment_is_removed(state, transaction).await? {
         if let Some(request) = workflow {
             crate::workflow::resources(state, viewer, request).await?;
         }
         return Ok(Err(crate::flags::bad_request(state, headers)));
     }
-    Ok(Ok(visible_comment(state, viewer, version).await?))
+    Ok(Ok(comment))
 }
 
 /// `PhabricatorApplicationTransactionComment::isEmptyComment()`: nothing
