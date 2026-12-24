@@ -754,6 +754,25 @@ Evidence: `parity/writes/projects-tail.json` (admin, 17 scenarios: 8 same, 9 lef
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab65, fab67): writes 1237 / 20 / 0 (1257), web-writes 2230 / 67 / 0 (2297), verdicts == scenarios; page-compare alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 432 / 0 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT is D9115's).
 
+## People and settings' tail (`wip/people-tail`)
+
+From `rust-port` 0f98da75e7. Authentication stays PHP's by rule (MFA, passwords, OAuth, one-time links, sessions, `conduit.connect`, SSH keys, API tokens, registration, login, logout); the rest of "People, settings and auth" is profiles, people lists and searches, typeaheads, `user.*` Conduit calls and the pure preference panels.
+
+Census (`fallback-sweep.py --people`, new: every user's profile pages, the people lists and their searches, every settings panel as a page, a workflow request and a post of its own form scraped from the page, the people datasources, `user.search`/`user.query`/`user.whoami` as arc, moz-phab, Lando and BMO call them, and preference saves one at a time; routes nginx doesn't send to Rust counted as PHP's), alice, admin, emilio and valentin on a fresh copy. Before: 9,144 requests, 753 fall back (291 of 2,454 URLs): nginx sends it to PHP 284 (the Owner/AnyOwner/NoOwner datasources, Maniphest's, unused on Mozilla's install; typeahead browse dialogs; `/settings/builtin/global/`, invitations and the authentication panels), the profile picture form 368, settings panels' workflow requests 56, the profile edit form 8 and the advanced search, people search posts 8, `?query=` and dates 8, the `availability` attachment 4, the relevance order 4, the people logs' advanced search 1. After: 9,152 requests, 721 fall back (277 URLs): nginx 284, the picture form 368, settings workflow requests 56, people search posts without `__form__` 4 (PHP shows the form), dates 4, the relevance order 4, the logs' advanced search 1.
+
+Ported:
+
+1. **The profile edit form** (`/people/editprofile/<id>/`) in the Phabricator style, byte for byte, with the public-profiles warning; its posts read their fields as `getStr()` (CRLF and CR become LF: every browser post of a blurb was a DIFFERENT, an existing bug).
+2. **People search form posts** (`/people/`, `/people/query/<key>/`, the advanced search): saved as PHP saves them and redirected to `/people/query/<key>/#R`; CSRF as `isFormPost()` (PHP's exception page); the fulltext `query`; the advanced search's form in the Phabricator style.
+3. **`user.search`'s `availability` attachment**, from the users' caches; stale or unreadable caches are rebuilt and written as `PhabricatorUserQuery` writes them (not on read-only installs), users with calendar invitations go to PHP.
+4. **Settings forms' invalid CSRF tokens** in the Phabricator style: PHP's exception page.
+
+What stays PHP's, and why: authentication (by rule), the picture form (PHP's image library, files' work), typeahead browse dialogs and the Owner datasources (shared typeahead code, no real use), settings panels as workflow requests (no page sends them), global default settings (admins only, rarely), dates in people searches and the relevance order (shared code), the logs' advanced search.
+
+Evidence: `parity/writes/people-tail.json` (admin, 10 scenarios: 8 same, 2 left to PHP), `parity/web-writes/people-tail-alice.json` (25: 20 same, 5 left to PHP: preference saves of four panels, values PHP refuses, the profile form unchanged and with CRLF, people search posts from every form, bad CSRF tokens); page-compare's `people-tail` list (9 / 0 / 0 as alice and admin, 5 / 4 / 0 as a visitor).
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1279 / 26 / 0 (1305), web-writes 2253 / 72 / 0 (2325), verdicts == scenarios; page-compare alice 861 / 5 / 4, common 64 / 15 / 0, `realdata` 447 / 0 / 4, admin 917 / 17 / 4 (after the Herald seed: 6 feed pages with its stories), anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT is D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

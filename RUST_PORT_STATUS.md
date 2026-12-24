@@ -8500,3 +8500,35 @@ custom field in the data).
   `seed-herald-tail.py` `realdata` (admin) 432 / 0 / 4; on a fresh public fab69 anonymous
   61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with
   MySQL 2197 passed / 0 failed (2197 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (People and settings' tail)
+
+Branch `wip/people-tail`, from `rust-port` 0f98da75e7: the remaining fallbacks of people and
+settings, authentication excluded by rule (MFA, passwords, OAuth, one-time links, sessions,
+`conduit.connect`, SSH keys, API tokens, registration, login and logout stay PHP's).
+
+- **Census** (`fallback-sweep.py --people`, new: profiles, people lists and searches, every
+  settings panel as a page, a workflow request and a post of its own form, the people datasources,
+  `user.*` Conduit calls, preference saves), alice, admin, emilio and valentin: before 9,144
+  requests, 753 fall back; after 9,152, 721 (routes nginx sends to PHP 284, the picture form 368,
+  settings workflow requests 56, people search posts without `__form__`, dates, the relevance
+  order, the logs' advanced search 13).
+- **Ported**: the profile edit form in the Phabricator style, and its posts read as `getStr()`
+  (CRLF blurbs were a DIFFERENT); people search form posts (list, saved query and advanced search
+  forms, fulltext), the advanced search's form; `user.search`'s `availability` attachment, stale
+  caches rebuilt and written as PHP writes them; settings forms' invalid CSRF tokens as PHP's
+  exception page.
+- **Left to PHP**: authentication, the picture form, typeahead browse dialogs and the Owner
+  datasources, settings panels as workflow requests, global default settings, dates and the
+  relevance order in people searches, users with calendar invitations in `availability`.
+- New: `fallback-sweep.py --people`, page-compare's `people-tail` list (9 / 0 / 0 as alice and
+  admin, 5 / 4 / 0 as a visitor), `parity/writes/people-tail.json` (10),
+  `parity/web-writes/people-tail-alice.json` (25).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab66,
+  fab67): writes 1279 / 26 / 0 (1305: people-tail 8 / 2 / 0), web-writes 2253 / 72 / 0 (2325:
+  people-tail-alice 20 / 5 / 0), verdicts == scenarios. page-compare on a fresh fab68: alice
+  861 / 5 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` (admin) 447 / 0 / 4 and
+  admin 917 / 17 / 4 (run after the seed: its 6 extra PHP pages are feed pages with the seed's
+  Herald stories, "feed stories Rust can't render"); on a fresh public fab69 anonymous 61 / 0 / 0,
+  `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2202
+  passed / 0 failed (2202 announced), nginx routing ok, fmt and clippy clean.
