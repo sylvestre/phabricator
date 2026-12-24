@@ -10906,6 +10906,8 @@ async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
              (30, 'PHID-PANL-30', 'PHID-APPS-PhabricatorHomeApplication', 'editengine', NULL, \
                NULL, 'visible', '{\"formKey\":\"differential.revision/default\"}', 1, 1, \
                NULL); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
              INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
                builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
                dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
