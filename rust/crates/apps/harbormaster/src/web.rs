@@ -109,9 +109,23 @@ pub async fn log(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Log>, Metho
     one(request, id).await
 }
 
-/// The build step with this ID (`HarbormasterBuildStepQuery::withIDs()`).
+/// The build step with this ID (`HarbormasterBuildStepQuery::withIDs()`):
+/// a step whose plan the viewer can't see is [`Lookup::Denied`], as
+/// `executeOne()` raises the plan's policy exception from
+/// `willFilterPage()` (its object query inherits the raising).
 pub async fn step(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Step>, MethodError> {
-    one(request, id).await
+    match one(request, id).await? {
+        Lookup::Missing => {
+            let rows: Vec<Step> =
+                storage::load_where(&request.context.database, "id", &[id.to_string()]).await?;
+            Ok(if rows.is_empty() {
+                Lookup::Missing
+            } else {
+                Lookup::Denied
+            })
+        }
+        found => Ok(found),
+    }
 }
 
 /// The build targets with these PHIDs the viewer can see.

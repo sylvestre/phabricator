@@ -1499,6 +1499,22 @@ HERALD_TAIL_PAGES = [f"/H{id}" for id in range(201, 209)] + [
     f"/herald/transcript/{id}/" for id in range(9001, 9007)] + [
     "/herald/transcript/9005/fields/", "/herald/transcript/9006/fields/"]
 REALDATA_PAGES += HERALD_TAIL_PAGES
+# `wip/harbormaster-tail`: builds and buildables with their commands,
+# plans with behaviors, statuses and policies changed, a new plan, steps
+# of other implementations and targets of a deleted step, seeded through
+# PHP by `seed-harbormaster-tail.py` once the other lists are compared:
+# `--viewer-pages harbormaster-tail <phsid>`, as admin and alice.
+HARBORMASTER_TAIL_PAGES = [
+    "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
+    "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
+    "/harbormaster/build/2/1/", "/harbormaster/build/1/?l=0", "/harbormaster/plan/1/",
+    "/harbormaster/plan/2/", "/harbormaster/step/view/1/", "/harbormaster/step/view/3/",
+    "/harbormaster/step/view/4/", "/harbormaster/step/edit/3/", "/harbormaster/step/edit/4/",
+    "/harbormaster/plan/edit/2/", "/harbormaster/", "/harbormaster/build/",
+    "/harbormaster/plan/", "/harbormaster/unit/1/", "/harbormaster/lint/1/",
+    "/harbormaster/log/view/1/", "/harbormaster/log/view/3/", "/harbormaster/log/view/4/",
+    "/D52", "/D53",
+]
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
@@ -1583,6 +1599,9 @@ VIEWER_PAGES = {
     "realdata": REALDATA_PAGES,
     # The pages of `wip/real-data` for a logged-out visitor.
     "realdata-anonymous": REALDATA_ANONYMOUS_PAGES + VISITOR_PAGES,
+    # Not a viewer: Harbormaster's histories, after
+    # `seed-harbormaster-tail.py`, as admin and alice.
+    "harbormaster-tail": HARBORMASTER_TAIL_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

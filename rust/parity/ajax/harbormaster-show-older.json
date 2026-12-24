@@ -1,0 +1,65 @@
+[
+ {
+  "name": "the second page of build 1's long timeline (after seed-harbormaster-tail.py)",
+  "path": "/transactions/showolder/PHID-HMBD-sofpghlcpk2kjxf2rg3q/?after=16",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "build 1's timeline before its tenth transaction",
+  "path": "/transactions/showolder/PHID-HMBD-sofpghlcpk2kjxf2rg3q/?after=10",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "build 1's timeline newer than its tenth transaction",
+  "path": "/transactions/showolder/PHID-HMBD-sofpghlcpk2kjxf2rg3q/?before=10",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the events of build 2's timeline before its last one",
+  "path": "/transactions/showolder/PHID-HMBD-ydql7c3zjaufyfcrodli/?after=5",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the events of B1's timeline before its last one",
+  "path": "/transactions/showolder/PHID-HMBB-gb3hmgwxms3gclfmnwml/?after=4",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the older events of a build which doesn't exist (left to PHP: 404)",
+  "path": "/transactions/showolder/PHID-HMBD-doesnotexist0000000/?after=1",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "a cursor outside build 2's timeline (left to PHP)",
+  "path": "/transactions/showolder/PHID-HMBD-ydql7c3zjaufyfcrodli/?after=999",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

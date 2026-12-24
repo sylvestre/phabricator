@@ -6801,7 +6801,7 @@ Stack</div>"#,
     assert!(!page.contains("Older run"), "{page}");
     let response = get(&test_db, "/B1?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
-    // Transactions are PHP's.
+    // The commands of the buildable's action controller.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildabletransaction (phid, \
@@ -6809,14 +6809,22 @@ Stack</div>"#,
                transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
                dateModified) VALUES \
              ('PHID-XACT-HMBB-one', '{ALICE_PHID}', 'PHID-HMBB-one', 'users', 'users', NULL, 0, \
-               'harbormaster:buildable:command', 'null', '\"restart\"', '{{}}', '{{}}', 60, 60)"
+               'harbormaster:buildable:command', 'null', '\"pause\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 60, 60)"
         ))
         .await;
+    let page = text(get(&test_db, "/B1", Some(ALICE)).await).await;
+    assert!(page.contains(" paused this buildable."), "{page}");
+    assert!(page.contains("fa-pause"), "{page}");
+    // Other transactions are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildabletransaction \
+             SET newValue = '\"other\"'",
+        )
+        .await;
     let response = get(&test_db, "/B1", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a Harbormaster timeline with transactions"
-    );
+    assert_eq!(fallback_reason(&response), "a buildable command not ported");
     test_db.drop_databases().await;
 }
 
@@ -6972,6 +6980,101 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/harbormaster/build/1/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one fixture, each page of it")]
+async fn harbormaster_histories_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    // The commands of the build worker (by the application when no one
+    // sent them), the plan's status, behaviors and policies, a step of
+    // another implementation; the build's target runs step 1, deleted
+    // since.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildtransaction (phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-HMBD-one', '{BOB_PHID}', 'PHID-HMBD-one', 'public', 'no-one', NULL, 0, \
+               'message/restart', 'null', '\"restart\"', \
+               '{{\"source\":\"daemon\",\"params\":[]}}', '[]', 60, 60), \
+             ('PHID-XACT-HMBD-two', 'PHID-APPS-PhabricatorHarbormasterApplication', \
+               'PHID-HMBD-one', 'public', 'no-one', NULL, 0, 'message/abort', 'null', \
+               '\"abort\"', '{{\"source\":\"daemon\",\"params\":[]}}', '[]', 900, 900); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplantransaction (phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-XACT-HMCP-one', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'harbormaster:status', '\"active\"', '\"disabled\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 60, 60), \
+             ('PHID-XACT-HMCP-two', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'behavior', '\"always\"', '\"building\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{\"behavior-key\":\"hold-drafts\"}}', \
+               900, 900), \
+             ('PHID-XACT-HMCP-three', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'core:edit-policy', '\"users\"', '\"admin\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 1800, 1800); \
+             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, \
+               phid = 'PHID-HMCS-two', \
+               className = 'HarbormasterAbortOlderBuildsBuildStepImplementation', \
+               details = '{{\"uri\":\"https://secret.example/\"}}'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/build/1/",
+        &[
+            " restarted this build.",
+            " aborted this build.",
+            "This build step has since been deleted on the build plan.  Some information may be omitted.",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/1/",
+        &[
+            " disabled this build plan.",
+            r#" changed the Hold Drafts behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
+            " changed the edit policy from &quot;All Users&quot; to &quot;Administrators&quot;.",
+        ],
+    )
+    .await;
+    // No setting of other implementations is shown.
+    let page = text(get(&test_db, "/harbormaster/step/view/2/", Some(ALICE)).await).await;
+    assert!(page.contains("Abort Older Builds"), "{page}");
+    assert!(!page.contains("secret.example"), "{page}");
+    // The older events of the build's timeline.
+    let response = get(
+        &test_db,
+        "/transactions/showolder/PHID-HMBD-one/?__ajax__=1&__metablock__=1&viewData=%5B%5D",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    assert!(body.contains("restarted this build."), "{body}");
+    // Other transactions, and steps of plans the viewer can't see, are
+    // PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildtransaction \
+             SET transactionType = 'message/other'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'",
+        )
+        .await;
+    let response = get(&test_db, "/harbormaster/build/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a build transaction not ported");
+    for path in ["/harbormaster/step/view/2/", "/harbormaster/step/edit/2/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
     test_db.drop_databases().await;
 }
 

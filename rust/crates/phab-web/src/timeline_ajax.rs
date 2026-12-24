@@ -8,7 +8,8 @@
 //! (`revision_view::timeline`), Herald rules, with the rule page's
 //! (`herald::rule_older_events()`), build plans and steps, with their
 //! pages' (`harbormaster::phabricator::plan_older_events()`,
-//! `step_older_events()`), dashboards and panels
+//! `step_older_events()`), builds and buildables
+//! (`build_older_events()`), dashboards and panels
 //! (`dashboards::phui_pages::older_events()`) and files
 //! (`files::page::older_events()`); each page holds 100
 //! transactions and links to the next. Left to PHP (`421`):
@@ -56,9 +57,10 @@ pub(crate) async fn show_older<S: WebState>(
     let is_rule = phid.starts_with("PHID-HRUL-");
     let is_plan = phid.starts_with("PHID-HMCP-");
     let is_step = phid.starts_with("PHID-HMCS-");
+    let is_build = phid.starts_with("PHID-HMBD-") || phid.starts_with("PHID-HMBB-");
     let is_dashboard = phid.starts_with("PHID-DSHB-") || phid.starts_with("PHID-DSHP-");
     let is_file = phid.starts_with("PHID-FILE-");
-    let other = is_rule || is_plan || is_step || is_dashboard || is_file;
+    let other = is_rule || is_plan || is_step || is_build || is_dashboard || is_file;
     if !phid.starts_with("PHID-DREV-") && !other {
         return Err(PageError::Fallback("timelines of objects not ported"));
     }
@@ -83,7 +85,7 @@ pub(crate) async fn show_older<S: WebState>(
         (None, Some(before)) => Some(TimelineCursor::Before(before)),
         (None, None) => None,
     };
-    if is_step || is_dashboard || is_file {
+    if is_step || is_build || is_dashboard || is_file {
         let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
         crate::hovercard::viewer_time_zone(state, &viewer).await?;
         let mut resources = crate::phui::Resources::new(block);
@@ -97,6 +99,15 @@ pub(crate) async fn show_older<S: WebState>(
         );
         let timeline = if is_step {
             crate::harbormaster::phabricator::step_older_events(
+                state,
+                &viewer,
+                &headers,
+                target,
+                &mut resources,
+            )
+            .await
+        } else if is_build {
+            crate::harbormaster::phabricator::build_older_events(
                 state,
                 &viewer,
                 &headers,

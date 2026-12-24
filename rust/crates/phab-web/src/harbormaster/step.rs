@@ -93,7 +93,9 @@ pub(crate) async fn show<S: WebState>(
         .map_err(method_error)?
     {
         Lookup::Visible(step) => step,
-        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+        Lookup::Missing => return Err(PageError::NotFound),
+        // PHP's policy exception of the plan.
+        Lookup::Denied => return Err(PageError::PolicyDenied),
     };
     let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
         .await

@@ -7,7 +7,8 @@
 //!
 //! Left to PHP (`421`), on top of what the modern pages leave it and what
 //! the chrome can't draw ([`crate::phui::page::Chrome`]): query strings,
-//! timelines with transactions, referenced files, objects the viewer
+//! transactions their timelines can't title (comments, authors which
+//! aren't users), referenced files, objects the viewer
 //! can't see (their handles), policies other than global and custom ones
 //! and lint messages of files with links.
 
@@ -109,32 +110,7 @@ pub(super) fn crumbs(crumbs: &[(&str, Option<String>)]) -> Vec<Crumb> {
 /// The icon and short name of a view policy in a header
 /// (`PhabricatorPolicy::getShortName()`): global and custom policies.
 fn policy_name(policy: &str) -> Result<(&'static str, &'static str), PageError> {
-    match policy {
-        "public" => Ok(("fa-globe", "Public")),
-        "users" => Ok(("fa-users", "All Users")),
-        _ if policy.starts_with("PHID-PLCY-") => Ok(("fa-certificate", "Custom Policy")),
-        _ => Err(PageError::Fallback(
-            "policies other than global and custom ones",
-        )),
-    }
-}
-
-/// A Harbormaster object's timeline, which shows no transaction:
-/// transactions are left to PHP.
-async fn empty_timeline<S: WebState>(
-    state: &S,
-    table: TransactionTable,
-    object: &Phid,
-) -> Result<(), PageError> {
-    if !harbormaster::transactions(state.database(), table, object)
-        .await?
-        .is_empty()
-    {
-        return Err(PageError::Fallback(
-            "a Harbormaster timeline with transactions",
-        ));
-    }
-    Ok(())
+    crate::herald::webhook_page::policy_icon_name(policy)
 }
 
 /// The handles of the properties (`renderHandle()`, without hovercards):
@@ -508,7 +484,14 @@ pub(crate) async fn buildable_page<S: WebState>(
     let mut phids: Vec<Phid> = container.iter().cloned().collect();
     phids.push(buildable.object_phid.clone());
     let handles = property_handles(state, &scope, &phids).await?;
-    empty_timeline(state, TransactionTable::Buildable, &buildable.phid).await?;
+    let transactions = harbormaster::transactions(
+        state.database(),
+        TransactionTable::Buildable,
+        &buildable.phid,
+    )
+    .await?;
+    let timeline =
+        PhuiTimeline::load(state, (&scope, viewer), &transactions, buildable_title).await?;
     object_curtain::refuse_files_and_flags(state, viewer, &buildable.phid).await?;
     if !viewer
         .can_see_applications(state, &["PhabricatorFilesApplication"])
@@ -555,13 +538,7 @@ pub(crate) async fn buildable_page<S: WebState>(
         main.push_str(&unit_box(&mut resources, unit));
     }
     main.push_str(&build_list(&mut resources, &build_items));
-    main.push_str(&timeline::render(
-        &mut resources,
-        &chrome,
-        &[],
-        &json!([]),
-        true,
-    ));
+    main.push_str(&timeline.render(&mut resources, &chrome, &buildable.phid)?);
     let side = curtain(&mut resources, &action_list_id, &actions);
     let header = Header {
         icon: Some("fa-recycle".to_owned()),
@@ -857,6 +834,8 @@ struct TargetBox {
     status: Status,
     /// The step's description, rendered (`PHUIRemarkupView`).
     description: Option<String>,
+    /// Whether the step was deleted from the plan since.
+    deleted_step: bool,
     details: Vec<(String, String)>,
     variables: Vec<(String, String)>,
     /// Key, type name and summary (HTML).
@@ -958,6 +937,7 @@ fn target_box(
         when,
         status,
         description,
+        deleted_step,
         details,
         variables,
         artifacts,
@@ -966,6 +946,16 @@ fn target_box(
     let mut target_box = ObjectBox::new();
     target_box.header = Some(header);
     target_box.background = Some("phui-box-blue-property".to_owned());
+    if deleted_step {
+        target_box.form_errors = Some((
+            None,
+            vec![
+                "This build step has since been deleted on the build plan.  Some information \
+                 may be omitted."
+                    .to_owned(),
+            ],
+        ));
+    }
     target_box.children = Box::new(move |resources: &mut Resources| {
         let overview: crate::phui::views::Render<'_> = Box::new(move |resources| {
             let mut properties = Vec::new();
@@ -1191,7 +1181,8 @@ pub(crate) async fn build_page<S: WebState>(
     }
     let generation = generation.unwrap_or(max_generation);
     if generation < min_generation || generation > max_generation {
-        return Err(PageError::NotFound);
+        // The controller required its style sheet first.
+        return Err(PageError::NotFoundRequiring(&["harbormaster-css"]));
     }
     let history = super::build::history(min_generation, max_generation, generation);
     let mut actions = Vec::new();
@@ -1269,13 +1260,13 @@ pub(crate) async fn build_page<S: WebState>(
                 super::build::uri_link(state.config(), &artifact.data)?,
             ));
         }
-        let step = steps
-            .get(&target.step_phid)
-            .ok_or(PageError::Fallback("targets of deleted steps"))?;
-        let description = if step.description.is_empty() {
-            None
-        } else {
-            Some(
+        // A step deleted from the plan since: the box says so.
+        let step = steps.get(&target.step_phid);
+        let deleted_step = step.is_none();
+        let description = match step {
+            None => None,
+            Some(step) if step.description.is_empty() => None,
+            Some(step) => Some(
                 crate::remarkup::render_phui_views(
                     state,
                     &scope.viewer(),
@@ -1283,7 +1274,7 @@ pub(crate) async fn build_page<S: WebState>(
                 )
                 .await?
                 .remove(0),
-            )
+            ),
         };
         let mut variables = target.variables.clone();
         variables
@@ -1299,6 +1290,7 @@ pub(crate) async fn build_page<S: WebState>(
                 when: String::new(),
                 status: status::target(&target.status),
                 description,
+                deleted_step,
                 details: super::build::properties(&target.details)?,
                 variables: super::build::sorted_variables(super::build::properties(&variables)?)?,
                 artifacts: rows,
@@ -1313,7 +1305,9 @@ pub(crate) async fn build_page<S: WebState>(
             target_logs,
         ));
     }
-    empty_timeline(state, TransactionTable::Build, &build.phid).await?;
+    let transactions =
+        harbormaster::transactions(state.database(), TransactionTable::Build, &build.phid).await?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, build_title).await?;
     object_curtain::refuse_files_and_flags(state, viewer, &build.phid).await?;
     let buildable_id =
         harbormaster::buildables_by_phid(&request, std::slice::from_ref(&build.buildable_phid))
@@ -1448,13 +1442,7 @@ pub(crate) async fn build_page<S: WebState>(
             }
         }
     }
-    main.push_str(&timeline::render(
-        &mut resources,
-        &chrome,
-        &[],
-        &json!([]),
-        true,
-    ));
+    main.push_str(&timeline.render(&mut resources, &chrome, &build.phid)?);
     let side = curtain(&mut resources, &action_list_id, &actions);
     let header = Header {
         icon: Some("fa-cubes".to_owned()),
@@ -1904,6 +1892,52 @@ pub(crate) async fn plan_older_events<S: WebState>(
     timeline.render_older(resources, &chrome, &plan.phid, quote)
 }
 
+/// The events of a build's or a buildable's timeline as
+/// `/transactions/showolder/` answers them: the page the cursor names,
+/// with the link to the next one. Objects which don't load or the viewer
+/// can't see (PHP's 404) are PHP's, and so are buildables for logged-out
+/// visitors, whose page is PHP's.
+pub(crate) async fn build_older_events<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (phid, cursor, quote): (
+        &Phid,
+        Option<crate::herald::rule_page::TimelineCursor>,
+        (Option<&str>, Option<&str>),
+    ),
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    let scope = Scope::new(state, viewer);
+    let request = scope.request();
+    let missing = || PageError::Fallback("objects which don't load");
+    let (table, title): (_, fn(&Transaction) -> Result<Option<Title>, PageError>) =
+        if phid.as_str().starts_with("PHID-HMBB-") {
+            viewer.require_logged_in()?;
+            harbormaster::buildables_by_phid(&request, std::slice::from_ref(phid))
+                .await
+                .map_err(method_error)?
+                .pop()
+                .ok_or_else(missing)?;
+            (TransactionTable::Buildable, buildable_title)
+        } else {
+            harbormaster::builds_by_phid(&request, std::slice::from_ref(phid))
+                .await
+                .map_err(method_error)?
+                .pop()
+                .ok_or_else(missing)?;
+            (TransactionTable::Build, build_title)
+        };
+    let transactions = harbormaster::transactions(state.database(), table, phid).await?;
+    let timeline =
+        PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), title).await?;
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    timeline.render_older(resources, &chrome, phid, quote)
+}
+
 /// The events of a build step's timeline as `/transactions/showolder/`
 /// answers them: the page the cursor names, with the link to the next
 /// one. Steps which don't load or the viewer can't see (PHP's 404), and
@@ -1942,10 +1976,10 @@ pub(crate) async fn step_older_events<S: WebState>(
     else {
         return Err(PageError::Fallback("objects which don't load"));
     };
+    harbormaster::implementation_name(&step.class_name).ok_or(PageError::Fallback(
+        "build steps of unknown implementations",
+    ))?;
     let is_http = step.class_name == "HarbormasterHTTPRequestBuildStepImplementation";
-    if !is_http {
-        return Err(PageError::Fallback("build steps of other implementations"));
-    }
     let transactions =
         harbormaster::transactions(state.database(), TransactionTable::Step, &step.phid).await?;
     let timeline = PhuiTimeline::load_page(
@@ -1981,7 +2015,9 @@ pub(crate) async fn step_page<S: WebState>(
         .map_err(method_error)?
     {
         Lookup::Visible(step) => step,
-        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+        Lookup::Missing => return Err(PageError::NotFound),
+        // PHP's policy exception of the plan.
+        Lookup::Denied => return Err(PageError::PolicyDenied),
     };
     let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
         .await
@@ -1995,15 +2031,13 @@ pub(crate) async fn step_page<S: WebState>(
         .copied()
         .unwrap_or(false);
     let is_http = step.class_name == "HarbormasterHTTPRequestBuildStepImplementation";
-    if !is_http {
-        return Err(PageError::Fallback("build steps of other implementations"));
-    }
     let step_type = harbormaster::implementation_name(&step.class_name).ok_or(
         PageError::Fallback("build steps of unknown implementations"),
     )?;
-    // `appendFieldsToPropertyList()`: the settings with a value.
+    // `appendFieldsToPropertyList()`: the settings with a value; the
+    // other implementations have no setting.
     let mut fields = Vec::new();
-    for (key, name, _) in HTTP_FIELDS {
+    for &(key, name, _) in HTTP_FIELDS.iter().filter(|_| is_http) {
         match step.details.get(key) {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::String(text)) if text.is_empty() => {}
@@ -2176,6 +2210,48 @@ struct RecentBuild {
     status: Status,
 }
 
+/// `getTitle()`, `getIcon()` and `getColor()` of a build's transactions
+/// (`HarbormasterBuildMessageTransaction`: the commands the build
+/// worker applied).
+fn build_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
+    let (verb, icon, color) = match transaction.transaction_type.as_str() {
+        "message/restart" => ("restarted", "fa-repeat", None),
+        "message/abort" => ("aborted", "fa-exclamation-triangle", Some("red")),
+        "message/pause" => ("paused", "fa-pause", Some("red")),
+        "message/resume" => ("resumed", "fa-play", None),
+        _ => return Err(PageError::Fallback("a build transaction not ported")),
+    };
+    Ok(Some(Title {
+        text: format!(" {verb} this build."),
+        icon,
+        color,
+        discard_object: false,
+    }))
+}
+
+/// `getTitle()`, `getIcon()` and `getColor()` of a buildable's
+/// transactions (`HarbormasterBuildableMessageTransaction`: the commands
+/// sent to every build of the buildable). Other values have the generic
+/// title, PHP's.
+fn buildable_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
+    if transaction.transaction_type != "harbormaster:buildable:command" {
+        return Err(PageError::Fallback("a buildable transaction not ported"));
+    }
+    let (verb, icon, color) = match transaction.new_value.as_str() {
+        Some("restart") => ("restarted", "fa-backward", None),
+        Some("resume") => ("resumed", "fa-play", None),
+        Some("pause") => ("paused", "fa-pause", Some("red")),
+        Some("abort") => ("aborted", "fa-exclamation-triangle", None),
+        _ => return Err(PageError::Fallback("a buildable command not ported")),
+    };
+    Ok(Some(Title {
+        text: format!(" {verb} this buildable."),
+        icon,
+        color,
+        discard_object: false,
+    }))
+}
+
 /// `getTitle()` of a build plan's transactions, after the author's link:
 /// its creation (`getCreateObjectTitle()`, which renders the plan's
 /// hovercard link and throws it away), what the creation set is hidden,
@@ -2210,8 +2286,129 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
                 discard_object: false,
             }))
         }
+        // `HarbormasterBuildPlanStatusTransaction`.
+        "harbormaster:status" => Ok(Some(Title {
+            text: if transaction.new_value.as_str() == Some("disabled") {
+                " disabled this build plan.".to_owned()
+            } else {
+                " enabled this build plan.".to_owned()
+            },
+            icon: "fa-pencil",
+            color: None,
+            discard_object: false,
+        })),
+        // `HarbormasterBuildPlanBehaviorTransaction`: the behavior and its
+        // options by name when they are known, as they are otherwise.
+        "behavior" => {
+            let key = transaction.metadata.get("behavior-key");
+            let behavior = key
+                .and_then(serde_json::Value::as_str)
+                .and_then(behavior_name);
+            let option = |value: &serde_json::Value| match value {
+                serde_json::Value::Null => Ok(String::new()),
+                serde_json::Value::String(text) => Ok(behavior
+                    .and_then(|(_, options)| {
+                        options
+                            .iter()
+                            .find(|(known, _)| known == text)
+                            .map(|(_, name)| (*name).to_owned())
+                    })
+                    .unwrap_or_else(|| text.clone())),
+                _ => Err(PageError::Fallback("an unusual build plan behavior")),
+            };
+            let name = match (behavior, key) {
+                (Some((name, _)), _) => name.to_owned(),
+                (None, None | Some(serde_json::Value::Null)) => String::new(),
+                (None, Some(serde_json::Value::String(key))) => key.clone(),
+                (None, Some(_)) => {
+                    return Err(PageError::Fallback("an unusual build plan behavior"));
+                }
+            };
+            let value = |text: &str| {
+                format!(
+                    "<span class=\"phui-timeline-value\">{}</span>",
+                    escape(text)
+                )
+            };
+            Ok(Some(Title {
+                text: format!(
+                    " changed the {} behavior for this plan from {} to {}.",
+                    value(&name),
+                    value(&option(&transaction.old_value)?),
+                    value(&option(&transaction.new_value)?)
+                ),
+                icon: "fa-pencil",
+                color: None,
+                discard_object: false,
+            }))
+        }
+        // Policies (`PhabricatorApplicationTransaction::getTitle()`);
+        // changes from before the creation flags without an old value are
+        // hidden.
+        kind @ ("core:view-policy" | "core:edit-policy") => {
+            let is_create = transaction.metadata_flag("core.create");
+            if !is_create && transaction.old_value.is_null() {
+                return Ok(None);
+            }
+            let what = if kind == "core:view-policy" {
+                "visibility"
+            } else {
+                "edit policy"
+            };
+            let name = |value, state| {
+                crate::herald::webhook_page::policy_title_name(value, state, &transaction.phid)
+            };
+            let new = name(&transaction.new_value, "new")?;
+            Ok(Some(Title {
+                text: if is_create {
+                    format!(" created this object with {what} \"{new}\".")
+                } else {
+                    let old = name(&transaction.old_value, "old")?;
+                    format!(" changed the {what} from \"{old}\" to \"{new}\".")
+                },
+                icon: "fa-lock",
+                color: None,
+                discard_object: false,
+            }))
+        }
         _ => Err(PageError::Fallback("a build plan transaction not ported")),
     }
+}
+
+/// `HarbormasterBuildPlanBehavior::newPlanBehaviors()`: the name of a
+/// behavior and of its options.
+fn behavior_name(key: &str) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    const DRAFTS: &[(&str, &str)] = &[
+        ("always", "Always"),
+        ("building", "If Building"),
+        ("never", "Never"),
+    ];
+    Some(match key {
+        "hold-drafts" => ("Hold Drafts", DRAFTS),
+        "arc-land" => (
+            "Warn When Landing",
+            &[
+                ("always", "Always"),
+                ("building", "If Building"),
+                ("complete", "If Complete"),
+                ("never", "Never"),
+            ],
+        ),
+        "buildable" => ("Affects Buildable", DRAFTS),
+        "restartable" => (
+            "Restartable",
+            &[
+                ("always", "Always"),
+                ("failed", "If Failed"),
+                ("never", "Never"),
+            ],
+        ),
+        "runnable" => (
+            "Runnable",
+            &[("edit", "If Editable"), ("view", "If Viewable")],
+        ),
+        _ => return None,
+    })
 }
 
 /// `GET /harbormaster/plan/<id>/` in the Phabricator style
