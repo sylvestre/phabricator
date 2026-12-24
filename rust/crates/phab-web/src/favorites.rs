@@ -358,7 +358,8 @@ pub(crate) fn builtin_form(form_key: &str) -> Option<&'static BuiltinForm> {
 
 /// Whether a builtin form of `engines` is configured (stored with its
 /// builtin key) in a way the menus would show: renamed, disabled or with
-/// another view policy.
+/// another view policy than the builtin's (`getMostOpenPolicy()`: "public"
+/// when `policy.allow-public` is on, "users" otherwise).
 pub(crate) async fn has_configured_defaults<S: WebState>(
     state: &S,
     engines: &[&str],
@@ -373,6 +374,15 @@ pub(crate) async fn has_configured_defaults<S: WebState>(
         database.table("search", "search_editengineconfiguration"),
         phab_db::placeholders(engines.len())
     );
+    let most_open = if state
+        .config()
+        .value("policy.allow-public")
+        .is_some_and(phab_core::php::is_truthy)
+    {
+        "public"
+    } else {
+        "users"
+    };
     let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), engines.iter().copied())
         .fetch_all(database.pool())
         .await
@@ -389,7 +399,7 @@ pub(crate) async fn has_configured_defaults<S: WebState>(
             .find(|form| form.engine == engine)
             .is_some_and(|form| form.name == name)
             && disabled == 0
-            && view_policy == "users";
+            && view_policy == most_open;
         if !same {
             return Ok(true);
         }

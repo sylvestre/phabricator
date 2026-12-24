@@ -278,7 +278,17 @@ fn panel_limit(panel: &Panel) -> Result<Option<usize>, PageError> {
 /// A query panel's query key.
 fn query_key(panel: &Panel) -> Result<String, PageError> {
     match panel.property("key") {
-        Some(Value::String(key)) => Ok(key.clone()),
+        // Builtin keys and saved queries' hashes: anything else (which
+        // "View All Results" would put in a URI) is PHP's.
+        Some(Value::String(key))
+            if !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) =>
+        {
+            Ok(key.clone())
+        }
+        Some(Value::String(_)) => Err(PageError::Fallback("query panels with unusual keys")),
         _ => Err(PageError::Fallback("a query panel without a query")),
     }
 }
@@ -563,7 +573,9 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                     more(has_more),
                 ));
             }
-            "PhabricatorFlagSearchEngine" => {
+            // Saved flag queries filter by color and group: only the
+            // builtin query, as the other engines.
+            "PhabricatorFlagSearchEngine" if key == "all" => {
                 let (items, has_more) =
                     crate::flag_search::panel_results(state, viewer, chrome, limit).await?;
                 return Ok(object_list_results(

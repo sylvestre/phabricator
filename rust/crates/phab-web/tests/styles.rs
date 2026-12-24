@@ -8522,6 +8522,27 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // Flag panels: the builtin query only; saved queries (colors, groups)
+    // and keys which aren't query keys are PHP's, before any URI is built
+    // from them.
+    for (key, reason) in [
+        ("all", None),
+        ("abcdef123456", Some("the results of query panels")),
+        ("../../x", Some("query panels with unusual keys")),
+    ] {
+        test_db
+            .execute(&format!(
+                "UPDATE `{{ns}}_dashboard`.dashboard_panel SET properties = \
+                   '{{\"class\":\"PhabricatorFlagSearchEngine\",\"key\":\"{key}\"}}' \
+                 WHERE id = 2"
+            ))
+            .await;
+        let response = get(&test_db, "/W2", Some(ALICE)).await;
+        match reason {
+            None => assert_eq!(response.status(), 200, "{key}"),
+            Some(reason) => assert_eq!(fallback_reason(&response), reason, "{key}"),
+        }
+    }
     test_db.drop_databases().await;
 }
 
@@ -10866,6 +10887,46 @@ async fn get_logged_out_with(
         .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap()
+}
+
+/// On a public install the builtin forms' view policy is "public"
+/// (`getMostOpenPolicy()`): a stored copy restricted to users is no longer
+/// the builtin form, and the home menu's form item goes to PHP, which shows
+/// visitors "(Restricted/Invalid Form)".
+#[tokio::test]
+async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (30, 'PHID-PANL-30', 'PHID-APPS-PhabricatorHomeApplication', 'editengine', NULL, \
+               NULL, 'visible', '{\"formKey\":\"differential.revision/default\"}', 1, 1, \
+               NULL); \
+             INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (1, 'PHID-FORM-1', 'differential.revision', 'default', 'Create Revision', \
+               'users', '{}', 0, 1, 1, 1, 0, 0, 0, 'default')",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/", None).await;
+    assert_eq!(fallback_reason(&response), "configured quick-create forms");
+    test_db
+        .execute(
+            "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'public' \
+             WHERE id = 1",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/", None).await;
+    assert!(
+        response.status() != StatusCode::MISDIRECTED_REQUEST
+            || fallback_reason(&response) != "configured quick-create forms"
+    );
+    test_db.drop_databases().await;
 }
 
 /// Files of alice whose view policies are "public", "users", a project's
