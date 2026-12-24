@@ -13,6 +13,7 @@ use phab_db::phpser::{Key, Value as Php};
 use phab_db::{edges, rows};
 use serde_json::json;
 
+use phab_app_herald::builds;
 use phab_app_herald::engine::{Applied, Effect, Rule};
 
 use super::herald_fields::Input;
@@ -49,6 +50,28 @@ pub(super) struct Queue {
     /// configured their mail.
     email: Vec<String>,
     forced_email: Vec<String>,
+    /// `queueWebhook()`: each webhook and the rules calling it, in order.
+    webhooks: Vec<(String, Vec<String>)>,
+    /// What the effects wrote at once, in order (flags, Review Helper's
+    /// task).
+    writes: Vec<Write>,
+    /// `queueHarbormasterBuildRequest()`: each plan and the rule asking.
+    builds: Vec<(builds::Plan, String)>,
+}
+
+/// A write an effect makes as it applies, before the transcript.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Write {
+    /// A new flag of the rule's author with its color, for the rule.
+    Flag {
+        owner: String,
+        color: Php,
+        rule: String,
+    },
+    /// The flag with this ID removed.
+    Unflag(i64),
+    /// `ReviewHelperAutoRequestWorker::queueRequest()`.
+    ReviewRequest,
 }
 
 impl Queue {
@@ -97,6 +120,12 @@ pub(super) struct Edits {
     /// The publish task's `heraldEmailPHIDs` and `heraldForcedEmailPHIDs`.
     pub(super) email: Vec<String>,
     pub(super) forced_email: Vec<String>,
+    /// The publish task's `webhookMap`.
+    webhooks: Vec<(String, Vec<String>)>,
+    /// What the effects write as they apply.
+    writes: Vec<Write>,
+    /// The builds to start once the rules applied.
+    builds: Vec<(builds::Plan, String)>,
 }
 
 impl Edits {
@@ -133,7 +162,9 @@ fn supports_rule_type(action: &str, rule_type: &str) -> bool {
     match action {
         "nothing" => true,
         "projects.add" | "projects.remove" => rule_type == "global",
-        "subscribers.self.add"
+        "flag"
+        | "unflag"
+        | "subscribers.self.add"
         | "subscribers.self.remove"
         | "differential.reviewers.self.add"
         | "differential.reviewers.self.blocking"
@@ -209,6 +240,19 @@ pub(super) async fn apply(
             }
             subscribe(request, subject, (target, is_add), queue).await?
         }
+        "webhook" => webhook(&effect.target, &rule.phid, queue)?,
+        "flag" | "unflag" => {
+            flag(
+                request,
+                subject.0,
+                (rule, &effect.target),
+                action == "flag",
+                queue,
+            )
+            .await?
+        }
+        "reviewhelper.request" => review_request(request, subject.0, queue)?,
+        "harbormaster.build" => build(request, (rule, &effect.target), queue).await?,
         _ => {
             return Err(MethodError::Unsupported(
                 "Herald effects which edit the revision",
@@ -597,6 +641,227 @@ pub(super) async fn email(
     Ok(log)
 }
 
+/// `HeraldCallWebhookAction`: each webhook of the target is called for
+/// the rule (`queueWebhook()`, the publish task's `webhookMap`), and the
+/// target is logged as it is. A target which isn't a list of PHIDs is left
+/// to PHP, whose `foreach` would warn.
+fn webhook(target: &Php, rule: &str, queue: &mut Queue) -> Result<Vec<(String, Php)>, MethodError> {
+    let Php::Array(entries) = target else {
+        return Err(MethodError::Unsupported("unusual Herald webhook targets"));
+    };
+    for (_, value) in entries {
+        let Some(phid) = value
+            .as_bytes()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
+            return Err(MethodError::Unsupported("unusual Herald webhook targets"));
+        };
+        // A numeric string would be an integer key.
+        if phid.is_empty() || phid.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(MethodError::Unsupported("unusual Herald webhook targets"));
+        }
+        match queue.webhooks.iter_mut().find(|(hook, _)| hook == phid) {
+            Some((_, rules)) => rules.push(rule.to_owned()),
+            None => queue
+                .webhooks
+                .push((phid.to_owned(), vec![rule.to_owned()])),
+        }
+    }
+    Ok(vec![("do.call-webhook".to_owned(), target.clone())])
+}
+
+/// The publish task's `webhookMap`: `[]` when no rule called a webhook.
+pub(super) fn webhook_map(edits: &Edits) -> serde_json::Value {
+    if edits.webhooks.is_empty() {
+        return json!([]);
+    }
+    serde_json::Value::Object(
+        edits
+            .webhooks
+            .iter()
+            .map(|(hook, rules)| (hook.clone(), json!(rules)))
+            .collect(),
+    )
+}
+
+/// `PhabricatorFlagAddFlagHeraldAction` and
+/// `PhabricatorFlagRemoveFlagHeraldAction`: the rule author's flag on the
+/// revision (`loadUserFlag()`), added with the target's color, or removed
+/// when it has exactly that color (a strict comparison of the color read,
+/// a string, with the target). Colors PHP's insert would reject, and a
+/// second flag effect of one author, are left to PHP.
+async fn flag(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    (rule, target): (&Rule, &Php),
+    add: bool,
+    queue: &mut Queue,
+) -> Result<Vec<(String, Php)>, MethodError> {
+    let owner = &rule.author_phid;
+    if queue.writes.iter().any(|write| match write {
+        Write::Flag { owner: other, .. } => other == owner,
+        Write::Unflag(_) => true,
+        Write::ReviewRequest => false,
+    }) {
+        return Err(MethodError::Unsupported("several Herald flag effects"));
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT id, color FROM {} WHERE ownerPHID = ? AND type = 'DREV' AND objectPHID = ?",
+        database.table("flag", "flag")
+    );
+    let existing = phab_db::sqlx::query(&sql)
+        .bind(owner)
+        .bind(revision.phid.as_str())
+        .fetch_optional(database.pool())
+        .await?;
+    let existing = match &existing {
+        Some(row) => Some((rows::int(row, "id")?, rows::int(row, "color")?.to_string())),
+        None => None,
+    };
+    if add {
+        if let Some((_, color)) = existing {
+            return Ok(vec![("do.flagged".to_owned(), Php::str(&color))]);
+        }
+        let valid = match target {
+            Php::Int(color) => (0..=u32::MAX.into()).contains(color),
+            Php::Str(bytes) => {
+                !bytes.is_empty() && bytes.len() < 10 && bytes.iter().all(u8::is_ascii_digit)
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(MethodError::Unsupported("unusual Herald flag colors"));
+        }
+        queue.writes.push(Write::Flag {
+            owner: owner.clone(),
+            color: target.clone(),
+            rule: rule.phid.clone(),
+        });
+        return Ok(vec![("do.flag".to_owned(), target.clone())]);
+    }
+    let Some((id, color)) = existing else {
+        return Ok(vec![("do.ignore-unflag".to_owned(), Php::Null)]);
+    };
+    if target.as_bytes() != Some(color.as_bytes()) || !matches!(target, Php::Str(_)) {
+        return Ok(vec![("do.ignore-unflag".to_owned(), Php::str(&color))]);
+    }
+    queue.writes.push(Write::Unflag(id));
+    Ok(vec![("do.unflag".to_owned(), Php::str(&color))])
+}
+
+/// `ReviewHelperRequestReviewHeraldAction`: Review Helper's task, for a
+/// revision `isEligibleForReview()` (without the exception for new
+/// private revisions), as the edit leaves it.
+fn review_request(
+    request: &ApiRequest<'_>,
+    revision: &Revision,
+    queue: &mut Queue,
+) -> Result<Vec<(String, Php)>, MethodError> {
+    let config = &request.context.config;
+    let private = !matches!(revision.view_policy.as_str(), "public" | "users");
+    let mut eligible = !private || config.truthy("reviewhelper.allow-private-revisions");
+    if eligible
+        && let Some(allowed) = config.value("reviewhelper.repository-phids")
+        && php::is_truthy(allowed)
+    {
+        let repository = revision.repository_phid.as_ref().map(Phid::as_str);
+        let listed =
+            |item: &serde_json::Value| repository.is_some_and(|phid| item.as_str() == Some(phid));
+        eligible = match allowed {
+            serde_json::Value::Array(items) => items.iter().any(listed),
+            serde_json::Value::Object(items) => items.values().any(listed),
+            _ => {
+                return Err(MethodError::Unsupported(
+                    "an unusual reviewhelper.repository-phids",
+                ));
+            }
+        };
+    }
+    if !eligible {
+        return Ok(vec![("do.reviewhelper.ineligible".to_owned(), Php::Null)]);
+    }
+    queue.writes.push(Write::ReviewRequest);
+    Ok(vec![("do.reviewhelper.request".to_owned(), Php::Null)])
+}
+
+/// `HarbormasterRunBuildPlansHeraldAction`: `loadStandardTargets()` of
+/// build plans, each asked for by the rule (`queueHarbormasterBuildRequest()`);
+/// the plans' PHIDs are logged, keyed by PHID. Plans whose steps do more
+/// than wait when a build starts, several plans (whose order is the object
+/// query's) and targets which aren't lists of PHIDs are left to PHP.
+async fn build(
+    request: &ApiRequest<'_>,
+    (rule, target): (&Rule, &Php),
+    queue: &mut Queue,
+) -> Result<Vec<(String, Php)>, MethodError> {
+    let Php::Array(entries) = target else {
+        return Err(MethodError::Unsupported(
+            "unusual Herald build plan targets",
+        ));
+    };
+    let mut log = Vec::new();
+    // array_fuse().
+    let mut phids: Vec<String> = Vec::new();
+    for (_, value) in entries {
+        let Some(phid) = value
+            .as_bytes()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
+            return Err(MethodError::Unsupported(
+                "unusual Herald build plan targets",
+            ));
+        };
+        if phid.is_empty() || phid.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(MethodError::Unsupported(
+                "unusual Herald build plan targets",
+            ));
+        }
+        if !phids.iter().any(|known| known == phid) {
+            phids.push(phid.to_owned());
+        }
+    }
+    if phids.is_empty() {
+        log.push(("do.standard.empty".to_owned(), Php::Null));
+        return Ok(log);
+    }
+    let (valid, invalid): (Vec<String>, Vec<String>) = phids
+        .into_iter()
+        .partition(|phid| phid.starts_with("PHID-HMCP-"));
+    if !invalid.is_empty() {
+        log.push(("do.standard.invalid".to_owned(), list(&invalid)));
+    }
+    if valid.is_empty() {
+        return Ok(log);
+    }
+    let plans = builds::load_plans(&request.context.database, &valid).await?;
+    let unloadable: Vec<String> = valid
+        .iter()
+        .filter(|phid| !plans.iter().any(|plan| plan.phid == **phid))
+        .cloned()
+        .collect();
+    if !unloadable.is_empty() {
+        log.push(("do.standard.unloadable".to_owned(), list(&unloadable)));
+    }
+    if plans.is_empty() {
+        return Ok(log);
+    }
+    if plans.len() > 1 {
+        return Err(MethodError::Unsupported("several Herald build plans"));
+    }
+    for plan in &plans {
+        if !plan.disabled && !plan.inert {
+            return Err(MethodError::Unsupported(
+                "build plans whose steps act when builds start",
+            ));
+        }
+        queue.builds.push((plan.clone(), rule.phid.clone()));
+    }
+    let phids: Vec<String> = plans.iter().map(|plan| plan.phid.clone()).collect();
+    log.push(("do.build".to_owned(), keyed(&phids)));
+    Ok(log)
+}
+
 /// `DifferentialReviewerStatus::getStatusStrength()`.
 fn strength(status: &str) -> i64 {
     match status {
@@ -686,6 +951,9 @@ pub(super) fn edits(
         reviewers,
         email: queue.email,
         forced_email: queue.forced_email,
+        webhooks: queue.webhooks,
+        writes: queue.writes,
+        builds: queue.builds,
     }
 }
 
@@ -858,4 +1126,90 @@ pub(super) async fn write(
         super::reviewers::write(connection, database, revision, edit, request.now).await?;
     }
     Ok(())
+}
+
+/// What the effects wrote as they applied (flags, Review Helper's task),
+/// then `applyBuildPlans()` of the builds they asked for, on the active
+/// diff contained by the revision, before the nudge of its buildables.
+pub(super) async fn write_effects(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+    connection: &mut phab_db::sqlx::MySqlConnection,
+) -> Result<(), MethodError> {
+    let database = &request.context.database;
+    let revision = plan.revision.phid.as_str();
+    for write in &plan.herald.writes {
+        match write {
+            Write::Flag { owner, color, rule } => {
+                let color: i64 = match color {
+                    Php::Int(color) => *color,
+                    other => php_color(other)?,
+                };
+                let inserted = phab_db::sqlx::query(&format!(
+                    "INSERT INTO {} (ownerPHID, type, objectPHID, reasonPHID, color, note, \
+                     dateCreated, dateModified) VALUES (?, 'DREV', ?, ?, ?, '', ?, ?)",
+                    database.table("flag", "flag")
+                ))
+                .bind(owner)
+                .bind(revision)
+                .bind(rule)
+                .bind(color)
+                .bind(request.now)
+                .bind(request.now)
+                .execute(&mut *connection)
+                .await;
+                // `PhabricatorFlagAddFlagHeraldAction` catches the duplicate
+                // key of a flag another edit added meanwhile: the edit goes
+                // on (InnoDB undoes the statement only, not the transaction).
+                match inserted {
+                    Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => {}
+                    other => {
+                        other?;
+                    }
+                }
+            }
+            Write::Unflag(id) => {
+                phab_db::sqlx::query(&format!(
+                    "DELETE FROM {} WHERE id = ?",
+                    database.table("flag", "flag")
+                ))
+                .bind(id)
+                .execute(&mut *connection)
+                .await?;
+            }
+            Write::ReviewRequest => {
+                let data = php::json_encode(&json!({ "revisionPHID": revision }));
+                let task = phab_db::worker::Task {
+                    class: "ReviewHelperAutoRequestWorker",
+                    data: &data,
+                    priority: phab_db::worker::PRIORITY_DEFAULT,
+                    object_phid: Some(revision),
+                };
+                phab_db::worker::schedule_task(connection, database, task, request.now).await?;
+            }
+        }
+    }
+    let installed =
+        phab_policy::application::ApplicationPolicies::from_config(&request.context.config)
+            .is_installed("PhabricatorHarbormasterApplication");
+    if installed && let Some(diff) = &plan.revision.active_diff_phid {
+        builds::apply_build_plans(
+            connection,
+            database,
+            (diff.as_str(), revision),
+            &plan.herald.builds,
+            request.now,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// A color the action's target gives as a string of digits.
+fn php_color(color: &Php) -> Result<i64, MethodError> {
+    color
+        .as_bytes()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(|text| text.parse().ok())
+        .ok_or(MethodError::Unsupported("unusual Herald flag colors"))
 }

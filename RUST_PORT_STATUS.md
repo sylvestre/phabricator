@@ -8303,6 +8303,40 @@ comparisons and changeset lists; rust/FALLBACK_AUDIT.md has the method and the t
   61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests
   with MySQL 2186 passed / 0 failed (2186 announced), nginx routing ok, fmt and clippy clean.
 
+## 2026-12-23 (Herald's remaining actions and fields on revisions)
+
+Branch `wip/herald-tail`, from `rust-port` a5d4f3b0a9 (`fabrique-20261223.4`): the "not ported"
+family of Herald's fallbacks.
+
+- **Real rules first**: the dump's 27 rules are all revision rules (22 global, 5 personal, no
+  object, diff, commit or project rule, no webhook), and every field, condition and action they use
+  was Rust's already (27 / 27 before and after). Against PHP's own lists for the revision adapter,
+  Rust lacked 3 of 23 fields and 6 of 20 actions; it now lacks one action, "Add comment".
+- **Ported** (`apps/differential/src/edit/{herald_actions,herald_fields}.rs`,
+  `apps/herald/src/builds.rs`): "Call webhooks" (the effect and the publish task's `webhookMap`;
+  deliveries stay PHP's), "Mark with flag" and "Remove flag" (personal rules, the author's `flag`
+  rows, PHP's strict color comparison), Mozilla's "Request AI review" (eligibility, forbidden on
+  drafts, `ReviewHelperAutoRequestWorker`), "Run build plans" (forbidden without a diff update or on
+  landing; then `applyBuildPlans()`: buildable, build, `HarbormasterBuildWorker` task, the
+  buildable's nudge, for plans whose steps do nothing when a build starts); the fields "Projects
+  added", "Projects removed" and "Comments". Transcripts show the new effects; rule pages and
+  transcripts name webhooks and build plans.
+- **Left to PHP**: "Add comment"; diff and commit rules (their adapters); the rule editor with the
+  new actions; plans whose steps act at start, several plans in one rule, several flag effects of
+  one author in one run; the test console's dry run of rules reading the new fields.
+- New: `parity/writes/herald-tail.json` (31 scenarios, rules inserted by each scenario's `sql`),
+  `scripts/seed-herald-tail.py` (rules H201–H208, transcripts 9001–9006 of D50's edits through PHP)
+  and page-compare's `HERALD_TAIL_PAGES` in `realdata` (run the seed after the other lists).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab73,
+  fab74): writes 1225 / 9 / 0 (1234: herald-tail's 31 new scenarios all same), web-writes
+  2078 / 56 / 0 (2134), verdicts == scenarios (an earlier run on fab71/fab72 had the same totals
+  but two web corpora without output, which passed when run again alone). page-compare on a fresh
+  copy: alice 855 / 5 / 4, admin 916 / 12 / 4, common 64 / 15 / 0, then after
+  `seed-herald-tail.py` `realdata` 432 / 0 / 4 (416 + the 16 Herald pages); every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2188 passed / 1 failed of 2189 announced: the build worker's
+  test of revision publishing left to PHP used a build plan rule, which Rust now runs; it uses
+  "Add comment" now and passes. nginx routing ok, fmt and clippy clean.
+
 ## 2026-12-23 (Dashboards, panels and menus)
 Branch `wip/dashboards-tail`, from `rust-port` fbcb50f1d8. The dump has no dashboard, panel or
 portal, so the census (`fallback-sweep.py --dashboards`) ran on fresh copies as they are and

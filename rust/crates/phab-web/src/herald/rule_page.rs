@@ -823,18 +823,7 @@ pub(crate) async fn render<S: WebState>(
         .map(|item| item.transaction.author_phid.clone())
         .collect();
     phids.extend(authors.iter().cloned());
-    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
-        .into_iter()
-        .partition(|phid| phid.phid_type() == PhidType::HERALD_RULE);
-    let mut handles = PageHandles::load(state, viewer, &others).await?;
-    for (phid, handle) in super::load_handles(state, &scope, &rules).await? {
-        let link = match handle.uri {
-            Some(uri) => Some((handle.full_name, uri, handle.closed)),
-            None if handle.name == "Restricted Herald Rule" => None,
-            None => return Err(PageError::Fallback("handles of objects which don't exist")),
-        };
-        handles.insert(phid, link, "Restricted Herald Rule");
-    }
+    let handles = super::page_handles(state, viewer, &phids).await?;
     let author_list: Vec<Phid> = authors.into_iter().collect();
     let author_images = author_images(state, &author_list).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;

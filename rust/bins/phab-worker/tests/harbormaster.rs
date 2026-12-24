@@ -572,12 +572,12 @@ async fn leaves_revision_publishing_to_php() {
             "INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
                mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
                ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
-             (1, 'Build', 'PHID-USER-admin', 'differential', 1, 38, 1, 1, 'every', 'global', \
-               'PHID-HRUL-one', 0, NULL); \
+             (1, 'Comment', 'PHID-USER-admin', 'differential', 1, 38, 1, 1, 'every', \
+               'global', 'PHID-HRUL-one', 0, NULL); \
              INSERT INTO `{ns}_herald`.herald_condition (id, ruleID, fieldName, \
                fieldCondition, value) VALUES (1, 1, 'new-object', 'true', 'null'); \
              INSERT INTO `{ns}_herald`.herald_action (id, ruleID, action, target) VALUES \
-             (1, 1, 'harbormaster.build', '[\"PHID-HMCP-1\"]')",
+             (1, 1, 'comment', '\"Built.\"')",
         )
         .await;
     fixture.message("PHID-HMBT-run", "fail").await;

@@ -1491,6 +1491,14 @@ SAMPLE_USER_PAGES = [f"/people/manage/{id}/" for id in SAMPLE_USER_IDS] + [
 VISITOR_PAGES += SAMPLE_USER_PAGES
 # Ten users' pages of each kind as a logged-in viewer (`realdata`).
 REALDATA_PAGES += SAMPLE_USER_PAGES[:10] + SAMPLE_USER_PAGES[92:102] + SAMPLE_USER_PAGES[184:194]
+# `wip/herald-tail`: the rules with Herald's newly ported actions and
+# fields (AI review, webhooks, build plans, flags, tags added and removed,
+# comments) and the transcripts of D50's edits which ran them, seeded by
+# `seed-herald-tail.py` once the other lists are compared (it edits D50).
+HERALD_TAIL_PAGES = [f"/H{id}" for id in range(201, 209)] + [
+    f"/herald/transcript/{id}/" for id in range(9001, 9007)] + [
+    "/herald/transcript/9005/fields/", "/herald/transcript/9006/fields/"]
+REALDATA_PAGES += HERALD_TAIL_PAGES
 
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.

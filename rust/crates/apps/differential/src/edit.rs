@@ -339,8 +339,40 @@ impl Adapter for RevisionAdapter {
                 | "differential.reviewers.self.add"
                 | "differential.reviewers.self.blocking"
                 | "email.self"
+                | "webhook"
+                | "flag"
+                | "unflag"
+                | "reviewhelper.request"
+                | "harbormaster.build"
         )
     }
+}
+
+/// `DifferentialHeraldStateReasons::REASON_UNCHANGED` and `REASON_LANDED`.
+const UNCHANGED_REASON: &str = "differential.unchanged";
+const LANDED_REASON: &str = "differential.landed";
+
+/// The actions `buildHeraldAdapter()` forbids (`setForbiddenAction()`),
+/// with why: drafts forbid the mailable state, which the email actions
+/// and Review Helper's require, and edits which don't update the diff (or
+/// update it with a commit's) the buildable state, which running build
+/// plans requires.
+fn forbidden_actions(
+    should_broadcast: bool,
+    diff_update: Option<bool>,
+) -> Vec<(&'static str, &'static str)> {
+    let mut forbidden = Vec::new();
+    if !should_broadcast {
+        for action in ["email.other", "email.self", "reviewhelper.request"] {
+            forbidden.push((action, DRAFT_REASON));
+        }
+    }
+    match diff_update {
+        Some(true) => forbidden.push(("harbormaster.build", LANDED_REASON)),
+        None => forbidden.push(("harbormaster.build", UNCHANGED_REASON)),
+        Some(false) => {}
+    }
+    forbidden
 }
 
 /// `isEmptyComment()`.
@@ -2186,14 +2218,9 @@ async fn run_herald(
     };
     let used = engine::fields_used(&rules);
     let values = herald_fields::values(database, revision, facts, input, &used).await?;
-    // Drafts forbid the mailable state (`setForbiddenAction()`), which the
-    // email actions require: those rules don't match.
-    let forbidden: &[(&str, &str)] = if facts.should_broadcast {
-        &[]
-    } else {
-        &[("email.other", DRAFT_REASON), ("email.self", DRAFT_REASON)]
-    };
-    let evaluation = engine::evaluate_forbidding(&rules, &subject, &values, forbidden);
+    // The rules with forbidden actions don't match.
+    let forbidden = forbidden_actions(facts.should_broadcast, input.diff_update);
+    let evaluation = engine::evaluate_forbidding(&rules, &subject, &values, &forbidden);
     if let Some(what) = evaluation.unsupported {
         return Err(MethodError::Unsupported(what));
     }
@@ -2320,6 +2347,9 @@ pub async fn herald_dry_run(request: &ApiRequest<'_>, id: i64) -> Result<i64, Me
         removes_subscribers: false,
         subscribed: Vec::new(),
         tagged: Vec::new(),
+        untagged: Vec::new(),
+        comments: None,
+        diff_update: None,
         diff: None,
     };
     let unsupported = |error: engine::HeraldError| match error {
@@ -2330,6 +2360,16 @@ pub async fn herald_dry_run(request: &ApiRequest<'_>, id: i64) -> Result<i64, Me
         .await
         .map_err(unsupported)?;
     engine::check_supported(&rules, &RevisionAdapter).map_err(unsupported)?;
+    // The fields of the applied transactions read the newest group, which
+    // Rust doesn't load.
+    if engine::fields_used(&rules)
+        .iter()
+        .any(|field| matches!(field.as_str(), "projects.added" | "projects.removed"))
+    {
+        return Err(MethodError::Unsupported(
+            "Herald tag fields of transactions Rust doesn't load",
+        ));
+    }
     // Both repetition checks (`already-applied`, `last-match`) skip dry
     // runs: the rules are evaluated as if they never applied, so where
     // they applied before (`needAppliedToPHIDs()`) is not read.
@@ -3146,6 +3186,16 @@ fn herald_input<'a>(
             .as_ref()
             .map(|edit| edit.added.clone())
             .unwrap_or_default(),
+        untagged: actions
+            .tag_edit
+            .as_ref()
+            .map(|edit| edit.removed.clone())
+            .unwrap_or_default(),
+        comments: Some(Vec::new()),
+        diff_update: actions
+            .update
+            .as_ref()
+            .map(|update| update.commit_phid.is_some()),
         actor,
         is_new,
         source: source.constant(),
@@ -3200,6 +3250,7 @@ async fn publication(
     );
     state["heraldEmailPHIDs"] = json!(herald.email);
     state["heraldForcedEmailPHIDs"] = json!(herald.forced_email);
+    state["webhookMap"] = herald_actions::webhook_map(&herald);
     let worker_data = json!({
         "objectPHID": revision.phid.as_str(),
         "actorPHID": input.actor,
@@ -4443,6 +4494,14 @@ async fn finish_plan(
         parts.subscription.as_ref(),
     );
     input.diff = diff;
+    // The comment comes before the inline comments (`applied_order()`).
+    input.comments = Some(
+        comment
+            .iter()
+            .map(|(text, _, _)| text.clone())
+            .chain(parts.inlines.texts())
+            .collect(),
+    );
     let published = publication(request, &mut revision, &mut facts, &input, &applied_phids).await?;
     let via = (actor.as_str(), source.constant());
     let must_encrypt = &published.must_encrypt;
@@ -4755,6 +4814,7 @@ async fn write(request: &ApiRequest<'_>, plan: &mut Plan) -> Result<(), MethodEr
     for link in after {
         write_inverse_edits(request, plan, link, connection).await?;
     }
+    herald_actions::write_effects(request, plan, connection).await?;
     write_buildable_nudges(request, plan, connection).await?;
     for check in &plan.merge_checks {
         match check {

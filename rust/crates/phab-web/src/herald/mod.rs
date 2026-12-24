@@ -55,6 +55,7 @@ use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::state::WebState;
+use crate::viewer::WebUser;
 
 /// `PhabricatorHeraldApplication`.
 pub(crate) const APPLICATION: &str = application::HERALD;
@@ -368,6 +369,36 @@ pub(crate) async fn load_handles<S: WebState>(
     Ok(handles)
 }
 
+/// The handles of `phids` as PHP's handle lists render them (the
+/// Phabricator style's [`PageHandles`]), with those of Herald rules,
+/// webhooks and build plans, which [`load_handles()`] loads: their full
+/// names, or the name of an object the viewer can't see. Objects which
+/// don't exist go to PHP.
+pub(crate) async fn page_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<crate::page_handles::PageHandles, PageError> {
+    let (named, others): (Vec<Phid>, Vec<Phid>) = phids
+        .iter()
+        .cloned()
+        .partition(|phid| matches!(phid.as_str().get(5..9), Some("HRUL" | "HWBH" | "HMCP")));
+    let mut handles = crate::page_handles::PageHandles::load(state, viewer, &others).await?;
+    if named.is_empty() {
+        return Ok(handles);
+    }
+    let scope = Scope::new(state, viewer);
+    for (phid, handle) in load_handles(state, &scope, &named).await? {
+        let link = match handle.uri {
+            Some(uri) => Some((handle.full_name, uri, handle.closed)),
+            None if handle.name.starts_with("Restricted ") => None,
+            None => return Err(PageError::Fallback("handles of objects which don't exist")),
+        };
+        handles.insert(phid, link, &handle.name);
+    }
+    Ok(handles)
+}
+
 /// `renderHandleList()`: links separated by commas, or by line breaks
 /// when not inline.
 fn handle_list(handles: &HashMap<Phid, Handle>, values: &[String], inline: bool) -> String {
@@ -537,6 +568,11 @@ enum Effects {
     MustEncrypt,
     Reviewers,
     Nothing,
+    Builds,
+    ReviewHelper,
+    Flag,
+    Unflag,
+    Webhooks,
     /// Not ported: transcripts with these actions go to PHP.
     Other,
 }
@@ -632,25 +668,31 @@ const ACTIONS: &[(&str, &str, Description, Effects)] = &[
         "harbormaster.build",
         "Run build plans",
         Description::Targets("Run build plans"),
-        Effects::Other,
+        Effects::Builds,
     ),
     (
         "reviewhelper.request",
         "Request AI review",
         Description::Fixed("Request AI review."),
-        Effects::Other,
+        Effects::ReviewHelper,
     ),
     (
         "flag",
         "Mark with flag",
         Description::Flag("Mark with", "flag."),
-        Effects::Other,
+        Effects::Flag,
     ),
     (
         "unflag",
         "Remove flag",
         Description::Flag("Remove", "flag."),
-        Effects::Other,
+        Effects::Unflag,
+    ),
+    (
+        "webhook",
+        "Call webhooks",
+        Description::Targets("Call webhooks"),
+        Effects::Webhooks,
     ),
 ];
 
@@ -822,6 +864,18 @@ fn effect(
             Some(("fa-user", "green", "Added Blocking Reviewers"))
         }
         (Effects::Nothing, "do.nothing") => Some(("fa-check", "grey", "Did Nothing")),
+        (Effects::Builds, "do.build") => Some(("fa-play", "green", "Building")),
+        (Effects::ReviewHelper, "do.reviewhelper.request") => {
+            Some(("fa-magic", "green", "Requested AI Review"))
+        }
+        (Effects::ReviewHelper, "do.reviewhelper.ineligible") => {
+            Some(("fa-ban", "grey", "Not Eligible for AI Review"))
+        }
+        (Effects::Flag, "do.flagged") => Some(("fa-times", "grey", "Already Marked")),
+        (Effects::Unflag, "do.ignore-unflag") => Some(("fa-times", "grey", "Did Not Remove Flag")),
+        (Effects::Webhooks, "do.call-webhook") => {
+            Some(("fa-cloud-upload", "green", "Called Webhooks"))
+        }
         (_, "do.standard.empty") => Some(("fa-ban", "grey", "No Targets")),
         (_, "do.standard.no-effect") => Some(("fa-circle-o", "grey", "No Effect")),
         (_, "do.standard.invalid") => Some(("fa-ban", "red", "Invalid Targets")),
@@ -832,8 +886,47 @@ fn effect(
         (_, "do.standard.forbidden") => Some(("fa-ban", "violet", "Forbidden")),
         _ => None,
     };
+    // "Flagged" and "Removed Flag" have no color.
+    let colorless: Option<(&str, &str)> = match (family, kind) {
+        (Effects::Flag, "do.flag") => Some(("fa-flag", "Flagged")),
+        (Effects::Unflag, "do.unflag") => Some(("fa-flag", "Removed Flag")),
+        _ => None,
+    };
     // The action's own description comes first.
     let own: Option<String> = match (family, kind) {
+        (Effects::Builds, "do.build") => Some(plural(
+            counted()?,
+            "Started a build:",
+            "Started builds:",
+            &list()?,
+        )),
+        (Effects::ReviewHelper, "do.reviewhelper.request") => {
+            Some("Queued a request for an AI review.".to_owned())
+        }
+        (Effects::ReviewHelper, "do.reviewhelper.ineligible") => Some(
+            "Did not request an AI review, since the revision is private or its repository is \
+             not enabled for Review Helper."
+                .to_owned(),
+        ),
+        (Effects::Flag, "do.flagged") => {
+            Some(format!("Already marked with {} flag.", flag_color(data)))
+        }
+        (Effects::Flag, "do.flag") => Some(format!(
+            "Marked with &quot;{}&quot; flag.",
+            flag_color(data)
+        )),
+        (Effects::Unflag, "do.ignore-unflag") => Some(if phab_core_truthy(data) {
+            format!(
+                "Marked with flag of the wrong color (&quot;{}&quot;).",
+                flag_color(data)
+            )
+        } else {
+            "Not marked with any flag.".to_owned()
+        }),
+        (Effects::Unflag, "do.unflag") => {
+            Some(format!("Removed &quot;{}&quot; flag.", flag_color(data)))
+        }
+        (Effects::Webhooks, "do.call-webhook") => Some(format!("Called webhooks: {}.", list()?)),
         (Effects::Nothing, _) => Some("Did nothing.".to_owned()),
         (Effects::Subscriptions, "do.previously-unsubscribed") => Some(plural(
             counted()?,
@@ -946,6 +1039,14 @@ fn effect(
             _ => None,
         },
     };
+    if let Some((icon, name)) = colorless {
+        return Ok(EffectView {
+            icon: Some(icon),
+            color: None,
+            name: Some(name),
+            description_html,
+        });
+    }
     Ok(EffectView {
         icon: spec.map(|spec| spec.0),
         color: spec.map(|spec| spec.1),
@@ -1060,5 +1161,66 @@ mod tests {
         );
         assert_eq!(flag_color(&Php::Int(6)), "Purple");
         assert_eq!(flag_color(&Php::Int(9)), "Unknown");
+    }
+
+    /// The effects of the actions `wip/herald-tail` ported, as
+    /// `getActionEffectMap()` and `renderActionEffectDescription()` say.
+    #[test]
+    fn tail_effects_render_like_php() {
+        let mut list = |values: &[String]| Ok(values.join("|"));
+        let build = effect(
+            "harbormaster.build",
+            "do.build",
+            &Php::Array(vec![(
+                phab_db::phpser::Key::from("PHID-HMCP-1"),
+                Php::str("PHID-HMCP-1"),
+            )]),
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(
+            (build.icon, build.color, build.name),
+            (Some("fa-play"), Some("green"), Some("Building"))
+        );
+        assert_eq!(
+            build.description_html.as_deref(),
+            Some("Started a build: PHID-HMCP-1.")
+        );
+        let hooks = effect(
+            "webhook",
+            "do.call-webhook",
+            &Php::list([Php::str("PHID-HWBH-1"), Php::str("PHID-HWBH-2")]),
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(
+            hooks.description_html.as_deref(),
+            Some("Called webhooks: PHID-HWBH-1|PHID-HWBH-2.")
+        );
+        let flagged = effect("flag", "do.flag", &Php::str("3"), &mut list).unwrap();
+        assert_eq!((flagged.icon, flagged.color), (Some("fa-flag"), None));
+        assert_eq!(
+            flagged.description_html.as_deref(),
+            Some("Marked with &quot;Green&quot; flag.")
+        );
+        // "0" (red) is falsy: "Not marked with any flag."
+        let red = effect("unflag", "do.ignore-unflag", &Php::str("0"), &mut list).unwrap();
+        assert_eq!(
+            red.description_html.as_deref(),
+            Some("Not marked with any flag.")
+        );
+        let wrong = effect("unflag", "do.ignore-unflag", &Php::str("4"), &mut list).unwrap();
+        assert_eq!(
+            wrong.description_html.as_deref(),
+            Some("Marked with flag of the wrong color (&quot;Blue&quot;).")
+        );
+        let review = effect(
+            "reviewhelper.request",
+            "do.reviewhelper.ineligible",
+            &Php::Null,
+            &mut list,
+        )
+        .unwrap();
+        assert_eq!(review.name, Some("Not Eligible for AI Review"));
     }
 }

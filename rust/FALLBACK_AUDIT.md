@@ -522,6 +522,32 @@ Checks: `parity-all.sh` on two fresh copies, writes 1194 / 9 / 0 (1203), web-wri
 
 What stays PHP's, and why: `engine=source` and the other document engines the viewer picks (238 requests; the engines are `files/engines.rs`, `wip/diffusion-files-2`'s); the view state changes of the changesets PHP fails on (28, D9124: PHP saves the view state then throws, an order Rust would have to copy write for write); previews on draft revisions (6: the draft's notices in the preview); Show Older without the page's view data; the changeset lists of diffs without a revision (PHP fails); empty raw diffs; files referenced in other modes.
 
+## Herald's actions and fields not ported (`wip/herald-tail`)
+
+From `rust-port` a5d4f3b0a9. Real rules first: the dump (`cebu-20261216.sql`) holds 27 `herald_rule` rows, all of the revision adapter (`differential`; 22 global, 5 personal, no object rule; Mozilla's two real ones, H1 and H2, and the parity seeds), no diff (`differential.diff`), commit (`PhabricatorRepositoryCommit`) or project rule, and no webhook. Every field, condition and action they use was Rust's already (title, summary, test plan, author and its projects, reviewers, repository and its projects, status, subscribers, content source, acting user, new object, "always", other rules, tags, the diff's affected paths and content; reviewers, blocking reviewers, subscribers, tags, mail, "must encrypt", "do nothing"): 27 / 27 before and after, so the real data never hit this family. What the adapters offer and Rust didn't run, from PHP's own lists (`getFields()`, `getActions()` per rule type):
+
+| Adapter | PHP offers | Rust before | Rust after | Missing after |
+|---|---|---|---|---|
+| revisions, fields | 23 | 20 | 23 | |
+| revisions, actions (global, personal, object) | 20 | 14 | 19 | `comment` ("Add comment") |
+| diffs (`differential.diff`, actions "Block diff" and "Do nothing") | its fields and actions | any enabled rule → PHP | same | the adapter (`diff_editor.rs`: "Herald rules on diffs") |
+| commits (`diffusion.commit.*` fields, auditors, builds, webhooks, flags) | its fields and actions | any enabled rule → PHP | same | the adapter (import, publish, audits) |
+
+Ported, on revision edits (`apps/differential/src/edit/{herald_actions,herald_fields}.rs`, `apps/herald/src/builds.rs`):
+
+1. **"Call webhooks"** (`webhook`): the effect logged with its raw target (`do.call-webhook`), and the publish task's `webhookMap` (hook → rules), which Rust's publish worker hands to PHP; targets which aren't lists of PHIDs stay PHP's.
+2. **"Mark with flag" / "Remove flag"** (`flag`, `unflag`, personal rules): PHP's `do.flagged`, `do.flag`, `do.ignore-unflag` (PHP compares the stored color, a string, strictly), `do.unflag`, the `flag` row written or deleted for the rule's author. Several flag effects of one author in one run, and colors which aren't integers, stay PHP's.
+3. **"Request AI review"** (Mozilla's `reviewhelper.request`): PHP's eligibility (`reviewhelper.allow-private-revisions`, `reviewhelper.repository-phids`), forbidden on drafts like mail, the `ReviewHelperAutoRequestWorker` task.
+4. **"Run build plans"** (`harbormaster.build`): forbidden without a diff update (`differential.unchanged`) and on landing (`differential.landed`); empty, invalid and unloadable targets as `loadStandardTargets()` logs them; then, after the transcript, `applyBuildPlans()`: the buildable of the active diff (the newest non-manual one, or a new one, preparing), the build (pending, the plan's auto key), the `HarbormasterBuildWorker` task and the buildable's nudge. Disabled plans are skipped as PHP skips them. Only plans whose steps do nothing when a build starts (HTTP requests, "wait for previous builds", arc unit and lint); several plans in one rule stay PHP's.
+5. **Fields** "Projects added", "Projects removed" (the applied tag edges) and "Comments" (the comment and inline comments of the edit); the test console's dry run leaves rules reading them to PHP (it doesn't load transactions).
+6. Pages: the rule pages and transcripts name webhooks and build plans in PHP's handle lists (they fell back on "a handle of an object not ported"); the effects of the new actions in transcripts.
+
+Sites: 3,559 → 3,599 over the branch's crates (the other +25 are `bins/`, which the baseline count left out); Herald's and the revision editor's new ones are narrow guards (unusual targets and colors, several plans, plans whose steps act, the dry run's missing transactions). The generic "a Herald action not ported" sites stay, for `comment` and the other adapters.
+
+What stays PHP's, and why: "Add comment" (a second editor run inside the first, with its own transactions and mail); diff and commit rules (their adapters and editors aren't Rust's); the rule editor with the new actions (`rule_edit.rs` offers what it offered); plans whose steps act when a build starts (Drydock leases, Buildkite, CircleCI, Lando...: the worker's work, not the edit's); webhook deliveries (the publish worker's `webhookMap`).
+
+Evidence: `parity/writes/herald-tail.json`, 31 scenarios (rules inserted per scenario, every effect and forbidding above, alice's personal rules), 31 same, none left to PHP, task rows and order compared; page-compare after `seed-herald-tail.py` (rules H201–H208, transcripts 9001–9006 of D50's edits): the 16 pages of `HERALD_TAIL_PAGES`, same as admin and alice.
+
 ## Dashboards, panels and menus (`wip/dashboards-tail`)
 
 From `rust-port` fbcb50f1d8. The dump has no dashboard, panel or portal (only the 20 global items of the home menu), so the census ran twice on fresh copies of it: as it is, and after `seed-wide-dashboards.php`, which makes what real users make. That means query panels for every builtin query of fifteen engines, without a limit and with limit 3 (W1-W74). It adds alice's saved revision and commit queries as panels without a limit and with limit 2 (W75-W80), a text panel and a tab panel (W81, W82), one dashboard per engine plus alice's "My Reviews", a personal home dashboard set as her default, links in the home and project menus, and a favorites form item.
