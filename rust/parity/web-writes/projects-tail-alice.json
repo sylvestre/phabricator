@@ -1,0 +1,299 @@
+[
+ {
+  "name": "web: describe project 6 from a browser (CRLF lines)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds and tests.\r\n\r\nSee D1.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: change the description of project 6 from a browser (CRLF lines)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\r\nAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: empty the description of project 6 (null, the row deleted)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.\\nAnd tests.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: post project 6's description unchanged from a browser (CRLF: no effect)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.\\nAnd tests.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\r\nAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: a description with a lone CR",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\rAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: alice opens the advanced project search (saves the empty query)",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: alice edits a saved project query in the advanced search",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "projtail0001"
+  },
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE queryKey = 'projtail0001'",
+   "INSERT INTO phabricator_search.search_savedquery (parameters, dateCreated, dateModified, queryKey, engineClassName) VALUES ('{\"name\":\"rev\",\"slugs\":[],\"memberPHIDs\":[],\"watcherPHIDs\":[],\"status\":\"active\",\"isMilestone\":false,\"isRoot\":null,\"minDepth\":null,\"maxDepth\":null,\"subtypes\":[],\"icons\":[\"group\"],\"colors\":[\"red\"],\"parentPHIDs\":[],\"ancestorPHIDs\":[],\"query\":\"\",\"ids\":[],\"phids\":[],\"order\":\"name\"}', 1, 1, 'projtail0001', 'PhabricatorProjectSearchEngine')"
+  ]
+ },
+ {
+  "name": "web: alice opens the edit form of project 6, editable by administrators (the policy exception)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice posts the edit form of project 6, editable by administrators (the policy exception)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers Team",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "admin",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: alice opens the edit form of project 6, editable by the members of bmo-core-security (the policy exception)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project p JOIN (SELECT phid FROM phabricator_project.project WHERE id = 1) q SET p.editPolicy = q.phid WHERE p.id = 6"
+  ],
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the dialog adding members to project 6, editable by administrators",
+  "path": "/project/members/6/add/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the dialog adding members to project 6, editable by administrators (workflow)",
+  "path": "/project/members/6/add/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice adds bob to project 6, editable by administrators (workflow: the policy exception)",
+  "path": "/project/members/6/add/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "memberPHIDs[0]": "{@bob}"
+  }
+ },
+ {
+  "name": "web: alice opens the dialog removing bob from project 6, editable by administrators",
+  "path": "/project/members/6/remove/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6",
+   "INSERT IGNORE INTO phabricator_project.edge (src, type, dst, dateCreated, seq) SELECT p.phid, 13, u.phid, 1, 0 FROM phabricator_project.project p, phabricator_user.user u WHERE p.id = 6 AND u.userName = 'bob'"
+  ],
+  "method": "GET",
+  "fields": {
+   "phid": "{@bob}"
+  }
+ },
+ {
+  "name": "web: alice removes bob from project 6, editable by administrators (workflow: the policy exception)",
+  "path": "/project/members/6/remove/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6",
+   "INSERT IGNORE INTO phabricator_project.edge (src, type, dst, dateCreated, seq) SELECT p.phid, 13, u.phid, 1, 0 FROM phabricator_project.project p, phabricator_user.user u WHERE p.id = 6 AND u.userName = 'bob'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "phid": "{@bob}"
+  }
+ },
+ {
+  "name": "web: alice opens the dialog removing a watcher of project 6, editable by the members of bmo-core-security (workflow)",
+  "path": "/project/watchers/6/remove/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project p JOIN (SELECT phid FROM phabricator_project.project WHERE id = 1) q SET p.editPolicy = q.phid WHERE p.id = 6"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "phid": "{@bob}"
+  }
+ },
+ {
+  "name": "web: alice opens the picture form of project 6, editable by administrators (the policy exception)",
+  "path": "/project/picture/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice chooses the default picture of project 6, editable by administrators (the policy exception)",
+  "path": "/project/picture/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 6"
+  ],
+  "fields": {
+   "phid": "PHID-VOID-00000000000000000000"
+  }
+ },
+ {
+  "name": "web: alice makes project 6, with a private file, visible to herself (left to PHP: the file's new secret)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT p.phid, f.phid, NULL, 'attach', 1, 1 FROM phabricator_project.project p, phabricator_file.file f WHERE p.id = 6 AND f.id = (SELECT MIN(id) FROM phabricator_file.file WHERE viewPolicy NOT IN ('public', 'users'))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: alice makes project 6 visible to herself",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ }
+]

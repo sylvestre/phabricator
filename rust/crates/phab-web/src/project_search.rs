@@ -224,6 +224,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query, &spaces).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
+    if key == Some("advanced") {
+        return render_advanced(state, viewer, headers, query).await;
+    }
     if let Some(saved) = key
         .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
     {
@@ -683,6 +686,81 @@ async fn saved_controls<S: WebState>(
         *last = crate::search_form::save_query_button(&saved.key);
     }
     Ok(controls)
+}
+
+/// `/project/query/advanced/[?query=<key>]`: the form alone, of the
+/// saved query `key`, or of the empty query PHP builds from the request
+/// and saves (`saveQuery()`, a GET write); no results, no "Save Query".
+/// The forms of builtin and named queries (titled with their names, the
+/// box with "Edit Query") are PHP's.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let edited = crate::search_form::edited_key(query)?;
+    let spaces = page_checks(state, viewer).await?;
+    if spaces.exist() {
+        return Err(PageError::Fallback("saved queries of projects in spaces"));
+    }
+    let key = match edited {
+        Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => {
+            if ENGINE
+                .check_saved(state, viewer, Some(&key))
+                .await?
+                .is_some()
+            {
+                return Err(PageError::Fallback("the advanced search of a named query"));
+            }
+            key
+        }
+        None => {
+            ENGINE.check_saved(state, viewer, None).await?;
+            save_from_get(state, viewer, None, &spaces).await?
+        }
+    };
+    let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, &key).await?;
+    let icons = Icons::load(state.config());
+    let mut controls = saved_controls(state, viewer, &saved, &icons).await?;
+    // `$run_query` is false: the form's button is "Search" alone.
+    if let Some(last) = controls.last_mut() {
+        *last = Control::Submit {
+            value: "Search".to_owned(),
+        };
+    }
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        result_actions: Vec::new(),
+        key: "advanced",
+        title: "Advanced Search",
+        controls,
+        crumb_actions: crumb_actions(viewer),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        "/project/query/advanced/",
+        &ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            advanced: true,
+            ..search_page::Saved::default()
+        },
+    )
 }
 
 /// `/project/query/<key>/` of a query somebody saved without naming it,

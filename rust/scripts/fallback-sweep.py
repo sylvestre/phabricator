@@ -719,6 +719,209 @@ def search_requests():
     return requests
 
 
+def project_requests():
+    """What users do on the copy's projects beyond their pages, as
+    `(phase, kind, path, data)`: `data` is `None` for a GET, `"workflow"`
+    for the dialog of a `JX.Workflow` request, a dict for a post (`ajax`
+    in it: a workflow post, else a form post). Phase `read` holds the
+    forms and dialogs (the edit, picture and creation forms, the
+    membership, watch, mail, archive, lock and subproject dialogs, the
+    removal dialogs of the first member and watcher, the menu's
+    configuration), phase `write` their posts, in an order which leaves
+    each viewer's memberships as they were (join then leave, watch then
+    unwatch, silence twice, archive then activate, the edit form posted
+    unchanged), and phase `conduit` the `project.search`, `project.query`
+    and `project.edit` calls of arc, moz-phab, Lando and BMO."""
+    requests = []
+    projects = query(
+        "SELECT p.id, p.phid, p.name, p.icon, p.color, p.viewPolicy, p.editPolicy, "
+        "p.joinPolicy, p.status, "
+        # The form's hashtags: all but the primary one.
+        "(SELECT GROUP_CONCAT(s.slug ORDER BY s.id SEPARATOR ', ') "
+        "FROM phabricator_project.project_slug s WHERE s.projectPHID = p.phid "
+        "AND s.slug != IFNULL(p.primarySlug, '')), "
+        "(SELECT e.dst FROM phabricator_project.edge e WHERE e.src = p.phid AND e.type = 13 "
+        "ORDER BY e.dateCreated, e.seq LIMIT 1), "
+        "(SELECT e.dst FROM phabricator_project.edge e WHERE e.src = p.phid AND e.type = 49 "
+        "ORDER BY e.dateCreated, e.seq LIMIT 1), "
+        "(SELECT REPLACE(REPLACE(c.fieldValue, '\\n', '\\\\n'), '\\t', ' ') "
+        "FROM phabricator_project.project_customfieldstorage c "
+        "WHERE c.objectPHID = p.phid AND c.fieldIndex = '0.9QWd3nmyTs') "
+        "FROM phabricator_project.project p ORDER BY p.id")
+    workflow = {"__wflow__": "true", "ajax": True}
+    dialog = {"__wflow__": "true", "__dialog__": "1", "ajax": True}
+    read = [("project list form", "/project/query/advanced/", None),
+            ("project create form", "/project/edit/", None),
+            ("project create form", "/project/edit/form/default/", None)]
+    for (pid, phid, name, icon, color, view, edit, join, status, slug, member, watcher,
+         description) in projects:
+        pages = [
+            ("edit form", f"/project/edit/{pid}/"),
+            ("picture form", f"/project/picture/{pid}/"),
+            ("subproject form", f"/project/edit/?parent={pid}"),
+            ("milestone form", f"/project/edit/?milestone={pid}"),
+            ("menu configuration", f"/project/{pid}/item/configure/"),
+            ("menu configuration", f"/project/{pid}/item/configure/global/"),
+        ]
+        dialogs = [
+            ("add members", f"/project/members/{pid}/add/"),
+            ("join", f"/project/update/{pid}/join/"),
+            ("leave", f"/project/update/{pid}/leave/"),
+            ("watch", f"/project/watch/{pid}/"),
+            ("unwatch", f"/project/unwatch/{pid}/"),
+            ("silence", f"/project/silence/{pid}/"),
+            ("archive", f"/project/archive/{pid}/"),
+            ("lock", f"/project/lock/{pid}/"),
+            ("subproject warning", f"/project/warning/{pid}/"),
+        ]
+        if member and member != "NULL":
+            dialogs.append(("remove member", f"/project/members/{pid}/remove/?phid={member}"))
+        if watcher and watcher != "NULL":
+            dialogs.append(("remove watcher",
+                            f"/project/watchers/{pid}/remove/?phid={watcher}"))
+        read += [(kind, path, None) for kind, path in pages]
+        for kind, path in dialogs:
+            read.append((f"{kind} dialog", path, None))
+            read.append((f"{kind} dialog workflow", path, "workflow"))
+        writes = [
+            ("join", f"/project/update/{pid}/join/", dialog),
+            ("leave", f"/project/update/{pid}/leave/", dialog),
+            ("watch", f"/project/watch/{pid}/", {**dialog, "via": "profile"}),
+            ("unwatch", f"/project/unwatch/{pid}/", {**dialog, "via": "profile"}),
+            ("silence", f"/project/silence/{pid}/", dialog),
+            ("silence", f"/project/silence/{pid}/", dialog),
+            ("archive", f"/project/archive/{pid}/", dialog),
+            ("archive", f"/project/archive/{pid}/", dialog),
+            ("edit unchanged", f"/project/edit/{pid}/", {
+                "__form__": "1", "editEngine": "true", "name": name,
+                "std:project:internal:description":
+                    "" if description in (None, "NULL") else
+                    description.replace("\\n", "\n"),
+                "icon": icon, "color": color, "slugs": "" if slug in (None, "NULL") else slug,
+                "policy.view": view, "policy.edit": edit, "policy.join": join}),
+        ]
+        # A browser sends a textarea's lines with CRLF.
+        edited = writes[-1][2]
+        text = edited["std:project:internal:description"]
+        writes += [
+            ("edit description", f"/project/edit/{pid}/", {
+                **edited, "std:project:internal:description":
+                    (text + "\n\nEdited.").replace("\n", "\r\n")}),
+            ("edit description", f"/project/edit/{pid}/", {
+                **edited, "std:project:internal:description": text.replace("\n", "\r\n")}),
+        ]
+        requests += [("write", f"{kind} post", path, data) for kind, path, data in writes]
+    requests = [("read", kind, path, data) for kind, path, data in read] + requests
+    slugs = [slug for (slug,) in query(
+        "SELECT primarySlug FROM phabricator_project.project WHERE primarySlug IS NOT NULL "
+        "ORDER BY id")]
+    phids = [p[1] for p in projects]
+    calls = [
+        ("project.search slugs", "project.search", {"constraints": {"slugs": slugs[:5]}}),
+        ("project.search one slug", "project.search", {"constraints": {"slugs": [slugs[0]]}}),
+        ("project.search phids", "project.search", {"constraints": {"phids": phids[:10]}}),
+        ("project.search members", "project.search",
+         {"constraints": {"phids": phids[:5]}, "attachments": {"members": True}}),
+        ("project.search watchers", "project.search",
+         {"constraints": {"phids": phids[:5]}, "attachments": {"watchers": True}}),
+        ("project.search ancestors", "project.search",
+         {"constraints": {"phids": phids[:5]}, "attachments": {"ancestors": True}}),
+        ("project.search name", "project.search", {"constraints": {"name": "reviewers"}}),
+        ("project.search query", "project.search", {"constraints": {"query": "reviewers"}}),
+        ("project.search all", "project.search", {}),
+        ("project.search limit", "project.search", {"limit": 10}),
+        ("project.search isMilestone", "project.search", {"constraints": {"isMilestone": False}}),
+        ("project.search isRoot", "project.search", {"constraints": {"isRoot": True}}),
+        ("project.search icons", "project.search", {"constraints": {"icons": ["group"]}}),
+        ("project.search colors", "project.search", {"constraints": {"colors": ["red"]}}),
+        ("project.search active", "project.search", {"queryKey": "active"}),
+        ("project.search joined", "project.search", {"queryKey": "joined"}),
+        ("project.query slugs", "project.query", {"slugs": slugs[:5]}),
+        ("project.query phids", "project.query", {"phids": phids[:5]}),
+        ("project.query names", "project.query", {"names": ["secure-revision"]}),
+        ("project.query members", "project.query", {"members": ["PHID-USER-none"]}),
+    ]
+    users = [u for (u,) in query(
+        "SELECT phid FROM phabricator_user.user WHERE isDisabled = 0 AND isSystemAgent = 0 "
+        "ORDER BY id LIMIT 3")]
+    calls += [
+        ("project.search members constraint", "project.search",
+         {"constraints": {"members": users[:1]}}),
+        ("project.search watchers constraint", "project.search",
+         {"constraints": {"watchers": users[:1]}}),
+    ]
+    for (pid, phid, *_rest) in projects[:3]:
+        edits = [
+            ("no-op", []),
+            # What BMO's group sync sends.
+            ("members.add", [{"type": "members.add", "value": users[1:2]}]),
+            ("members.remove", [{"type": "members.remove", "value": users[1:2]}]),
+            ("members.set", [{"type": "members.set", "value": users[:2]}]),
+            ("description", [{"type": "description", "value": "Synced.\nFrom BMO."}]),
+            ("view policy", [{"type": "view", "value": phids[1]}]),
+            ("policies", [{"type": "edit", "value": "admin"}, {"type": "join", "value": "admin"}]),
+        ]
+        calls += [(f"project.edit {kind}", "project.edit",
+                   {"objectIdentifier": phid, "transactions": transactions})
+                  for kind, transactions in edits]
+    calls.append(("project.edit create", "project.edit", {"transactions": [
+        {"type": "name", "value": "census-new-group"},
+        {"type": "description", "value": "A group."},
+        {"type": "view", "value": "admin"}, {"type": "edit", "value": "admin"},
+        {"type": "join", "value": "admin"}, {"type": "members.set", "value": users[:1]}]}))
+    requests += [("conduit", kind, f"/api/{method}", params) for kind, method, params in calls]
+    return requests
+
+
+def ask_projects(viewers, minted, jobs):
+    """Asks `project_requests()` of every viewer (Conduit as the viewers
+    with an API token in `PARITY_<NAME>_TOKEN`): reads concurrently,
+    writes one at a time per viewer. Returns `(viewer, kind, url, status,
+    reason)` rows."""
+    import json
+    tokens = {viewer: csrf_token(minted[viewer]) if viewer != "anonymous" else ""
+              for viewer in viewers}
+    listed = project_requests()
+    results = []
+
+    def run(batch, jobs):
+        asks, shown = [], []
+        for viewer, (phase, kind, path, data) in batch:
+            if phase == "conduit":
+                token = os.environ.get(f"PARITY_{viewer.upper()}_TOKEN")
+                if not token:
+                    continue
+                params = {**data, "__conduit__": {"token": token}}
+                body = urllib.parse.urlencode({"params": json_text(params), "output": "json",
+                                               "__conduit__": "1"})
+                asks.append((path, "-", body, None))
+                shown.append((viewer, kind, f"{path} {json_text(data)[:120]}"))
+                continue
+            if data is None:
+                asks.append((path, minted[viewer]))
+                shown.append((viewer, kind, path))
+                continue
+            fields = {"__wflow__": "true", "ajax": True} if data == "workflow" else dict(data)
+            ajax = fields.pop("ajax", False)
+            body = {**({"__ajax__": "true", "__metablock__": "1"} if ajax else {}), **fields,
+                    "__csrf__": tokens[viewer]}
+            asks.append((path, minted[viewer], urllib.parse.urlencode(body),
+                         (tokens[viewer] or None) if ajax else None))
+            extra = "&".join(f"{k}={v}" for k, v in fields.items()
+                             if k not in ("__wflow__", "__dialog__"))[:120]
+            shown.append((viewer, kind, f"POST {path} {extra}".rstrip()))
+        answers = ask_rust(asks, jobs)
+        results.extend((viewer, kind, url, status, reason)
+                       for (viewer, kind, url), (status, reason) in zip(shown, answers))
+
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    run([(viewer, r) for viewer in viewers for r in listed if r[0] == "read"], jobs)
+    run([(viewer, r) for viewer in users for r in listed if r[0] == "conduit"], jobs)
+    for viewer in users:
+        run([(viewer, r) for r in listed if r[0] == "write"], 1)
+    return results
+
+
 def hovercard_query(phid, context=None):
     """The query string of `JX.HovercardList`'s request of one card."""
     import json
@@ -1306,7 +1509,8 @@ def ask_rust(requests, jobs):
         ask_rust.ranges = {}
         return []
     lines = "".join(
-        f"{index} {'phsid=' + phsid if phsid else 'none=1'} {path} {data or '-'} {token or '-'}\n"
+        f"{index} {f'phsid={phsid}' if phsid and phsid != '-' else 'none=1'} {path} "
+        f"{data or '-'} {token or '-'}\n"
         for index, (path, phsid, data, token) in enumerate(
             (*request, "-", "-")[:4] for request in requests))
     done = subprocess.run(
@@ -1392,6 +1596,9 @@ def main():
     parser.add_argument("--dashboards", action="store_true",
                         help="the pages of dashboards, panels, portals and profile menus "
                         "instead, and the posts of their asynchronous panels")
+    parser.add_argument("--projects", action="store_true",
+                        help="the forms, dialogs, writes and Conduit calls of the copy's "
+                        "projects instead (writes on the copy)")
     parser.add_argument("--file-ajax", action="store_true",
                         help="also post the Ajax requests of the file pages "
                         "(blame, each engine's document)")
@@ -1445,6 +1652,11 @@ def main():
         for (viewer, kind, path, fields), (status, reason) in zip(posts, posted):
             shown_fields = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
             results.append((viewer, kind, f"POST {path} {shown_fields}", status, reason))
+        urls = sorted({r[2] for r in results})
+    elif args.projects:
+        results = ask_projects(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.search:
         weighted = ask_search(viewers, minted, args.jobs)

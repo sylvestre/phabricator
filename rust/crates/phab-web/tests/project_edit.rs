@@ -536,15 +536,12 @@ async fn the_edit_form_writes_what_changed() {
         body.contains(r#"name="std:project:internal:description""#),
         "{body}"
     );
-    // Bob can't edit the locked project: PHP explains why.
+    // Bob can't edit the locked project: the policy exception.
     let (status, _) = get(&test_db, "/project/edit/2/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = get(&test_db, "/project/edit/1/?parent=2").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
 
-    let changes = vec![("std:project:internal:description", "Builds\r\n{F1}.")];
-    let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
-    assert_eq!(fallback_reason(&response), "description changes");
     // A policy which excludes Bob: the modern form again with PHP's error
     // and the posted policy; nothing written.
     let response = post(
@@ -673,6 +670,43 @@ async fn the_edit_form_writes_what_changed() {
 }
 
 #[tokio::test]
+async fn descriptions_from_browsers_are_written_and_emptied() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // A browser sends the textarea's lines with CRLF, which `getStr()`
+    // rewrites.
+    let changes = vec![("std:project:internal:description", "Builds\r\nand tests.")];
+    let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/manage/1/"
+    );
+    let stored = "SELECT fieldValue AS line FROM `{ns}_project`.project_customfieldstorage \
+                  WHERE objectPHID = 'PHID-PROJ-build'";
+    assert_eq!(lines(&test_db, stored).await, ["Builds\nand tests."]);
+    // The same text again, with CRLF: no effect.
+    let response = post(&test_db, "/project/edit/1/", &edit_form(&changes)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    // Emptied: a null value, the row deleted.
+    let response = post(&test_db, "/project/edit/1/", &edit_form(&[])).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(&test_db, stored).await, Vec::<String>::new());
+    let meta = r#"{"customfield:key":"std:project:internal:description","core.groupID":"G"}"#;
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        [
+            format!(
+                r#"core:customfield null "Builds\nand tests." {meta} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(
+                r#"core:customfield "Builds\nand tests." null {meta} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn lists_show_the_builtin_queries() {
     let Some(test_db) = setup().await else {
         return;
@@ -757,8 +791,9 @@ async fn members_are_added_and_removed_from_the_web() {
     let (status, body) = get(&test_db, "/project/members/3/add/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Unsupported Project"), "{body}");
+    // Bob can't edit the locked project: the policy exception.
     let (status, _) = get(&test_db, "/project/members/2/add/").await;
-    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Names typed in Rust's input are checked, and nothing is written.
     let response = post(
@@ -849,7 +884,7 @@ async fn members_are_added_and_removed_from_the_web() {
         &[("phid", "PHID-USER-bob")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     // Watchers.
     let response = post(&test_db, "/project/watch/1/", &[("__dialog__", "1")]).await;
@@ -1148,7 +1183,7 @@ async fn archived_projects_take_member_edits_and_the_default_picture() {
         &[("phid", "PHID-VOID-00000000000000000000")],
     )
     .await;
-    assert_eq!(fallback_reason(&response), "projects the viewer can't edit");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = post(
         &test_db,
         "/project/picture/1/",

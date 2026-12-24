@@ -1317,6 +1317,38 @@ async fn the_people_and_project_lists_render_in_both_styles() {
         }
         assert_both_styles(&test_db, path, title, &expected).await;
     }
+    // The advanced search: the form alone, of the empty query PHP saves.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+        )
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/project/query/advanced/",
+        "Query: Advanced Search",
+        &[
+            r#"<button type="submit" name="__submit__">Search</button>"#,
+            r#"type="checkbox" name="icons[]" value="project" />"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/project/query/advanced/", Some(ALICE)).await;
+    assert!(!text(response).await.contains("Save Query"));
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+    )
+    .await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    // The forms of builtin queries are PHP's.
+    let response = get(&test_db, "/project/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a builtin query"
+    );
 
     // What the list can't draw like PHP goes to PHP.
     test_db
@@ -6648,9 +6680,24 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Archived projects and timelines with other transactions are PHP's.
+    // Archived projects are PHP's.
     let response = get(&test_db, "/project/manage/2/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "archived projects");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_histories_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project_slug (projectPHID, slug, dateCreated, \
+               dateModified) VALUES ('PHID-PROJ-alpha', 'alpha', 1, 1)",
+        )
+        .await;
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
@@ -6658,6 +6705,49 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              (9, 'PHID-XACT-PROJ-name0002', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
                '{BOB_PHID}', NULL, 0, 'project:name', '\"Alpha\"', '\"Alpha <i>\"', \
+               '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW}), \
+             (30, 'PHID-XACT-PROJ-slugs001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:slugs', '[\"old\"]', '[\"first\",\"a&b\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', {later4}, {later4}), \
+             (31, 'PHID-XACT-PROJ-status01', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:status', '\"100\"', '0', \
+               '{{\"source\":\"web\"}}', '{{}}', {later5}, {later5}), \
+             (32, 'PHID-XACT-PROJ-locked01', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:locked', '0', '1', \
+               '{{\"source\":\"web\"}}', '{{}}', {later6}, {later6}), \
+             (33, 'PHID-XACT-PROJ-descr001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"Builds.\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', \
+               {later7}, {later7})",
+            later4 = NOW + 1200,
+            later5 = NOW + 1500,
+            later6 = NOW + 1800,
+            later7 = NOW + 2100,
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/tag/alpha/",
+        &[
+            r#"</a> renamed this project from <span class="phui-timeline-value">Alpha</span> to <span class="phui-timeline-value">Alpha &lt;i&gt;</span>."#,
+            r#"</a> changed project hashtags, added <span class="phui-timeline-value">#first</span>, <span class="phui-timeline-value">#a&amp;b</span>; removed <span class="phui-timeline-value">#old</span>."#,
+            "</a> activated this project.",
+            "</a> locked this project's membership.",
+            r#"</a> edited Description. <a href="/transactions/detail/PHID-XACT-PROJ-descr001/" data-sigil="workflow">(Show Details)</a>"#,
+            "fa-check",
+            "fa-tag",
+        ],
+    )
+    .await;
+    // Other transactions are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-PROJ-image001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:image', 'null', '\"PHID-FILE-x\"', \
                '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW})"
         ))
         .await;

@@ -3,16 +3,19 @@
 //! by [`crate::editor`].
 //!
 //! Ported transaction types: `name`, `icon`, `color`, `slugs`,
-//! `members.add`, `members.remove` and `members.set` with user PHIDs, once
-//! each but for colors and icons, and edits without transactions. Projects
-//! are named by IDs, PHIDs or hashtags. Left to PHP: the other types
-//! (`description` and other custom fields, policies, `space`, `parent`,
-//! `milestone`, ...), usernames, other monograms, projects the viewer
-//! can't see, and edit forms configured in the web UI.
+//! `description`, `members.add`, `members.remove` and `members.set` with
+//! user PHIDs, once each but for colors and icons, edits without
+//! transactions, and on existing root projects `view`, `edit` and `join`
+//! ([`check_policies()`]). Projects are named by IDs, PHIDs or hashtags.
+//! Left to PHP: the other types (custom fields, `space`, `parent`,
+//! `milestone`, ...), policies of new projects, subprojects and
+//! milestones, usernames, other monograms, projects the viewer can't see,
+//! and edit forms configured in the web UI.
 
 use phab_conduit::edit::{self, Identifier, RawTransaction};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
 use phab_core::{Phid, PhidType};
+use phab_policy::Capability;
 use serde_json::{Value, json};
 
 use crate::editor::{self, Change, Operation, Source, Target};
@@ -47,6 +50,9 @@ const PORTED_TYPES: &[&str] = &[
     "members.remove",
     "members.set",
     "description",
+    "view",
+    "edit",
+    "join",
 ];
 
 /// The edit types of `PhabricatorProjectEditEngine`, new projects or not,
@@ -96,7 +102,10 @@ fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, M
             "color" => Change::Color(edit::string(kind, value)?),
             "slugs" => Change::Slugs(strings(value)?),
             // The custom field's `ConduitStringParameterType`.
-            "description" => Change::Description(edit::string(kind, value)?),
+            "description" => Change::Description(Some(edit::string(kind, value)?)),
+            "view" => Change::ViewPolicy(policy_value(value)?),
+            "edit" => Change::EditPolicy(policy_value(value)?),
+            "join" => Change::JoinPolicy(policy_value(value)?),
             "members.add" => members(Operation::Add)?,
             "members.remove" => members(Operation::Remove)?,
             _ => members(Operation::Set)?,
@@ -104,6 +113,187 @@ fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, M
         changes.push(change);
     }
     Ok(changes)
+}
+
+/// A policy transaction's value (`ConduitPolicyParameterType`): a
+/// non-empty string; others are left to PHP.
+fn policy_value(value: &Value) -> Result<String, MethodError> {
+    match value {
+        Value::String(policy) if !policy.is_empty() => Ok(policy.clone()),
+        _ => Err(unsupported("unusual policies")),
+    }
+}
+
+/// `validatePolicyTransaction()` of the policy transactions of an edit of
+/// `project`: the view and edit policies must leave the actor their
+/// capability (`requireCapabilityWithForcedPolicy()`, with the project's
+/// automatic capability: its members see it); PHP doesn't validate the
+/// join policy. Policies Rust checks as PHP does: global ones ("public"
+/// where the install allows it), users and projects which exist, and the
+/// project's members (`obj.project.members`) as a join policy. Left to
+/// PHP: new projects, subprojects and milestones (their policies extend
+/// their ancestors'), other policies (custom policies, which PHP may
+/// create from the value, object policies, those which don't exist),
+/// policies which would exclude the actor (PHP's validation error), a
+/// type given twice, policy changes in an edit which also changes the
+/// members, and a new view policy of a project with files whose secrets
+/// it scrambles (`scrambleFileSecrets()`).
+async fn check_policies(
+    request: &ApiRequest<'_>,
+    project: Option<&Project>,
+    changes: &[Change],
+) -> Result<(), MethodError> {
+    let policies: Vec<&Change> = changes
+        .iter()
+        .filter(|change| {
+            matches!(
+                change,
+                Change::ViewPolicy(_) | Change::EditPolicy(_) | Change::JoinPolicy(_)
+            )
+        })
+        .collect();
+    if policies.is_empty() {
+        return Ok(());
+    }
+    let Some(project) = project else {
+        return Err(unsupported("policies of new projects"));
+    };
+    if project.parent_phid.is_some() {
+        return Err(unsupported("policies of subprojects and milestones"));
+    }
+    if changes
+        .iter()
+        .any(|change| matches!(change, Change::Members(..)))
+    {
+        return Err(unsupported("policy and member changes together"));
+    }
+    let kinds: Vec<std::mem::Discriminant<Change>> = policies
+        .iter()
+        .map(|change| std::mem::discriminant(*change))
+        .collect();
+    if (1..kinds.len()).any(|index| kinds[..index].contains(&kinds[index])) {
+        return Err(unsupported("policy types given twice"));
+    }
+    for change in policies {
+        match change {
+            Change::ViewPolicy(policy) if *policy != project.view_policy => {
+                if excludes(request, Capability::VIEW, policy).await?
+                    && !is_member(request, project).await?
+                {
+                    return Err(unsupported("policies which exclude the actor"));
+                }
+                if has_files_to_scramble(request, project).await? {
+                    return Err(unsupported(
+                        "view policies of projects with files to scramble",
+                    ));
+                }
+            }
+            Change::EditPolicy(policy) if *policy != project.edit_policy => {
+                if excludes(request, Capability::EDIT, policy).await? {
+                    return Err(unsupported("policies which exclude the actor"));
+                }
+            }
+            Change::JoinPolicy(policy)
+                if *policy != project.join_policy && policy != "obj.project.members" =>
+            {
+                check_known_policy(request, policy).await?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether `policy` is one Rust checks as PHP does (else left to PHP): a
+/// global policy, or a user or project which exists.
+async fn check_known_policy(request: &ApiRequest<'_>, policy: &str) -> Result<(), MethodError> {
+    let known = match policy {
+        "users" | "admin" | "no-one" => true,
+        "public" => request.context.config.allow_public(),
+        _ => {
+            let (database, table) = match Phid::new(policy).phid_type() {
+                PhidType::USER => ("user", "user"),
+                PhidType::PROJECT => ("project", "project"),
+                _ => return Err(unsupported("policies not ported")),
+            };
+            let handle = &request.context.database;
+            let sql = format!(
+                "SELECT 1 FROM {} WHERE phid = ?",
+                handle.table(database, table)
+            );
+            phab_db::sqlx::query(&sql)
+                .bind(policy)
+                .fetch_optional(handle.pool())
+                .await?
+                .is_some()
+        }
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(unsupported("policies which don't exist"))
+    }
+}
+
+/// Whether `policy` would take `capability` away from the actor, without
+/// the project's automatic capabilities.
+async fn excludes(
+    request: &ApiRequest<'_>,
+    capability: Capability,
+    policy: &str,
+) -> Result<bool, MethodError> {
+    check_known_policy(request, policy).await?;
+    let context = request.context;
+    let subject = phab_policy::PolicySubject::new(None, phab_policy::ObjectKind::Other)
+        .with_policy(capability, policy.to_owned());
+    let facts = phab_policy::loader::load_facts(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    let keeps = phab_policy::has_capability(&request.viewer, &subject, capability, &facts)
+        .map_err(MethodError::internal)?;
+    Ok(!keeps)
+}
+
+/// Whether the actor is a member of the root `project` (`isUserMember()`).
+async fn is_member(request: &ApiRequest<'_>, project: &Project) -> Result<bool, MethodError> {
+    let Some(actor) = &request.viewer.phid else {
+        return Ok(false);
+    };
+    let members = phab_db::edges::load_destination_phids(
+        &request.context.database,
+        std::slice::from_ref(&project.phid),
+        &[phab_db::edges::PROJECT_HAS_MEMBER],
+        None,
+    )
+    .await?;
+    Ok(members.contains(actor))
+}
+
+/// Whether `project` has attached files whose secrets a new view policy
+/// scrambles (those whose own policy is neither public nor "All Users").
+async fn has_files_to_scramble(
+    request: &ApiRequest<'_>,
+    project: &Project,
+) -> Result<bool, MethodError> {
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT 1 FROM {} attachment JOIN {} file ON file.phid = attachment.filePHID \
+         WHERE attachment.objectPHID = ? AND file.viewPolicy NOT IN ('public', 'users') LIMIT 1",
+        database.table("file", "file_attachment"),
+        database.table("file", "file")
+    );
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(project.phid.as_str())
+        .fetch_optional(database.pool())
+        .await?
+        .is_some())
 }
 
 /// `PhabricatorUserPHIDResolver::resolvePHIDs()` of the members: what is
@@ -308,6 +498,7 @@ impl ProjectEdit {
         };
         let mut changes = changes(&raw, editor::has_custom_fields(request))?;
         resolve_usernames(request, &mut changes).await?;
+        check_policies(request, project.as_ref(), &changes).await?;
         // An edit without transactions saves the project as one whose
         // transactions have no effect.
         if project.is_none() {

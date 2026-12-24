@@ -5,12 +5,14 @@
 //! the "Details" box ("Looks Like", hashtags and Mozilla's review queue),
 //! the timeline, the curtain and the project's profile menu.
 //!
-//! The timeline draws the creation, icon and color transactions, the
+//! The timeline draws the creation, renames, icon and color transactions,
+//! hashtags, the status and the membership lock, the default picture
+//! chosen again, the description (with its "Show Details" link), the
 //! policies (global ones, and projects the viewer sees) and the member and
 //! watcher edges, grouped as `groupDisplayTransactions()` groups them.
 //!
-//! Left to PHP (`421`): timelines with other transactions (renames,
-//! hashtags, comments...), other policies, archived projects, view
+//! Left to PHP (`421`): timelines with other transactions (pictures,
+//! parents, milestones, comments...), other policies, archived projects, view
 //! policies other than "All Users", "Public" and projects the viewer
 //! sees, menus whose default item isn't the profile or this
 //! page, and what [`crate::project_profile::ProjectMenu`] and
@@ -405,9 +407,10 @@ fn project_icon(icon: &str) -> Option<&'static str> {
 
 /// `getTitle()` of a project transaction (`PhabricatorProjectTransaction`,
 /// which renders its author's link first and throws it away, then the
-/// title of its type), with its icon and color: the creation, the icon
-/// and the color, the policies and the member and watcher edges. The
-/// others are PHP's.
+/// title of its type), with its icon and color: the creation, renames,
+/// the icon and the color, hashtags, the status, the membership lock, the
+/// default picture chosen again, the description, the policies and the
+/// member and watcher edges. The others are PHP's.
 fn title(
     transaction: &Transaction,
     policies: &HashMap<String, String>,
@@ -449,39 +452,144 @@ fn title(
             "fa-pencil"
         }
         _ if crate::project_manage::is_policy(kind) => {
-            let what = match kind {
-                "core:view-policy" => "visibility",
-                "core:edit-policy" => "edit policy",
-                _ => "join policy",
-            };
-            let link = |value: &Value| -> Result<String, PageError> {
-                value
-                    .as_str()
-                    .and_then(|policy| policies.get(policy))
-                    .cloned()
-                    .ok_or(PageError::Fallback("policies Rust can't describe"))
-            };
-            if transaction.metadata_flag("core.create") {
-                pieces.push(Piece::Html(format!(
-                    " created this object with {what} \"{}\".",
-                    link(new)?
-                )));
-            } else {
-                pieces.push(Piece::Html(format!(
-                    " changed the {what} from \"{}\" to \"{}\".",
-                    link(old)?,
-                    link(new)?
-                )));
-            }
+            pieces.push(policy_title(transaction, policies)?);
             "fa-lock"
         }
         "core:edge" => {
             edge_title(transaction, &mut pieces)?;
             "fa-link"
         }
+        // `PhabricatorProjectNameTransaction`.
+        "project:name" if old.is_null() => {
+            pieces.push(html(" created this project."));
+            "fa-pencil"
+        }
+        "project:name" => {
+            pieces.push(html(" renamed this project from "));
+            pieces.push(value(&text(old)?));
+            pieces.push(html(" to "));
+            pieces.push(value(&text(new)?));
+            pieces.push(html("."));
+            "fa-pencil"
+        }
+        "project:slugs" => {
+            slugs_title(old, new, &mut pieces)?;
+            "fa-tag"
+        }
+        // `PhabricatorProjectStatusTransaction`: `$old == 0`.
+        "project:status" => {
+            return Ok(if crate::project_manage::was_active(old)? {
+                pieces.push(html(" archived this project."));
+                ("fa-ban", Some("red"), pieces)
+            } else {
+                pieces.push(html(" activated this project."));
+                ("fa-check", Some("green"), pieces)
+            });
+        }
+        "project:locked" if phab_core::php::is_truthy(new) => {
+            pieces.push(html(" locked this project's membership."));
+            "fa-lock"
+        }
+        "project:locked" => {
+            pieces.push(html(" unlocked this project's membership."));
+            "fa-unlock"
+        }
+        // The default picture chosen again; the pictures' handles stay
+        // PHP's.
+        "project:image" if phab_core::php::is_truthy(old) && !phab_core::php::is_truthy(new) => {
+            pieces.push(html(" removed this project's image."));
+            "fa-photo"
+        }
+        // The description field (`PhabricatorStandardCustomFieldRemarkup`),
+        // with its change details' link.
+        "core:customfield"
+            if transaction
+                .metadata
+                .get("customfield:key")
+                .and_then(Value::as_str)
+                == Some(crate::project_manage::DESCRIPTION) =>
+        {
+            pieces.push(html(" edited Description."));
+            pieces.push(Piece::Html(format!(
+                " <a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
+                escape(transaction.phid.as_str())
+            )));
+            "fa-pencil"
+        }
         _ => return Err(PageError::Fallback("a project transaction not ported")),
     };
     Ok((icon, None, pieces))
+}
+
+/// The title of a policy transaction, after its author.
+fn policy_title(
+    transaction: &Transaction,
+    policies: &HashMap<String, String>,
+) -> Result<Piece, PageError> {
+    let what = match transaction.transaction_type.as_str() {
+        "core:view-policy" => "visibility",
+        "core:edit-policy" => "edit policy",
+        _ => "join policy",
+    };
+    let link = |value: &Value| -> Result<String, PageError> {
+        value
+            .as_str()
+            .and_then(|policy| policies.get(policy))
+            .cloned()
+            .ok_or(PageError::Fallback("policies Rust can't describe"))
+    };
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    Ok(Piece::Html(if transaction.metadata_flag("core.create") {
+        format!(" created this object with {what} \"{}\".", link(new)?)
+    } else {
+        format!(
+            " changed the {what} from \"{}\" to \"{}\".",
+            link(old)?,
+            link(new)?
+        )
+    }))
+}
+
+/// The title of a hashtag transaction, after its author
+/// (`PhabricatorProjectSlugsTransaction`, with the translations of
+/// `PhabricatorUSEnglishTranslation`).
+fn slugs_title(old: &Value, new: &Value, pieces: &mut Vec<Piece>) -> Result<(), PageError> {
+    let (Some(old), Some(new)) = (
+        crate::project_manage::strings(old),
+        crate::project_manage::strings(new),
+    ) else {
+        return Err(PageError::Fallback("an unusual project transaction"));
+    };
+    let added = crate::project_manage::minus(&new, &old);
+    let removed = crate::project_manage::minus(&old, &new);
+    // `renderValueList()` of the hashtags.
+    let list = |tags: &[String]| {
+        tags.iter()
+            .map(|tag| {
+                format!(
+                    "<span class=\"phui-timeline-value\">{}</span>",
+                    escape(&format!("#{tag}"))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = match (added.is_empty(), removed.is_empty()) {
+        (false, false) => format!(
+            " changed project hashtags, added {}; removed {}.",
+            list(&added),
+            list(&removed)
+        ),
+        (false, true) if added.len() == 1 => format!(" added a hashtag: {}.", list(&added)),
+        (false, true) => format!(" added hashtags: {}.", list(&added)),
+        (true, false) if removed.len() == 1 => {
+            format!(" removed a hashtag: {}.", list(&removed))
+        }
+        (true, false) => format!(" removed hashtags: {}.", list(&removed)),
+        (true, true) => return Err(PageError::Fallback("an empty list transaction")),
+    };
+    pieces.push(Piece::Html(text));
+    Ok(())
 }
 
 /// The title of a member or watcher edge transaction, after its author:

@@ -1525,6 +1525,17 @@ REALDATA_PAGES += [page for page in FEED_TAIL_PAGES if page not in REALDATA_PAGE
 # of other implementations and targets of a deleted step, seeded through
 # PHP by `seed-harbormaster-tail.py` once the other lists are compared:
 # `--viewer-pages harbormaster-tail <phsid>`, as admin and alice.
+# `wip/projects-tail`: project timelines with renames, hashtags,
+# descriptions, the status, the lock and the default picture, the advanced
+# search and the policy exceptions of a project alice sees but can't edit,
+# seeded through PHP by `seed-projects-tail.py` once the other lists are
+# compared: `--viewer-pages projects-tail <phsid>`, as admin and alice.
+PROJECTS_TAIL_PAGES = [
+    "/project/manage/6/", "/project/view/6/", "/tag/build_reviewers_co/", "/project/manage/7/",
+    "/project/view/7/", "/project/edit/7/", "/project/members/7/add/", "/project/picture/7/",
+    "/project/edit/6/", "/project/members/7/", "/project/query/advanced/", "/project/",
+    "/project/query/all/",
+]
 HARBORMASTER_TAIL_PAGES = [
     "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
     "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
@@ -1650,6 +1661,9 @@ VIEWER_PAGES = {
     # Not a viewer: Harbormaster's histories, after
     # `seed-harbormaster-tail.py`, as admin and alice.
     "harbormaster-tail": HARBORMASTER_TAIL_PAGES,
+    # Not a viewer: project histories and policy exceptions, after
+    # `seed-projects-tail.py`, as admin and alice.
+    "projects-tail": PROJECTS_TAIL_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

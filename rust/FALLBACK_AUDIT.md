@@ -729,6 +729,31 @@ What stays PHP's, and why:
 - `feed.for_email` without `lando.url`: install configuration (production has it).
 - Story types this fork never writes (the legacy `PhabricatorFeedStory*` classes) and comments on commits in the worker.
 
+## Projects' tail: what users do on projects (`wip/projects-tail`)
+
+From `rust-port` 5c8997635b. The 125 project sites are guards; what decides is what the real projects make users reach. The dump holds 38 projects (Mozilla's review groups, `secure-revision` and four BMO security groups): no subproject, milestone, space, subtype, custom field, workboard or project picture, icons `project` and `group`, colors `blue` and `red`, three projects visible only to `secure-revision`'s members, timelines with their creation, policies, icons, colors, members and descriptions only. So the "subprojects and milestones", "subtypes", "spaces" and "custom fields" guards are never reached by real data, and Mozilla's install doesn't use workboards (the fork removed them).
+
+Census, alice, admin, emilio and valentin on a fresh copy:
+
+- **Pages** (`fallback-sweep.py --only '/(project|tag)/'`: each project's view, profile, members, subprojects and Manage pages, its tag, the lists): 322 URLs, 0 fall back, before and after.
+- **What users do beyond the pages** (`fallback-sweep.py --projects`, new): for every project the edit, picture, subproject and milestone forms, the menu configuration, every dialog (members, join, leave, watch, unwatch, mail, archive, lock, subproject warning, removals of the first member and watcher) as pages and as workflow requests, then each viewer's writes one at a time in an order which leaves memberships as they were (join and leave, watch and unwatch, mail twice, archive twice, the edit form posted unchanged, then its description edited from a browser and restored), and the Conduit calls of arc, moz-phab, Lando and BMO's group sync (`project.search` by slugs, PHIDs, members, watchers, names, queries, builtin keys, with attachments; `project.query`; `project.edit` with members, descriptions and policies, and BMO's group creation). Before: 5,410 requests, 291 fall back: description changes 143 (every browser post: textareas send CRLF lines), the picture form 143, the advanced search 4, `project.edit` of a project the viewer can't see 1; with BMO's calls (alice and admin), `project.edit`'s policies 12 ("transactions not ported"). After: 5,452 requests, 156 fall back: the picture form 143, `project.edit` of projects the viewer can't see 7, policies which would exclude the actor 4, BMO's creation of a group with its policies 2.
+- **After a round of writes**: once those writes are made, the project pages fell back again for timelines Rust didn't draw: 572 of 1,288 requests (Manage pages with renames, hashtags, descriptions: "a project transaction not ported" 429; profiles' feed stories 143). After the timeline port: 143, the profiles' feed stories alone ("feed stories Rust can't render/load", `wip/feed-tail`'s area).
+
+Ported:
+
+1. **Descriptions from browsers** (`project_edit.rs`): the form's fields read as `getStr()` reads them (CRLF and CR become LF), and an emptied description (null: the transaction's new value, the `project_customfieldstorage` row deleted, `save_description()`).
+2. **The advanced search** (`/project/query/advanced/`, Phabricator style): the form alone, of the empty query PHP saves (the same `search_savedquery` row, a GET write) or of a saved query (`?query=`); builtin and named queries' forms stay PHP's.
+3. **Policy exceptions of root projects the viewer can't edit** on the edit form, the member and watcher dialogs and the picture form (as the archive dialog was).
+4. **`project.edit`'s `view`, `edit` and `join`** on existing root projects, validated as `validatePolicyTransaction()` validates them (see `edit.rs`), what BMO sends when a security group's policies change.
+5. **Project timelines in the Phabricator style** (`project_manage_page.rs`): renames, hashtags (with `PhabricatorUSEnglishTranslation`'s forms), descriptions (with "Show Details"), the status, the membership lock and the default picture chosen again.
+6. **A fix**: a project's new view policy didn't scramble the secrets of its attached files (`scrambleFileSecrets()`) on the web form; such edits now go to PHP, on the form and in Conduit.
+
+What stays PHP's, and why: the picture form (it lists `resources/builtin/projects/v3/` in `find`'s order, which depends on the PHP container's file system, and creates the builtin files and the icon-and-color picture with GD), pictures set (file handles), the creation of projects with policies (BMO, rarely), policies which would exclude the actor (PHP's validation error), `project.edit` on projects the viewer can't see (PHP's exception), subprojects, milestones, spaces, subtypes and custom fields (no real data), the forms of builtin and named advanced searches, the profiles' feed stories (`wip/feed-tail`). Sites: 125 → 128, 3,628 → 3,631 in all (new guards: files to scramble, policies Rust leaves to PHP, the advanced searches of builtin and named queries, unusual hashtag lists in timelines).
+
+Evidence: `parity/writes/projects-tail.json` (admin, 17 scenarios: 8 same, 9 left to PHP) and `projects-tail-alice.json` (6: 4 same, 2 left to PHP); `parity/web-writes/projects-tail-alice.json` (20: 19 same, 1 left to PHP: CRLF, emptied, unchanged and lone-CR descriptions, the advanced search with its saved row, the policy exceptions of an administrators-only and a group-only project on every form and dialog, as pages and workflow requests, a view policy with a private file); `seed-projects-tail.py` and page-compare's `projects-tail` list (Manage pages with every ported title, the policy exceptions, the advanced search).
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab65, fab67): writes 1237 / 20 / 0 (1257), web-writes 2230 / 67 / 0 (2297), verdicts == scenarios; page-compare alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 432 / 0 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT is D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

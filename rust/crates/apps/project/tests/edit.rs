@@ -12,7 +12,7 @@ const TOKEN: &str = "api-prprprprprprprprprprprprprpr";
 const NOW: i64 = 1_700_000_000;
 
 const DATABASES: &[&str] = &[
-    "project", "user", "policy", "spaces", "conduit", "auth", "herald", "worker", "search",
+    "project", "user", "policy", "spaces", "conduit", "auth", "herald", "worker", "search", "file",
 ];
 
 async fn call(context: &Context, method: &str, params: Value) -> Response {
@@ -600,9 +600,38 @@ async fn leaves_the_rest_to_php() {
                 json!([{"type": "description", "value": "See {F1}"}]),
             ),
         ),
+        // Policies which exclude the actor (PHP's validation error), of
+        // new projects, with a member change, given twice.
         (
             "project.edit",
-            edit(json!(1), json!([{"type": "view", "value": "users"}])),
+            edit(json!(1), json!([{"type": "edit", "value": "admin"}])),
+        ),
+        (
+            "project.edit",
+            json!({"transactions": [
+                {"type": "name", "value": "New"},
+                {"type": "view", "value": "users"},
+            ]}),
+        ),
+        (
+            "project.edit",
+            edit(
+                json!(1),
+                json!([
+                    {"type": "view", "value": "PHID-USER-alice"},
+                    {"type": "members.add", "value": ["PHID-USER-alice"]},
+                ]),
+            ),
+        ),
+        (
+            "project.edit",
+            edit(
+                json!(1),
+                json!([
+                    {"type": "join", "value": "admin"},
+                    {"type": "join", "value": "users"},
+                ]),
+            ),
         ),
         // Projects the viewer can't see, or edit.
         (
@@ -896,6 +925,56 @@ async fn writes_descriptions_and_members_by_username_like_php() {
             "PHID-PROJ-build 13 PHID-USER-bob 5 0 -".to_owned(),
             "PHID-PROJ-build 13 PHID-USER-carol 5 1 -".to_owned(),
             format!("PHID-PROJ-build 13 PHID-USER-nobody {NOW} 1 -"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn writes_policies_the_actor_keeps_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    answer(
+        &context,
+        "project.edit",
+        json!({"objectIdentifier": "PHID-PROJ-build", "transactions": [
+            {"type": "view", "value": "PHID-USER-alice"},
+            {"type": "edit", "value": "PHID-USER-alice"},
+            {"type": "join", "value": "obj.project.members"},
+        ]}),
+    )
+    .await
+    .get("object")
+    .expect("the object");
+    let row = |rest: &str| {
+        format!(
+            "{{\"core.groupID\":\"G\"}} PHID-USER-alice public PHID-USER-alice - 0 {CONDUIT} {NOW} {NOW} {rest}"
+        )
+    };
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy, joinPolicy) AS line \
+             FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["PHID-USER-alice PHID-USER-alice obj.project.members"]
+    );
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        [
+            format!(
+                "core:view-policy \"users\" \"PHID-USER-alice\" {}",
+                row("PHID-XACT-PROJ-")
+            ),
+            format!(
+                "core:edit-policy \"users\" \"PHID-USER-alice\" {}",
+                row("PHID-XACT-PROJ-")
+            ),
+            format!(
+                "core:join-policy \"users\" \"obj.project.members\" {}",
+                row("PHID-XACT-PROJ-")
+            ),
         ]
     );
 }
