@@ -52,11 +52,16 @@ impl LinkHandler for SelfObjects {
                     uri: [b"/p/", &user.user_name[..], b"/"].concat(),
                     closed: user.is_disabled,
                     reference_text: None,
+                    tag: None,
                 }
             }
             (prefix, id) => cx.resolved.objects.get(&(prefix, id))?.clone(),
         };
         let text = if embed { handle.link_name() } else { link };
+        if let (true, Some(tag)) = (cx.config().phui_tags, handle.tag.as_ref()) {
+            // `$handle->renderTag()->setPHID()->setHref($raw_uri)`.
+            return Some(crate::rules::object::shade_tag(&handle, link, text, tag));
+        }
         Some(handle::handle_tag(&handle, link, text))
     }
 }

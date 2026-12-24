@@ -55,10 +55,9 @@ pub fn render_phui_early(name: &[u8]) -> Markup {
 
 fn render_phui_marked(name: &[u8], color: Option<&[u8]>, spin: bool, mark: &[u8]) -> Markup {
     let mut class = [b"visual-only phui-icon-view phui-font-fa fa-", name].concat();
-    let mut extra: Vec<&[u8]> = Vec::new();
-    if let Some(color) = color {
-        extra.push(color);
-    }
+    // `implode(' ', array($color, 'ph-spin'))`: a spinning icon without a
+    // color keeps the empty color ("fa-bug  ph-spin").
+    let mut extra: Vec<&[u8]> = vec![color.unwrap_or_default()];
     if spin {
         extra.push(b"ph-spin");
     }

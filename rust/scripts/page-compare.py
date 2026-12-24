@@ -1538,6 +1538,11 @@ TRANSACTIONS_TAIL_VISITOR_PAGES = [f"/transactions/raw/PHID-XACT-DREV-{phid}/" f
     for kind in ("quote", "edit", "remove")]
 VISITOR_PAGES += TRANSACTIONS_TAIL_VISITOR_PAGES
 REALDATA_PAGES += ["/transactions/raw/PHID-XACT-DREV-s45lwryo7wo7vmq/"]
+# `wip/shared-tail`: the comments of `seed-shared-tail.py` (project tags,
+# links to revisions, Herald rules, repositories, commits and spinning
+# icons on D53; what stays PHP's on D52), seeded once the other lists are
+# compared, as alice and admin: `--viewer-pages shared-tail`.
+SHARED_TAIL_PAGES = ["/D53", "/D53/new/", "/D52"]
 # `wip/harbormaster-tail`: builds and buildables with their commands,
 # plans with behaviors, statuses and policies changed, a new plan, steps
 # of other implementations and targets of a deleted step, seeded through
@@ -1692,6 +1697,9 @@ VIEWER_PAGES = {
     "projects-tail": PROJECTS_TAIL_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
+    # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
+    # admin.
+    "shared-tail": SHARED_TAIL_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

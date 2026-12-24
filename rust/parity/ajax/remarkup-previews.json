@@ -432,5 +432,265 @@
    "__ajax__": "true",
    "__metablock__": "1"
   }
+ },
+ {
+  "name": "remarkuppreview: a project tag",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Reviewers: #build_reviewers."
+  }
+ },
+ {
+  "name": "remarkuppreview: a project tag written in capitals, and one which doesn't exist",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#Build_Reviewers and #no_such_project"
+  }
+ },
+ {
+  "name": "remarkuppreview: project tags, mentions and icons together",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{icon star} #frontend_reviewers @alice #build_reviewers D1 {icon bug spin}"
+  }
+ },
+ {
+  "name": "remarkuppreview: a project tag in a quote and a list",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "> #dom-core-reviewers\n\n- #layout-reviewers\n- D2"
+  }
+ },
+ {
+  "name": "remarkuppreview: a hashtag PHP normalizes",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#build__reviewers and #Build$Reviewers"
+  }
+ },
+ {
+  "name": "remarkuppreview: a hashtag of a hidden project",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#secure-revision and #bmo-core-security"
+  }
+ },
+ {
+  "name": "remarkuppreview: a link to a revision",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "See https://phabricator.test/D1 and http://phabricator.test/D2#inline-3."
+  }
+ },
+ {
+  "name": "remarkuppreview: links to revisions in brackets",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "[[ https://phabricator.test/D1 ]] and [[ https://phabricator.test/D1 | D1 here ]] and <https://phabricator.test/D2>"
+  }
+ },
+ {
+  "name": "remarkuppreview: a link to a hidden revision and a link to a user",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "https://phabricator.test/D51 and https://phabricator.test/p/alice/ and https://phabricator.test/@alice"
+  }
+ },
+ {
+  "name": "remarkuppreview: a spinning icon",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{icon bug spin} {icon bug spin color=red} {icon cog color=blue}"
+  }
+ },
+ {
+  "name": "preview: a project tag",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Reviewers: #build_reviewers."
+  }
+ },
+ {
+  "name": "preview: a project tag written in capitals, and one which doesn't exist",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#Build_Reviewers and #no_such_project"
+  }
+ },
+ {
+  "name": "preview: project tags, mentions and icons together",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{icon star} #frontend_reviewers @alice #build_reviewers D1 {icon bug spin}"
+  }
+ },
+ {
+  "name": "preview: a project tag in a quote and a list",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "> #dom-core-reviewers\n\n- #layout-reviewers\n- D2"
+  }
+ },
+ {
+  "name": "preview: a hashtag PHP normalizes",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#build__reviewers and #Build$Reviewers"
+  }
+ },
+ {
+  "name": "preview: a hashtag of a hidden project",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "#secure-revision and #bmo-core-security"
+  }
+ },
+ {
+  "name": "preview: a link to a revision",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "See https://phabricator.test/D1 and http://phabricator.test/D2#inline-3."
+  }
+ },
+ {
+  "name": "preview: links to revisions in brackets",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "[[ https://phabricator.test/D1 ]] and [[ https://phabricator.test/D1 | D1 here ]] and <https://phabricator.test/D2>"
+  }
+ },
+ {
+  "name": "preview: a link to a hidden revision and a link to a user",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "https://phabricator.test/D51 and https://phabricator.test/p/alice/ and https://phabricator.test/@alice"
+  }
+ },
+ {
+  "name": "preview: a spinning icon",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{icon bug spin} {icon bug spin color=red} {icon cog color=blue}"
+  }
+ },
+ {
+  "name": "remarkuppreview: Herald rules",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "H1, H2#x, H999 and {H3}"
+  }
+ },
+ {
+  "name": "remarkuppreview: repositories",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "rVCT, R1, R2, rNOPE and {rVCT}"
+  }
+ },
+ {
+  "name": "remarkuppreview: commits",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "rVCT152e0f67805823d528a774e975b081de4f64d19a, R1:504eed9cbfad, b50ab917138e and {rVCTcd825461a99b}"
+  }
+ },
+ {
+  "name": "preview: Herald rules",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "H1, H2#x, H999 and {H3}"
+  }
+ },
+ {
+  "name": "preview: repositories",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "rVCT, R1, R2, rNOPE and {rVCT}"
+  }
+ },
+ {
+  "name": "preview: commits",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "rVCT152e0f67805823d528a774e975b081de4f64d19a, R1:504eed9cbfad, b50ab917138e and {rVCTcd825461a99b}"
+  }
  }
 ]

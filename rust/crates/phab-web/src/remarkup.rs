@@ -17,7 +17,7 @@ use phab_app_herald as herald;
 use phab_app_project as project;
 use phab_core::{Config, Phid, PhidType};
 use phab_policy::Viewer;
-use phab_remarkup::objects::Preview;
+use phab_remarkup::objects::{HandleTag, Preview};
 use phab_remarkup::{
     Engine, FileObject, Highlighter, Markup, MentionedUser, Mode, ObjectHandle, Prepared,
     RepositoryRef, Resolved,
@@ -504,11 +504,21 @@ async fn render_phui_with<S: WebState>(
         .iter()
         .map(|text| engine.prepare(text.as_bytes(), Mode::Html))
         .collect();
+    // `#hashtag`s Rust finds as PHP normalizes them
+    // (`PhabricatorSlug::normalizeProjectSlug()`): others are PHP's.
+    if prepared.iter().any(|text| {
+        text.object_references()
+            .iter()
+            .any(|(prefix, id)| *prefix == "#" && !is_plain_hashtag(id))
+    }) {
+        return Err(unsupported());
+    }
     let resolved = resolve(state, viewer, &prepared).await?;
-    // References to revisions render as PHP's tags; other objects are
-    // PHP's.
-    if resolved.objects.keys().any(|(prefix, _)| *prefix != "D")
-        || !resolved.handles.is_empty()
+    // References to revisions, Herald rules, repositories and commits,
+    // and root projects render as PHP's tags; other objects are PHP's.
+    if resolved.objects.iter().any(|((prefix, _), handle)| {
+        !(matches!(*prefix, "D" | "H" | "r" | "R" | "") || *prefix == "#" && handle.tag.is_some())
+    }) || !resolved.handles.is_empty()
         || !resolved.files.is_empty()
         || !resolved.repositories.is_empty()
     {
@@ -556,6 +566,21 @@ async fn render_phui_with<S: WebState>(
         .collect()
 }
 
+/// Whether `PhabricatorSlug::normalizeProjectSlug()` of the hashtag `id`
+/// is its lowercase (ASCII letters, digits, `-`, `.` and single inner
+/// `_`), so that Rust's lookup by lowercase slug finds what PHP finds.
+fn is_plain_hashtag(id: &[u8]) -> bool {
+    !id.is_empty()
+        && id
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
+        && !id.starts_with(b"_")
+        && !id.ends_with(b"_")
+        && !id.windows(2).any(|pair| pair == b"__")
+        && id != b"."
+        && id != b".."
+}
+
 /// An output of [`render_phui_with()`], or why PHP's would differ: views
 /// Rust doesn't draw like PHP, navigation sequences and code blocks
 /// without PHP's cache (`code`), code PHP hasn't highlighted (`missing`).
@@ -577,6 +602,8 @@ fn checked_output(
         "class=\"remarkup-object",
         "class=\"remarkup-project",
         "class=\"remarkup-mention",
+        // Links to objects other than revisions (users).
+        "class=\"remarkup-handle",
         "<iframe",
         "<video",
         "<audio",
@@ -799,6 +826,31 @@ pub(crate) async fn render_phui_uncached<S: WebState>(
     Ok(crate::phui::div("phabricator-remarkup", &output))
 }
 
+/// `RemarkupProcessConduitAPIMethod`: each of `texts` marked up by one
+/// engine of `config` without the markup cache (`markupText()`), as PHP's
+/// Conduit method renders them: Phabricator's rules as `PHUITagView`s and
+/// icons, code blocks highlighted now, block views rendered now, and the
+/// metadata IDs of their views numbered by the call's one static response
+/// (block 0), text after text. What the pages leave to PHP (objects other
+/// than revisions, files, images, mentions PHP marks) is a fallback.
+pub async fn render_conduit<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    config: phab_remarkup::Config,
+) -> Result<Vec<String>, PageError> {
+    let mut code = CachedCode::default();
+    if let Ok(engine) = crate::syntax::engine(state.config()) {
+        code.highlight_missing(engine);
+    }
+    let mut outputs = render_phui_with(state, viewer, texts, (true, Some(&code)), config).await?;
+    let mut resources = crate::phui::Resources::new(0);
+    for output in &mut outputs {
+        number_marks(&mut resources, output);
+    }
+    Ok(outputs)
+}
+
 /// The metadata IDs (`data-meta`) of a cached rendering, in order.
 fn data_meta_ids(output: &str) -> Vec<String> {
     let mut ids = Vec::new();
@@ -893,8 +945,29 @@ pub(crate) fn number_all_marks(
             rest = &after[end + 1..];
         }
         marks.sort_by_key(|(number, _, _)| *number);
-        for (_, target, mark) in marks {
-            let id = if target == "icon" {
+        let tagged: Vec<bool> = (0..marks.len())
+            .map(|at| {
+                marks
+                    .get(at + 1)
+                    .is_some_and(|next| next.1.starts_with('~'))
+            })
+            .collect();
+        for ((_, target, mark), tagged) in marks.into_iter().zip(tagged) {
+            if tagged {
+                // A handle tag's icon: `render()` takes the tag's
+                // attributes (its resources) before its content.
+                resources.require("phui-tag-view-css");
+                resources.init_behavior("phui-hovercards");
+            }
+            let id = if let Some(phid) = target.strip_prefix('~') {
+                // A handle tag's hovercard (`renderTag()`), after its icon:
+                // no context object.
+                resources.require("phui-tag-view-css");
+                resources.init_behavior("phui-hovercards");
+                resources.add_metadata(serde_json::json!({
+                    "hovercardSpec": { "objectPHID": phid },
+                }))
+            } else if target == "icon" {
                 resources.require("phui-icon-view-css");
                 resources.require("phui-font-icon-base-css");
                 resources.require("font-fontawesome");
@@ -1013,6 +1086,11 @@ fn revision_handle(revision: &storage::Revision) -> ObjectHandle {
         uri: format!("/{monogram}").into_bytes(),
         closed: revision.is_closed(),
         reference_text: None,
+        // `renderTag()`: the type's icon, the default color.
+        tag: Some(HandleTag {
+            icon: b"fa-cog".to_vec(),
+            color: b"blue".to_vec(),
+        }),
     }
 }
 
@@ -1096,8 +1174,28 @@ async fn resolve_projects<S: WebState>(
         .iter()
         .map(|project| (&project.phid, project))
         .collect();
+    let icons = project::typeahead::Icons::load(state.config());
     let handle = |project: &project::Project| {
         let name = project.display_name(graph.parent(project));
+        // `renderTag()` of root projects: their icon and color
+        // (`getDisplayIconIcon()`, `getDisplayColor()`; an empty color is
+        // the handle's default, blue).
+        let tag = match icons.display_icon(project) {
+            Some(serde_json::Value::String(icon))
+                if project.parent_phid.is_none() && icon.starts_with("fa-") =>
+            {
+                let color = if project.color.is_empty() {
+                    "blue"
+                } else {
+                    project.color.as_str()
+                };
+                Some(HandleTag {
+                    icon: icon.into_bytes(),
+                    color: color.as_bytes().to_vec(),
+                })
+            }
+            _ => None,
+        };
         ObjectHandle {
             phid: project.phid.as_str().to_owned(),
             name: name.clone().into_bytes(),
@@ -1105,6 +1203,7 @@ async fn resolve_projects<S: WebState>(
             uri: project.uri().into_bytes(),
             closed: project.is_archived(),
             reference_text: None,
+            tag,
         }
     };
     for (id, slug) in written {
@@ -1157,6 +1256,7 @@ async fn resolve_users<S: WebState>(
                 uri: format!("/p/{}/", user.user_name).into_bytes(),
                 closed: user.is_disabled,
                 reference_text: None,
+                tag: None,
             },
         );
     }
@@ -1172,6 +1272,7 @@ fn repository_handle(repository: &Repository) -> ObjectHandle {
         uri: repository.uri().into_bytes(),
         closed: !repository.is_tracked(),
         reference_text: None,
+        tag: None,
     }
 }
 
@@ -1302,6 +1403,7 @@ async fn resolve_commits<S: WebState>(
                 // A rewritten commit shows its name rather than what was
                 // written (T11522).
                 reference_text: commit.is_unreachable.then(|| name.into_bytes()),
+                tag: None,
             },
         );
     }
@@ -1430,6 +1532,7 @@ fn file_handle(file: &files::File) -> ObjectHandle {
         uri: format!("/{monogram}").into_bytes(),
         closed: false,
         reference_text: None,
+        tag: None,
     }
 }
 
@@ -1569,6 +1672,7 @@ async fn resolve_herald_rules<S: WebState>(
             uri: format!("/{monogram}").into_bytes(),
             closed: rule.is_disabled,
             reference_text: None,
+            tag: None,
         };
         for (written, _) in ids.iter().filter(|(_, number)| *number == rule.id) {
             resolved
@@ -1610,6 +1714,7 @@ async fn resolve_spaces<S: WebState>(
             uri: format!("/{monogram}").into_bytes(),
             closed: space.is_archived,
             reference_text: None,
+            tag: None,
         };
         for (written, _) in ids.iter().filter(|(_, number)| *number == space.id) {
             resolved

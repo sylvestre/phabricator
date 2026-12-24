@@ -6,7 +6,7 @@ use pcre2::bytes::Regex;
 
 use crate::engine::Context;
 use crate::markup::{self, Content, Markup};
-use crate::objects::{ObjectHandle, ObjectMention, ReferenceKind};
+use crate::objects::{HandleTag, ObjectHandle, ObjectMention, ReferenceKind};
 use crate::preg;
 use crate::rule::{self, InlineRule};
 
@@ -156,10 +156,12 @@ impl ObjectRule {
     }
 
     /// Whether references render as PHP's `PHUITagView`s
-    /// (`renderHovertag()`): with `phui_tags`, for the rules whose handles
-    /// Rust names as PHP does (revisions).
+    /// (`renderHovertag()`): with `phui_tags`, for the rules which render
+    /// PHP's default object tags (not project tags nor file embeds; the
+    /// pages leave the objects whose handles Rust doesn't name like PHP to
+    /// PHP).
     fn renders_phui_tags(&self, cx: &Context<'_>) -> bool {
-        cx.config().phui_tags && self.prefix == "D"
+        cx.config().phui_tags && self.style == Style::Object && self.embed_style == Embed::Default
     }
 
     /// `renderObjectRefForAnyMedia()`.
@@ -195,6 +197,13 @@ impl ObjectRule {
         }
         if self.renders_phui_tags(cx) {
             return hovertag(cx, &text, &href, handle);
+        }
+        // `ProjectRemarkupRule::renderObjectRef()`: `renderTag()`, with
+        // its hovercard.
+        if let (true, Style::Project, Some(tag)) =
+            (cx.config().phui_tags, self.style, handle.tag.as_ref())
+        {
+            return shade_tag(handle, &handle.uri, &handle.link_name().to_vec(), tag);
         }
         match self.style {
             Style::Object => object_tag(&text, &href, handle),
@@ -262,6 +271,42 @@ fn hovertag(cx: &mut Context<'_>, text: &[u8], href: &[u8], handle: &ObjectHandl
         &[
             ("href", Some(href)),
             ("class", Some(b"phui-tag-view phui-tag-type-object ")),
+            ("data-sigil", Some(b"hovercard")),
+            ("data-meta", Some(meta.as_bytes())),
+        ],
+        Content::One(&core),
+    )
+}
+
+/// `PhabricatorObjectHandle::renderTag()` with `setPHID()`: a shade
+/// `PHUITagView` with the handle's icon and color, rendered by
+/// `restore()`: its icon's metadata first, then its hovercard's (a late
+/// mark, without the engine's context object).
+pub fn shade_tag(handle: &ObjectHandle, href: &[u8], name: &[u8], tag: &HandleTag) -> Markup {
+    // `HandleTag`s hold Font Awesome icons (`fa-…`).
+    let icon = tag.icon.strip_prefix(b"fa-").unwrap_or(&tag.icon);
+    let icon = crate::rules::icon::render_phui(icon, None, false);
+    let core = markup::tag(
+        "span",
+        &[("class", Some(b"phui-tag-core "))],
+        Content::List(&[Some(icon), Some(Markup::text(name))]),
+    );
+    let class = [
+        &b"phui-tag-view phui-tag-type-shade phui-tag-"[..],
+        &tag.color,
+        b" phui-tag-shade phui-tag-icon-view ",
+    ]
+    .concat();
+    let meta = format!(
+        "{mark}~{}{mark}",
+        handle.phid,
+        mark = char::from(crate::storage::META_MARK)
+    );
+    markup::tag(
+        "a",
+        &[
+            ("href", Some(href)),
+            ("class", Some(&class)),
             ("data-sigil", Some(b"hovercard")),
             ("data-meta", Some(meta.as_bytes())),
         ],

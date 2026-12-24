@@ -25,6 +25,13 @@ pub const OBJECT_MARK: &str = "object";
 static TOKEN: Pattern = Pattern::new(r"\x01\d+Z");
 static META: Pattern = Pattern::new(r"\x02((?:PHID-|icon)[^\x02:]*)\x02");
 
+/// The marks of the hovercards of the tags whose icon renders first
+/// (`PHUITagView::getTagContent()` before `javelin_tag()` numbers the
+/// tag's metadata): `\x02~PHID-...\x02`, numbered after the other marks
+/// of the same stored value, without the engine's context object (handle
+/// tags: project tags, links to objects).
+static LATE_META: Pattern = Pattern::new(r"\x02(~PHID-[^\x02:]*)\x02");
+
 /// The stored values, in the order they were stored.
 #[derive(Debug, Default, Clone)]
 pub struct BlockStorage {
@@ -66,7 +73,7 @@ impl BlockStorage {
             if !content.contains(&META_MARK) {
                 return content;
             }
-            preg::replace_callback(&META, &content, |groups| {
+            let mut mark = |groups: &preg::Groups<'_>| {
                 metas += 1;
                 [
                     format!("\x02{metas}:").as_bytes(),
@@ -74,7 +81,9 @@ impl BlockStorage {
                     &[META_MARK],
                 ]
                 .concat()
-            })
+            };
+            let content = preg::replace_callback(&META, &content, &mut mark);
+            preg::replace_callback(&LATE_META, &content, &mut mark)
         };
         for value in &self.entries {
             let content = expand(&number(prepare(value)), &expanded);
