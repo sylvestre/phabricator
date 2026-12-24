@@ -8691,3 +8691,40 @@ other apps" and "Workers" in the audit, ranked by what real use asks (`fallback-
   public fab65 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
   D9115's. `worker-parity.py --search 5`: 72 same, 1 left to PHP. Workspace tests with MySQL
   2206 passed / 0 failed (2206 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Shared rendering and remarkup's tail)
+
+Branch `wip/shared-tail`, from `rust-port` 11f5061a57 (merged with a5e1acf310): the "Shared"
+fallbacks of FALLBACK_AUDIT.md. Pages give few shared reasons of their own (Harbormaster's log
+pages, generic policy exceptions, settings panels' workflow requests); the shared traffic is
+remarkup.
+
+- **Census** (`fallback-sweep.py --remarkup`, new: every summary, test plan, comment and inline
+  comment of the data, 437 texts, through both preview endpoints as alice, admin, emilio and
+  valentin and `remarkup.process` as alice and admin, plus a probe per construct; and
+  `fallback-tally.py`, new, which counts a sweep's reasons by area): before 5,244 requests, 714
+  fall back (338 of 1,748 URLs; `remarkup.process` "remarkup Phabricator's rules render" 606);
+  after 52 (18 URLs: probes of builds, handles, external images and links to users, and one
+  comment naming a build).
+- **Ported**: `remarkup.process` through the pages' Phabricator-style rendering (the request's
+  viewer, metadata numbered across contents as PHP's one response); project tags as PHP's shade
+  tags with icon and color; links to revisions as tags; Herald rules, repositories, commits and
+  files as PHP's references; image embeds as lightboxable links with their metadata; a spinning
+  icon without a color as PHP's `fa-bug  ph-spin` (a DIFFERENT).
+- **Left to PHP**: builds and handles, links to users, external images, image links, hidden files
+  (an attachment may show them to PHP), unreachable commits, hashtags PHP rewrites, custom
+  highlighters; revision pages whose comments embed files still go to PHP for their curtain
+  ("referenced files").
+- New: `parity/writes/remarkup-process.json` (59: 51 same, 8 left to PHP),
+  `remarkup-process-alice.json` (15: 12 / 3), 20 new entries in
+  `parity/ajax/remarkup-previews.json` (80 as admin and alice: 68 same, 12 left to PHP),
+  `seed-shared-tail.py` and page-compare's `shared-tail` list.
+- **Checks** (release build of the branch merged with `rust-port` a5e1acf310): full
+  `parity-all.sh` on two fresh copies (fab73, fab74): writes 1517 / 39 / 0 (1556: remarkup-process
+  51 / 8 / 0, remarkup-process-alice 12 / 3 / 0), web-writes 2305 / 73 / 0 (2378), verdicts ==
+  scenarios. page-compare on a fresh fab70: alice 861 / 5 / 4, admin 923 / 11 / 4, common
+  64 / 15 / 0, after `seed-herald-tail.py` `realdata` 448 / 0 / 4, after `seed-shared-tail.py`
+  `shared-tail` 2 / 1 / 0 as alice and as admin; on a fresh public fab71 anonymous 61 / 0 / 0,
+  `realdata-anonymous` 739 / 0 / 5, `shared-tail` as a visitor 3 / 0 / 0; every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2213
+  passed / 0 failed of 2213 announced, nginx routing ok, fmt and clippy clean.

@@ -1,8 +1,9 @@
 //! The Phabricator rules, with objects resolved by hand.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
-use phab_remarkup::objects::Preview;
+use phab_remarkup::objects::{HandleTag, Preview};
 use phab_remarkup::{
     Config, FileObject, Highlighter, Markup, MentionedUser, Mode, ObjectHandle, RepositoryRef,
     Resolved, phabricator,
@@ -432,7 +433,7 @@ fn files_embed() {
     );
     let full = html("{F7, size=full, alt=\"A shot\", layout=right, float}");
     assert!(
-        full.contains("width=\"800\" height=\"400\" alt=\"A shot\""),
+        full.contains("height=\"400\" width=\"800\" alt=\"A shot\""),
         "{full}"
     );
     assert!(
@@ -603,4 +604,81 @@ fn phui_tags_render_revision_references_as_object_tags() {
          data-sigil=\"hovercard\" data-meta=\"\x021:PHID-USER-alice\x02\"><span \
          class=\"phui-tag-core phui-tag-color-person\">@Alice</span></a>.</p>"
     );
+}
+
+/// With `phui_tags`, project tags and links to revisions are their
+/// handles' tags (`renderTag()`), rendered by `restore()`: the icon's
+/// metadata first, then the hovercard's (a late `~` mark, without the
+/// context object). Handles without a tag keep the Rust interface's look,
+/// which the pages leave to PHP.
+#[test]
+fn phui_tags_render_handle_tags() {
+    let engine = phabricator::engine(Config {
+        phui_tags: true,
+        ..config()
+    });
+    let mut resolved = resolved();
+    for handle in resolved.objects.values_mut() {
+        handle.tag = Some(HandleTag {
+            icon: b"fa-users".to_vec(),
+            color: b"violet".to_vec(),
+        });
+    }
+    let prepared = engine.prepare(
+        b"#Firefox-Build {icon bug spin} https://phabricator.test/D12",
+        Mode::Html,
+    );
+    let output = engine.finish(prepared, resolved).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    assert_eq!(
+        output,
+        "<p><a href=\"/tag/firefox-build/\" class=\"phui-tag-view phui-tag-type-shade \
+         phui-tag-violet phui-tag-shade phui-tag-icon-view \" data-sigil=\"hovercard\" \
+         data-meta=\"\x025:~PHID-PROJ-1\x02\"><span class=\"phui-tag-core \"><span \
+         class=\"visual-only phui-icon-view phui-font-fa fa-users\" data-meta=\"\x024:icon\x02\" \
+         aria-hidden=\"true\"></span>Firefox Build</span></a> <span class=\"visual-only \
+         phui-icon-view phui-font-fa fa-bug  ph-spin\" data-meta=\"\x021:icon\x02\" \
+         aria-hidden=\"true\"></span> <a href=\"https://phabricator.test/D12\" \
+         class=\"phui-tag-view phui-tag-type-shade phui-tag-violet phui-tag-shade \
+         phui-tag-icon-view \" data-sigil=\"hovercard\" data-meta=\"\x023:~PHID-DREV-12\x02\">\
+         <span class=\"phui-tag-core \"><span class=\"visual-only phui-icon-view phui-font-fa \
+         fa-users\" data-meta=\"\x022:icon\x02\" aria-hidden=\"true\"></span>\
+         https://phabricator.test/D12</span></a></p>"
+    );
+}
+
+/// As PHP's pages render them, image embeds are `lightboxable` links
+/// (`renderImageFile()`), their metadata the next object mark: the
+/// caller numbers it, then decodes the hex-encoded values.
+#[test]
+fn phui_tags_render_lightboxable_images() {
+    let engine = phabricator::engine(Config {
+        phui_tags: true,
+        ..config()
+    });
+    let prepared = engine.prepare(b"{F7}", Mode::Html);
+    let output = engine.finish(prepared, resolved()).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    let hex = |value: &str| -> String {
+        value.bytes().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+    };
+    let meta = format!(
+        "\x02object1:lightbox:{}.{}.{}.{}.{}\x02",
+        hex("PHID-FILE-7"),
+        hex("/file/data/key/PHID-FILE-7/shot.png"),
+        hex("/file/download/key/PHID-FILE-7/shot.png"),
+        hex("Screenshot"),
+        hex("F7"),
+    );
+    assert!(
+        output.contains(&format!(
+            "class=\"phabricator-remarkup-embed-image\" data-sigil=\"lightboxable\" \
+             data-meta=\"{meta}\"><img src=\"/file/xform/preview/PHID-FILE-7/key/\""
+        )),
+        "{output}"
+    );
+    assert!(!output.contains("target=\"_blank\""), "{output}");
 }

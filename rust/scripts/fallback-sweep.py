@@ -1755,6 +1755,124 @@ def feed_requests():
     return gets, ajax, conduit, writes
 
 
+# Texts of each remarkup construct (`--remarkup`), beside the real texts:
+# what users type which the real sample may not hold. `{F1}`, `D1`,
+# `@alice` and `#` name objects of every copy.
+REMARKUP_PROBES = [
+    ("icon", "{icon star} and {icon check color=green}"),
+    ("navigation", "{nav icon=home, name=Home > Projects}"),
+    ("keystroke", "{key Ctrl Alt Del}"),
+    ("mention", "@alice and @admin"),
+    ("mention of nobody", "@nobody_here"),
+    ("project tag", "#{project}"),
+    ("project tag of nothing", "#no_such_project_tag"),
+    ("revision", "D1 and D2#comment"),
+    ("revision embed", "{D1}"),
+    ("file", "F1"),
+    ("file embed", "{F1}"),
+    ("file embed options", "{F1, size=full, alt=\"x\"}"),
+    ("repository", "R1 and rMOZ"),
+    ("commit", "rMOZ1234567890ab"),
+    ("Herald rule", "H1"),
+    ("paste", "P1"),
+    ("task", "T1"),
+    ("build", "B1"),
+    ("handle", "{{phid}}"),
+    ("image", "{img https://example.com/a.png}"),
+    ("link", "[[ /D1 | the first ]] and [[ https://example.com | out ]]"),
+    ("markdown link", "[out](https://example.com) and <https://example.com>"),
+    ("bare link", "https://example.com/x?y=1 and mailto:a@example.com"),
+    ("javascript link", "[[ javascript:alert(1) | x ]]"),
+    ("code block", "```lang=rust\nfn main() {}\n```"),
+    ("code block of text", "```\nplain\n```"),
+    ("code block with name", "```name=a.c, lines=5\nint x;\n```"),
+    ("indented code", "  indented\n  code"),
+    ("quote", "> quoted\n> text"),
+    ("reply", ">>! In D1#2, @alice wrote:\n> quoted"),
+    ("table", "| a | b |\n|---|---|\n| 1 | 2 |"),
+    ("HTML table", "<table><tr><th>a</th></tr><tr><td>1</td></tr></table>"),
+    ("note", "NOTE: a note\n\nWARNING: a warning\n\n(IMPORTANT) important"),
+    ("header", "= Title =\n\n== Sub ==\n\n# Markdown"),
+    ("list", "- a\n  - b\n# one\n# two\n[ ] todo\n[x] done"),
+    ("emphasis", "**b** //i// `m` ~~d~~ __u__ !!h!!"),
+    ("rule", "a\n\n---\n\nb"),
+    ("literal", "%%%literal **x**%%%"),
+    ("countdown", "{C1}"),
+    ("emoji", ":smile: and :thumbsup:"),
+    ("bugzilla", "bug 1234 and Bug 1234 comment 5"),
+    ("anchor", "{anchor #here}"),
+    ("interpreter", "cowsay{{{moo}}}"),
+    ("HTML", "<b>x</b> & <script>alert(1)</script>"),
+    ("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+    ("self link", "https://phabricator.test/D1 and http://phabricator.test/F1"),
+]
+
+
+def remarkup_requests():
+    """The texts of `--remarkup`: every revision summary and test plan,
+    every comment and inline comment of revisions (labelled by their
+    source and ID: the census keeps no text), then `REMARKUP_PROBES`."""
+    import base64
+    texts = []
+    revisions = "phabricator_differential.differential_revision"
+    comments = ("phabricator_differential.differential_transaction_comment "
+                "WHERE isDeleted = 0 AND changesetID IS ")
+    for label, column, table in (
+            ("summary", "summary", revisions),
+            ("test plan", "testPlan", revisions),
+            ("comment", "content", comments + "NULL"),
+            ("inline comment", "content", comments + "NOT NULL")):
+        for row in query(f"SELECT id, TO_BASE64({column}) FROM {table}"):
+            if len(row) < 2:
+                continue
+            text = base64.b64decode(row[1].replace("\\n", "")).decode("utf-8", "replace")
+            if text.strip():
+                texts.append((label, f"{label}:{row[0]}", text))
+    project = query("SELECT primarySlug FROM phabricator_project.project "
+                    "WHERE primarySlug IS NOT NULL ORDER BY id LIMIT 1")
+    phid = query("SELECT phid FROM phabricator_user.user ORDER BY id LIMIT 1")
+    for name, text in REMARKUP_PROBES:
+        text = text.replace("{project}", project[0][0] if project else "x")
+        text = text.replace("{phid}", phid[0][0] if phid else "PHID-USER-x")
+        texts.append(("probe", f"probe:{name}", text))
+    return texts
+
+
+def ask_remarkup(viewers, minted, jobs):
+    """Each text of `remarkup_requests()` as each viewer's browser previews
+    it (`/transactions/remarkuppreview/`, `/differential/preview/`) and as
+    `remarkup.process` renders it (the Differential and feed contexts):
+    `(viewer, kind, url, status, reason)` rows, the URL naming the text's
+    label."""
+    texts = remarkup_requests()
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    api = api_tokens(users)
+    print(f"{len(texts)} texts", file=sys.stderr)
+    results = []
+    posts, labels = [], []
+    for viewer in users:
+        for kind, label, text in texts:
+            for path in ("/transactions/remarkuppreview/", "/differential/preview/"):
+                body = urllib.parse.urlencode({
+                    "__ajax__": "true", "__metablock__": "1", "text": text,
+                    "__csrf__": tokens[viewer]})
+                posts.append((path, minted[viewer], body, tokens[viewer]))
+                labels.append((viewer, kind, f"POST {path} {label}"))
+    for (viewer, kind, url), (status, reason) in zip(labels, ask_rust(posts, jobs)):
+        results.append((viewer, kind, url, status, reason))
+    # Conduit as the first two users: its viewer only changes what
+    # references show.
+    for viewer in users[:2]:
+        for kind, label, text in texts:
+            for context in ("differential", "feed"):
+                status, reason, _ = conduit_rust(
+                    "remarkup.process", {"context": context, "contents": [text]}, api[viewer])
+                results.append((viewer, kind, f"remarkup.process {context} {label}",
+                                status, reason))
+    return results
+
+
 def ask_feed(viewers, minted, jobs):
     """Asks `feed_requests()` of every viewer: `(viewer, kind, url,
     status, reason)` rows."""
@@ -3268,6 +3386,9 @@ def main():
     parser.add_argument("--system", action="store_true",
                         help="the pages, dialogs, search box posts and Conduit calls of the "
                         "administration and infrastructure applications instead")
+    parser.add_argument("--remarkup", action="store_true",
+                        help="the previews and remarkup.process of every revision text, "
+                        "comment and inline comment, and of a text per construct, instead")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -3352,6 +3473,11 @@ def main():
         urls = sorted({r[2] for r in results})
     elif args.system:
         results = ask_system(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
+        urls = sorted({r[2] for r in results})
+    elif args.remarkup:
+        results = ask_remarkup(viewers, minted, args.jobs)
         if args.only:
             results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})

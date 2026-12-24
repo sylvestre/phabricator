@@ -81,6 +81,19 @@ pub struct ObjectHandle {
     /// What a reference shows instead of the text as written
     /// (`getObjectNameText()`), like the name of a rewritten commit.
     pub reference_text: Option<Vec<u8>>,
+    /// What `renderTag()` shows (`getIcon()`, `getTagColor()`), for the
+    /// handles whose tags Rust draws as PHP's `PHUITagView`s with
+    /// `phui_tags`: project tags and links to revisions.
+    pub tag: Option<HandleTag>,
+}
+
+/// The icon and color of a handle's tag (`PhabricatorObjectHandle::renderTag()`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandleTag {
+    /// The icon, like `fa-users`.
+    pub icon: Vec<u8>,
+    /// The color, like `blue`.
+    pub color: Vec<u8>,
 }
 
 impl ObjectHandle {

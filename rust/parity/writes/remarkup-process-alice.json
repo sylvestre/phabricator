@@ -1,0 +1,177 @@
+[
+ {
+  "name": "remarkup.process (differential): a revision",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "See D1 and D2#comment-1, not D999999."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a secure revision",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "D51 and {D51}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): mentions",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "@alice and @admin, @nobody_here."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): mentions in several texts",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "@alice",
+    "@bob D1",
+    "{icon star} @carol"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): navigation and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{icon star}\n\n{nav Home > {icon x}}",
+    "{nav name=a > b}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Review Helper",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "---\nreviewhelper:\n  severity: major\n  category: correctness\n---\nThe body, with `code` and D1.",
+    "---\nreviewhelper:\n  severity: nit\n  category: maintainability\n---\nA nit."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): repositories and their embeds",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "rVCT, R1, R2, R3, rNOPE",
+    "{rVCT} {R2}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): commits",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "rVCT152e0f67805823d528a774e975b081de4f64d19a and R1:504eed9cbfad",
+    "b50ab917138e and 9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+    "R2:a0b1c2d3e4f5 and {rVCTcd825461a99b} and deadbeef12345"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Herald rules",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "H1, H2#x and H999 and {H3}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): projects, mentions and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{icon star} #frontend_reviewers @alice",
+    "#Build_Reviewers D1 {icon bug spin} #no_such_project"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): hidden projects",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "#secure-revision and #bmo-core-security"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): links to revisions",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "See https://phabricator.test/D1 and http://phabricator.test/D2#inline-3.",
+    "[[ https://phabricator.test/D1 ]] and [[ https://phabricator.test/D1 | here ]] and <https://phabricator.test/D2>",
+    "https://phabricator.test/D51 and https://phabricator.test/D999999"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): references to files and images among tags",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a hidden file",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F42} and F43"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): handles",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{PHID-USER-zzzzzzzzzzzzzzzzzzzz} {PHID-DREV-edjtusnk22iepdwjfktk}"
+   ]
+  },
+  "result": true
+ }
+]

@@ -1,43 +1,24 @@
 //! `remarkup.process` (`RemarkupProcessConduitAPIMethod`): texts rendered
 //! as HTML by the remarkup engine of a context, for the caller.
 //!
-//! The Rust engine renders the rules of libphutil like PHP (its test
-//! corpus and random documents are checked against PHP), but styles
-//! Phabricator's own rules (mentions, object tags, icons, embeds...) for
-//! the Rust interface. So each text is rendered twice: by the pages'
-//! engine, with the references the viewer can see resolved
-//! (`phab_web::remarkup`), and by an engine with only the libphutil
-//! rules and the Bugzilla links of moz-extensions, which render like PHP.
-//! When both agree, no other rule changed the text and the HTML is
-//! PHP's. Left to PHP: texts on which they differ, references to
-//! applications whose rules are not ported (builds, credentials, events,
-//! dashboard panels) and handles of objects the pages don't resolve, code
-//! blocks PHP highlights (with Pygments, its lexers or a custom
-//! highlighter engine), and values of unusual types.
-
-use std::sync::{Arc, Mutex, PoisonError};
+//! The texts render as the pages of the Phabricator style render a
+//! one-off without the markup cache (`phab_web::remarkup::render_conduit`):
+//! libphutil's rules as PHP's (its test corpus and random documents are
+//! checked against PHP), Phabricator's as PHP's `PHUITagView`s and icons
+//! with the references the viewer can see resolved, code blocks
+//! highlighted by the configuration's engine, and the metadata IDs of
+//! their views numbered by the call's one static response (`0_0`, `0_1`,
+//! … across the texts). Left to PHP: references to applications whose
+//! rules are not ported (builds, events, dashboard panels) and handles of
+//! objects the pages don't resolve, what the pages leave to PHP (objects
+//! other than revisions, files and images, mentions PHP marks), code
+//! blocks of a custom highlighter engine, and values of unusual types.
 
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture, Registry};
 use phab_core::{Config, Phid, PhidType};
 use phab_db::Database;
-use phab_remarkup::blocks::code::Code;
-use phab_remarkup::blocks::default::Paragraph;
-use phab_remarkup::blocks::header::Header;
-use phab_remarkup::blocks::html_table::HtmlTable;
-use phab_remarkup::blocks::list::List;
-use phab_remarkup::blocks::literal::Literal;
-use phab_remarkup::blocks::note::Note;
-use phab_remarkup::blocks::quoted::{Quotes, Reply};
-use phab_remarkup::blocks::rule::HorizontalRule;
-use phab_remarkup::blocks::table::SimpleTable;
 use phab_remarkup::preg::{self, Pattern};
-use phab_remarkup::rules::bugzilla::BugzillaLink;
-use phab_remarkup::rules::document_link::DocumentLink;
-use phab_remarkup::rules::escape::EscapeRemarkup;
-use phab_remarkup::rules::hyperlink::Hyperlink;
-use phab_remarkup::rules::monospace::Monospace;
-use phab_remarkup::rules::simple::{Bold, Del, Highlight, Italic, Underline};
-use phab_remarkup::{BlockRule, Engine, Highlighter, InlineRule, Mode};
+use phab_remarkup::{Engine, Mode};
 use phab_web::{PageError, WebState};
 use serde_json::{Value, json};
 
@@ -99,22 +80,6 @@ fn contents(value: Option<&Value>) -> Result<Vec<String>, MethodError> {
         .ok_or(MethodError::Unsupported("contents which are not strings"))
 }
 
-/// The languages `PhutilDefaultSyntaxHighlighterEngine` highlights with
-/// its own highlighters, which Rust doesn't have; every other one is
-/// Pygments' or plain text (Bug 2093445 dropped the lexers of PHP,
-/// Python, Java and JSON, and the console highlighter).
-const LEXER_LANGUAGES: &[&str] = &["diviner", "remarkup", "rainbow"];
-
-/// Whether PHP shows code in `language` as plain text, like the engine
-/// does without a highlighter.
-fn is_plain(language: &[u8], pygments: bool) -> bool {
-    match std::str::from_utf8(language) {
-        Ok("text" | "txt") => true,
-        Ok(language) => !pygments && !LEXER_LANGUAGES.contains(&language),
-        Err(_) => false,
-    }
-}
-
 /// The PHID types whose `{PHID-...}` handles the pages resolve.
 const HANDLE_TYPES: &[PhidType] = &[
     PhidType::REVISION,
@@ -130,9 +95,6 @@ const HANDLE_TYPES: &[PhidType] = &[
 /// Passphrase (Bug 2077950): both leave them as written.
 static UNPORTED_OBJECTS: Pattern = Pattern::new(r"(?<![A-Za-z0-9])[BEW][1-9]");
 
-/// A code block of the HTML.
-static CODE_BLOCK: Pattern = Pattern::new(r#"<pre class="remarkup-code"#);
-
 /// Whether the pages' engine resolves every reference of `text` PHP
 /// would.
 fn resolves_like_php(engine: &Engine, text: &str) -> bool {
@@ -144,37 +106,6 @@ fn resolves_like_php(engine: &Engine, text: &str) -> bool {
         .handle_phids()
         .into_iter()
         .all(|phid| HANDLE_TYPES.contains(&Phid::new(phid).phid_type()))
-}
-
-/// The engine with only the rules of libphutil and the Bugzilla links,
-/// in the order of `newMarkupEngine()`.
-fn trusted_engine(options: phab_remarkup::Config) -> Engine {
-    let rules: Vec<Box<dyn InlineRule>> = vec![
-        Box::new(EscapeRemarkup),
-        Box::new(Monospace),
-        Box::new(DocumentLink),
-        Box::new(BugzillaLink),
-        Box::new(Hyperlink::default()),
-        Box::new(Bold),
-        Box::new(Italic),
-        Box::new(Del),
-        Box::new(Underline),
-        Box::new(Highlight),
-    ];
-    let blocks: Vec<Box<dyn BlockRule>> = vec![
-        Box::new(Quotes),
-        Box::new(Reply),
-        Box::new(Literal),
-        Box::new(Header),
-        Box::new(HorizontalRule),
-        Box::new(List),
-        Box::new(Code),
-        Box::new(Note),
-        Box::new(HtmlTable),
-        Box::new(SimpleTable),
-        Box::new(Paragraph),
-    ];
-    Engine::new(options, blocks, rules)
 }
 
 /// What the pages' remarkup needs, for one call.
@@ -245,29 +176,13 @@ impl Method for RemarkupProcess {
                 return Ok(json!([]));
             }
             let config = &request.context.config;
-            let custom_highlighter = config
-                .nonempty_string("syntax-highlighter.engine")
-                .is_some_and(|engine| engine != "PhutilDefaultSyntaxHighlighterEngine");
-            let pygments = config.truthy("pygments.enabled");
-
-            // The languages of the code blocks the engines would highlight.
-            let languages: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-            let mut options = engine_context.config(config);
-            let seen = Arc::clone(&languages);
-            options.highlighter = Some(Highlighter(Arc::new(move |language: &[u8], _: &[u8]| {
-                seen.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(language.to_vec());
-                None
-            })));
-            let plain = trusted_engine(options.clone());
-            let engine = phab_remarkup::phabricator::engine(options);
+            let options = engine_context.config(config);
+            let engine = phab_remarkup::phabricator::engine(options.clone());
             if !texts.iter().all(|text| resolves_like_php(&engine, text)) {
                 return Err(MethodError::Unsupported(
                     "references the pages don't resolve",
                 ));
             }
-
             let state = State {
                 database: request.context.database.clone(),
                 config: config.clone(),
@@ -276,32 +191,13 @@ impl Method for RemarkupProcess {
             };
             let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
             let rendered =
-                phab_web::remarkup::render_all(&state, &request.viewer, &refs, Mode::Html)
+                phab_web::remarkup::render_conduit(&state, &request.viewer, &refs, options)
                     .await
                     .map_err(page_error)?;
-            let mut results = Vec::with_capacity(rendered.len());
-            for (text, markup) in texts.iter().zip(rendered) {
-                let html = markup.into_bytes();
-                if plain.markup(text.as_bytes(), Mode::Html).output.as_bytes() != html {
-                    return Err(MethodError::Unsupported(
-                        "remarkup Phabricator's rules render",
-                    ));
-                }
-                if custom_highlighter && preg::is_match(&CODE_BLOCK, &html) {
-                    return Err(MethodError::Unsupported("a custom highlighter engine"));
-                }
-                let html = String::from_utf8(html)
-                    .map_err(|_| MethodError::Unsupported("HTML which is not UTF-8"))?;
-                results.push(json!({"content": html}));
-            }
-            let highlighted = languages
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .any(|language| !is_plain(language, pygments));
-            if highlighted {
-                return Err(MethodError::Unsupported("code blocks PHP highlights"));
-            }
+            let results: Vec<Value> = rendered
+                .into_iter()
+                .map(|html| json!({"content": html}))
+                .collect();
             Ok(Value::Array(results))
         })
     }
@@ -335,19 +231,6 @@ mod tests {
             EngineContext::parse(Some(&json!(["feed"]))),
             Err(MethodError::Unsupported(_))
         ));
-    }
-
-    #[test]
-    fn plain_languages() {
-        assert!(is_plain(b"text", true));
-        assert!(is_plain(b"rust", false));
-        assert!(!is_plain(b"rust", true));
-        // PHP's JSON, PHP, Python and Java lexers are gone (Bug 2093445).
-        for language in ["json", "php", "py", "java", "console"] {
-            assert!(is_plain(language.as_bytes(), false), "{language}");
-            assert!(!is_plain(language.as_bytes(), true), "{language}");
-        }
-        assert!(!is_plain(b"rainbow", false));
     }
 
     #[test]

@@ -1,0 +1,690 @@
+[
+ {
+  "name": "remarkup.process (differential): plain paragraphs",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "**bold** and //italic//",
+    "one\ntwo\n\nthree"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a revision",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "See D1 and D2#comment-1, not D999999."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): revision embeds",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{D1}",
+    "{D2, layout=block}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a secure revision",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "D51 and {D51}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): mentions",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "@alice and @admin, @nobody_here."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): mentions in several texts",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "@alice",
+    "@bob D1",
+    "{icon star} @carol"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a disabled user",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "@dave"
+   ]
+  },
+  "result": true,
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE userName = 'dave'"
+  ]
+ },
+ {
+  "name": "remarkup.process (differential): icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{icon star} {icon check color=green} {icon bug spin}",
+    "{icon nonsense-x}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): navigation",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{nav icon=home, name=Home > Projects > type=instructions, name=Do it}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): navigation and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{icon star}\n\n{nav Home > {icon x}}",
+    "{nav name=a > b}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): keystrokes",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{key Ctrl Alt Del} and {key ⌘ M}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Review Helper",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "---\nreviewhelper:\n  severity: major\n  category: correctness\n---\nThe body, with `code` and D1.",
+    "---\nreviewhelper:\n  severity: nit\n  category: maintainability\n---\nA nit."
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Review Helper categories",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "---\nreviewhelper:\n  severity: minor\n  category: performance\n---\nx",
+    "---\nreviewhelper:\n  severity: blocker\n  category: security\n---\ny",
+    "---\nreviewhelper:\n  severity: odd\n---\nz"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): front matter which is not Review Helper",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "---\ntitle: x\n---\nbody"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): emoji",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    ":smile: and :thumbsup: and :not_an_emoji:"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): anchors",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{anchor #here} and [[ #here | back ]]"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): interpreters",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "cowsay{{{moo}}}",
+    "figlet{{{hi}}}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): quotes and replies",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    ">>! In D1#2, @alice wrote:\n> quoted\n\nreply",
+    "> a\n> b"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): links",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "[[ /D1 | the first ]] and [[ https://example.com | out ]]",
+    "[out](https://example.com) <https://example.com>",
+    "https://example.com/x?y=1&z=<2> and mailto:a@example.com",
+    "[[ javascript:alert(1) | x ]] [x](javascript:alert(1))",
+    "[[ /p/alice/ ]] and [[ D1 ]]"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): HTML",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "<b>x</b> & <script>alert(1)</script> \"q\" 'a'",
+    "<table><tr><th>a</th></tr><tr><td><b>1</b></td></tr></table>"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): code blocks",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "```lang=rust\nfn main() { let x = \"<y>\"; }\n```",
+    "```\nplain\n```",
+    "```name=a.c, lines=5\nint x;\n```",
+    "  indented\n  code",
+    "```lang=text\n<x>\n```",
+    "```lang=diff\n-a\n+b\n```"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): code blocks in Review Helper comments",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "---\nreviewhelper:\n  severity: major\n  category: correctness\n---\n```lang=cpp\nint x = 1;\n```"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): tables and notes",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "NOTE: a note\n\nWARNING: a warning\n\n(IMPORTANT) important"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): headers and lists",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "= Title =\n\n== Sub ==",
+    "- a\n  - b\n# one\n# two\n[ ] todo\n[x] done"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Bugzilla",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "bug 1234 and Bug 1234 comment 5, bug1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): literals and escapes",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "%%%literal **x**%%%",
+    "\\D1 and `D1` and ```D1```"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): commits and repositories",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "rVCT and R1, rVCTabcdef1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): repositories and their embeds",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "rVCT, R1, R2, R3, rNOPE",
+    "{rVCT} {R2}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): commits",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "rVCT152e0f67805823d528a774e975b081de4f64d19a and R1:504eed9cbfad",
+    "b50ab917138e and 9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+    "R2:a0b1c2d3e4f5 and {rVCTcd825461a99b} and deadbeef12345"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): Herald rules",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "H1, H2#x and H999 and {H3}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a disabled Herald rule",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "H4"
+   ]
+  },
+  "result": true,
+  "sql": [
+   "UPDATE phabricator_herald.herald_rule SET isDisabled = 1 WHERE id = 4"
+  ]
+ },
+ {
+  "name": "remarkup.process (differential): a project",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "#build_reviewers"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): projects, mentions and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{icon star} #frontend_reviewers @alice",
+    "#Build_Reviewers D1 {icon bug spin} #no_such_project"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): hashtags PHP normalizes",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "#build__reviewers and #Build$Reviewers"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): hidden projects",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "#secure-revision and #bmo-core-security"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): links to revisions",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "See https://phabricator.test/D1 and http://phabricator.test/D2#inline-3.",
+    "[[ https://phabricator.test/D1 ]] and [[ https://phabricator.test/D1 | here ]] and <https://phabricator.test/D2>",
+    "https://phabricator.test/D51 and https://phabricator.test/D999999"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a link to a user",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "https://phabricator.test/@alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a file",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F1}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): images with options",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F5, size=full} {F6, layout=right, float}",
+    "{F28, width=50%} {F29, alt=\"A <picture>\"} {F30, size=wide}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): references to files and images among tags",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a hidden file",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F42} and F43"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): an image as a link",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F1, layout=link}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): an image",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{img https://example.com/a.png}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a Herald rule",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "H1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a build",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "B1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): handles",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{PHID-USER-zzzzzzzzzzzzzzzzzzzz} {PHID-DREV-edjtusnk22iepdwjfktk}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): YouTube",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): self links",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "https://phabricator.test/D1 and http://phabricator.test/p/alice/"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): countdowns and other objects",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{C1} P1 T1 M1 Q1 V1 L1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): empty texts",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "",
+    "  ",
+    "\n"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): long text",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (feed): headers",
+  "method": "remarkup.process",
+  "params": {
+   "context": "feed",
+   "contents": [
+    "= Title =\n\n== Sub ==\n\ntext"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (diffusion): headers",
+  "method": "remarkup.process",
+  "params": {
+   "context": "diffusion",
+   "contents": [
+    "= Title =\n\n== Sub ==\n\ntext"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (feed): YouTube",
+  "method": "remarkup.process",
+  "params": {
+   "context": "feed",
+   "contents": [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (diffusion): YouTube",
+  "method": "remarkup.process",
+  "params": {
+   "context": "diffusion",
+   "contents": [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (feed): Review Helper",
+  "method": "remarkup.process",
+  "params": {
+   "context": "feed",
+   "contents": [
+    "---\nreviewhelper:\n  severity: major\n  category: correctness\n---\nx @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (diffusion): Review Helper",
+  "method": "remarkup.process",
+  "params": {
+   "context": "diffusion",
+   "contents": [
+    "---\nreviewhelper:\n  severity: major\n  category: correctness\n---\nx @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (feed): mentions and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "feed",
+   "contents": [
+    "@alice {icon star} D1"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (diffusion): mentions and icons",
+  "method": "remarkup.process",
+  "params": {
+   "context": "diffusion",
+   "contents": [
+    "@alice {icon star} D1"
+   ]
+  },
+  "result": true
+ }
+]

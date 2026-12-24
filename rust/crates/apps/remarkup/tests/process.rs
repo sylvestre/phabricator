@@ -52,6 +52,8 @@ async fn setup(settings: Value) -> Option<(TestDatabase, Context)> {
                conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
                accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
              ('PHID-USER-bob', 'bob', 'Bob', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             UPDATE `{{ns}}_user`.user SET availabilityCache = '{{\"until\":null}}', \
+               availabilityCacheTTL = 1999999999; \
              INSERT INTO `{{ns}}_conduit`.conduit_token \
                (objectPHID, tokenType, token, expires, dateCreated, dateModified) VALUES \
              ('PHID-USER-bob', 'api', '{TOKEN}', NULL, 1, 1)"
@@ -208,13 +210,58 @@ async fn shows_code_as_plain_text_without_pygments() {
         );
     }
     test_db.drop_databases().await;
-    let Some((test_db, context)) = setup(json!({})).await else {
+}
+
+#[tokio::test]
+async fn renders_phabricator_rules_as_php() {
+    let Some((test_db, context)) = setup(json!({"pygments.enabled": false})).await else {
         return;
     };
-    let params = json!({"context": "differential", "contents": ["```lang=php\n$x\n```"]});
+    // `PHUITagView`s and icons, their metadata numbered by the call's one
+    // static response, across the texts.
+    assert_eq!(
+        answer(
+            &context,
+            json!({"context": "differential", "contents": [
+                "@bob {icon camera}",
+                "@nobody {icon bug spin}",
+            ]})
+        )
+        .await,
+        json!([
+            {"content": "<p><a href=\"/p/bob/\" class=\"phui-tag-view phui-tag-type-person \" \
+                         data-sigil=\"hovercard\" data-meta=\"0_1\"><span class=\"phui-tag-core \
+                         phui-tag-color-person\">@bob</span></a> <span class=\"visual-only \
+                         phui-icon-view phui-font-fa fa-camera\" data-meta=\"0_0\" \
+                         aria-hidden=\"true\"></span></p>"},
+            {"content": "<p><span class=\"phabricator-remarkup-mention-unknown\">@nobody</span> \
+                         <span class=\"visual-only phui-icon-view phui-font-fa fa-bug  ph-spin\" \
+                         data-meta=\"0_2\" aria-hidden=\"true\"></span></p>"},
+        ])
+    );
+    test_db.drop_databases().await;
+}
+
+/// Code blocks of a custom highlighter engine are PHP's.
+#[tokio::test]
+async fn leaves_custom_highlighters_to_php() {
+    let Some((test_db, context)) =
+        setup(json!({"syntax-highlighter.engine": "CustomHighlighterEngine"})).await
+    else {
+        return;
+    };
+    let params = json!({"context": "differential", "contents": ["```lang=rust\nfn x() {}\n```"]});
     assert!(
         matches!(query(&context, params.clone()).await, Response::Fallback(_)),
         "{params}"
+    );
+    assert_eq!(
+        answer(
+            &context,
+            json!({"context": "differential", "contents": ["**x**"]})
+        )
+        .await,
+        json!([{"content": "<p><strong>x</strong></p>"}])
     );
     test_db.drop_databases().await;
 }
@@ -226,19 +273,10 @@ async fn leaves_phabricator_rules_to_php() {
     };
 
     for content in [
-        // Mentions and icons are styled for the Rust interface.
-        "@bob",
-        "@nobody",
-        "{icon camera}",
         "{img https://example.com/a.png}",
         // Rules which are not ported, and handles the pages don't load.
         "B12",
         "{PHID-CMIT-abcdefghijklmnopqrst}",
-        // Highlighted by Pygments, or PHP's own highlighters.
-        "```lang=rust\nfn main() {}\n```",
-        "```lang=json\n{}\n```",
-        "```\n$ ls\n```",
-        "```lang=rainbow\nx\n```",
     ] {
         let params = json!({"context": "differential", "contents": ["ok", content]});
         assert!(

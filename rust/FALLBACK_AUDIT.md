@@ -981,6 +981,31 @@ Evidence: `parity/web-writes/system-tail-alice.json` (35 scenarios, same), `pari
 
 Sites (`fallback-sites.py`): System and other apps 180 at the branch's base, 179 after (the empty call log); Workers 37, unchanged (the file indexing's refusals count under Search). Most of this family's sites guard data the install doesn't have (spaces, calendar, bulk jobs, mail routing) or administration pages PHP writes from.
 
+## Shared rendering and remarkup (`wip/shared-tail`)
+
+From `rust-port` 11f5061a57 (merged with a5e1acf310). "Shared" is what `fallback-sites.py` doesn't give to an application: the chrome, error pages, Ajax and workflow plumbing, and remarkup.
+
+Census, before (old binary, a fresh copy, cold caches): `fallback-sweep.py` (default: 6,201 URLs, 24,804 requests, 112 fall back) gives two shared reasons only, "a page without its Phabricator style" (9 Harbormaster log pages: Harbormaster's) and "an edit action" (1); `--ajax`, `--feed`, `--dashboards`, `--projects` none; `--search` "handles of other objects" (118 `/search/handle/` URLs no page references) and "handles Rust can't render" (2); `--transactions` the edit engines' "a page without its Phabricator style" (80 references) and "policy exceptions Rust doesn't explain" (48, the generic `ErrorPage::Denied`); `--people` "a workflow request" (56, settings panels). The real shared traffic is remarkup: a new census, `fallback-sweep.py --remarkup` (every summary, test plan, comment and inline comment of the data, 437 texts, posted to both preview endpoints as alice, admin, emilio and valentin and to `remarkup.process` as alice and admin, plus one probe per construct; the texts are read with `TO_BASE64` and never written out), gave 5,244 requests, 714 falling back (338 of 1,748 URLs): `remarkup.process` "remarkup Phabricator's rules render" 606 (304 URLs: the Review Helper's front matter, icons, navigation sequences, mentions, revisions; 151 real texts), "remarkup Rust can't render like PHP" 80 (probes: builds, files, file embeds, handles, Herald rules, images, project tags, repositories, self links), "code blocks PHP highlights" 20, "references the pages don't resolve" 8. Constructs in the real texts (`/tmp` tally, counts only): monospace 218, `---` 127, URLs 113, Markdown links 85, indented code 81, bold 74, revisions 69, lists 42, commit-like hashes 32, icons 28, notes 22, `bug N` 18, quotes 17, mentions 15, project tags 13, fenced code 12, navigation 10.
+
+After: 5,244 requests, 52 fall back (18 URLs): "remarkup Rust can't render like PHP" 44 (probes only: builds, handles, external images, links to users), "references the pages don't resolve" 8 (one comment naming a build). `--transactions` unchanged (409 requests fall back, all of other areas).
+
+Ported:
+
+1. **`remarkup.process`** renders through the pages' Phabricator-style path (`phab_web::remarkup::render_conduit`): one engine per call with the request's viewer, no cache (as PHP), the metadata numbered across contents from one response (`Resources::new(0)`, PHP's static response); custom highlighters (`syntax-highlighter.engine`) go to PHP. The old trusted-engine shortcut is gone.
+2. **Icons**: a spin without a color is `fa-bug  ph-spin` (PHP's `implode`), a DIFFERENT in previews and pages.
+3. **Project tags** (`#project`, root projects, archived ones included) as `PHUITagView` shade tags with the project's icon and color, their hovercard metadata in PHP's order (icon first); hashtags only when PHP's normalization is the lowercase (others go to PHP).
+4. **Links to revisions** (`https://…/D12`, `[[ /D12 ]]`) as PHP's tags with the `fa-cog` icon; links to users (`remarkup-handle`) stay PHP's.
+5. **Herald rules, repositories, commits and files** (`H1`, `rVCT`, `R2`, `rVCT152e0f…`, `F1`) as PHP's object references; unreachable commits (PHP names their rewrite) go to PHP.
+6. **Image embeds** (`{F1}` and its options) as PHP's pages render them: `lightboxable` links whose metadata (PHID, URIs, alternative text, monogram) is numbered with the object marks, `phui-lightbox-css`; `size=full`'s `height`/`width` order. Image links (`layout=link`), files which aren't images, files Rust doesn't find visible (an attachment may show them to PHP) and external images (`{img}`, PHP's proxy) go to PHP.
+
+Pages: revisions whose comments embed files still go to PHP for their curtain ("referenced files", Differential's), so image embeds mostly help previews and `remarkup.process`.
+
+What stays PHP's, and why: builds and handles (`{PHID-…}`, other applications' handles), links to users, external images, unreachable commits, hashtags PHP rewrites, custom highlighters; the shared non-remarkup reasons (generic policy exceptions, workflow requests of settings panels, `/search/handle/` of other objects) belong to the pages that would send them and no real page does.
+
+Evidence: `parity/writes/remarkup-process.json` (admin, 59 scenarios: 51 same, 8 left to PHP), `remarkup-process-alice.json` (15: 12 same, 3 left to PHP), `parity/ajax/remarkup-previews.json` (80 as admin and as alice: 68 same, 12 left to PHP), page-compare's `shared-tail` list after `seed-shared-tail.py` (D53 and its diff page with every ported construct, D52 with what stays PHP's).
+
+Checks (release build of the branch merged with `rust-port` a5e1acf310): full `parity-all.sh` on two fresh copies (fab73, fab74): writes 1517 / 39 / 0 (1556), web-writes 2305 / 73 / 0 (2378), verdicts == scenarios; page-compare on a fresh fab70 alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` (after `seed-herald-tail.py`) 448 / 0 / 4, `shared-tail` (after `seed-shared-tail.py`) 2 / 1 / 0 as alice and as admin; on a fresh public fab71 anonymous 61 / 0 / 0, `realdata-anonymous` 739 / 0 / 5, `shared-tail` as a visitor 3 / 0 / 0 (every DIFFERENT is D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
