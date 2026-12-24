@@ -766,11 +766,12 @@ async fn uri_attachments(
             display_type.as_str()
         };
         let phid = rows::text(row, "phid")?;
+        // The ID and dates as Lisk loads them, uncast: strings.
         attached
             .entry(repository_phid.clone())
             .or_default()
             .push(json!({
-                "id": rows::int(row, "id")?,
+                "id": rows::int(row, "id")?.to_string(),
                 "type": phab_core::phid::phid_type_of(&phid).as_str(),
                 "phid": phid,
                 "fields": {
@@ -797,8 +798,8 @@ async fn uri_attachments(
                         "protocol": rows::opt_text(row, "builtinProtocol")?,
                         "identifier": rows::opt_text(row, "builtinIdentifier")?,
                     },
-                    "dateCreated": rows::int(row, "dateCreated")?,
-                    "dateModified": rows::int(row, "dateModified")?,
+                    "dateCreated": rows::int(row, "dateCreated")?.to_string(),
+                    "dateModified": rows::int(row, "dateModified")?.to_string(),
                 },
             }));
     }

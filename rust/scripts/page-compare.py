@@ -1067,6 +1067,20 @@ DIFFUSION_FILE_PAGES = [
     "/diffusion/2/browse/json/floats.json?as=source", "/diffusion/2/change/json/floats.json",
     f"/diffusion/2/browse/files/README;{SEEDED_FIRST}?before={SEEDED_FIRST}",
     "/diffusion/2/browse/master/README?before=d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    # `wip/diffusion-tail`: histories and directories at a symbolic commit
+    # (a hash, a branch, a tag: a tag's directory is PHP's, for its
+    # properties), the links of commit pages.
+    "/diffusion/2/history/master/;85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/diffusion/2/history/master/dir/;59965686ade70d003a571d2352862b01b4c3c3b8",
+    "/diffusion/2/history/master/README;d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    "/diffusion/2/history/feature/;v1", "/diffusion/2/history/master/dir/b.txt;v2",
+    "/diffusion/2/history/master/;feature", "/diffusion/2/history/files/;json",
+    "/diffusion/2/browse/master/;85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/diffusion/2/browse/master/dir/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4",
+    "/diffusion/2/browse/master/dir;59965686ade70d003a571d2352862b01b4c3c3b8",
+    "/diffusion/2/browse/feature/;d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    "/diffusion/2/browse/master/;feature", f"/diffusion/2/browse/files/src/;{SEEDED_FIRST}",
+    "/diffusion/2/browse/master/;v1",
 ]
 
 # `wip/real-data`: the pages of the Mozilla sample `fallback-sweep.py` found

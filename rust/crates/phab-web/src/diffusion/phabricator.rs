@@ -126,6 +126,17 @@ pub(super) fn header(context: &Context, title: &str, icon: &str) -> Header {
     }
 }
 
+/// `renderSymbolicCommit()`: the symbolic commit, with a tag icon.
+pub(super) fn symbolic_tag(commit: &str) -> Tag {
+    Tag {
+        name: truncate(commit, 24),
+        icon: Some("fa-tag".to_owned()),
+        color: Some("indigo".to_owned()),
+        border: Some("border-none"),
+        ..Tag::default()
+    }
+}
+
 /// `renderCommitHashTag()`: the stable commit, linked.
 pub(super) fn commit_hash_tag(context: &Context, hash: &str) -> Tag {
     // `generateURI()` of the "commit" action: the commit's URI.

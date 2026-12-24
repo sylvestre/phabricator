@@ -294,7 +294,7 @@ async fn attaches_uris_and_metrics() {
         git["attachments"]["uris"]["uris"],
         json!([
             {
-                "id": 4,
+                "id": "4",
                 "type": "RURI",
                 "phid": "PHID-RURI-4",
                 "fields": {
@@ -310,12 +310,12 @@ async fn attaches_uris_and_metrics() {
                     "credentialPHID": null,
                     "disabled": false,
                     "builtin": {"protocol": null, "identifier": null},
-                    "dateCreated": 10,
-                    "dateModified": 11,
+                    "dateCreated": "10",
+                    "dateModified": "11",
                 },
             },
             {
-                "id": 2,
+                "id": "2",
                 "type": "RURI",
                 "phid": "PHID-RURI-2",
                 "fields": {
@@ -331,8 +331,8 @@ async fn attaches_uris_and_metrics() {
                     "credentialPHID": "PHID-CDTL-x",
                     "disabled": true,
                     "builtin": {"protocol": null, "identifier": null},
-                    "dateCreated": 7,
-                    "dateModified": 8,
+                    "dateCreated": "7",
+                    "dateModified": "8",
                 },
             },
         ])

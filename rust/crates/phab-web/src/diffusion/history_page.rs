@@ -13,9 +13,7 @@
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
 //! leaves it: query strings but `?offset=` (whose pager is
-//! `PHUIPagerView`'s), symbolic commits (the header's
-//! tag), commits
-//! which are still importing, and authors who aren't users. Commits
+//! `PHUIPagerView`'s), commits which are still importing, and authors who aren't users. Commits
 //! Diffusion hasn't discovered yet read "Discovering…", as in PHP.
 
 use std::collections::HashMap;
@@ -486,9 +484,6 @@ pub(super) async fn render<S: WebState>(
         return Err(PageError::Fallback("a huge offset"));
     }
     phabricator::check(&context, None)?;
-    if context.commit.is_some() {
-        return Err(PageError::Fallback("the history of a symbolic commit"));
-    }
     let result = context
         .call(
             &Query(HistoryQuery),
@@ -581,10 +576,18 @@ pub(super) async fn render<S: WebState>(
     );
 
     // The two-column view renders its header before its tabs.
-    // `buildHeader()`: the path's links, if any.
+    // `buildHeader()`: the path's links, if any, and the symbolic commit's
+    // tag (`renderSymbolicCommit()`) after the branch's.
     let mut header = phabricator::header(&context, "History", "fa-clock-o");
     if !context.path.is_empty() {
         header.text_html = Some(phabricator::path_links(&context, "history"));
+    }
+    if let Some(commit) = context
+        .commit
+        .as_deref()
+        .filter(|commit| phab_core::php::is_truthy_str(commit))
+    {
+        header.tags.push(phabricator::symbolic_tag(commit));
     }
     let header = header.render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "history");
