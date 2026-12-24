@@ -214,6 +214,19 @@ async fn project_jump<S: WebState>(
 ) -> Result<String, PageError> {
     use phab_conduit::Method as _;
 
+    let search = format!(
+        "/project/?order=relevance&query={}#R",
+        crate::diffusion::uri::escape(raw)
+    );
+    // `PhabricatorProjectQuery` finds nothing for a viewer who can't use
+    // Projects (`canViewerUseQueryApplication()`): the search, not a
+    // project's page, even if the project itself is public.
+    if !viewer
+        .can_see_applications(state, &["PhabricatorProjectApplication"])
+        .await?[0]
+    {
+        return Ok(search);
+    }
     let context = crate::web_edit::context(state);
     let mut params = Map::new();
     params.insert("constraints".to_owned(), json!({"query": raw}));
@@ -234,10 +247,7 @@ async fn project_jump<S: WebState>(
             .ok_or(PageError::Fallback("project searches Rust doesn't run"))?;
         return Ok(format!("/project/view/{id}/"));
     }
-    Ok(format!(
-        "/project/?order=relevance&query={}#R",
-        crate::diffusion::uri::escape(raw)
-    ))
+    Ok(search)
 }
 
 /// The jumps of `PhabricatorPeopleDatasourceEngineExtension` (`u`, `u
