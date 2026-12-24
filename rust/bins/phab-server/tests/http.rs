@@ -99,6 +99,27 @@ async fn unknown_methods_go_back_to_php() {
 }
 
 #[tokio::test]
+async fn bodies_of_a_few_mebibytes_reach_the_methods() {
+    // A 4 MiB chunk of `file.uploadchunk`, base64-encoded: past axum's
+    // default 2 MiB, below PHP's `post_max_size`.
+    let Some((test_db, app)) = app().await else {
+        return;
+    };
+    let body = format!("api.token=x&data={}", "A".repeat(5_600_000));
+    let response = app
+        .oneshot(
+            Request::post("/api/maniphest.search")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn envelopes_have_php_headers() {
     let response = phab_server::envelope_response(&Envelope::success(serde_json::json!("web1")));
     assert_eq!(response.status(), StatusCode::OK);
