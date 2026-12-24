@@ -970,3 +970,13 @@ Fichiers : `rust/crates/phab-web/src/harbormaster/{phabricator,plan,forms,step,s
 - **Visiteurs** : aucune route nouvelle ; leurs pages sont celles d'avant (l'Ajax d'un buildable exige une connexion comme sa page).
 
 Pas de question ouverte.
+
+## Relecture de `wip/harbormaster-tail` (2026-12-24)
+
+Relecture indépendante de `git diff 63b56166af...83d1fd1f39 -- rust/crates` : rien de grave, moyen ni bas qui demande un changement.
+
+- **Historiques et « Show Older Changes »** : chargés seulement après que le build ou le buildable est visible (la visibilité d'un build est celle de son buildable, elle-même celle de son objet) ; l'Ajax choisit la table d'après le préfixe du PHID, charge l'objet avec le lecteur, ne lit que ses transactions, chacune filtrée par sa politique, et refuse un curseur hors de l'ensemble visible ; les buildables exigent un lecteur connecté comme leur page. Auteurs non utilisateurs, commentaires et transactions inconnues vont à PHP.
+- **Page « Restricted Build Plan »** : 404 pour un plan ou une étape absents, page de politique pour un plan existant invisible ou une étape d'un tel plan (le `setParentQuery` de PHP propage l'exception du plan à l'étape : l'ancien 404 de Rust était plus strict, la page est la parité), 404 pour une étape dont le plan a disparu. Aucun nom de plan ni d'étape ; l'explication est l'opaque de PHP (politique personnalisée, projet restreint, nom d'utilisateur), les autres vont à PHP ; les visiteurs non connectés vont à PHP. Les routes POST rendent la page avant tout traitement : rien n'est écrit.
+- **Réglages des étapes** : les pages des autres types ne couvrent qu'Abort Older Builds, Arc Lint, Arc Unit et Wait for Previous, sans champ ; les types inconnus vont à PHP ; les titres de transaction ne rendent que les quatre champs HTTP déjà portés, échappés, aucun identifiant secret. Une cible d'étape supprimée ou invisible n'affiche que l'erreur fixe de PHP.
+- **Politiques** : seules les globales et « Custom Policy » sont nommées ; projet, utilisateur et objet vont à PHP.
+- Notes : le commentaire de `step_page` vaut pour les quatre types actuels ; une étape existante mais non visible est « Denied » parce que sa visibilité ne dépend que de son plan.
