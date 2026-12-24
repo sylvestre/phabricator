@@ -2016,8 +2016,10 @@ pub(crate) async fn step_page<S: WebState>(
     {
         Lookup::Visible(step) => step,
         Lookup::Missing => return Err(PageError::NotFound),
-        // PHP's policy exception of the plan.
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        // PHP's policy exception of its plan.
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, true)).await);
+        }
     };
     let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
         .await
@@ -2435,7 +2437,9 @@ pub(crate) async fn plan_page<S: WebState>(
     {
         Lookup::Visible(plan) => plan,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, false)).await);
+        }
     };
     if plan.auto_key.is_some() {
         return Err(PageError::Fallback("autoplans"));

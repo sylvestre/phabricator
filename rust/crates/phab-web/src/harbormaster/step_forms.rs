@@ -114,7 +114,9 @@ async fn editable_plan<S: WebState>(
     {
         Lookup::Visible(plan) => plan,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, false)).await);
+        }
     };
     let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
         .await
@@ -346,7 +348,9 @@ async fn editable_step<S: WebState>(
     {
         Lookup::Visible(step) => step,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, true)).await);
+        }
     };
     let plans = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))
         .await

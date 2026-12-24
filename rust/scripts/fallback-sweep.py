@@ -19,7 +19,9 @@ lists; then the pages real users reach from those (`widened()`: changeset
 comparisons and raw files, the revisions' raw diffs, every comparison of
 their history tables and each diff's changeset list, the pages of Git working copies and of their
 commits and paths, Herald transcripts' side pages, users' activity log
-entries, "Manage" pages and profile links). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
+entries, "Manage" pages and profile links), and Harbormaster's own pages
+(`harbormaster()`: lists, plans and their behavior dialogs, steps, builds
+and their commands, buildables, unit results, logs). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
 from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
 with `phab_ui=rust`, so PHP isn't needed: an answer with
 `X-Phab-Style: phabricator` is Rust's page; a `421` names its reason in

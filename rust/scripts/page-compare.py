@@ -1514,6 +1514,11 @@ HARBORMASTER_TAIL_PAGES = [
     "/harbormaster/plan/", "/harbormaster/unit/1/", "/harbormaster/lint/1/",
     "/harbormaster/log/view/1/", "/harbormaster/log/view/3/", "/harbormaster/log/view/4/",
     "/D52", "/D53",
+    # Plan 2 is for administrators: its policy exception for the others.
+    "/harbormaster/plan/behavior/2/arc-land/", "/harbormaster/plan/disable/2/",
+    "/harbormaster/plan/run/2/", "/harbormaster/step/add/2/",
+    "/harbormaster/step/new/2/HarbormasterHTTPRequestBuildStepImplementation/",
+    "/harbormaster/step/delete/4/",
 ]
 
 # The pages to check per viewer, with `--viewer-pages`: the imported

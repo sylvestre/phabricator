@@ -7060,8 +7060,8 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = text(response).await;
     assert!(body.contains("restarted this build."), "{body}");
-    // Other transactions, and steps of plans the viewer can't see, are
-    // PHP's.
+    // Other transactions are PHP's; steps of plans the viewer can't see
+    // are the plan's policy exception.
     test_db
         .execute(
             "UPDATE `{ns}_harbormaster`.harbormaster_buildtransaction \
@@ -7071,9 +7071,17 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
         .await;
     let response = get(&test_db, "/harbormaster/build/1/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a build transaction not ported");
-    for path in ["/harbormaster/step/view/2/", "/harbormaster/step/edit/2/"] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    for path in [
+        "/harbormaster/step/view/2/",
+        "/harbormaster/step/edit/2/",
+        "/harbormaster/plan/1/",
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(
+            page.contains("<title>You Shall Not Pass: Restricted Build Plan</title>"),
+            "{path}: {page}"
+        );
+        assert!(page.contains("Administrators can take this action."), "{page}");
     }
     test_db.drop_databases().await;
 }
