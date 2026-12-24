@@ -1,0 +1,286 @@
+[
+ {
+  "name": "DiffusionRepositoryDatasource results for ''",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'p'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'par'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "par",
+   "raw": "par"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'PAR'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "PAR",
+   "raw": "PAR"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'r'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "r",
+   "raw": "r"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'rV'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "rV",
+   "raw": "rV"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'rVCT'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "rVCT",
+   "raw": "rVCT"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'R2'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "R2",
+   "raw": "R2"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'v'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "v",
+   "raw": "v"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'vct'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "vct",
+   "raw": "vct"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'fab'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fab",
+   "raw": "fab"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'fabrique-contract'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fabrique-contract",
+   "raw": "fabrique-contract"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'mozilla'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "mozilla",
+   "raw": "mozilla"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'zz'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "zz",
+   "raw": "zz"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'a b'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "a b",
+   "raw": "a b"
+  }
+ },
+ {
+  "name": "DiffusionRepositoryDatasource results for 'Parity Git'",
+  "path": "/typeahead/class/DiffusionRepositoryDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Parity Git",
+   "raw": "Parity Git"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for ''",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'p'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'par'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "par",
+   "raw": "par"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'PAR'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "PAR",
+   "raw": "PAR"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'r'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "r",
+   "raw": "r"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'rV'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "rV",
+   "raw": "rV"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'rVCT'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "rVCT",
+   "raw": "rVCT"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'R2'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "R2",
+   "raw": "R2"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'v'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "v",
+   "raw": "v"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'vct'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "vct",
+   "raw": "vct"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'fab'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fab",
+   "raw": "fab"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'fabrique-contract'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fabrique-contract",
+   "raw": "fabrique-contract"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'mozilla'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "mozilla",
+   "raw": "mozilla"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'zz'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "zz",
+   "raw": "zz"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'a b'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "a b",
+   "raw": "a b"
+  }
+ },
+ {
+  "name": "DiffusionSymbolDatasource results for 'Parity Git'",
+  "path": "/typeahead/class/DiffusionSymbolDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Parity Git",
+   "raw": "Parity Git"
+  }
+ }
+]
