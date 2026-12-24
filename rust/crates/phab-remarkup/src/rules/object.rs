@@ -161,7 +161,7 @@ impl ObjectRule {
     /// pages leave the objects whose handles Rust doesn't name like PHP to
     /// PHP).
     fn renders_phui_tags(&self, cx: &Context<'_>) -> bool {
-        cx.config().phui_tags && self.style == Style::Object && self.embed_style == Embed::Default
+        cx.config().phui_tags && self.style == Style::Object
     }
 
     /// `renderObjectRefForAnyMedia()`.
@@ -439,11 +439,23 @@ impl InlineRule for ObjectRule {
                         (Embed::File, Some(file))
                             if !cx.is_text_mode() && !cx.is_html_mail_mode() =>
                         {
-                            crate::rules::file::render_embed(
-                                file,
-                                &handle,
-                                mention.options.as_deref().unwrap_or_default(),
-                            )
+                            let file = file.clone();
+                            let options = mention.options.as_deref().unwrap_or_default();
+                            if cx.config().phui_tags {
+                                // Rendered now, like `renderHovertag()`:
+                                // the next object mark of the text.
+                                cx.metadata.object_tags += 1;
+                                let mark = format!(
+                                    "{}{}:",
+                                    crate::storage::OBJECT_MARK,
+                                    cx.metadata.object_tags
+                                );
+                                crate::rules::file::render_embed_phui(
+                                    &file, &handle, options, &mark,
+                                )
+                            } else {
+                                crate::rules::file::render_embed(&file, &handle, options)
+                            }
                         }
                         _ => self.render_embed(cx, &handle),
                     }

@@ -692,5 +692,105 @@
    "__metablock__": "1",
    "text": "rVCT152e0f67805823d528a774e975b081de4f64d19a, R1:504eed9cbfad, b50ab917138e and {rVCTcd825461a99b}"
   }
+ },
+ {
+  "name": "remarkuppreview: an image",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Before: {F1}"
+  }
+ },
+ {
+  "name": "remarkuppreview: images with options",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F5, size=full} {F6, layout=right, float} {F28, width=50%} {F29, alt=\"A <picture>\"} {F30, size=wide} {F1, layout=center, height=20}"
+  }
+ },
+ {
+  "name": "remarkuppreview: references to files, and images among tags",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+  }
+ },
+ {
+  "name": "remarkuppreview: a hidden file",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F42} and F43"
+  }
+ },
+ {
+  "name": "remarkuppreview: an image as a link",
+  "path": "/transactions/remarkuppreview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F1, layout=link}"
+  }
+ },
+ {
+  "name": "preview: an image",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Before: {F1}"
+  }
+ },
+ {
+  "name": "preview: images with options",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F5, size=full} {F6, layout=right, float} {F28, width=50%} {F29, alt=\"A <picture>\"} {F30, size=wide} {F1, layout=center, height=20}"
+  }
+ },
+ {
+  "name": "preview: references to files, and images among tags",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+  }
+ },
+ {
+  "name": "preview: a hidden file",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F42} and F43"
+  }
+ },
+ {
+  "name": "preview: an image as a link",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "{F1, layout=link}"
+  }
  }
 ]

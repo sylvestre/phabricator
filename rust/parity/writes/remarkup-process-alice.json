@@ -142,6 +142,28 @@
   "result": true
  },
  {
+  "name": "remarkup.process (differential): references to files and images among tags",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a hidden file",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F42} and F43"
+   ]
+  },
+  "result": true
+ },
+ {
   "name": "remarkup.process (differential): handles",
   "method": "remarkup.process",
   "params": {

@@ -432,7 +432,7 @@ fn files_embed() {
     );
     let full = html("{F7, size=full, alt=\"A shot\", layout=right, float}");
     assert!(
-        full.contains("width=\"800\" height=\"400\" alt=\"A shot\""),
+        full.contains("height=\"400\" width=\"800\" alt=\"A shot\""),
         "{full}"
     );
     assert!(
@@ -644,4 +644,35 @@ fn phui_tags_render_handle_tags() {
          fa-users\" data-meta=\"\x022:icon\x02\" aria-hidden=\"true\"></span>\
          https://phabricator.test/D12</span></a></p>"
     );
+}
+
+/// As PHP's pages render them, image embeds are `lightboxable` links
+/// (`renderImageFile()`), their metadata the next object mark: the
+/// caller numbers it, then decodes the hex-encoded values.
+#[test]
+fn phui_tags_render_lightboxable_images() {
+    let engine = phabricator::engine(Config {
+        phui_tags: true,
+        ..config()
+    });
+    let prepared = engine.prepare(b"{F7}", Mode::Html);
+    let output = engine.finish(prepared, resolved()).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    let hex = |value: &str| -> String { value.bytes().map(|byte| format!("{byte:02x}")).collect() };
+    let meta = format!(
+        "\x02object1:lightbox:{}.{}.{}.{}.{}\x02",
+        hex("PHID-FILE-7"),
+        hex("/file/data/key/PHID-FILE-7/shot.png"),
+        hex("/file/download/key/PHID-FILE-7/shot.png"),
+        hex("Screenshot"),
+        hex("F7"),
+    );
+    assert!(
+        output.contains(&format!(
+            "class=\"phabricator-remarkup-embed-image\" data-sigil=\"lightboxable\" \
+             data-meta=\"{meta}\"><img src=\"/file/xform/preview/PHID-FILE-7/key/\""
+        )),
+        "{output}"
+    );
+    assert!(!output.contains("target=\"_blank\""), "{output}");
 }

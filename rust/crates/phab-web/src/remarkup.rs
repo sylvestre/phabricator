@@ -514,12 +514,25 @@ async fn render_phui_with<S: WebState>(
         return Err(unsupported());
     }
     let resolved = resolve(state, viewer, &prepared).await?;
-    // References to revisions, Herald rules, repositories and commits,
-    // and root projects render as PHP's tags; other objects are PHP's.
+    // Files Rust doesn't find visible may be visible to PHP through what
+    // they are attached to: whether to show them is PHP's.
+    if prepared.iter().any(|text| {
+        text.object_references()
+            .into_iter()
+            .any(|(prefix, id)| prefix == "F" && !resolved.objects.contains_key(&("F", id)))
+    }) {
+        return Err(unsupported());
+    }
+    // References to revisions, Herald rules, repositories, commits and
+    // files, image embeds, and root projects render as PHP's tags; other
+    // objects, other embeds of files (the output says) and unreachable
+    // commits (whose handle names their rewrite, as Rust doesn't) are
+    // PHP's.
     if resolved.objects.iter().any(|((prefix, _), handle)| {
-        !(matches!(*prefix, "D" | "H" | "r" | "R" | "") || *prefix == "#" && handle.tag.is_some())
+        !(matches!(*prefix, "D" | "H" | "r" | "R" | "F")
+            || prefix.is_empty() && handle.reference_text.is_none()
+            || *prefix == "#" && handle.tag.is_some())
     }) || !resolved.handles.is_empty()
-        || !resolved.files.is_empty()
         || !resolved.repositories.is_empty()
     {
         return Err(unsupported());
@@ -597,8 +610,9 @@ fn checked_output(
         // PHP's markup cache keeps their metadata IDs from the render
         // which filled it, so the page depends on the cache.
         "\x02early\x02",
-        "<img",
-        "remarkup-embed",
+        // External images (PHP's proxy), files which aren't images.
+        "remarkup-external-image",
+        "remarkup-file-link",
         "class=\"remarkup-object",
         "class=\"remarkup-project",
         "class=\"remarkup-mention",
@@ -922,11 +936,18 @@ pub(crate) fn number_all_marks(
                 break;
             };
             let target = output[after..after + end].to_owned();
-            resources.require("phui-tag-view-css");
-            resources.init_behavior("phui-hovercards");
-            let id = resources.add_metadata(serde_json::json!({
-                "hovercardSpec": { "objectPHID": target },
-            }));
+            let id = if let Some(lightbox) = target.strip_prefix("lightbox:") {
+                // `renderImageFile()`: its resource, then the link's
+                // metadata.
+                resources.require("phui-lightbox-css");
+                resources.add_metadata(lightbox_metadata(lightbox))
+            } else {
+                resources.require("phui-tag-view-css");
+                resources.init_behavior("phui-hovercards");
+                resources.add_metadata(serde_json::json!({
+                    "hovercardSpec": { "objectPHID": target },
+                }))
+            };
             output.replace_range(start..=after + end, &id);
         }
         let mut marks: Vec<(usize, String, String)> = Vec::new();
@@ -988,6 +1009,28 @@ pub(crate) fn number_all_marks(
             *output = output.replacen(&mark, &id, 1);
         }
     }
+}
+
+/// The metadata of an image embed's link (`renderImageFile()`) from its
+/// mark ([`phab_remarkup::rules::file::render_embed_phui()`]): the PHID,
+/// URIs, alternative text and monogram, hex-encoded and separated by dots.
+fn lightbox_metadata(mark: &str) -> serde_json::Value {
+    let mut values = mark.split('.').map(|hex| {
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .filter_map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok())
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let mut next = || values.next().unwrap_or_default();
+    let (phid, uri, download, alt, monogram) = (next(), next(), next(), next(), next());
+    serde_json::json!({
+        "phid": phid,
+        "uri": uri,
+        "dUri": download,
+        "alt": alt,
+        "viewable": true,
+        "monogram": monogram,
+    })
 }
 
 fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError {

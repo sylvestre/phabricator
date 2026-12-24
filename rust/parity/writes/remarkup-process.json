@@ -454,6 +454,51 @@
   "result": true
  },
  {
+  "name": "remarkup.process (differential): images with options",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F5, size=full} {F6, layout=right, float}",
+    "{F28, width=50%} {F29, alt=\"A <picture>\"} {F30, size=wide}"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): references to files and images among tags",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "F1 and F5#x, {F6} D1 #build_reviewers {F28} @alice"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): a hidden file",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F42} and F43"
+   ]
+  },
+  "result": true
+ },
+ {
+  "name": "remarkup.process (differential): an image as a link",
+  "method": "remarkup.process",
+  "params": {
+   "context": "differential",
+   "contents": [
+    "{F1, layout=link}"
+   ]
+  },
+  "result": true
+ },
+ {
   "name": "remarkup.process (differential): an image",
   "method": "remarkup.process",
   "params": {
