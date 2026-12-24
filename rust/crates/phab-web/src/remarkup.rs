@@ -628,6 +628,11 @@ fn checked_output(
     {
         return Err(unsupported());
     }
+    if !marks_pair_up(&output) {
+        return Err(PageError::Fallback(
+            "names with the metadata marks' separator",
+        ));
+    }
     if output.contains("remarkup-nav-sequence") && !code {
         return Err(unsupported());
     }
@@ -643,6 +648,39 @@ fn checked_output(
 }
 
 /// The metadata mark of a view a block rule renders as it marks text up.
+/// Whether every `\x02` of an output pairs into one of the engine's own
+/// marks (`early`, `earlytag`, `<n>:<target>`, `object<n>:<target>`). The
+/// source is refused when it has one, but a name from the database (a
+/// revision's title, a rule's, a repository's or a project's name, a
+/// commit's summary, a file's alt text) may carry one: it would pair with
+/// the next mark, and numbering the marks would drop the markup between
+/// them.
+fn marks_pair_up(output: &str) -> bool {
+    let mut parts = output.split('\x02').skip(1);
+    while let Some(mark) = parts.next() {
+        if parts.next().is_none() {
+            return false;
+        }
+        let numbered = || {
+            let mark = mark
+                .strip_prefix(phab_remarkup::storage::OBJECT_MARK)
+                .unwrap_or(mark);
+            mark.split_once(':').is_some_and(|(number, target)| {
+                !number.is_empty()
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+                    && !target.is_empty()
+                    && target
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"~:-_.".contains(&byte))
+            })
+        };
+        if !(mark == "early" || mark == "earlytag" || numbered()) {
+            return false;
+        }
+    }
+    true
+}
+
 const EARLY_MARK: &str = "\x02early\x02";
 
 /// The key `PHUIRemarkupView::getContentCacheFragment()` gives a one-off
@@ -1776,6 +1814,22 @@ async fn resolve_spaces<S: WebState>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marks_pair_up_only_into_the_engines_marks() {
+        use super::marks_pair_up;
+        assert!(marks_pair_up("<p>plain</p>"));
+        assert!(marks_pair_up(
+            "<a data-meta=\"\x021:~PHID-PROJ-abc\x02\">x</a>\x02early\x02\
+             <a data-meta=\"\x02object2:lightbox:5048.2f46\x02\">y</a>\x02earlytag\x02"
+        ));
+        // A title carrying a lone separator pairs with the next mark.
+        assert!(!marks_pair_up(
+            "<a>D1 \x027:</a><a data-meta=\"\x021:PHID-DREV-x\x02\">y</a>"
+        ));
+        assert!(!marks_pair_up("<p>a \x02 b</p>"));
+        assert!(!marks_pair_up("\x021:<b>\x02"));
+    }
+
     use super::*;
 
     #[test]
