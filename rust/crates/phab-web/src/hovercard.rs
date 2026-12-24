@@ -875,6 +875,24 @@ async fn plain_handles<S: WebState>(
     if spaces_exist(state).await? {
         return Err(PageError::Fallback("plain hovercards with Spaces"));
     }
+    // `canViewerUseQueryApplication()`: a type whose application the viewer
+    // can't use loads nothing, so PHP names its objects "Unknown Object"
+    // whether they exist or not; Rust's handles would say "Restricted".
+    for phid in phids {
+        let application = match phid.phid_type() {
+            PhidType::FILE => "PhabricatorFilesApplication",
+            PhidType::REPOSITORY | PhidType::COMMIT => "PhabricatorDiffusionApplication",
+            PhidType::DIFF | PhidType::REVISION => "PhabricatorDifferentialApplication",
+            PhidType::HERALD_RULE => "PhabricatorHeraldApplication",
+            PhidType::PROJECT => "PhabricatorProjectApplication",
+            _ => continue,
+        };
+        if !harbormaster::can_use(state, viewer, application).await? {
+            return Err(PageError::Fallback(
+                "plain hovercards of applications the viewer can't use",
+            ));
+        }
+    }
     let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
         .iter()
         .cloned()

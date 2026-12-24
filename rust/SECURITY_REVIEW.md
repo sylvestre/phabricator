@@ -1021,3 +1021,15 @@ Fichiers : `rust/crates/phab-web/src/{hovercard,subscriptions,datasource}.rs`, `
 - Aucun SQL construit depuis la requête ; visiteurs non connectés : mêmes chemins, mêmes contrôles d'application et de politique que PHP (pas de nouvelle page publique).
 
 Pas de question ouverte.
+
+## Relecture de `wip/search-tail` (2026-12-24)
+
+Relecture indépendante de `git diff 63b56166af...638d25eb50` (code, nginx) : rien de grave ni de moyen, une remarque basse corrigée à la fusion.
+
+- **La marque « This user can not see this object. »** n'est pas un oracle : seul un contexte révision ou diff est accepté (les autres vont à PHP), chargé avec le lecteur (`visible_revisions`, `visible_diffs`, qui écarte les diffs de révisions invisibles) ; un contexte que le lecteur ne voit pas ne calcule aucune marque, comme `loadHandleViewCapabilities` et le test `if ($context_object)` de PHP. L'accès de l'utilisateur de la carte se vérifie avec son propre lecteur.
+- **Cartes simples** : nom et nom complet d'un handle chargé avec le lecteur, échappés ; « Restricted … » ou « Unknown Object (…) » sinon ; installations à espaces à PHP.
+- **Explications de politique** (fichiers, règles Herald, dépôts) : application vérifiée d'abord (404 sinon), objet chargé avec le lecteur, objet invisible à PHP (son exception), règles d'objet et dépôts à espaces à PHP ; le nom complet d'un utilisateur est celui du handle, comme PHP. La nouvelle route nginx ne couvre que `PHID-(DREV|PROJ|FILE|HRUL|REPO)`.
+- **Abonnés** : visibilité de la révision d'abord ; projets chargés avec le lecteur (« Restricted Project » sans lien), absents en « Unknown Object » ; autres types à PHP.
+- **Émojis** : liste statique, sans base ni contrôle d'application (comme PHP).
+- **Visiteurs non connectés** : les quatre routes prennent `WebUser` : tout va à PHP (plus strict que la phrase « mêmes chemins » plus haut).
+- **Basse, corrigée** : pour un type dont le lecteur ne peut pas utiliser l'application, PHP ne charge rien et dit « Unknown Object (…) », existant ou non ; Rust disait « Restricted … » si la ligne existait (l'existence d'un PHID devinée). Les cartes simples de ces types vont maintenant à PHP.
