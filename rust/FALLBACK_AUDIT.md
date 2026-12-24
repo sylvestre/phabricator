@@ -663,13 +663,13 @@ After (fresh copies of the same dump, same requests):
 
 | | before | after |
 |---|---|---|
-| real data, requests left to PHP (768) | 6 (3 URLs) | REALAFTER |
-| seeded, requests left to PHP (2344) | 247 | 0 |
+| real data, requests left to PHP (768, fresh fab69) | 6 (3 URLs) | 0 |
+| seeded, requests left to PHP (2344, fab65) | 247 | 0 |
 
 Evidence:
 
 - `parity/ajax/dashboard-query-panels.json` (164 posts, after the seed): as admin and as alice 164 same, 0 left to PHP, 0 DIFFERENT (124 same before).
-- `page-compare.py --viewer-pages dashboards` (now with `/home/menu/view/3/`, the Diviner and Pholio item forms, alice's favorites form item and W83-W85): DASHPC.
+- `page-compare.py --viewer-pages dashboards` (now with `/home/menu/view/3/`, the Diviner and Pholio item forms, alice's favorites form item and W83-W85): on the seeded census copy as admin 200 same / 2 PHP's / 0 (the 302s of project configuration, as before) and as alice 196 / 6 / 0; in the full check on a fresh copy after `seed-herald-tail.py` and the seed, admin 199 / 9 / 0 and alice 193 / 15 / 0 (was 156 / 42 / 0 and 148 / 50 / 0): what remains is the redirects, and the home page, the builtin home item and the feed panels W19-W22, whose feeds hold stories the Herald seed adds that Rust's feed builder doesn't render ("feed stories Rust can't render", the feed's).
 - The dashboard and menu write corpora (17 files, 359 scenarios) on a fresh copy: 358 same, 1 left to PHP (a form key without its separator, PHP's warning), 0 DIFFERENT.
 
 Sites in `fallback-sites.py`: 232 → 233 (other 84 → 86: "logged out" for the new engines' visitors, the overheating guard moved into `visible_page_of()`; not ported 28 → 27: "applications not ported" of the item form's tokens). The engines' own narrow guards ("rule authors Rust can't render", "query panels of unknown queries") count in Herald and Diffusion.
