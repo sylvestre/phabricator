@@ -4,25 +4,34 @@
 //!
 //! The secret key in the URI is the only check, as in PHP: the file is
 //! loaded as the omnipotent viewer. Rust answers the requests which get
-//! the data; PHP keeps the others (421): unknown or deleted files, wrong
-//! keys and partial uploads (PHP's dialogs), the redirect to the
-//! alternate file domain, the confirmation dialog of downloads on the
-//! main domain, `POST` requests, PDFs shown in the browser (their CSP),
-//! odd `Range` headers, ranges of chunked files, and data Rust can't
-//! read (storage engines other than MySQL, encrypted data).
+//! the data, the posts of the download dialog (`isHTTPPost()`: no CSRF
+//! check, as nothing is written), the dialog itself for logged-in
+//! viewers on the main domain (as a page in the Phabricator style, and to
+//! workflow requests), and the redirect of the main domain to the
+//! alternate file domain; PHP keeps the others (421): unknown or deleted
+//! files, wrong keys and partial uploads (PHP's dialogs), PDFs shown in
+//! the browser (their CSP), odd `Range` headers, ranges of chunked files,
+//! data Rust can't read (storage engines other than MySQL, encrypted
+//! data), and the dialog to viewers Rust doesn't load or in its own
+//! style.
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use phab_app_files::File;
 use phab_app_files::storage::{ENGINE_CHUNKS, Storage};
 
-use crate::error::fallback_response;
+use crate::diff_html::escape;
+use crate::error::{PageError, fallback_response};
+use crate::login::request::LoginRequest;
 use crate::php_headers::{self, Options, X_DOWNLOAD_OPTIONS};
+use crate::phui::views::Dialog;
 use crate::state::WebState;
+use crate::style::Style;
+use crate::viewer::WebUser;
 
 /// `setCacheDurationInSeconds(60 * 60 * 24 * 30)`.
 const CACHE_DURATION: i64 = 60 * 60 * 24 * 30;
@@ -115,24 +124,100 @@ fn quote_file_name(name: &str) -> String {
 pub(crate) async fn data<S: WebState>(
     state: State<Arc<S>>,
     method: Method,
+    uri: Uri,
     headers: HeaderMap,
     Path(rest): Path<String>,
+    body: Bytes,
 ) -> Response {
-    serve(&*state.0, &method, &headers, false, &rest)
-        .await
-        .unwrap_or_else(fallback_response)
+    answer(
+        &*state.0,
+        LoginRequest::new(method, uri, headers, &body),
+        false,
+        &rest,
+    )
+    .await
 }
 
 /// `GET /file/download/...`.
 pub(crate) async fn download<S: WebState>(
     state: State<Arc<S>>,
     method: Method,
+    uri: Uri,
     headers: HeaderMap,
     Path(rest): Path<String>,
+    body: Bytes,
 ) -> Response {
-    serve(&*state.0, &method, &headers, true, &rest)
-        .await
-        .unwrap_or_else(fallback_response)
+    answer(
+        &*state.0,
+        LoginRequest::new(method, uri, headers, &body),
+        true,
+        &rest,
+    )
+    .await
+}
+
+/// The controller's answer: the data, a redirect, or the dialog.
+async fn answer<S: WebState>(
+    state: &S,
+    request: LoginRequest,
+    is_download_request: bool,
+    rest: &str,
+) -> Response {
+    match serve(state, &request, is_download_request, rest).await {
+        Ok(Served::Response(response)) => response,
+        Ok(Served::Dialog(file)) => download_dialog(state, &request, &file)
+            .await
+            .unwrap_or_else(|_| fallback_response("the download dialog")),
+        Err(reason) => fallback_response(reason),
+    }
+}
+
+/// What [`serve()`] decided.
+enum Served {
+    Response(Response),
+    /// The confirmation dialog of a download on the main domain.
+    Dialog(File),
+}
+
+/// The dialog of a download from the main domain, to a logged-in viewer:
+/// `newDialog()`, whose form posts to the download URI.
+async fn download_dialog<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    file: &File,
+) -> Result<Response, PageError> {
+    let viewer = WebUser::from_headers(state, request.headers()).await?;
+    if viewer.is_anonymous() || crate::workflow::is_quicksand(request) {
+        return Err(PageError::Fallback("the download dialog"));
+    }
+    let config = state.config();
+    let dialog = Dialog {
+        title: "Download File".to_owned(),
+        submit_uri: Some(file.download_uri(config)),
+        paragraphs: vec![format!(
+            "Download file <strong>{}</strong> ({})?",
+            escape(&file.name),
+            escape(&phab_app_files::format_bytes(file.byte_size))
+        )],
+        submit: Some("Download File".to_owned()),
+        cancel_uri: format!("/{}", file.monogram()),
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
+    if crate::workflow::is_workflow(request) {
+        return crate::workflow::dialog(state, &viewer, request, &dialog).await;
+    }
+    if Style::from_headers(request.headers()) != Style::Phabricator {
+        return Err(PageError::Fallback("the download dialog"));
+    }
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        &viewer,
+        request.headers(),
+        &dialog,
+        (&super::FILES_DIALOG, super::files_crumbs()),
+    )
+    .await
 }
 
 /// Where the request is, as the controller decides it.
@@ -171,14 +256,16 @@ fn request_domain(config: &phab_core::Config, request: &HeaderMap) -> Domain {
 #[allow(clippy::too_many_lines)]
 async fn serve<S: WebState>(
     state: &S,
-    method: &Method,
-    request: &HeaderMap,
+    login_request: &LoginRequest,
     is_download_request: bool,
     rest: &str,
-) -> Result<Response, &'static str> {
-    if method != Method::GET && method != Method::HEAD {
-        return Err("a file request which is not a GET");
+) -> Result<Served, &'static str> {
+    let method = &login_request.method;
+    let is_post = method == Method::POST;
+    if method != Method::GET && method != Method::HEAD && !is_post {
+        return Err("a file request which is neither a GET nor a POST");
     }
+    let request = login_request.headers();
     let uri = parse_uri(rest).ok_or("a file URI PHP doesn't route")?;
     let config = state.config();
     let database = state.database();
@@ -194,7 +281,16 @@ async fn serve<S: WebState>(
         return Err("a partial upload");
     }
     if domain == Domain::Main {
-        return Err("a redirect to the alternate file domain");
+        // `AphrontRedirectResponse` to `getCDNURI($request_kind)`.
+        let kind = if is_download_request {
+            "download"
+        } else {
+            "data"
+        };
+        let location = file.cdn_uri(config, kind);
+        return Ok(Served::Response(crate::raw_diff::redirect(
+            state, request, &location,
+        )));
     }
 
     let range = match request
@@ -216,8 +312,8 @@ async fn serve<S: WebState>(
             .is_some_and(|value| value.as_bytes() == b"git-lfs");
         let is_public = crate::viewer::cookie(request, phab_auth::session::SESSION_COOKIE)
             .is_none_or(str::is_empty);
-        if !(domain == Domain::Alternate || is_lfs || is_public) {
-            return Err("the download dialog");
+        if !(domain == Domain::Alternate || is_post || is_lfs || is_public) {
+            return Ok(Served::Dialog(file));
         }
         file.mime_type.clone()
     } else {
@@ -294,7 +390,7 @@ async fn serve<S: WebState>(
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
     *response.body_mut() = Body::from(data);
-    Ok(response.into_response())
+    Ok(Served::Response(response.into_response()))
 }
 
 #[cfg(test)]

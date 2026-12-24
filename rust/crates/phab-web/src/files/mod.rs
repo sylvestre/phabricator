@@ -420,8 +420,27 @@ pub(crate) async fn visible_with_logs<S: WebState>(
     viewer: &WebUser,
     candidates: Vec<File>,
 ) -> Result<Option<File>, PageError> {
-    let database = state.database();
     let scope = Scope::new(state, viewer);
+    Ok(visible_all_with_logs(state, &scope, candidates)
+        .await?
+        .into_iter()
+        .next())
+}
+
+/// The files of `candidates` the viewer of `scope` sees, as
+/// `PhabricatorFileQuery` filters them (their policy, their author, the
+/// revisions, diffs, repositories, projects and build logs they are
+/// attached to, the original of a thumbnail); attachments to other
+/// objects are left to PHP. The caller checks the Files application.
+pub(crate) async fn visible_all_with_logs<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    candidates: Vec<File>,
+) -> Result<Vec<File>, PageError> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let database = state.database();
     let request = scope.request();
     // The build logs archived into the file grant it to their viewers.
     let logs: Vec<Phid> = files::attached_objects(database, &candidates)
@@ -439,13 +458,9 @@ pub(crate) async fn visible_with_logs<S: WebState>(
             .map(|log| log.phid)
             .collect(),
     };
-    Ok(
-        files::search::visible_files_with(&request, candidates, &others)
-            .await
-            .map_err(method_error)?
-            .into_iter()
-            .next(),
-    )
+    files::search::visible_files_with(&request, candidates, &others)
+        .await
+        .map_err(method_error)
 }
 
 /// The policy exception of a file the viewer can't see, as the file

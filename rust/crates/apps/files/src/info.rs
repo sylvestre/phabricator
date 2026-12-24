@@ -48,7 +48,7 @@ impl Method for FileInfo {
                     Some(_) => return Err(MethodError::Unsupported("an unusual file PHID")),
                 },
             };
-            let exists = !candidates.is_empty();
+            let candidate = candidates.first().cloned();
             let Some(file) = search::visible_files(request, candidates)
                 .await?
                 .into_iter()
@@ -56,8 +56,8 @@ impl Method for FileInfo {
             else {
                 // executeOne() raises a policy exception for a file the
                 // viewer can't see.
-                if exists {
-                    return Err(MethodError::Unsupported("a file the viewer can't see"));
+                if let Some(hidden) = candidate {
+                    return Err(search::view_exception(request, &hidden).await);
                 }
                 return Err(MethodError::Conduit {
                     code: "ERR-NOT-FOUND".to_owned(),

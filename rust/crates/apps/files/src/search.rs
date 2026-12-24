@@ -233,6 +233,44 @@ async fn visible_objects(
     Ok(visible)
 }
 
+/// `describeAutomaticCapability(CAN_VIEW)` of files.
+pub const VIEW_SPECIAL_RULES: [&str; 3] = [
+    "The user who uploaded a file can always view and edit it.",
+    "Files attached to objects are visible to users who can view those objects.",
+    "Thumbnails are visible only to users who can view the original file.",
+];
+
+/// The `PhabricatorPolicyException` `executeOne()` raises for a file the
+/// viewer can't see, which Conduit answers with its message: the handle
+/// of a hidden file ("Restricted File"), the opaque explanation of its
+/// view policy and the file's special rules. Thumbnails (rejected with
+/// their original) and policies Rust can't explain are left to PHP.
+pub async fn view_exception(request: &ApiRequest<'_>, file: &File) -> MethodError {
+    let database = &request.context.database;
+    match crate::originals(database, std::slice::from_ref(file)).await {
+        Ok(originals) if originals.is_empty() => {}
+        Ok(_) => return MethodError::Unsupported("thumbnails of files the viewer can't see"),
+        Err(error) => return error.into(),
+    }
+    let explanation =
+        match phab_conduit::edit::opaque_policy_explanation(database, &file.view_policy).await {
+            Ok(Some(explanation)) => explanation,
+            Ok(None) => return MethodError::Unsupported("view policies Rust can't explain"),
+            Err(error) => return error,
+        };
+    let mut details = vec![explanation.as_str()];
+    details.extend(VIEW_SPECIAL_RULES);
+    phab_conduit::edit::policy_exception(
+        &request.context.config,
+        "Restricted File",
+        (
+            "Can View",
+            "You do not have permission to view this object.",
+        ),
+        &details,
+    )
+}
+
 /// The files the viewer can see among `files`, granted by an attached
 /// object they can see, without following thumbnails.
 async fn visible_by_attachment(

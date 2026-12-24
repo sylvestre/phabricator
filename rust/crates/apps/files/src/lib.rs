@@ -296,8 +296,9 @@ impl File {
         format!("/{}", parts.join("/"))
     }
 
-    /// `getCDNURI()`: partial files are on the install itself.
-    fn cdn_uri(&self, config: &Config, kind: &str) -> String {
+    /// `getCDNURI()` of a request kind (`data`, `download`): partial
+    /// files are on the install itself.
+    pub fn cdn_uri(&self, config: &Config, kind: &str) -> String {
         let path = self.cdn_path(config, kind);
         let uri = if self.is_partial {
             config.uri(&path)

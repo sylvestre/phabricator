@@ -326,18 +326,31 @@ pub(crate) async fn load_handles<S: WebState>(
         .map_err(internal)?
     {
         let monogram = repository.monogram();
-        found.insert(
-            repository.phid.clone(),
-            Handle::new(
-                monogram.clone(),
-                format!("{monogram} {}", repository.name),
-                repository.uri(),
-            ),
+        let mut handle = Handle::new(
+            monogram.clone(),
+            format!("{monogram} {}", repository.name),
+            repository.uri(),
         );
+        // `getStatus() !== STATUS_ACTIVE`.
+        handle.closed = !repository.is_tracked();
+        found.insert(repository.phid.clone(), handle);
     }
 
+    // `PhabricatorFileQuery`: the files attached to diffs, repositories
+    // or build logs the viewer sees too (raw changeset files, raw diffs of
+    // commits, archived logs), unless the viewer can't see Files.
     let files = phab_app_files::load_by_phids(database, &of_type(&phids, "FILE")).await?;
-    for file in crate::remarkup::visible_files(state, &viewer, files).await? {
+    let files = if files.is_empty()
+        || !crate::viewer::can_view_applications(state, &viewer, &["PhabricatorFilesApplication"])
+            .await?
+            .into_iter()
+            .all(|visible| visible)
+    {
+        Vec::new()
+    } else {
+        crate::files::visible_all_with_logs(state, scope, files).await?
+    };
+    for file in files {
         let monogram = file.monogram();
         found.insert(
             file.phid.clone(),
