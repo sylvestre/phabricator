@@ -667,6 +667,33 @@ What stays PHP's, and why: the search forms' function datasources (typed functio
 
 Evidence: `parity/web-writes/search-tail.json` (admin) and `search-tail-alice.json`, 59 scenarios each (cards with contexts, plain and hidden cards, policy dialogs and pages of files, Herald rules and repositories with project, user and custom policies, subscriber lists with projects, archived and unknown ones, emoji prefixes): alice 55 same / 4 PHP, admin 54 / 5, 0 DIFFERENT; `ajax-compare.py` on the census corpus as alice (1,376 requests): 674 same / 702 PHP before, 1,147 / 229 after, 0 DIFFERENT; every emoji prefix of two letters and every last word's three (851): 851 same.
 
+## Files' tail: what real use writes and asks (`wip/files-tail`)
+
+From `rust-port` 5c8997635b. `fallback-sweep.py --files` does on a fresh copy what real use does to Files: moz-phab's uploads (`file.allocate`, then `file.upload` or `file.querychunks` and 4 MiB `file.uploadchunk`s, 9 MiB, 5 MiB and image payloads), arc's `file.upload`, drag and drop (small files and a chunked 9 MiB drop), raw diffs and raw changeset files stored by browsing, then, for alice, admin, emilio and valentin, every file's page, info and transforms, the curtain lists of attached objects, the upload pages, thumbnails, the links pages hold, download posts, documents and lightboxes as Ajax, and Conduit's `file.info`, `file.download` and `file.search` of every file. The dump stores all its 113 files in MySQL (`blob`): 111 PNGs (profile images), two Harbormaster logs (F42, F43, attached to build logs); no `storage.*` setting in `config_entry`. Production's storage engine can't be told from the dump (the local configuration only sets the MySQL engine's size and `security.alternate-file-domain` from `PHABRICATOR_CDN_URI`); Rust leaves S3, local disk and encrypted storage to PHP whatever it is.
+
+Before (old binary): 1,769 URLs, 8,185 requests, 1,707 fall back. By reason (requests): thumbnails not made yet 1,416 (PHP makes them with GD); a file the viewer can't see 72 (Conduit and document Ajax of others' files); temporary and partial files 70; files visible through their objects 25 (curtain lists of diffs); download posts 24 and the download dialog 24; Conduit on files attached to build logs 12; JSON and Remarkup engines 36; incomplete chunked files 6 and `(not JSON)` 6, both from a real bug: axum's 2 MiB `DefaultBodyLimit` answered 413 (which nginx doesn't replay) to moz-phab's `file.upload` of a few MiB and to every 4 MiB `file.uploadchunk`; view policies Rust can't describe 6; the upload dialog's page 8; empty raw diffs 2.
+
+Ported:
+
+1. **Request bodies up to 32 MiB** reach the handlers (`DefaultBodyLimit::max(MAX_BODY_BYTES)`, as `RequestBodyLimitLayer`, PHP's `post_max_size` and MySQL's packet size).
+2. **The download dialog** (`/file/download/` and non-viewable `/file/data/` for logged-in viewers on the main domain): as a page in the Phabricator style and to workflow requests; its form posts to the absolute CDN URI, so, as `phabricator_form()`, without a CSRF token (now the rule of every Rust form). **Its post** downloads (no CSRF check: nothing is written). **The main domain's redirect** to `security.alternate-file-domain`.
+3. **File pages**: temporary files (the "Temporary" tag, "Expires" with the time left), user and custom view policies in the header, chunked files in MySQL (the "Chunks" tab), files attached to diffs, repositories and build logs; documents of chunked files.
+4. **Conduit**: `file.info` and `file.download` of a file the viewer can't see answer PHP's policy exception.
+5. **Handles and visibility**: file handles (build logs, curtain lists) through the same query as file pages; a file its policy shows is kept whatever it is attached to (only hidden files' attachments are checked), so files attached to users no longer send lists to PHP; repository handles closed when not tracked, as `getStatus()`.
+
+After (fab70, fresh, release build of the branch): 2,214 URLs, 10,025 requests (more, because the pages now drawn link more documents), 2,079 fall back. On the 7,617 viewer-requests both runs made, those falling back for another reason than thumbnails went from 235 to 50 (files attached to build logs in Conduit 12, the upload dialog's page 8, JSON and Remarkup engines 12, files the viewer can't see 16, empty raw diffs 2); thumbnails not made yet stay 1,332. The new requests falling back are documents of files the viewer can't see (405: the census asks every viewer for every file's documents; no page links them for a viewer who can't see the file, PHP answers its policy exception dialog), thumbnails (84) and JSON or Remarkup engines over text files (208).
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 1,880 | 464 | 2,340 | 479 |
+| admin | 1,834 | 469 | 2,266 | 512 |
+| emilio | 1,382 | 387 | 1,670 | 544 |
+| valentin | 1,382 | 387 | 1,670 | 544 |
+
+What stays PHP's, and why: thumbnails not made yet (GD's bytes), partial uploads' pages, ranges of chunked files, PDFs shown inline (their CSP), storage engines other than MySQL and encryption (production may use S3: never reached from Rust), Conduit on files attached to build logs, the documents' policy exception for hidden files, JSON PHP formats with a message and Remarkup or JSON engines Rust doesn't run, the upload dialog outside a workflow, empty raw diffs, the dialog in the modern style or to Quicksand, thumbnails of hidden files in Conduit and policies Rust can't explain.
+
+Evidence: `parity/web-writes/files-tail.json` (23 scenarios, admin: 22 same / 1 PHP) and `files-tail-alice.json` (8 same), `parity/writes/files.json` (4 new policy-exception scenarios, same), tests in `phab-web/tests/files.rs`, `apps/files/tests/{upload,search}.rs`, `phui/page.rs`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
