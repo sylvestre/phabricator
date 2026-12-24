@@ -828,7 +828,8 @@ struct RepositoryRequest {
 }
 
 /// The `paths` and CSRF token of a `lastmodified/` request, from its
-/// query string and body.
+/// query string and body; the token of the `X-Phabricator-Csrf` header
+/// when the body has none (`validateCSRF()`), as `JX.Workflow` sends it.
 fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<String>) {
     let mut paths = None;
     let mut token = None;
@@ -845,6 +846,15 @@ fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<S
             }
         }
     }
+    let token = token
+        .filter(|token| phab_core::php::is_truthy_str(token))
+        .or_else(|| {
+            request
+                .headers
+                .get("x-phabricator-csrf")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        });
     (paths, token)
 }
 

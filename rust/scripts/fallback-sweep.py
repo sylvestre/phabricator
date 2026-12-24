@@ -76,6 +76,20 @@ profile form and a saved people search (writes: a copy only). Requests
 nginx sends to PHP (`rust/nginx/`'s locations don't match them) count as
 "(nginx sends it to PHP)".
 
+`--diffusion` asks instead what Diffusion's users and clients ask
+(`diffusion_requests()`, `diffusion_conduit_calls()`): the census's
+Diffusion pages, each repository's other spellings, Manage panels, URIs,
+forms and commit fragments, the lists, then every Diffusion link PHP's
+pages of those show the viewer, two rounds deep (each request weighted by
+the pages linking to it); the Ajax the pages send as the browser sends it
+(the last modified columns with the paths of their behavior, as
+`JX.Workflow` posts them, the blame and documents of the file pages,
+hovercards and typeaheads of repositories and commits, the CSRF token in
+its header); and the `diffusion.*`, `audit.query`, `repository.query` and
+`internal.commit.search` calls of moz-phab, Lando, arc and the bots, and
+every read method on each repository, as JSON and as form fields (file and
+diff calls store temporary files: a copy only).
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -2073,6 +2087,392 @@ def ask_transactions(viewers, minted, jobs):
     return rows
 
 
+# The pages of Diffusion the census's own kinds hold (`pages()`).
+DIFFUSION_KINDS = (
+    "commit", "repository", "working copy", "working copy commit", "path history, browse",
+    "commit change", "file at a branch tip")
+
+# Run in the copy's nginx container for each page (`id cookie path`):
+# PHP's page (`X-Phab-Skip-Rust`), and each link in it to a Diffusion
+# page (repositories by ID, callsign or short name, commits by monogram).
+DIFFUSION_LINKS = (
+    r"""curl -s --max-time 120 -H "Host: %s" -H "X-Phab-Skip-Rust: 1" -b "$2" "http://127.0.0.1$3" """
+    r"""| sed 's/&quot;/"/g; s/&amp;/\&/g; s/\\//g' """
+    r"""| grep -oE '(href|"uri"|"href"|"engineURI")[=:]"(/diffusion/|/source/|/r[A-Z]+[a-f0-9]|/R[0-9]+:)"""
+    r"""[^"<> ]*|"uri":"/[^"]*/lastmodified/[^"]*","map":\{("[^"]*":\{[^}]*\},?)*\}' """
+    r"""| sed 's,^[^/]*,,' | sort -u | sed "s/^/$1 /" > "$0/$1" """
+)
+
+
+def diffusion_links(urls, phsid, jobs):
+    """The Diffusion links of PHP's pages of `urls` as the viewer `phsid`:
+    `{link: pages}`."""
+    if not urls:
+        return {}
+    lines = "".join(f"{index} {'phsid=' + phsid if phsid else 'none=1'} {url}\n"
+                    for index, url in enumerate(urls))
+    folder = "/tmp/sweep-diffusion-links"
+    subprocess.run(["docker", "exec", NGINX, "sh", "-c", f"rm -rf {folder}; mkdir {folder}"],
+                   check=True)
+    subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         DIFFUSION_LINKS % HOST, folder],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "sh", "-c", f"cat {folder}/*; rm -rf {folder}"],
+        capture_output=True, text=True, errors="replace", check=True)
+    found = collections.defaultdict(set)
+    for line in done.stdout.splitlines():
+        index, _, link = line.partition(" ")
+        if not index.isdigit() or not link:
+            continue
+        link = html.unescape(link)
+        if '","map":' in link:
+            # `diffusion-pull-lastmodified`: the URI and the paths of its map.
+            link, _, rest = link.partition('","map":')
+            LASTMODIFIED_PATHS[link] = re.findall(r'"([^"]+)":\{', rest)
+        found[link].add(urls[int(index)])
+    return found
+
+
+# The paths each `lastmodified/` URI's behavior asks about, as PHP's pages
+# name them (`diffusion_links()`).
+LASTMODIFIED_PATHS = {}
+
+
+def diffusion_conduit_calls():
+    """The Diffusion Conduit calls of the census, `(kind, method, params)`:
+    what moz-phab, Lando, arc and the bots send (repositories by PHID,
+    callsign, short name, URI and project; commits by repository,
+    identifier and PHID, with their attachments; the legacy queries), then
+    every `diffusion.*` read method on each repository, its branches,
+    tags, paths and commits."""
+    repositories = query(
+        "SELECT id, phid, IFNULL(callsign, ''), IFNULL(repositorySlug, ''), "
+        "versionControlSystem, localPath FROM phabricator_repository.repository ORDER BY id")
+    uris = query("SELECT r.phid, u.uri FROM phabricator_repository.repository_uri u "
+                 "JOIN phabricator_repository.repository r ON r.phid = u.repositoryPHID "
+                 "ORDER BY u.id")
+    commits = query(
+        "SELECT r.id, r.phid, c.phid, c.commitIdentifier, IFNULL(r.callsign, '') "
+        "FROM phabricator_repository.repository_commit c "
+        "JOIN phabricator_repository.repository r ON r.id = c.repositoryID ORDER BY c.id")
+    identities = [p for (p,) in query(
+        "SELECT phid FROM phabricator_repository.repository_identity ORDER BY id")]
+    users = [p for (p,) in query("SELECT phid FROM phabricator_user.user ORDER BY id LIMIT 4")]
+    projects = query("SELECT p.phid, (SELECT s.slug FROM phabricator_project.project_slug s "
+                     "WHERE s.projectPHID = p.phid ORDER BY s.id LIMIT 1) "
+                     "FROM phabricator_project.project p ORDER BY p.id LIMIT 6")
+    calls = []
+    search = "diffusion.repository.search"
+    calls += [("repository.search", search, {}),
+              ("repository.search all", search, {"queryKey": "all"}),
+              ("repository.search active", search, {"queryKey": "active"}),
+              ("repository.search attachments", search,
+               {"attachments": {"uris": True, "metrics": True, "projects": True}}),
+              ("repository.search limit", search, {"limit": 1, "order": "name"})]
+    for repo, phid, callsign, slug, vcs, path in repositories:
+        calls += [
+            ("repository.search phid", search, {"constraints": {"phids": [phid]}}),
+            ("repository.search phid uris", search,
+             {"constraints": {"phids": [phid]}, "attachments": {"uris": True}}),
+            ("repository.search phid projects", search,
+             {"constraints": {"phids": [phid]}, "attachments": {"projects": True}}),
+            ("repository.search phid metrics", search,
+             {"constraints": {"phids": [phid]}, "attachments": {"metrics": True}}),
+            ("repository.search id", search, {"constraints": {"ids": [int(repo)]}}),
+        ]
+        if callsign:
+            calls.append(("repository.search callsign", search,
+                          {"constraints": {"callsigns": [callsign]}}))
+        if slug:
+            calls.append(("repository.search shortName", search,
+                          {"constraints": {"shortNames": [slug]}}))
+        calls.append(("repository.search vcs", search, {"constraints": {"types": [vcs]}}))
+    for phid, uri in uris:
+        calls.append(("repository.search uri", search, {"constraints": {"uris": [uri]}}))
+    for phid, slug in projects:
+        calls.append(("repository.search project", search,
+                      {"constraints": {"projects": [phid]}}))
+        if slug and slug != "NULL":
+            calls.append(("repository.search project slug", search,
+                          {"constraints": {"projects": [slug]}}))
+    calls.append(("repository.search query", search, {"constraints": {"query": "parity"}}))
+    commit_search = "diffusion.commit.search"
+    calls += [("commit.search", commit_search, {}),
+              ("commit.search all", commit_search, {"queryKey": "all"}),
+              ("commit.search limit", commit_search, {"limit": 2})]
+    for repo, rphid, cphid, identifier, callsign in commits:
+        calls += [
+            ("commit.search phid", commit_search, {"constraints": {"phids": [cphid]}}),
+            ("commit.search identifier", commit_search,
+             {"constraints": {"repositories": [rphid], "identifiers": [identifier]}}),
+            ("commit.search attachments", commit_search,
+             {"constraints": {"phids": [cphid]},
+              "attachments": {"auditors": True, "subscribers": True, "projects": True}}),
+            ("querycommits phid", "diffusion.querycommits", {"phids": [cphid]}),
+            ("querycommits name", "diffusion.querycommits",
+             {"names": [f"R{repo}:{identifier}"]}),
+            ("querycommits repository", "diffusion.querycommits",
+             {"repositoryPHID": rphid, "limit": 10, "needMessages": True}),
+            ("audit.query commit", "audit.query", {"commitPHIDs": [cphid]}),
+            # bugbug's client resolves abbreviated base revisions.
+            ("querycommits bare hash", "diffusion.querycommits", {"names": [identifier]}),
+            ("querycommits short hash", "diffusion.querycommits",
+             {"names": [identifier[:12]]}),
+        ]
+        if callsign:
+            calls.append(("querycommits callsign", "diffusion.querycommits",
+                          {"names": [f"r{callsign}{identifier}"], "bypassCache": True}))
+    for repo, phid, callsign, slug, vcs, path in repositories:
+        calls += [("commit.search repository", commit_search,
+                   {"constraints": {"repositories": [phid]}, "order": "newest"}),
+                  ("internal.commit.search", "internal.commit.search",
+                   {"constraints": {"repositoryPHIDs": [phid]}})]
+    calls += [("commit.search author", commit_search, {"constraints": {"authors": [user]}})
+              for user in users]
+    calls += [("commit.search identity", commit_search,
+               {"constraints": {"authors": [identity]}}) for identity in identities[:3]]
+    calls += [("commit.search status", commit_search,
+               {"constraints": {"statuses": [status]}})
+              for status in ("none", "needs-audit", "audited", "concern-raised")]
+    calls += [("repository.query", "repository.query", {}),
+              # arc's `ArcanistWorkflow`: the repository of a remote URI.
+              ("repository.query remoteURIs", "repository.query",
+               {"remoteURIs": ["https://github.com/mozilla/parity.git"]}),
+              ("audit.query", "audit.query", {})]
+    # The repository methods, on each repository (`repository` as a PHID,
+    # a callsign or an ID, as clients name it).
+    for repo, phid, callsign, slug, vcs, path in repositories:
+        names = [phid, repo] + ([callsign] if callsign else [])
+        head = (git(path, "symbolic-ref", "--short", "HEAD") or ["master"])[0] \
+            if vcs == "git" else ("default" if vcs == "hg" else "")
+        files = git(path, "ls-tree", "-r", "--name-only", head)[:6] if vcs == "git" else []
+        dirs = sorted({name.rsplit("/", 1)[0] for name in files if "/" in name})[:3]
+        hashes = git(path, "log", "-n", "4", "--format=%H", head) if vcs == "git" else [
+            identifier for r, _, _, identifier, _ in commits if r == repo][:4]
+        for name in names:
+            calls += [
+                ("branchquery", "diffusion.branchquery", {"repository": name}),
+                ("tagsquery", "diffusion.tagsquery", {"repository": name}),
+                ("refsquery", "diffusion.refsquery", {"repository": name, "commit": head}),
+                ("resolverefs", "diffusion.resolverefs", {"repository": name, "refs": [head]}),
+            ]
+        calls += [
+            ("branchquery closed", "diffusion.branchquery",
+             {"repository": phid, "closed": True, "limit": 10}),
+            ("branchquery contains", "diffusion.branchquery",
+             {"repository": phid, "contains": hashes[0] if hashes else head}),
+            ("historyquery", "diffusion.historyquery",
+             {"repository": phid, "commit": head, "path": "", "limit": 10, "offset": 0}),
+            ("historyquery parents", "diffusion.historyquery",
+             {"repository": phid, "commit": head, "path": "", "limit": 10,
+              "needDirectChanges": True, "needChildChanges": True}),
+            ("browsequery", "diffusion.browsequery",
+             {"repository": phid, "path": "", "commit": head}),
+            ("browsequery needValidityOnly", "diffusion.browsequery",
+             {"repository": phid, "path": "", "commit": head, "needValidityOnly": True}),
+            ("getrecentcommitsbypath", "diffusion.getrecentcommitsbypath",
+             {"callsign": callsign or "", "path": "/", "limit": 5}),
+            ("getrecentcommitsbypath branch", "diffusion.getrecentcommitsbypath",
+             {"callsign": callsign or "", "path": "/", "branch": head}),
+            ("searchquery", "diffusion.searchquery",
+             {"repository": phid, "path": "", "commit": head, "grep": "a", "limit": 10}),
+            ("querypaths", "diffusion.querypaths",
+             {"repository": phid, "path": "", "commit": head, "limit": 10}),
+            ("existsquery", "diffusion.existsquery", {"repository": phid, "commit": head}),
+            ("lastmodifiedquery", "diffusion.lastmodifiedquery",
+             {"repository": phid, "paths": {name: head for name in files[:3]}}),
+            ("findsymbols", "diffusion.findsymbols", {"repositoryPHID": phid, "name": "main"}),
+            ("getlintmessages", "diffusion.getlintmessages",
+             {"repositoryPHID": phid, "branch": head, "commit": head, "files": files[:3]}),
+            ("filecontentquery missing", "diffusion.filecontentquery",
+             {"repository": phid, "commit": head, "path": "no-such-file"}),
+        ]
+        calls += [("browsequery dir", "diffusion.browsequery",
+                   {"repository": phid, "path": d, "commit": head}) for d in dirs]
+        for name in files[:3]:
+            calls += [
+                ("filecontentquery", "diffusion.filecontentquery",
+                 {"repository": phid, "commit": head, "path": name}),
+                ("blame", "diffusion.blame",
+                 {"repository": phid, "commit": head, "paths": [name]}),
+                ("historyquery path", "diffusion.historyquery",
+                 {"repository": phid, "commit": head, "path": name, "limit": 5}),
+            ]
+        for commit in hashes:
+            calls += [
+                ("rawdiffquery", "diffusion.rawdiffquery",
+                 {"repository": phid, "commit": commit}),
+                ("rawdiffquery path", "diffusion.rawdiffquery",
+                 {"repository": phid, "commit": commit, "path": files[0] if files else ""}),
+                ("diffquery", "diffusion.diffquery",
+                 {"repository": phid, "commit": commit, "path": files[0] if files else ""}),
+                ("commitparentsquery", "diffusion.commitparentsquery",
+                 {"repository": phid, "commit": commit}),
+                ("mergedcommitsquery", "diffusion.mergedcommitsquery",
+                 {"repository": phid, "commit": commit, "limit": 10}),
+                ("internal.ancestors", "diffusion.internal.ancestors",
+                 {"repository": phid, "commit": commit, "commits": hashes}),
+                ("internal.gitrawdiffquery", "diffusion.internal.gitrawdiffquery",
+                 {"repository": phid, "commit": commit}),
+                ("resolverefs commit", "diffusion.resolverefs",
+                 {"repository": phid, "refs": [commit, commit[:12]]}),
+            ]
+    return calls
+
+
+def diffusion_requests(viewer, phsid, jobs):
+    """What `viewer`'s browser asks of Diffusion: `(kind, path, data,
+    weight)`, `data` `None` for a GET, else the fields of an Ajax post.
+    The census's Diffusion pages, each repository's other pages (its
+    spellings, Manage panels, URIs, compare, clone, lint, the commits'
+    branches and tags), the lists and the global pages, then every
+    Diffusion link PHP's pages of those show the viewer (twice: the links
+    of the links), each weighted by the pages linking to it; the Ajax
+    requests of the pages (blame, last modified, the document engines,
+    hovercards and typeaheads of repositories and commits)."""
+    kinds = pages()
+    listed = [(kind, url) for kind in DIFFUSION_KINDS for url in kinds.get(kind, [])]
+    listed += [("lists", url) for url in (
+        "/diffusion/", "/diffusion/query/all/", "/diffusion/query/active/",
+        "/diffusion/commit/", "/diffusion/commit/query/all/",
+        "/diffusion/commit/query/active/", "/diffusion/commit/query/authored/",
+        "/diffusion/commit/query/audited/", "/diffusion/identity/",
+        "/diffusion/identity/query/all/", "/diffusion/lint/", "/diffusion/edit/",
+        "/diffusion/synclog/", "/diffusion/symbol/main/", "/diffusion/external/")]
+    repositories = query(
+        "SELECT id, IFNULL(callsign, ''), IFNULL(repositorySlug, '') "
+        "FROM phabricator_repository.repository ORDER BY id")
+    for repo, callsign, slug in repositories:
+        prefixes = [f"/diffusion/{repo}"]
+        prefixes += [f"/diffusion/{callsign}"] if callsign else []
+        prefixes += [f"/source/{slug}"] if slug else []
+        listed += [("repository spelling", f"{prefix}/") for prefix in prefixes[1:]]
+        base = prefixes[0]
+        listed += [("repository page", f"{base}/{page}") for page in (
+            "compare/", "clone/", "lint/", "refs/", "repository/", "diff/",
+            "pathtree/", "edit/activate/", "edit/publish/", "edit/update/", "edit/delete/",
+            "uri/edit/", "manage/history/")]
+        listed += [("manage panel", f"{base}/manage/{panel}/") for panel in (
+            "basics", "policies", "uris", "branches", "staging", "storage", "limits",
+            "symbols")]
+        listed += [("repository edit", f"/diffusion/edit/{repo}/page/{page}/") for page in (
+            "basics", "policies", "limits", "branches", "staging", "encoding", "symbols")]
+        listed.append(("repository edit", f"/diffusion/picture/{repo}/"))
+        listed += [("uri view", f"{base}/uri/view/{uid}/") for (uid,) in query(
+            "SELECT u.id FROM phabricator_repository.repository_uri u JOIN "
+            "phabricator_repository.repository r ON r.phid = u.repositoryPHID "
+            f"WHERE r.id = {int(repo)} ORDER BY u.id")]
+    for repo, identifier, cid in query(
+            "SELECT repositoryID, commitIdentifier, id "
+            "FROM phabricator_repository.repository_commit ORDER BY id"):
+        listed += [("commit refs", f"/diffusion/{repo}/commit/{identifier}/{page}/")
+                   for page in ("branches", "tags")]
+        listed += [("commit edit", f"/diffusion/commit/edit/{cid}/"),
+                   ("external", f"/diffusion/external/?id={identifier}")]
+    listed += [("identity", f"/diffusion/identity/view/{iid}/") for (iid,) in query(
+        "SELECT id FROM phabricator_repository.repository_identity ORDER BY id")]
+    listed += [("identity edit", f"/diffusion/identity/edit/{iid}/") for (iid,) in query(
+        "SELECT id FROM phabricator_repository.repository_identity ORDER BY id")]
+    listed = list(dict.fromkeys(listed))
+    requests = [(kind, url, None, 1) for kind, url in listed]
+    seen = {url for _, url in listed}
+    # Two rounds of links from PHP's pages (the file trees are already
+    # listed: links into them are only weighed).
+    frontier = [url for kind, url in listed if kind not in ("file at a branch tip",)]
+    weights = collections.Counter()
+    for _ in range(2):
+        found = diffusion_links(frontier, phsid, jobs)
+        frontier = []
+        for link, shown_on in found.items():
+            weights[link] += len(shown_on)
+            if link not in seen and len(frontier) < 3000:
+                seen.add(link)
+                frontier.append(link)
+                kind = "linked " + ("commit" if re.match(r"/(r[A-Z]|R[0-9])", link) else
+                                    link.split("/")[3] if link.count("/") > 3 else "page")
+                requests.append((kind, link, None, 0))
+    requests = [(kind, url, data, weights.get(url, 0) or weight)
+                for kind, url, data, weight in requests]
+    # Ajax: the blame of the file pages and their engines' documents, the
+    # directories' last modified columns, hovercards and typeaheads.
+    ajax = [url for kind, url, _, _ in requests
+            if re.search(r"/(blame|document)/", url) or "lastmodified/" in url]
+    requests = [r for r in requests if r[1] not in set(ajax)]
+    # `JX.Workflow` posts the paths of `diffusion-pull-lastmodified`;
+    # `JX.Request` posts the blame and documents as they are.
+    requests += [("ajax " + url.split("/")[3], url,
+                  {"__wflow__": "true", "paths": json.dumps(LASTMODIFIED_PATHS[url],
+                                                            separators=(",", ":"))}
+                  if url in LASTMODIFIED_PATHS else {}, weights.get(url, 1))
+                 for url in ajax]
+    tips = [url for kind, url in listed if kind == "file at a branch tip"]
+    requests += [("ajax file engines", uri, {}, 1) for uri in file_ajax(tips[:40], phsid)
+                 if uri not in set(ajax)]
+    for (phid,) in query(
+            "SELECT phid FROM phabricator_repository.repository UNION ALL "
+            "SELECT phid FROM phabricator_repository.repository_commit"):
+        requests.append((f"hovercard {phid[5:9]}", "/search/hovercard/?"
+                         + hovercard_query(phid), {}, 1))
+    for source in ("DiffusionRepositoryDatasource", "DiffusionRepositoryFunctionDatasource",
+                   "DiffusionAuditorDatasource", "DiffusionAuditorFunctionDatasource",
+                   "DiffusionCommitDatasource", "DiffusionIdentityAssigneeDatasource",
+                   "DiffusionTaggedRepositoriesFunctionDatasource",
+                   "DiffusionSymbolDatasource", "DiffusionRefDatasource"):
+        for prefix in ("", "p", "par", "R2", "rVCT", "fab", "vct", "Fabrique"):
+            fields = {"q": prefix, "raw": prefix, "__ajax__": "true", "__metablock__": "1"}
+            requests.append((f"typeahead {source}",
+                             f"/typeahead/class/{source}/?" + urllib.parse.urlencode(fields),
+                             None, 1))
+    print(f"{viewer}: {len(requests)} Diffusion requests", file=sys.stderr)
+    return requests
+
+
+def ask_diffusion(viewers, minted, jobs, conduit=True):
+    """`--diffusion`: asks every viewer's Diffusion requests
+    (`diffusion_requests()`) and the Diffusion Conduit calls
+    (`diffusion_conduit_calls()`, as JSON as arc and moz-phab send them,
+    and as form fields as Lando's client does) of the service, and notes
+    those nginx doesn't route to it. Returns `(viewer, kind, url, status,
+    reason, weight)` rows."""
+    patterns = nginx_locations()
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    keys = api_tokens(users)
+    asked, shown = [], []
+    for viewer in viewers:
+        for kind, path, data, weight in diffusion_requests(viewer, minted[viewer], jobs):
+            if data is None:
+                asked.append((path, minted[viewer]))
+                shown.append((viewer, kind, path, weight))
+            else:
+                # As `JX.Request` sends it: the CSRF token in its header.
+                body = {"__ajax__": "true", "__metablock__": "1", **data}
+                asked.append((path, minted[viewer], urllib.parse.urlencode(body),
+                              tokens.get(viewer) or None))
+                shown.append((viewer, kind, f"POST {path}", weight))
+    calls = diffusion_conduit_calls() if conduit else []
+    for viewer in users:
+        for kind, method, params in calls:
+            for encoding in ("json", "form"):
+                body = conduit_body(encoding, params, keys[viewer])
+                asked.append((f"/api/{method}", None, body, None))
+                shown.append((viewer, f"conduit {kind} {encoding}", f"{method} {encoding} "
+                              + json.dumps(params, separators=(",", ":")), 1))
+    print(f"{len(asked)} requests in all", file=sys.stderr)
+    answers = ask_rust(asked, jobs)
+    rows = []
+    for (viewer, kind, url, weight), (status, reason) in zip(shown, answers):
+        path = url.split(" ")[1] if url.startswith("POST ") else url.split(" ")[0]
+        if kind.startswith("conduit "):
+            path = "/api/" + url.split(" ")[0]
+        if not routed(path.split("?")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        rows.append((viewer, kind, url, status, reason, weight))
+    return rows
+
+
 def csrf_token(phsid):
     """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
     done = subprocess.run(
@@ -2545,6 +2945,10 @@ def main():
     parser.add_argument("--transactions", action="store_true",
                         help="the transaction dialogs and pages PHP's timelines and mail "
                         "link to, the edit engines' pages and Conduit's core calls instead")
+    parser.add_argument("--diffusion", action="store_true",
+                        help="Diffusion's pages, the links PHP's pages show, their Ajax and "
+                        "the diffusion.* Conduit calls instead (file and diff calls store "
+                        "temporary files: a copy only)")
     parser.add_argument("--unread", type=int, metavar="N",
                         help="first mark each viewer's N newest notifications unread")
     parser.add_argument("--files", action="store_true",
@@ -2614,6 +3018,13 @@ def main():
         urls = sorted({r[2] for r in results})
     elif args.search:
         weighted = ask_search(viewers, minted, args.jobs)
+        if args.only:
+            weighted = [r for r in weighted if re.search(args.only, r[2])]
+        print_referenced(weighted)
+        results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.diffusion:
+        weighted = ask_diffusion(viewers, minted, args.jobs)
         if args.only:
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)

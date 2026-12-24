@@ -222,8 +222,17 @@ async fn filters_orders_and_pages() {
         .await,
         Vec::<String>::new()
     );
+    // Remote URIs are matched on `repository_uriindex`, which has none.
+    assert_eq!(
+        ids(
+            &context,
+            json!({"remoteURIs": ["https://example.com/m.git"]})
+        )
+        .await,
+        Vec::<String>::new()
+    );
     for params in [
-        json!({"remoteURIs": ["https://example.com/m.git"]}),
+        json!({"remoteURIs": ["https://example.com/m.git?x"]}),
         json!({"ids": all, "order": ["id"]}),
     ] {
         assert!(

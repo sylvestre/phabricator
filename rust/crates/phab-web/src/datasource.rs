@@ -13,7 +13,9 @@
 //! functions (`PhabricatorPeopleUserFunctionDatasource`,
 //! `PhabricatorMetaMTAMailableFunctionDatasource`,
 //! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`),
-//! and remarkup's emoji (`PhabricatorEmojiDatasource`). The composite datasources'
+//! remarkup's emoji (`PhabricatorEmojiDatasource`), and the repositories
+//! and symbols of Diffusion (`DiffusionRepositoryDatasource`,
+//! `DiffusionSymbolDatasource`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. PHP keeps (421): other datasources, the browse dialog and
@@ -59,14 +61,17 @@ const MAILABLE_FUNCTIONS: &str = "PhabricatorMetaMTAMailableFunctionDatasource";
 const MEMBERS: &str = "PhabricatorProjectMembersDatasource";
 const VIEWER: &str = "PhabricatorViewerDatasource";
 const EMOJI: &str = "PhabricatorEmojiDatasource";
+const REPOSITORIES: &str = "DiffusionRepositoryDatasource";
+const SYMBOLS: &str = "DiffusionSymbolDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
-const APPLICATIONS: [&str; 4] = [
+const APPLICATIONS: [&str; 5] = [
     "PhabricatorPeopleApplication",
     "PhabricatorProjectApplication",
     "PhabricatorDifferentialApplication",
     "PhabricatorMetaMTAApplication",
+    "PhabricatorDiffusionApplication",
 ];
 
 const SEARCH: &str = "PhabricatorSearchDatasource";
@@ -237,6 +242,8 @@ impl Source {
             MEMBERS => Self::members(),
             VIEWER => Self::Viewer,
             EMOJI => Self::Emoji,
+            REPOSITORIES => Self::Repositories,
+            SYMBOLS => Self::Symbols,
             PROJECT_OR_USER => Self::Composite {
                 transform: Transform::None,
                 application: None,

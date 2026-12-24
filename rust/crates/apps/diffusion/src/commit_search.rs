@@ -553,32 +553,87 @@ impl PolicyAwareQuery for Commits<'_> {
 
     /// `willFilterPage()`: commits follow their repository's policy.
     async fn filter(&self, rows: Vec<CommitRow>) -> Result<Vec<CommitRow>, MethodError> {
-        let context = self.request.context;
-        let database = &context.database;
-        let mut ids: Vec<i64> = rows.iter().map(|row| row.repository_id).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let repositories = repository::load_by_ids(database, &ids).await?;
-        let visible: HashMap<i64, Repository> = repository::visible(
-            database,
-            &context.config,
-            &self.request.viewer,
-            repositories,
-            self.request.now,
-        )
-        .await
-        .map_err(MethodError::internal)?
-        .into_iter()
-        .map(|repository| (repository.id, repository))
-        .collect();
-        Ok(rows
-            .into_iter()
-            .filter_map(|mut row| {
-                row.repository = Some(visible.get(&row.repository_id)?.clone());
-                Some(row)
-            })
-            .collect())
+        visible_rows(self.request, rows).await
     }
+}
+
+/// `DiffusionCommitQuery::willFilterPage()`: the commits of repositories
+/// the viewer sees, with their repository.
+async fn visible_rows(
+    request: &ApiRequest<'_>,
+    rows: Vec<CommitRow>,
+) -> Result<Vec<CommitRow>, MethodError> {
+    let context = request.context;
+    let database = &context.database;
+    let mut ids: Vec<i64> = rows.iter().map(|row| row.repository_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let repositories = repository::load_by_ids(database, &ids).await?;
+    let visible: HashMap<i64, Repository> = repository::visible(
+        database,
+        &context.config,
+        &request.viewer,
+        repositories,
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?
+    .into_iter()
+    .map(|repository| (repository.id, repository))
+    .collect();
+    Ok(rows
+        .into_iter()
+        .filter_map(|mut row| {
+            row.repository = Some(visible.get(&row.repository_id)?.clone());
+            Some(row)
+        })
+        .collect())
+}
+
+/// `getFieldValuesForConduit()` of the commits with these IDs the viewer
+/// sees (`DiffusionCommitQuery` with their data and identities), by ID:
+/// `diffusion.repository.search`'s `recentCommit`.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] as for `diffusion.commit.search`'s results
+/// (commits with audits).
+pub(crate) async fn conduit_fields(
+    request: &ApiRequest<'_>,
+    ids: &[i64],
+) -> Result<HashMap<i64, Value>, MethodError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT {COLUMNS} FROM {} WHERE id IN ({})",
+        database.table("repository", "repository_commit"),
+        phab_db::placeholders(ids.len())
+    );
+    let found: Vec<CommitRow> = phab_db::bind_all(phab_db::sqlx::query(&sql), ids.iter())
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(CommitRow::from_row)
+        .collect::<Result<_, _>>()?;
+    let found = visible_rows(request, found).await?;
+    let page_data = PageData::load(database, &found, false).await?;
+    found
+        .iter()
+        .map(|commit| {
+            let mut result = page_data.result(commit)?;
+            let mut fields = result
+                .get_mut("fields")
+                .map(Value::take)
+                .unwrap_or_default();
+            // The search engine's policy extension adds `policy`.
+            if let Value::Object(map) = &mut fields {
+                map.shift_remove("policy");
+            }
+            Ok((commit.id, fields))
+        })
+        .collect()
 }
 
 /// A `repository_identity`: who wrote or committed a commit.

@@ -255,6 +255,35 @@ pub fn normalized_hg(display: &str, domains: &[(&str, String)]) -> Option<String
     Some(format!("{domain}/{}", phabricator_path(path)))
 }
 
+/// `PhabricatorRepositoryQuery::getNormalizedURIs()` of one URI a client
+/// searches by: its normalized forms as a Git, a Subversion and a
+/// Mercurial URI (`ArcanistRepositoryURINormalizer` of each type), in this
+/// order, `domains` being the domain map. Subversion and Mercurial read
+/// the same: the path of a URI with a protocol (Git-style URIs have
+/// `ssh`), without stripping `.git`. An empty URI is `<void>/`. `None` for
+/// URIs this module doesn't read.
+pub fn normalized_all(uri: &str, domains: &[(&str, String)]) -> Option<[String; 3]> {
+    if uri.is_empty() {
+        let void = "<void>/".to_owned();
+        return Some([void.clone(), void.clone(), void]);
+    }
+    let parsed = RemoteUri::parse(uri)?;
+    let domain = if parsed.domain.is_empty() {
+        "<void>".to_owned()
+    } else {
+        let domain = parsed.domain.to_ascii_lowercase();
+        domains
+            .iter()
+            .find(|(_, value)| *value == domain)
+            .map_or(domain, |(key, _)| (*key).to_owned())
+    };
+    let path = parsed.path.trim_matches('/');
+    let git_path = path.strip_suffix(".git").unwrap_or(path);
+    let git = format!("{domain}/{}", phabricator_path(git_path));
+    let other = format!("{domain}/{}", phabricator_path(path));
+    Some([git, other.clone(), other])
+}
+
 /// `^(diffusion/(?:[A-Z]+|\d+))`: a Phabricator path stripped to its
 /// callsign or ID.
 fn phabricator_path(path: &str) -> &str {
@@ -329,6 +358,49 @@ mod tests {
         ] {
             assert_eq!(RemoteUri::parse(uri), None, "{uri}");
         }
+        // `ArcanistRepositoryURINormalizer` of each type, as PHP printed it.
+        let domains = [("<base-uri>", "phabricator.test".to_owned())];
+        for (uri, expected) in [
+            (
+                "git@github.com:mozilla/parity.git",
+                ["github.com/mozilla/parity", "github.com/mozilla/parity.git"],
+            ),
+            (
+                "https://github.com/mozilla/parity.git",
+                ["github.com/mozilla/parity", "github.com/mozilla/parity.git"],
+            ),
+            (
+                "ssh://hg@hg.mozilla.org/mozilla-central/",
+                [
+                    "hg.mozilla.org/mozilla-central",
+                    "hg.mozilla.org/mozilla-central",
+                ],
+            ),
+            (
+                "https://phabricator.test/diffusion/2/x.git",
+                ["<base-uri>/diffusion/2", "<base-uri>/diffusion/2"],
+            ),
+            (
+                "phabricator.test:diffusion/FAB",
+                ["<base-uri>/diffusion/FAB", "<base-uri>/diffusion/FAB"],
+            ),
+            (
+                "https://Example.COM:443/A/B.git/",
+                ["example.com/A/B", "example.com/A/B.git"],
+            ),
+            ("http://id", ["id/", "id/"]),
+            ("", ["<void>/", "<void>/"]),
+            (
+                "file:///var/repo/2",
+                ["<void>/var/repo/2", "<void>/var/repo/2"],
+            ),
+            ("github.com:x/y", ["github.com/x/y", "github.com/x/y"]),
+        ] {
+            let [git, svn, hg] = normalized_all(uri, &domains).expect(uri);
+            assert_eq!([git.as_str(), svn.as_str()], expected, "{uri}");
+            assert_eq!(svn, hg, "{uri}");
+        }
+        assert_eq!(normalized_all("https://host/x?y", &domains), None);
         // Markup in a path is kept as written, as `parse_url()` does.
         let markup = "https://example.com/<b>&amp;\"x\".git";
         assert_eq!(round_trip(markup).as_deref(), Some(markup));

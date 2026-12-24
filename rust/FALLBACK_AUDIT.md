@@ -868,6 +868,86 @@ Evidence: `parity/writes/people-tail.json` (admin, 10 scenarios: 8 same, 2 left 
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1279 / 26 / 0 (1305), web-writes 2253 / 72 / 0 (2325), verdicts == scenarios; page-compare alice 861 / 5 / 4, common 64 / 15 / 0, `realdata` 447 / 0 / 4, admin 917 / 17 / 4 (after the Herald seed: 6 feed pages with its stories), anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT is D9115's).
 
+## Diffusion's tail: repositories, commits and Conduit (`wip/diffusion-tail`)
+
+From `rust-port` 38239ffb1c, on fresh copies of the dump (`cebu-20261216.sql`). `fallback-sweep.py --diffusion` asks, as alice and admin:
+
+- the Diffusion pages of `pages()` and every spelling of each repository (ID, callsign, short name), its pages (browse, history, branches, tags, compare, clone, lint, refs, change, pathtree, manage panels and history, edit pages, URIs, the picture), its commits (pages, branches, tags, edit), identities and external links, then two rounds of the links PHP's pages draw (3,000 at most per round);
+- their Ajax as PHP's scripts send it: `lastmodified` with the paths of the page's behavior and the CSRF token in `X-Phabricator-Csrf` (as `JX.Workflow` sends it), blame and document requests, the file engines of 40 file tips, the hovercards of repositories and commits, nine Diffusion typeaheads with eight prefixes;
+- Diffusion's Conduit in JSON and form encoding, ranked by real clients: `diffusion.repository.search` as moz-phab's `uplift` (`projects` by hashtag with callsigns or short names, limit 1), arc (`uris` constraint and attachment) and Lando (PHIDs, projects attachment) call it, `repository.query` with arc's `remoteURIs`, `diffusion.querycommits` as bugbug calls it (a form `limit`, abbreviated names), `diffusion.commit.search`, `audit.query`, `diffusion.internal.commit.search`, and every read method of each repository.
+
+Before (`rust-port` 38239ffb1c), 1,365 URLs:
+
+| Reason | Requests |
+|---|---|
+| Mercurial repositories | 243 |
+| (not routed) Diffusion typeaheads | 144 |
+| the history of a symbolic commit (`history/<branch>/;<hash>`) | 104 |
+| a working copy this host doesn't have (R3) | 97 |
+| repository URI constraints (`uris`) | 80 |
+| repository project constraints (`projects`) | 48 |
+| browsing a symbolic commit | 44 |
+| the branches of a commit | 42 |
+| the tags of a commit | 42 |
+| a request with an invalid CSRF token (`lastmodified`, the header's token) | 30 |
+| JSON documents PHP formats with a message | 30 |
+| the uris and metrics attachments | 28 |
+| a saved search query | 20 |
+| (not routed) `/diffusion/edit/` forms | 18 |
+| an unusual limit (a form `limit`) | 16 |
+| hovercards of commits | 16 |
+| a query string (`compare/?commit=`) | 14 |
+| others (Git failures, binaries this host lacks, repository forms, unpublished commits, census artifacts) | 106 |
+| total: 2,641 requests (alice 556, admin 566) | 1,122 |
+
+Ported:
+
+1. **`diffusion.repository.search`'s `projects` constraint** (`repository_search.rs`): PHIDs and hashtags, resolved as `PhabricatorProjectPHIDResolver` resolves them (lowercased, only projects the viewer sees), one constraint per project (all must match); a project the viewer can't see, an unknown hashtag or another PHID give no result, as `PhabricatorEmptyQueryException` does. moz-phab's `uplift` train lookup is Rust's.
+2. **The `uris` constraint and `repository.query`'s `remoteURIs`** (`remote_uri.rs`, `legacy_query.rs`): each URI normalized as Git, Subversion and Mercurial with `ArcanistRepositoryURINormalizer`'s rules (the install's domain as `<base-uri>`), matched on `repository_uriindex`. arc's remote lookups are Rust's.
+3. **The `uris` and `metrics` attachments**: each repository's URIs (`builtinProtocol IS NULL`, as Mozilla's PHP; the ID and dates as Lisk's strings, the display and effective URIs without password or default port, the normalized URI of its VCS), the commit count and the most recent commit with its `commit.search` fields; attachments in the request's order.
+4. **A form-encoded `limit`** of `diffusion.querycommits` and `repository.query` (bugbug's `"10"`), echoed as PHP's `min()`/`max()` return it.
+5. **`lastmodified` with the header's CSRF token** (`diffusion/mod.rs`): `validateCSRF()` reads `X-Phabricator-Csrf` when the body has no `__csrf__`; real browsers' requests no longer go to PHP.
+6. **Pages at a symbolic commit** (`history_page.rs`, `browse_page.rs`, `refs_page.rs`, `dialogs.rs`, `compare.rs`): the history (the symbolic commit's tag in the header), directories ("Back to HEAD"), the branches which contain a commit (`git branch --contains`: refs without a type, which the publisher holds), the tags of a commit ("Tags for" the commit), and comparisons with the `?commit=` PHP's links write (its controller ignores it).
+7. **Typeaheads of repositories and symbols** (`datasource.rs`, `rust-web.conf`): `DiffusionRepositoryDatasource` and `DiffusionSymbolDatasource`, which the header's search already ran, routed on their own.
+
+Evidence:
+
+- `parity/writes/diffusion-search.json` (as admin): 38 scenarios (projects by hashtag, case, PHID, several, a project only members see, unknown, a user, moz-phab's lookup, cursors, attachments; uris of each form; `repository.query`; form limits): 37 same, 1 left to PHP (a function). `parity/writes/diffusion-search-alice.json`: 5 scenarios, 4 same, 1 left to PHP (the cursor of a query on a project alice can't see).
+- page-compare, Phabricator style, as alice on the census's URLs: the 74 histories and directories at a symbolic commit, 64 same (byte for byte) and 10 tags' directories PHP's; the 49 branches, tags and comparisons, 40 same and 9 PHP's (the tags of commits which have none). 22 of them joined the `diffusion-files` list.
+- `parity/ajax/diffusion-typeaheads.json`: 32 same as alice, 32 same as admin.
+- `lastmodified` with the header's token: `crates/phab-web/tests/diffusion.rs` (valid token answered, invalid ones and a missing one PHP's).
+
+After (same requests on a fresh copy; the census adds one call, `repository.query` with `remoteURIs`):
+
+| Reason | Requests |
+|---|---|
+| Mercurial repositories | 243 |
+| (not routed) Diffusion typeaheads (auditors, commits, refs, identities, repository functions) | 112 |
+| a working copy this host doesn't have (R3) | 97 |
+| JSON documents PHP formats with a message | 30 |
+| a saved search query | 20 |
+| (not routed) `/diffusion/edit/` forms | 18 |
+| a repository without tags (the tags of a commit which has none) | 18 |
+| hovercards of commits | 16 |
+| a Git failure PHP rethrows | 14 |
+| browsing a tag | 12 |
+| others (Git failures, binaries this host lacks, repository forms, unpublished commits, census artifacts) | 100 |
+| total: 2,645 requests (alice 335, admin 345) | 680 |
+
+Checks: see RUST_PORT_STATUS.md (2026-12-24, Diffusion tail).
+
+Sites in `fallback-sites.py`: Diffusion 468 → 473 (the symbolic commit and project and URI constraint reasons went; the narrower reasons which replace them, URIs `PhutilURI` may read differently, Subversion URIs, project functions and subprojects, the cursors of empty queries, are more sites).
+
+What stays PHP's, and why:
+
+- Mercurial repositories (R1): no `hg` in the Rust image, by rule.
+- R3's Conduit calls: the copy has no working copy for it; PHP fails the same way.
+- The repository forms (`/diffusion/edit/`), the picture form and identity edits: repository writes, by rule.
+- The other Diffusion typeaheads (auditors and their functions, commits, refs, identity assignees, tagged repositories): forms of audits, Herald and saved searches, a few uses a month; each would need its own source.
+- Commit hovercards: the extension's card (the message cut at 512 glyphs, author and committer handles, the audit status) is its own port; 16 requests in the census.
+- A tag's directory (its properties and message in remarkup) and the tags of a commit which has none (PHP's status message): 30 requests, rare.
+- Saved search queries of `/diffusion/query/<key>/`, JSON documents PHP formats with a message, Git failures PHP rethrows, binaries this host lacks: as before.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
