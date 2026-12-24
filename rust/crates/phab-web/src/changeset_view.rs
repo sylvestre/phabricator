@@ -341,6 +341,9 @@ async fn phabricator_page<S: WebState>(
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
     let view_state = view_state(state, viewer, &container, ViewKey::of(&changeset)).await?;
+    // A diff engine the viewer picked goes to PHP; others render as the
+    // builtin rendering.
+    view_state.picks_builtin_engine()?;
     if view_state.encoding.is_some() {
         return Err(PageError::Fallback("an encoding the viewer forced"));
     }
@@ -388,6 +391,7 @@ async fn phabricator_page<S: WebState>(
         notebook: None,
         highlight: view_state.highlight.as_deref(),
         character_encoding: view_state.encoding.as_deref(),
+        document_engine: view_state.engine.as_deref(),
     };
     // The list renders with the page (`willRenderPage()` first), the
     // parser first: its metadata come after the comments' views'.
@@ -441,6 +445,9 @@ async fn phabricator_comparison_page<S: WebState>(
         .filename
         .clone();
     let view_state = view_state(state, viewer, &container, ViewKey::comparison(&filename)).await?;
+    // A diff engine the viewer picked goes to PHP; others render as the
+    // builtin rendering.
+    view_state.picks_builtin_engine()?;
     if view_state.encoding.is_some() {
         return Err(PageError::Fallback("comparisons in a forced encoding"));
     }
@@ -513,6 +520,7 @@ async fn phabricator_comparison_page<S: WebState>(
         notebook: None,
         highlight: view_state.highlight.as_deref(),
         character_encoding: view_state.encoding.as_deref(),
+        document_engine: view_state.engine.as_deref(),
     };
     Chrome::will_render(&mut resources);
     let (rendered, list_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
@@ -789,6 +797,26 @@ struct ViewState {
     highlight: Option<String>,
     /// The character encoding the viewer forced (`getCharacterEncoding()`).
     encoding: Option<String>,
+    /// The document engine the viewer picked (`getDocumentEngineKey()`),
+    /// as stored: the state answers it as `requestDocumentEngineKey`.
+    engine: Option<String>,
+}
+
+impl ViewState {
+    /// Whether the viewer's document engine makes the changeset render
+    /// with the builtin rendering, as without one: an empty key is no
+    /// engine (`phutil_nonempty_string()`), and a key no shared engine
+    /// has (`source`, which "View Options" offers, is not a diff engine)
+    /// falls through to the builtin rendering. Only the Jupyter engine
+    /// diffs documents: picking it, and changesets which it renders by
+    /// default, go to PHP.
+    fn picks_builtin_engine(&self) -> Result<bool, PageError> {
+        match self.engine.as_deref() {
+            None | Some("") => Ok(false),
+            Some("jupyter") => Err(PageError::Fallback("document engines the viewer picks")),
+            Some(_) => Ok(true),
+        }
+    }
 }
 
 /// The entries of a property, by epoch (`isort()`), last one last.
@@ -856,9 +884,11 @@ fn read_view_state(stored: &Value, key: ViewKey<'_>) -> Result<ViewState, PageEr
         .cloned()
         .unwrap_or(Value::Null);
     let value = |key: &str| property_value(&properties, key);
-    if !value("engine").is_null() {
-        return Err(PageError::Fallback("stored view state Rust doesn't render"));
-    }
+    let engine = match value("engine") {
+        Value::Null => None,
+        Value::String(engine) => Some(engine),
+        _ => return Err(PageError::Fallback("unusual view states")),
+    };
     let encoding = match value("encoding") {
         Value::Null => None,
         Value::String(encoding) => Some(encoding),
@@ -887,6 +917,7 @@ fn read_view_state(stored: &Value, key: ViewKey<'_>) -> Result<ViewState, PageEr
         is_hidden,
         highlight,
         encoding,
+        engine,
     })
 }
 
@@ -902,13 +933,14 @@ fn property_value(properties: &Value, key: &str) -> Value {
 }
 
 /// The view state changes of a request (`newViewStateFromRequest()`):
-/// the renderer and whether the changeset is hidden, which PHP saves for
-/// the viewer before it renders, and `discard`, which answers nothing.
-/// The document engine, which Rust doesn't render, goes to PHP.
+/// the highlighting, the encoding, the document engine, the renderer and
+/// whether the changeset is hidden, which PHP saves for the viewer before
+/// it renders, and `discard`, which answers nothing.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ViewStateChanges {
     highlight: Option<String>,
     encoding: Option<String>,
+    engine: Option<String>,
     renderer: Option<String>,
     /// `(int)$hidden`.
     hidden: Option<i64>,
@@ -917,14 +949,10 @@ struct ViewStateChanges {
 
 impl ViewStateChanges {
     fn from_request(request: &LoginRequest) -> Result<Self, PageError> {
-        if request.str("engine").is_some() {
-            return Err(PageError::Fallback(
-                "view state changes Rust doesn't render",
-            ));
-        }
         Ok(Self {
             highlight: request.str("highlight").map(str::to_owned),
             encoding: request.str("encoding").map(str::to_owned),
+            engine: request.str("engine").map(str::to_owned),
             renderer: request.str("renderer").map(str::to_owned),
             hidden: request.str("hidden").map(crate::search_form::int_cast),
             discard: request.str("discard").is_some(),
@@ -959,6 +987,15 @@ impl ViewStateChanges {
                 changeset,
                 "encoding",
                 Value::String(encoding.clone()),
+                now,
+            )?;
+        }
+        if let Some(engine) = &self.engine {
+            modified |= set_property(
+                stored,
+                changeset,
+                "engine",
+                Value::String(engine.clone()),
                 now,
             )?;
         }
@@ -1453,7 +1490,13 @@ async fn ajax<S: WebState>(
         Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
         found => found?,
     };
+    let builtin_engine = view_state.picks_builtin_engine()?;
     let notebook = match changeset_ajax::notebook_sides(&changeset, &cache)? {
+        Some(_) if builtin_engine => {
+            return Err(PageError::Fallback(
+                "notebooks the viewer shows with another engine",
+            ));
+        }
         Some(_)
             if comments
                 .as_ref()
@@ -1495,6 +1538,7 @@ async fn ajax<S: WebState>(
         notebook: notebook.as_ref(),
         highlight: view_state.highlight.as_deref(),
         character_encoding: view_state.encoding.as_deref(),
+        document_engine: view_state.engine.as_deref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     // PHP saves the view state before it renders: the answer is made
@@ -2007,6 +2051,7 @@ async fn comparison_ajax<S: WebState>(
         (ViewKey::comparison(&filename), changes),
     )
     .await?;
+    view_state.picks_builtin_engine()?;
     // PHP forces the encoding on the comparison's own hunks.
     if view_state.encoding.is_some() {
         return Err(PageError::Fallback("comparisons in a forced encoding"));
@@ -2081,6 +2126,7 @@ async fn comparison_ajax<S: WebState>(
         notebook: None,
         highlight: view_state.highlight.as_deref(),
         character_encoding: view_state.encoding.as_deref(),
+        document_engine: view_state.engine.as_deref(),
     };
     let payload = changeset_ajax::response(&rendering, &mut resources)?;
     let response = ajax_answer(state, request_headers, &resources, payload)?;
@@ -2123,6 +2169,44 @@ mod tests {
             del_lines: 0,
             hunks: Vec::new(),
         }
+    }
+
+    #[test]
+    fn engines_the_viewer_picks_are_saved_and_render_as_builtin() {
+        let first = changeset(1, 1, "dom/base/Element.cpp");
+        let mut stored = json!([]);
+        let pick = |engine: &str| ViewStateChanges {
+            engine: Some(engine.to_owned()),
+            ..ViewStateChanges::default()
+        };
+        assert!(
+            pick("source")
+                .apply(&mut stored, ViewKey::of(&first), 100)
+                .unwrap()
+        );
+        let state = read_view_state(&stored, ViewKey::of(&first)).unwrap();
+        assert_eq!(state.engine.as_deref(), Some("source"));
+        assert!(state.picks_builtin_engine().unwrap());
+        // An empty key is no engine; Jupyter's, which diffs, is PHP's.
+        assert!(
+            pick("")
+                .apply(&mut stored, ViewKey::of(&first), 200)
+                .unwrap()
+        );
+        let state = read_view_state(&stored, ViewKey::of(&first)).unwrap();
+        assert_eq!(state.engine.as_deref(), Some(""));
+        assert!(!state.picks_builtin_engine().unwrap());
+        assert!(
+            pick("jupyter")
+                .apply(&mut stored, ViewKey::of(&first), 300)
+                .unwrap()
+        );
+        let state = read_view_state(&stored, ViewKey::of(&first)).unwrap();
+        assert!(state.picks_builtin_engine().is_err());
+        // A value PHP never stores goes to PHP.
+        let odd =
+            json!({"changesets": {"QGKStjd4dOvU": {"engine": {"1": {"value": 1, "epoch": 1}}}}});
+        assert!(read_view_state(&odd, ViewKey::of(&first)).is_err());
     }
 
     #[test]

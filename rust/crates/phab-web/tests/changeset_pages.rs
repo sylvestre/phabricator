@@ -289,8 +289,11 @@ async fn revisions_show_one_of_their_diffs() {
     assert_eq!(fallback_reason(&response), "comparisons between diffs");
     let page = text(get(&test_db, "/D1?vs=8").await).await;
     assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
-    let response = get(&test_db, "/D1?id=x").await;
+    let response = get(&test_db, "/D1?id=1x").await;
     assert_eq!(fallback_reason(&response), "unusual diff IDs");
+    // The history form's Base radio, which has no value: `(int) "on"`.
+    let page = text(get(&test_db, "/D1?vs=on&id=9").await).await;
+    assert_eq!(page, text(get(&test_db, "/D1?id=9").await).await);
     test_db.drop_databases().await;
 }
 

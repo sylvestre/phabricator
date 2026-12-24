@@ -865,10 +865,10 @@ impl Method for TransactionSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let page_size = edge_search::limit(request.value("limit"))?;
+            let (page_size, shown) = edge_search::limit(request.value("limit"))?;
             let paging = pager::Paging {
                 size: pager::PageSize {
-                    shown: json!(page_size),
+                    shown: shown.clone(),
                     value: page_size,
                 },
                 after: pager::Cursor::parse(request.value("after"))?,
@@ -890,7 +890,7 @@ impl Method for TransactionSearch {
             Ok(json!({
                 "data": data,
                 "cursor": {
-                    "limit": page_size,
+                    "limit": shown,
                     "after": page.next.as_ref().map(cursor),
                     "before": page.previous.as_ref().map(cursor),
                 },

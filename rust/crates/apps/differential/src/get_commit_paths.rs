@@ -64,7 +64,7 @@ impl Method for GetCommitPaths {
                     .await?
                     .is_some()
                 {
-                    return Err(MethodError::Unsupported("a revision the viewer can't see"));
+                    return Err(crate::search::view_exception(request, id).await?);
                 }
                 return Err(MethodError::Conduit {
                     code: "ERR_NOT_FOUND".to_owned(),

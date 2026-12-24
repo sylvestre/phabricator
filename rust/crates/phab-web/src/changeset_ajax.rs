@@ -1594,6 +1594,10 @@ pub(crate) struct Rendering<'a> {
     pub(crate) highlight: Option<&'a str>,
     /// The character encoding the viewer forced (`getCharacterEncoding()`).
     pub(crate) character_encoding: Option<&'a str>,
+    /// The document engine the viewer picked (`getDocumentEngineKey()`),
+    /// which renders with the builtin rendering ([`Self::notebook`] is
+    /// then `None`).
+    pub(crate) document_engine: Option<&'a str>,
 }
 
 /// The inline comments the parser shows (`parseInlineComment()`), with
@@ -1854,6 +1858,7 @@ pub(crate) fn render_suggestion(
         notebook: None,
         highlight: None,
         character_encoding: None,
+        document_engine: None,
     };
     render_in_mode(&rendering, meta, true)
 }
@@ -1985,7 +1990,10 @@ fn changeset_state(rendering: &Rendering<'_>) -> Result<Map<String, Value>, Page
         "characterEncoding".to_owned(),
         json!(rendering.character_encoding),
     );
-    state.insert("requestDocumentEngineKey".to_owned(), Value::Null);
+    state.insert(
+        "requestDocumentEngineKey".to_owned(),
+        json!(rendering.document_engine),
+    );
     state.insert(
         "responseDocumentEngineKey".to_owned(),
         json!(rendering.notebook.map(|_| "jupyter")),

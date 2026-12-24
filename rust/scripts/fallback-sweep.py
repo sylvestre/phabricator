@@ -2670,9 +2670,9 @@ def differential_writes(rows, jobs):
             done.append((user, f"conduit write {kind}", f"{method} D{rev}", status, reason))
             return result
 
-        def edit(user, kind, *transactions):
+        def edit(user, kind, *transactions, identifier=None):
             return call(user, kind, "differential.revision.edit", {
-                "objectIdentifier": phid,
+                "objectIdentifier": identifier or str(rev),
                 "transactions": [{"type": t, "value": v} for t, v in transactions]})
 
         edit(reviewer, "comment", ("comment", "Looks good, one nit."))
@@ -2689,8 +2689,10 @@ def differential_writes(rows, jobs):
              ("summary", "A new summary."))
         edit(author, "request-review", ("request-review", True))
         edit(author, "plan-changes", ("plan-changes", True))
-        edit(author, "abandon", ("abandon", True))
+        edit(author, "abandon by PHID", ("abandon", True), identifier=phid)
         edit(author, "reclaim", ("reclaim", True))
+        edit(reviewer, "comment by PHID", ("comment", "Landed."), identifier=phid)
+        edit(reviewer, "comment by monogram", ("comment", "Ping."), identifier=f"D{rev}")
         commit = "%040x" % (int(rev) * 7919)
         call(author, "setdiffproperty local:commits", "differential.setdiffproperty", {
             "diff_id": int(diff), "name": "local:commits", "data": json.dumps({commit: {
@@ -2707,8 +2709,24 @@ def differential_writes(rows, jobs):
         changes = call(author, "querydiffs", "differential.querydiffs", {"ids": [int(diff)]})
         source = (changes or {}).get(diff) if isinstance(changes, dict) else None
         if isinstance(source, dict) and source.get("changes"):
+            # moz-phab sends integers and booleans where `querydiffs`
+            # answers strings.
+            def typed(change):
+                change = {k: v for k, v in change.items() if k != "id"}
+                for name in ("type", "fileType", "addLines", "delLines"):
+                    change[name] = int(change.get(name) or 0)
+                change["metadata"] = change.get("metadata") or {}
+                change["hunks"] = [
+                    {**hunk, **{name: int(hunk.get(name) or 0) for name in (
+                        "oldOffset", "newOffset", "oldLength", "newLength", "addLines",
+                        "delLines")},
+                     "isMissingOldNewline": bool(hunk.get("isMissingOldNewline")),
+                     "isMissingNewNewline": bool(hunk.get("isMissingNewNewline"))}
+                    for hunk in change.get("hunks") or []]
+                return change
             params = {
-                "changes": source["changes"], "sourceMachine": "moz-phab",
+                "changes": [typed(change) for change in source["changes"]],
+                "sourceMachine": "moz-phab",
                 "sourceControlSystem": source.get("sourceControlSystem") or "git",
                 "sourceControlPath": "/",
                 "sourceControlBaseRevision": source.get("sourceControlBaseRevision") or "",

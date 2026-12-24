@@ -1139,28 +1139,41 @@ async fn can_edit(request: &ApiRequest<'_>, revision: &Revision) -> Result<bool,
     .map_err(MethodError::internal)
 }
 
-/// `newObjectFromIdentifier()`: the revision, which the viewer must see.
+/// `newObjectFromIdentifier()`: the revision, which the viewer must see,
+/// by ID, by PHID (moz-phab's `abandon` and `reorganise`, Lando and the
+/// bots name revisions by PHID) or by monogram.
 async fn load_revision(request: &ApiRequest<'_>) -> Result<Revision, MethodError> {
-    let id = match request.value("objectIdentifier") {
-        Some(Value::Number(number)) => number.as_i64(),
+    let unusual = MethodError::Unsupported("creations and unusual identifiers");
+    let constraints = match request.value("objectIdentifier") {
+        Some(Value::Number(number)) => number.as_i64().map(|id| Constraints {
+            ids: Some(vec![id]),
+            ..Constraints::default()
+        }),
         Some(Value::String(text)) => match monogram_id(text) {
-            Some(id) => Some(id),
+            Some(id) => Some(Constraints {
+                ids: Some(vec![id]),
+                ..Constraints::default()
+            }),
             None if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) => {
-                text.parse().ok()
+                text.parse().ok().map(|id| Constraints {
+                    ids: Some(vec![id]),
+                    ..Constraints::default()
+                })
             }
+            // `phid_get_type()` finds a type: loaded by PHID with the
+            // revision query, whatever the type.
+            None if phab_conduit::edit::has_phid_type(text) => Some(Constraints {
+                phids: Some(vec![text.clone()]),
+                ..Constraints::default()
+            }),
             None => None,
         },
         _ => None,
     }
-    .ok_or(MethodError::Unsupported(
-        "creations and unusual identifiers",
-    ))?;
+    .ok_or(unusual)?;
     let query = Revisions {
         request,
-        constraints: Constraints {
-            ids: Some(vec![id]),
-            ..Constraints::default()
-        },
+        constraints,
         order: Order::Updated,
         memory: std::sync::Mutex::default(),
     };
@@ -1184,11 +1197,30 @@ fn monogram_id(text: &str) -> Option<i64> {
 /// The exception of `newObjectFromIdentifier()` for an existing revision
 /// [`load_revision()`] didn't find, when PHP's is known: a monogram
 /// (`D<id>`, or a name no PHID type loads) which doesn't name a revision
-/// the viewer can see, and an ID no revision has. Hidden revisions loaded
-/// by ID raise a policy exception, left to PHP, as are PHIDs.
+/// the viewer can see, an ID or a PHID no revision has, and the policy
+/// exception of a hidden revision loaded by ID or PHID.
 async fn missing_revision(request: &ApiRequest<'_>) -> Result<MethodError, MethodError> {
     let unsupported = MethodError::Unsupported("revisions the viewer can't see");
     let (text, id) = match request.value("objectIdentifier") {
+        // A PHID no revision the viewer sees has: a hidden revision raises
+        // a policy exception, left to PHP; any other PHID names nothing.
+        Some(Value::String(text)) if phab_conduit::edit::has_phid_type(text) => {
+            let database = &request.context.database;
+            let sql = format!(
+                "SELECT id FROM {} WHERE phid = ?",
+                database.table("differential", "differential_revision")
+            );
+            let found = phab_db::sqlx::query(&sql)
+                .bind(text)
+                .fetch_optional(database.pool())
+                .await?;
+            return Ok(if let Some(row) = found {
+                let id = phab_db::rows::int(&row, "id")?;
+                hidden_revision(request, id).await?
+            } else {
+                phab_conduit::pager::core_error(format!("No object exists with PHID \"{text}\"."))
+            });
+        }
         Some(Value::Number(number)) => (number.to_string(), number.as_i64()),
         Some(Value::String(text)) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
             (text.clone(), text.parse().ok())
@@ -1222,10 +1254,17 @@ async fn missing_revision(request: &ApiRequest<'_>) -> Result<MethodError, Metho
         .await?
         .is_some();
     Ok(if exists {
-        unsupported
+        hidden_revision(request, id).await?
     } else {
         phab_conduit::pager::core_error(format!("No object exists with ID \"{text}\"."))
     })
+}
+
+/// The policy exception `newObjectFromQuery()` raises for a revision the
+/// viewer can't see (`requireCapabilities()` of `CAN_VIEW`), as
+/// `executeOne()` raises it.
+async fn hidden_revision(request: &ApiRequest<'_>, id: i64) -> Result<MethodError, MethodError> {
+    crate::search::view_exception(request, id).await
 }
 
 /// The revision's facts the edit reads beyond [`Revision`].
