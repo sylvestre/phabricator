@@ -454,7 +454,14 @@ POLICY_EXPLAIN_PAGES = [
     f"/policy/explain/PHID-DREV-{phid}/{capability}/"
     for phid in ("edjtusnk22iepdwjfktk", "pw4eh5zhfr66pkgngvgf", "hscfqol4k5fdjgiy6sel",
                  "kfjm6nxt3s47z5w747zx")
-    for capability in ("view", "edit")]
+    for capability in ("view", "edit")] + [
+    # Files, Herald rules (a global one, alice's) and a repository
+    # (`wip/search-tail`).
+    f"/policy/explain/PHID-{phid}/{capability}/"
+    for phid, capability in (
+        ("FILE-w2zijlyfubbne6ylz6wb", "view"), ("FILE-w2zijlyfubbne6ylz6wb", "edit"),
+        ("HRUL-actblocking00012", "edit"), ("HRUL-minealice000019", "edit"),
+        ("REPO-paritygit000000", "view"), ("REPO-paritygit000000", "edit"))]
 
 # "Mark All Read" of the notifications, with and without (bob's) unread
 # ones.
