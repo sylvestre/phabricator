@@ -948,6 +948,68 @@ What stays PHP's, and why:
 - A tag's directory (its properties and message in remarkup) and the tags of a commit which has none (PHP's status message): 30 requests, rare.
 - Saved search queries of `/diffusion/query/<key>/`, JSON documents PHP formats with a message, Git failures PHP rethrows, binaries this host lacks: as before.
 
+## Differential's tail 2: what clients and reviewers still sent to PHP (`wip/differential-tail-2`)
+
+From `rust-port` a5e1acf310, on fresh copies of the dump (`cebu-20261216.sql`). `fallback-sweep.py --differential` asks, as alice, admin and two real reviewers (emilio, valentin):
+
+- Differential's pages (every revision, its edit and update forms, `?large=true`, `?whitespace=`, the history form's `?vs=on&id=` for the last two diffs, comparisons, `closedetails`, every diff and its changesets, the changesets with each view option, the lists with parameters and by user, project and repository);
+- the clients' reads, in JSON and form encoding, as moz-phab and Lando send them: `differential.revision.search` by IDs, PHIDs, authors, reviewers and responsible users, `differential.diff.search` (newest first), `querydiffs`, `query`, `getcommitpaths`, `getcommitmessage` (and its edit mode), `edge.search` of the stack (a form `limit` of 10000), `transaction.search`, `changeset.search`, `getrevision`, `getalldiffs`, `getrevisioncomments`, `getdiff`, `getrawdiff`;
+- the clients' writes on every real revision (`--no-writes` skips them): reviewers' comments, accepts, rejects, blocking reviewers, projects, subscribers; the author's comments, `bugzilla.bug-id`, title and summary, request review, plan changes, abandon and reclaim; by ID, PHID (Lando) and monogram; `createcomment`, `setdiffproperty` (`local:commits`), `createrawdiff`, `creatediff` with moz-phab's typed values, then `update`.
+
+`--ajax` (`wip/differential-tail`'s) and `--differential --viewers anonymous --no-writes` on a public copy complete it.
+
+Before (`rust-port` a5e1acf310), 8,393 URLs, 33,361 requests:
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact: no page links them) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| the history form's `?vs=on&id=` ("unusual diff IDs") | 385 |
+| `edge.search` with a form-encoded `limit` ("an unusual limit") | 268 |
+| `getcommitpaths`, `getcommitmessage` on revisions the viewer can't see | 200 |
+| `revision.edit` by PHID (Lando), and on revisions the viewer can't see | 158 |
+| `?reviewers=<username>` (saved query tokens Rust doesn't evaluate) | 120 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| others (diffs without a revision, `createcomment` policy exceptions, empty raw diffs, `?order=created`, `?limit=10`, a reviewer PHP refuses) | 29 |
+| total (alice 571, admin 558, emilio 571, valentin 567) | 2,394 |
+
+Ajax (`--ajax`, 12,429 requests): 272, of which `engine=source` 238, D9124's view states PHP fails on 28, previews on drafts 6. Visitors (4,818 requests): 722, of which the forms PHP asks visitors to log in for (134, by design), the visitors' changeset lists and other search pages (169), "Download Raw Diff" (136), the census's view options (250), `?reviewers=` (30).
+
+Ported:
+
+1. **`differential.revision.edit` by PHID** (`apps/differential/src/edit.rs`): `newObjectFromIdentifier()`'s three forms (ID, PHID through the revision query, monogram); an unknown PHID is PHP's `No object exists with PHID "…".`
+2. **Policy exceptions of hidden revisions** (`search.rs::view_exception`): `revision.edit`, `getcommitmessage`, `getcommitpaths`, `query`, `getrevision`, `createcomment` and `updaterevision` on a revision the viewer can't see answer PHP's `[You Shall Not Pass: Restricted Differential Revision]` with its opaque explanation and the two special rules; policies whose explanation Rust can't write stay PHP's.
+3. **Form-encoded limits of `edge.search` and `transaction.search`**: `newPager()`'s `min(1000, $limit)` then `max(1, …)` with PHP 8.4's comparisons: the cursor echoes the string as given when it is above 1 and at most 1000 (`min()` returns its last argument on equality), the clamped integer otherwise.
+4. **The history form's `vs=on`** (`revision.rs`, `revision_view/mod.rs`): `getInt()` reads it as 0, so the page shows the chosen diff without comparison; byte for byte with PHP in the Phabricator style.
+5. **Document engines the viewer picks** (`changeset_view.rs`, `changeset_ajax.rs`): `engine=source` (or any engine but Jupyter) is saved in the view state as PHP saves it and the changeset renders as builtin, its state carrying `requestDocumentEngineKey`; Jupyter stays PHP's.
+6. **"Download Raw Diff" for visitors** of a public install (`revision.rs`): the same file and attachment PHP stores with the anonymous viewer.
+
+Evidence: `parity/writes/differential-tail-2-alice.json` (25 scenarios: PHID edits, hidden revisions by PHID, ID and integer, a repository's policy hiding one, unknown PHIDs and types, the legacy methods on hidden revisions, string limits "10000", "50", "1", "0", "1000", "007"): 25 same; `differential-tail-2.json` (admin, 10: real revisions by PHID, D51 hidden by PHID, ID and monogram, the legacy methods): 10 same; `parity/web-writes/changeset-engines-alice.json` (15: source in both renderers, on real data, stored, with hide, context, comparisons, highlight): 13 same, 2 Jupyter left to PHP; `parity/web-writes-public/raw-files-anonymous.json` (+7 visitor downloads): 6 same, a comparison left to PHP; page-compare's `realdata` and `realdata-anonymous` lists gained 11 `vs=on` pages of real revisions.
+
+After (fresh copy, same requests):
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact) | 714 |
+| changesets in an encoding the viewer forced, and their comparisons (artefact: the Ajax sweep's view states on the same copy) | 690 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` | 120 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| others (diffs without a revision 9, empty raw diffs 7, `?order=created` 4, `?limit=10` 4, a reviewer PHP refuses 1, two deadlocks between the census's own concurrent writes 2) | 27 |
+| total (alice 545, admin 552, emilio 486, valentin 486) | 2,071 (1,379 without the Ajax sweep's view states and deadlocks) |
+
+Ajax: 272 → 38 (D9124's view states PHP fails on 32, previews on drafts 6). Visitors: the 136 downloads are Rust's.
+
+Sites in `fallback-sites.py`: Differential 896 → 894.
+
+What stays PHP's, and why:
+
+- `?reviewers=<username>`: PHP saves the raw usernames in the query and evaluates them later; links built by hand, a few a month.
+- View options and parameters on a GET of `/differential/changeset/` (`whitespace`, `large`, `encoding`…): no page or script sends them so; the posts the scripts send are Rust's.
+- A forced encoding (`encoding=` saved in the view state): the transcoding is its own port; only viewers who chose one hit it.
+- The Jupyter engine, D9124's view states (PHP saves then throws), previews on draft revisions, changeset lists of diffs without a revision (PHP fails), empty raw diffs, `?order=created` and `?limit=`.
+- Visitors: the edit forms (PHP's login page), the search pages with saved queries (shared search code).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

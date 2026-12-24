@@ -251,7 +251,7 @@ async fn view_request<S: WebState>(
             _ => Err(PageError::Fallback("unknown views of a changeset")),
         };
     }
-    let changes = ViewStateChanges::from_request(&request)?;
+    let changes = ViewStateChanges::from_request(&request);
     if !changes.is_empty() && !is_ajax {
         return Err(PageError::Fallback("view state changes"));
     }
@@ -445,12 +445,7 @@ async fn phabricator_comparison_page<S: WebState>(
         .filename
         .clone();
     let view_state = view_state(state, viewer, &container, ViewKey::comparison(&filename)).await?;
-    // A diff engine the viewer picked goes to PHP; others render as the
-    // builtin rendering.
-    view_state.picks_builtin_engine()?;
-    if view_state.encoding.is_some() {
-        return Err(PageError::Fallback("comparisons in a forced encoding"));
-    }
+    view_state.check_comparison()?;
     let (lint, coverage) = comparison_results(
         state,
         viewer,
@@ -817,6 +812,17 @@ impl ViewState {
             Some(_) => Ok(true),
         }
     }
+
+    /// The view state a comparison renders with: the Jupyter engine and a
+    /// forced encoding (PHP forces it on the comparison's own hunks) are
+    /// PHP's.
+    fn check_comparison(&self) -> Result<(), PageError> {
+        self.picks_builtin_engine()?;
+        if self.encoding.is_some() {
+            return Err(PageError::Fallback("comparisons in a forced encoding"));
+        }
+        Ok(())
+    }
 }
 
 /// The entries of a property, by epoch (`isort()`), last one last.
@@ -948,15 +954,15 @@ struct ViewStateChanges {
 }
 
 impl ViewStateChanges {
-    fn from_request(request: &LoginRequest) -> Result<Self, PageError> {
-        Ok(Self {
+    fn from_request(request: &LoginRequest) -> Self {
+        Self {
             highlight: request.str("highlight").map(str::to_owned),
             encoding: request.str("encoding").map(str::to_owned),
             engine: request.str("engine").map(str::to_owned),
             renderer: request.str("renderer").map(str::to_owned),
             hidden: request.str("hidden").map(crate::search_form::int_cast),
             discard: request.str("discard").is_some(),
-        })
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -2051,11 +2057,7 @@ async fn comparison_ajax<S: WebState>(
         (ViewKey::comparison(&filename), changes),
     )
     .await?;
-    view_state.picks_builtin_engine()?;
-    // PHP forces the encoding on the comparison's own hunks.
-    if view_state.encoding.is_some() {
-        return Err(PageError::Fallback("comparisons in a forced encoding"));
-    }
+    view_state.check_comparison()?;
     let (lint, coverage) = comparison_results(
         state,
         viewer,
