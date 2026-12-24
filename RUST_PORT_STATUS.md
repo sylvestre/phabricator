@@ -8336,3 +8336,38 @@ family of Herald's fallbacks.
   D9115's. Workspace tests with MySQL 2188 passed / 1 failed of 2189 announced: the build worker's
   test of revision publishing left to PHP used a build plan rule, which Rust now runs; it uses
   "Add comment" now and passes. nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (search, subscriptions and policies: what pages ask)
+
+Branch `wip/search-tail`, from `rust-port` 63b56166af: the "Search, flags, subscriptions,
+policies" family of the fallback audit, ranked by what rendered pages make browsers ask.
+
+- **Census** (`fallback-sweep.py --search`, `--search-corpus USER`): policy dialogs, handles,
+  hovercards as `JX.HovercardList` asks them (with their context), subscriber lists and typeahead
+  prefixes of every object of a fresh copy, for alice, admin, emilio and valentin (11,101
+  requests), weighted by the pages that reference them. Before: 5,042 fall back, 10,429 page
+  references (emoji autocomplete 6,420, hovercards with a context 1,886, application and other
+  cards 879, file and Herald policy dialogs 564). After: 1,698, 733 page references (search forms'
+  function datasources 665, commit cards 48). The dump has no saved query, flag, space or
+  non-user subscriber: those guards stay as they were.
+- **Ported**: user cards in the context of a revision or its diff ("This user can not see this
+  object."); plain cards of applications, repositories, files, diffs, Herald rules and hidden or
+  unknown objects; policy explanations of files, Herald rules and repositories (routed now);
+  project and unknown subscribers; `PhabricatorEmojiDatasource`.
+- **Left to PHP**: commit cards, other contexts, objects the viewer can't see in policy
+  explanations, Herald's object rules, other subscriber types, the search forms' function
+  datasources, `/search/handle/` of other types and the policies of diffs and commits (no page
+  links them), logged-out visitors on these routes
+  (`parity/web-writes-public/search-tail-anonymous.json`: 21 left to PHP).
+- New: `parity/web-writes/search-tail.json` and `search-tail-alice.json` (59 scenarios each),
+  `parity/web-writes-public/search-tail-anonymous.json`, page-compare's policy pages of F54, H12,
+  H19 and R2 (6 pages in `POLICY_EXPLAIN_PAGES`), `catalog/emoji.json`.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab67,
+  fab68): writes 1225 / 9 / 0 (1234), web-writes 2211 / 66 / 0 (2277: search-tail 54 / 5 / 0,
+  search-tail-alice 55 / 4 / 0), verdicts == scenarios. page-compare on a fresh fab69: alice
+  861 / 5 / 4, admin 922 / 12 / 4 (the 6 new policy pages same), common 64 / 15 / 0, then after
+  `seed-herald-tail.py` `realdata` 432 / 0 / 4; on a fresh public fab69 anonymous 61 / 0 / 0,
+  `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. `ajax-compare.py` on the census
+  corpus as alice: 1,147 same / 229 PHP / 0 DIFFERENT (674 / 702 before); 851 emoji prefixes same.
+  Workspace tests with MySQL 2192 passed / 0 failed (2192 announced), nginx routing ok, fmt and
+  clippy clean.
