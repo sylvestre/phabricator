@@ -8647,3 +8647,43 @@ rust/FALLBACK_AUDIT.md has the tables.
   102 / 52 / 0 (the 22 new pages PHP's for visitors: the login link of a URI with `;` and
   comparisons, as before); every DIFFERENT is D9115's. Workspace tests with MySQL 2206
   passed / 0 failed of 2206 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Differential's tail 2)
+Branch `wip/differential-tail-2`, from `rust-port` a5e1acf310. Census with `fallback-sweep.py
+--differential` (Differential's pages, forms, lists and changesets, the clients' `differential.*`
+reads in JSON and form encoding, and their writes on every real revision: reviews, author
+actions, by ID, PHID and monogram, `createcomment`, `setdiffproperty`, `createrawdiff`,
+`creatediff`; as alice, admin, emilio and valentin), `--ajax`, and `--differential --viewers
+anonymous --no-writes` on a public copy; rust/FALLBACK_AUDIT.md has the tables.
+
+- **`differential.revision.edit` by PHID** (Lando's `objectIdentifier`), through the revision
+  query; unknown PHIDs are PHP's `No object exists with PHID`.
+- **Policy exceptions of hidden revisions** in `revision.edit`, `getcommitmessage`,
+  `getcommitpaths`, `query`, `getrevision`, `createcomment`, `updaterevision`: PHP's
+  `[You Shall Not Pass: Restricted Differential Revision]` with its opaque explanation.
+- **Form-encoded limits** of `edge.search` (Lando's stack lookups, `"10000"`) and
+  `transaction.search`, echoed as PHP 8.4's `min()`/`max()` return them.
+- **The history form's `?vs=on&id=`** on the revision page (`getInt()` reads 0).
+- **`engine=source`** and other non-Jupyter engines the viewer picks: saved in the view state,
+  rendered as builtin.
+- **"Download Raw Diff" for logged-out visitors** of a public install.
+- **Census**: GET/Conduit/writes 2,394 → 2,071 of 33,361 requests (1,379 without the 690
+  forced-encoding requests the Ajax sweep's own view states caused on the same copy and two
+  deadlocks between the census's concurrent writes; most of what's left is census artefacts,
+  view options sent as GET parameters, then `?reviewers=<username>` 120); Ajax 272 → 38 of
+  12,429 (D9124's view states PHP fails on, previews on drafts); visitors: the 136 downloads
+  are Rust's. `fallback-sites.py`: Differential 896 → 894.
+- **Parity**: `parity/writes/differential-tail-2-alice.json` (25 same),
+  `differential-tail-2.json` (admin, 10 same), `parity/web-writes/changeset-engines-alice.json`
+  (13 same, 2 Jupyter left to PHP), `parity/web-writes-public/raw-files-anonymous.json` (+7:
+  6 same, a comparison left to PHP); 11 `vs=on` pages of real revisions joined page-compare's
+  `realdata` and `realdata-anonymous` lists, all same.
+- Shared files touched: `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `phab-conduit/src/edit.rs` (`has_phid_type` public).
+- Checks (release build of f1b75e6bb5): parity-all.sh on fresh fab65 and fab66, writes 1489 / 28 / 0
+  of 1517, web-writes 2318 / 75 / 0 of 2393 (the two Jupyter scenarios are the new ones left to
+  PHP). page-compare on a fresh fab67: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0,
+  after `seed-herald-tail.py` realdata 459 / 0 / 4 (the 11 `vs=on` pages, all same); on fab68
+  after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 750 / 0 / 5; every
+  DIFFERENT is D9115's. Workspace tests with MySQL 2211 passed / 0 failed of 2211 announced,
+  nginx routing ok, fmt and clippy clean.
