@@ -8691,3 +8691,43 @@ other apps" and "Workers" in the audit, ranked by what real use asks (`fallback-
   public fab65 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
   D9115's. `worker-parity.py --search 5`: 72 same, 1 left to PHP. Workspace tests with MySQL
   2206 passed / 0 failed (2206 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (search, flags, subscriptions and policies: the actions)
+
+Branch `wip/search-tail-2`, from `rust-port` 989fc4875a: the second pass on the "Search, flags,
+subscriptions, policies" family of the audit, ranked by the action links real pages draw
+(`fallback-sweep.py --search-actions`).
+
+- **Census** (`--search-actions`): from 2,029 Rust pages per viewer (every revision, project,
+  file, Herald rule, commit, repository, build plan, buildable, their edit forms, the search
+  pages), the policy explanations and custom policy dialogs, subscribe, unsubscribe and mute
+  forms, subscriber lists, flag dialogs and saved query actions they link, asked as browsers ask
+  them (dialogs, then their posts), as alice, admin, emilio and valentin. Before (fresh copy):
+  9,363 requests, 5,305 fall back; alice 1,038 Rust / 1,333 PHP, the rest by page references:
+  subscribing to and muting files and Herald rules (nginx) 1,700, their flag dialogs 1,120,
+  projects' custom policy dialogs 143. After (fresh copy): alice 1,912 / 459 (muting files 154,
+  commits', plans' and buildables' actions 134, users', commits' and the plan's custom policy
+  dialogs 101, the census subscribing again 65). The census writes: the later viewers see what
+  alice wrote (files and rules whose timelines hold a subscription go to PHP, as before). The dump
+  has no saved or named query, flag, dashboard or panel.
+- **Ported**: subscribe and unsubscribe on files and Herald rules through their editors (the
+  edges, Herald on rules, the publish task) with PHP's "Automatically Subscribed" dialog; muting
+  Herald rules; the mute dialog of files; flag dialogs of files, Herald rules, commits and build
+  plans; the custom policy dialog of existing projects.
+- **Bug fixed**: flag notes kept a browser's CRLF; PHP's `getStr()` stores LF.
+- **Left to PHP**: muting files (`PhabricatorFileEditor` has no `core:edge`: PHP answers a 500
+  or an exception dialog), subscriptions to commits and build plans, object Herald rules,
+  deleted files, objects the viewer can't see or which don't exist, subscriptions without effect,
+  the custom policy dialogs of users, commits, plans and other types, the timelines of files and
+  rules with subscription transactions, saved query actions (none in the dump), `/search/handle/`.
+- New: `parity/web-writes/search-tail-2-alice.json` (47 scenarios) and `search-tail-2.json`
+  (admin, 9), page-compare list `search-tail-2` (13 pages), `fallback-sweep.py --search-actions`,
+  nginx `/subscriptions/(add|delete|mute)/PHID-(DREV|FILE|HRUL)`.
+- **Checks** (release build of f469905757): full `parity-all.sh` on two fresh copies (fab73,
+  fab74): writes 1454 / 28 / 0 (1482), web-writes 2387 / 82 / 0 (2469: search-tail-2-alice
+  39 / 8 / 0, search-tail-2 8 / 1 / 0), verdicts == scenarios. page-compare on a fresh fab72: alice
+  861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata`
+  455 / 32 / 4, `search-tail-2` 10 / 3 / 0 as alice and as admin; on a fresh public fab72
+  anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2216 passed / 0 failed (2216 announced), nginx routing ok, fmt and
+  clippy clean.
