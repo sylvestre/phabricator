@@ -240,8 +240,11 @@ async fn approval_html<S: WebState>(
         Some(Handle {
             name,
             uri: Some(uri),
+            ..
         }) => format!("<a href=\"{}\">{}</a>", escape(uri), escape(name)),
-        Some(Handle { name, uri: None }) => escape(name),
+        Some(Handle {
+            name, uri: None, ..
+        }) => escape(name),
         None => "Unknown Object".to_owned(),
     };
     let diff = diff_id(change, ai_change::KEY_CHANGE_DIFF_ID)?

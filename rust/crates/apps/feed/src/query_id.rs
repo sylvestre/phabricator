@@ -3,9 +3,13 @@
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::story::{Order, Page, StoryRow};
+use crate::text::TitleNames;
 use crate::{APPLICATION, story};
 use phab_core::php;
 
@@ -14,14 +18,20 @@ const DEFAULT_LIMIT: usize = 100;
 pub(crate) const ERR_UNKNOWN_TYPE: &str = "ERR-UNKNOWN-TYPE";
 
 /// `feed.query_id`.
-pub struct FeedQueryId;
+#[derive(Default)]
+pub struct FeedQueryId {
+    /// What the text view needs of the pages.
+    pub names: Option<Arc<dyn TitleNames>>,
+}
 
 /// The `view` parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum View {
     Data,
-    /// html, html-summary and text render stories.
-    Rendered,
+    /// `renderText()`: the story's title as text.
+    Text,
+    /// html and html-summary render the stories' views.
+    Html,
     Unknown,
 }
 
@@ -32,7 +42,8 @@ impl View {
             None => Ok(Self::Data),
             Some(Value::String(text)) => Ok(match text.as_str() {
                 "data" => Self::Data,
-                "html" | "html-summary" | "text" => Self::Rendered,
+                "text" => Self::Text,
+                "html" | "html-summary" => Self::Html,
                 _ => Self::Unknown,
             }),
             // switch() compares loosely: `true` matches the first case.
@@ -79,6 +90,43 @@ fn story_dictionary(story: &StoryRow) -> Value {
         "chronologicalKey": story.chronological_key.to_string(),
         "data": php_array(&story.story_data),
     })
+}
+
+/// The `text` view of a story.
+fn story_text(story: &StoryRow, text: Option<String>) -> Value {
+    json!({
+        "id": story.id.to_string(),
+        "phid": story.phid,
+        "class": story.story_type,
+        "epoch": story.epoch(),
+        "authorPHID": story.author_phid,
+        "chronologicalKey": story.chronological_key.to_string(),
+        "objectPHID": object_phid(story),
+        "text": text,
+    })
+}
+
+/// `getPrimaryObjectPHID()`: the story's `objectPHID`.
+pub(crate) fn object_phid(story: &StoryRow) -> Value {
+    story
+        .story_data
+        .get("objectPHID")
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// `renderText()` of the stories of a page, by story ID, for the text
+/// view.
+pub(crate) async fn page_texts(
+    request: &ApiRequest<'_>,
+    names: Option<&Arc<dyn TitleNames>>,
+    view: View,
+    stories: &[StoryRow],
+) -> Result<HashMap<u64, Option<String>>, MethodError> {
+    if view != View::Text || stories.is_empty() {
+        return Ok(HashMap::new());
+    }
+    crate::text::story_texts(request, names.map(AsRef::as_ref), stories).await
 }
 
 /// `PhabricatorFeedIDQuery` for the viewer of a request.
@@ -169,13 +217,18 @@ impl Method for FeedQueryId {
             )
             .await?;
             let page = paging.pager().slice(stories);
+            let mut texts = page_texts(request, self.names.as_ref(), view, &page.items).await?;
 
             let data = page
                 .items
                 .iter()
                 .map(|story| match view {
                     View::Data => Ok(story_dictionary(story)),
-                    View::Rendered => Err(MethodError::Unsupported("rendered feed stories")),
+                    View::Text => texts
+                        .remove(&story.id)
+                        .map(|text| story_text(story, text))
+                        .ok_or(MethodError::Unsupported("feed stories Rust can't render")),
+                    View::Html => Err(MethodError::Unsupported("feed stories rendered as HTML")),
                     View::Unknown => Err(MethodError::Conduit {
                         code: ERR_UNKNOWN_TYPE.to_owned(),
                         info: None,
