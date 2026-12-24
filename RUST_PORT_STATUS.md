@@ -8611,7 +8611,9 @@ other apps" and "Workers" in the audit, ranked by what real use asks (`fallback-
 - New: `parity/web-writes/system-tail-alice.json` (35), `parity/web-writes-public/
   system-tail-anonymous.json` (31), `worker-parity.py --search N` covers files, page-compare
   lists `system-tail` and `system-tail-anonymous` (and in `realdata`, `realdata-anonymous`).
-- **Checks** (release build of CHECK_COMMIT): PARITY_LINE page-compare on a fresh fab69: alice
+- **Checks** (release build of 15b45b6ba1): full `parity-all.sh` on two fresh copies (fab67,
+  fab68): writes 1405 / 24 / 0 (1429), web-writes 2320 / 68 / 0 (2388: system-tail-alice 35 / 0 /
+  0), verdicts == scenarios; `system-tail-anonymous.json` 31 / 0 / 0 on a public copy. page-compare on a fresh fab69: alice
   861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata`
   453 / 34 / 4 (39 system pages added: their redirects count as PHP's, checked equal by the
   web-write corpora; `/feed/query/projects/` goes to PHP once the Herald seed's stories are in
