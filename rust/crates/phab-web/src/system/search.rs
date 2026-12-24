@@ -109,7 +109,7 @@ async fn revision_jump<S: WebState>(
 /// `GET /search/`: its jumps, as PHP's `AphrontRedirectResponse`.
 pub(crate) async fn search<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
@@ -135,9 +135,11 @@ pub(crate) async fn search<S: WebState>(
     {
         return Ok(request.redirect(config, &uri));
     }
-    if is_object_name(&query)
-        && let Some(uri) = crate::datasource::object_jump(state.as_ref(), &viewer, &query).await?
-    {
+    if is_object_name(&query) {
+        if let Some(uri) = crate::datasource::object_jump(state.as_ref(), &viewer, &query).await? {
+            return Ok(request.redirect(config, &uri));
+        }
+    } else if let Some(uri) = extension_jump(state.as_ref(), &viewer, &query).await? {
         return Ok(request.redirect(config, &uri));
     }
     Err(PageError::Fallback("a fulltext search"))
@@ -145,9 +147,10 @@ pub(crate) async fn search<S: WebState>(
 
 /// Whether only `PhabricatorMonogramDatasourceEngineExtension` might jump
 /// for `query`, to the object it names, and Rust looks the name up:
-/// `@user`, `#project`, `rCALLSIGN` and `R12`. No other extension's rule
-/// matches these (they don't start with `p`, `r`, `s` or `u` and a space,
-/// and aren't URIs).
+/// `@user`, `#project`, `rCALLSIGN`, `R12`, and the monograms of spaces,
+/// events, buildables, Herald rules, files and panels (`S1`, `E1`, `B1`,
+/// `H1`, `F1`, `W1`). No other extension's rule matches these (they don't
+/// start with `p`, `r`, `s` or `u` and a space, and aren't URIs).
 fn is_object_name(query: &str) -> bool {
     let bytes = query.as_bytes();
     if bytes.iter().any(|byte| *byte < 0x20 || *byte == 0x7f)
@@ -160,6 +163,10 @@ fn is_object_name(query: &str) -> bool {
         [b'@' | b'#', rest @ ..] => !rest.is_empty(),
         [b'r', rest @ ..] => !rest.is_empty() && rest.iter().all(u8::is_ascii_uppercase),
         [b'R', b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        [b'S' | b's' | b'E' | b'e', b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        [b'B' | b'b' | b'H' | b'h' | b'W' | b'w' | b'F', rest @ ..] => {
+            rest.iter().all(u8::is_ascii_digit) && rest.iter().any(|byte| *byte != b'0')
+        }
         _ => false,
     }
 }
@@ -440,7 +447,7 @@ async fn search_template<S: WebState>(
 /// `POST /search/`: the header's search form.
 pub(crate) async fn search_post<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
@@ -904,7 +911,13 @@ mod tests {
         for query in ["@alice", "#tag", "rABC", "R12", "@", "#"] {
             assert_eq!(is_object_name(query), query.len() > 1, "{query}");
         }
-        for query in ["rABC1", "R0", "R1a", "r", "@a\tb", "@x://y", "D12", "p foo"] {
+        for query in ["F1", "H01", "b2", "W3", "S4", "e5"] {
+            assert!(is_object_name(query), "{query}");
+        }
+        for query in [
+            "rABC1", "R0", "R1a", "r", "@a\tb", "@x://y", "D12", "p foo", "f1", "F0", "S01", "s 1",
+            "H", "W1a",
+        ] {
             assert!(!is_object_name(query), "{query}");
         }
     }

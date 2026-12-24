@@ -693,7 +693,7 @@ async fn render_phabricator<S: WebState>(
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -829,7 +829,7 @@ pub(crate) async fn edit<S: WebState>(
 /// `GET|POST /spaces/{activate|archive}/<id>/`.
 pub(crate) async fn archive<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((action, id)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -1017,7 +1017,7 @@ async fn insert<S: WebState>(
 )]
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

@@ -233,24 +233,39 @@ pub(crate) async fn render<S: WebState>(
             caption: Some(escape(param.param_type.as_deref().unwrap_or_default())),
         });
     }
-    controls.push(Control::Select {
-        label: "Output Format".to_owned(),
-        name: "output".to_owned(),
-        value: None,
-        options: vec![
-            ("human".to_owned(), "Human Readable".to_owned()),
-            ("json".to_owned(), "JSON".to_owned()),
-        ],
-    });
-    controls.push(Control::SubmitCancel {
-        value: "Call Method".to_owned(),
-        cancel_uri: "/conduit/".to_owned(),
-    });
+    // `$must_login`: a logged-out visitor gets an error instead of the
+    // output format and the buttons.
+    let must_login = viewer.is_anonymous() && method.requires_authentication;
+    if !must_login {
+        controls.push(Control::Select {
+            label: "Output Format".to_owned(),
+            name: "output".to_owned(),
+            value: None,
+            options: vec![
+                ("human".to_owned(), "Human Readable".to_owned()),
+                ("json".to_owned(), "JSON".to_owned()),
+            ],
+        });
+        controls.push(Control::SubmitCancel {
+            value: "Call Method".to_owned(),
+            cancel_uri: "/conduit/".to_owned(),
+        });
+    }
 
     let mut footer = anchor(&mut resources, "overview", false);
     let mut info_box = ObjectBox::new();
     info_box.header_text = Some(format!("API Method: {}", method.name));
     info_box.background = Some("phui-box-blue-property".to_owned());
+    if must_login {
+        info_box.form_errors = Some((
+            None,
+            vec![
+                "Login Required: This method requires authentication. You must log in before \
+                 you can make calls to it."
+                    .to_owned(),
+            ],
+        ));
+    }
     info_box.children = Box::new(move |resources: &mut Resources| {
         let properties = properties(resources, method);
         property_list(resources, &properties)
@@ -283,12 +298,20 @@ pub(crate) async fn render<S: WebState>(
     footer.push_str(&form_box.render(&mut resources));
 
     footer.push_str(&anchor(&mut resources, "examples", false));
+    // `getPanelURI()`: logged-out visitors can't have their name in it.
+    let panel_uri = if viewer.is_anonymous() {
+        "/settings/panel/apitokens/".to_owned()
+    } else {
+        format!(
+            "/settings/user/{}/page/apitokens/",
+            escape(&viewer.user.user_name)
+        )
+    };
     let notice = format!(
         "<ul class=\"phui-info-view-list\"><li>Use the <strong><a \
-         href=\"/settings/user/{}/page/apitokens/\">Conduit API Tokens</a></strong> panel in \
+         href=\"{panel_uri}\">Conduit API Tokens</a></strong> panel in \
          Settings to generate or manage API tokens.</li><li>If you submit parameters, these \
-         examples will update to show exactly how to encode the parameters you submit.</li></ul>",
-        escape(&viewer.user.user_name)
+         examples will update to show exactly how to encode the parameters you submit.</li></ul>"
     );
     let [arc, curl, php] = examples(&method.name, &base);
     let tab = |code: String| -> crate::phui::views::Render<'static> {
@@ -365,7 +388,7 @@ pub(crate) async fn render<S: WebState>(
             profile_menu: false,
         }),
         // `buildApplicationMenu()`: the search engine's navigation.
-        application_menu: CONDUIT_ENGINE.navigation(None),
+        application_menu: CONDUIT_ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;

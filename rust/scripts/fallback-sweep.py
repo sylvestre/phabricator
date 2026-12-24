@@ -28,8 +28,9 @@ with `phab_ui=rust`, so PHP isn't needed: an answer with
 `X-Phab-Fallback`; anything else (a redirect, a raw download) is Rust's
 answer too.
 
-`--viewers` takes user names, and `anonymous` for a logged-out visitor
-(of a public install: `seed-public-install.sh` first). Only GET requests
+`--viewers` takes user names, `anonymous` for a logged-out visitor
+(of a public install: `seed-public-install.sh` first) and `nobody` for a
+visitor without any cookie (a crawler). Only GET requests
 are sent. The sessions of the viewers are minted on the
 copy (`PHAB_COMPARE_PHP`, as `parity-copy.sh` does for alice and admin),
 and PHP draws one page first, so the favicon PHP composes once per install
@@ -63,6 +64,19 @@ each user and project, paged) with a token minted for the viewer, then
 `--unread N` first marks each viewer's N newest notifications unread
 (and clears their cached counts), as a user's menu is between visits:
 the copy's dump has every notification read.
+
+`--system` asks instead what the administration and infrastructure
+applications draw (`system_requests()`): the application list and each
+application's page, policies and help, the keyboard shortcut help (as a
+page and as the dialog "?" opens), the typeahead functions' help, the
+Conduit console's lists, every method's page and the call log's pages,
+the daemon console, logs and tasks, the mail lists and every mail, spaces,
+the read-only explanations, object names, robots.txt and the favicon (on
+the main and the file domain), the search page, the header's search box
+(jumps and fulltext searches, as a `GET` and as the box posts them, then
+the results of the queries it saves), the encoding, highlighting and
+document engine choosers, and Conduit's core calls; requests nginx doesn't
+route to the service are marked `(not routed)`.
 
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
@@ -137,7 +151,10 @@ def sessions(names):
     (`A/<token>`, as their later pages send it)."""
     token = "A/" + "".join(random.choice(string.ascii_lowercase) for _ in range(20))
     minted = {"anonymous": token} if "anonymous" in names else {}
-    names = [name for name in names if name != "anonymous"]
+    if "nobody" in names:
+        # A visitor without any cookie (a crawler).
+        minted["nobody"] = None
+    names = [name for name in names if name not in ("anonymous", "nobody")]
     if not names:
         return minted
     done = subprocess.run(
@@ -2149,6 +2166,299 @@ def files_linked(pages_, phsid):
     return found
 
 
+# --system: the administration and infrastructure applications. ---------
+
+# Run in the copy's PHP container: the applications (installed or not),
+# those with help articles, the typeahead datasources with functions (whose
+# help `/typeahead/help/` shows), the Conduit methods and the
+# alternate file domain, as JSON.
+SYSTEM_LISTS = r'''<?php
+require_once "/app/phabricator/scripts/init/init-script.php";
+$viewer = PhabricatorUser::getOmnipotentUser();
+$out = array("apps" => array(), "installed" => array(), "help" => array(),
+  "datasources" => array(), "methods" => array());
+foreach (PhabricatorApplication::getAllApplications() as $app) {
+  $class = get_class($app);
+  $out["apps"][] = $class;
+  if ($app->isInstalled()) {
+    $out["installed"][] = $class;
+  }
+  if ($app->getHelpDocumentationArticles($viewer)) {
+    $out["help"][] = $class;
+  }
+}
+$sources = id(new PhutilClassMapQuery())
+  ->setAncestorClass("PhabricatorTypeaheadDatasource")
+  ->execute();
+foreach ($sources as $source) {
+  $source->setViewer($viewer);
+  try {
+    $functions = $source->getAllDatasourceFunctions();
+  } catch (Exception $ex) {
+    // Proxies of a configured datasource.
+    $functions = array();
+  }
+  if ($functions) {
+    $out["datasources"][] = get_class($source);
+  }
+}
+$methods = id(new PhabricatorConduitMethodQuery())->setViewer($viewer)->execute();
+foreach ($methods as $method) {
+  $out["methods"][] = $method->getAPIMethodName();
+}
+sort($out["methods"]);
+$out["cdn"] = PhabricatorEnv::getEnvConfig("security.alternate-file-domain");
+echo json_encode($out);
+'''
+
+# The shortcuts a revision page's "?" sends (`JX.KeyboardShortcut`):
+# the page's and the global ones, with their groups.
+SYSTEM_SHORTCUTS = json.dumps([
+    {"keys": ["?"], "description": "Show keyboard shortcut help for the current page.",
+     "group": "global"},
+    {"keys": ["s"], "description": "Give keyboard focus to the search box.", "group": "global"},
+    {"keys": ["f"], "description": "Toggle file tree.", "group": "diff-nav"},
+    {"keys": ["j"], "description": "Jump to next change.", "group": "diff-nav"},
+    {"keys": ["k"], "description": "Jump to previous change.", "group": "diff-nav"},
+    {"keys": ["J"], "description": "Jump to next file.", "group": "diff-nav"},
+    {"keys": ["K"], "description": "Jump to previous file.", "group": "diff-nav"},
+    {"keys": ["n"], "description": "Jump to next inline comment.", "group": "inline"},
+    {"keys": ["r"], "description": "Reply to selected inline comment or change.",
+     "group": "inline"},
+    {"keys": ["h"], "description": "Collapse or expand inline comment.", "group": "inline"},
+    {"keys": ["esc"], "description": "Close any dialog, including this one.", "group": "global"},
+], separators=(",", ":"))
+
+
+# What `JX.Workflow` adds to the fields of its posts (`JX.Request`'s).
+WORKFLOW = {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}
+
+
+def system_lists():
+    """`SYSTEM_LISTS` of the copy."""
+    done = subprocess.run(
+        ["docker", "exec", "-i", PHP, "sh", "-c",
+         "cat > /tmp/sweep-system.php && php /tmp/sweep-system.php"],
+        input=SYSTEM_LISTS, capture_output=True, text=True, check=True)
+    return json.loads(done.stdout[done.stdout.index("{"):])
+
+
+def system_searches():
+    """What users type in the header's search box: monograms and names of
+    the copy's objects (jumps), and words and phrases of their titles
+    (fulltext searches), with PHP's query syntax."""
+    titles = [title for (title,) in query(
+        "SELECT title FROM phabricator_differential.differential_revision ORDER BY id")]
+    words = collections.Counter(
+        word.lower() for title in titles for word in re.findall(r"[A-Za-z]{4,}", title))
+    common = [word for word, _ in words.most_common(12)]
+    users = [name for (name,) in query(
+        "SELECT userName FROM phabricator_user.user WHERE isDisabled = 0 ORDER BY id LIMIT 4")]
+    projects = [slug for (slug,) in query(
+        "SELECT slug FROM phabricator_project.project_slug ORDER BY id LIMIT 3")]
+    repositories = query(
+        "SELECT id, callsign, repositorySlug FROM phabricator_repository.repository ORDER BY id")
+    commits = [ident for (ident,) in query(
+        "SELECT commitIdentifier FROM phabricator_repository.repository_commit "
+        "ORDER BY id LIMIT 2")]
+    revisions = [rid for (rid,) in query(
+        "SELECT id FROM phabricator_differential.differential_revision ORDER BY id LIMIT 3")]
+    files = [fid for (fid,) in query("SELECT id FROM phabricator_file.file ORDER BY id LIMIT 2")]
+    rules = [rid for (rid,) in query("SELECT id FROM phabricator_herald.herald_rule "
+                                     "ORDER BY id LIMIT 2")]
+    searches = [("jump", q) for q in ["D", "F", "R", "A", "d"]]
+    searches += [("jump", f"D{rid}") for rid in revisions] + [("jump", "D999999")]
+    searches += [("jump", f"@{name}") for name in users]
+    searches += [("jump", f"u {name}") for name in users[:2]]
+    searches += [("jump", f"#{slug}") for slug in projects]
+    searches += [("jump", f"p {slug}") for slug in projects[:2]]
+    for rid, callsign, slug in repositories:
+        searches += [("jump", f"R{rid}")]
+        if callsign and callsign != "NULL":
+            searches += [("jump", f"r{callsign}"), ("jump", f"r {callsign}")]
+        if slug and slug != "NULL":
+            searches += [("jump", f"r {slug}")]
+    searches += [("jump", ident[:12]) for ident in commits]
+    searches += [("jump", f"F{fid}") for fid in files] + [("jump", f"H{rid}") for rid in rules]
+    searches += [("jump", q) for q in ["B1", "S1", "W1", "T1", "P1", "PHID-USER-none"]]
+    searches += [("fulltext", word) for word in common]
+    searches += [("fulltext", " ".join(common[i:i + 2])) for i in range(0, 6, 2)]
+    searches += [("fulltext", f'"{common[0]} {common[1]}"'), ("fulltext", f"-{common[0]}"),
+                 ("fulltext", f"title:{common[0]}"), ("fulltext", f"{common[0][:3]}*"),
+                 ("fulltext", f"~{common[1]}"), ("fulltext", "bug 1234567"),
+                 ("fulltext", "Bug"), ("fulltext", "crash"), ("fulltext", "Ölmühle"),
+                 ("fulltext", "a"), ("fulltext", "core:"), ("fulltext", users[0])]
+    return searches
+
+
+def system_requests(lists):
+    """The census's requests of `--system`: `(gets, posts, conduit)`;
+    `gets` are `(kind, url)`, `posts` `(kind, path, fields)` posted with the
+    viewer's CSRF token (as `JX.Workflow` posts them when `__wflow__` is
+    among the fields), `conduit` `(kind, method, params)`."""
+    gets = [("applications", url) for url in (
+        "/applications/", "/applications/query/launcher/", "/applications/query/all/")]
+    gets += [("application", f"/applications/view/{cls}/") for cls in lists["apps"]]
+    gets += [("application policies", f"/applications/edit/{cls}/")
+             for cls in lists["installed"]]
+    gets += [("application policy", f"/policy/explain/PHID-APPS-{cls}/view/")
+             for cls in lists["installed"]]
+    gets += [("help", f"/help/documentation/{cls}/") for cls in lists["help"]]
+    gets += [("keyboard shortcuts", "/help/keyboardshortcut/"),
+             ("keyboard shortcuts", "/help/keyboardshortcut/?keys="
+              + urllib.parse.quote(SYSTEM_SHORTCUTS))]
+    gets += [("typeahead help", f"/typeahead/help/{cls}/") for cls in lists["datasources"]]
+    gets += [("conduit", url) for url in (
+        "/conduit/", "/conduit/query/modern/", "/conduit/query/all/", "/conduit/log/",
+        "/conduit/log/query/all/", "/conduit/log/query/viewer/",
+        "/conduit/log/query/deprecated/", "/conduit/log/view/all/")]
+    gets += [("conduit method", f"/conduit/method/{m}/") for m in lists["methods"]]
+    calls = [cid for (cid,) in query(
+        "SELECT id FROM phabricator_conduit.conduit_methodcalllog ORDER BY id DESC")]
+    gets += [("conduit log pager", f"/conduit/log/?after={calls[at]}")
+             for at in range(99, min(len(calls), 2000), 100)]
+    gets += [("conduit log pager", f"/conduit/log/query/all/?after={calls[at]}")
+             for at in range(99, min(len(calls), 600), 100)]
+    gets += [("daemons", url) for url in (
+        "/daemon/", "/daemon/log/", "/daemon/bulk/", "/daemon/bulk/query/all/",
+        "/daemon/bulk/query/authored/")]
+    gets += [("daemon log", f"/daemon/log/{lid}/") for (lid,) in query(
+        "SELECT id FROM phabricator_daemon.daemon_log ORDER BY id")]
+    gets += [("daemon task", f"/daemon/task/{tid}/") for (tid,) in query(
+        "SELECT id FROM phabricator_worker.worker_archivetask UNION "
+        "SELECT id FROM phabricator_worker.worker_activetask ORDER BY id")]
+    mails = [mid for (mid,) in query("SELECT id FROM phabricator_metamta.metamta_mail "
+                                     "ORDER BY id DESC")]
+    gets += [("mail", url) for url in (
+        "/mail/", "/mail/query/inbox/", "/mail/query/outbox/")]
+    gets += [("mail pager", f"/mail/query/outbox/?after={mails[at]}")
+             for at in range(99, len(mails), 100)]
+    gets += [("mail detail", f"/mail/detail/{mid}/") for mid in mails]
+    gets += [("spaces", url) for url in ("/spaces/", "/spaces/query/all/",
+                                         "/spaces/query/active/", "/S1")]
+    gets += [("readonly", f"/readonly/{reason}/") for reason in (
+        "config", "unreachable", "severed", "replication-lag", "unknown")]
+    names = ["D1", "@alice", "#bmo-core-security", "F1", "H1", "B1", "S1", "W1", "T1",
+             "P1", "R1", "rVCT"]
+    names += [f"r{callsign}" for (callsign,) in query(
+        "SELECT callsign FROM phabricator_repository.repository WHERE callsign IS NOT NULL")]
+    gets += [("object", f"/object/{urllib.parse.quote(name)}/") for name in names]
+    gets += [("site", url) for url in ("/robots.txt", "/favicon.ico")]
+    gets += [("search", url) for url in (
+        "/search/", "/search/query/all/", "/search/query/open/", "/search/query/advanced/")]
+    gets += [(f"search box ({kind})", "/search/?query=" + urllib.parse.quote(text))
+             for kind, text in system_searches()]
+    posts = [(f"search box post ({kind})", "/search/",
+              {"query": text, "search:primary": "true", "search:scope": "all"})
+             for kind, text in system_searches()]
+    posts += [("keyboard shortcuts dialog", "/help/keyboardshortcut/",
+               {**WORKFLOW, "keys": SYSTEM_SHORTCUTS})]
+    posts += [("services", "/services/encoding/", {**WORKFLOW}),
+              ("services", "/services/encoding/", {**WORKFLOW, "encoding": "utf8"}),
+              ("services", "/services/highlight/", {**WORKFLOW}),
+              ("services", "/services/highlight/", {**WORKFLOW, "highlight": "rust"}),
+              ("services", "/services/viewas/", {**WORKFLOW}),
+              ("services", "/services/viewas/", {**WORKFLOW, "engine": "source"})]
+    conduit = [("conduit", "conduit.query", {}), ("conduit", "conduit.ping", {}),
+               ("conduit", "conduit.getcapabilities", {})]
+    return gets, posts, conduit
+
+
+def rust_head(path, phsid=None, data=None, token=None, host=HOST):
+    """Rust's status, fallback reason and `Location` for one request, as
+    nginx sends it (with `host` as its `Host`)."""
+    command = ["docker", "exec", NGINX, "curl", "-s", "-o", "/dev/null", "-D", "-",
+               "--max-time", "120", "-H", f"Host: {host}"]
+    if phsid:
+        command += ["-b", f"phsid={phsid}"]
+    if token:
+        command += ["-H", f"X-Phabricator-Csrf: {token}"]
+    if data is not None:
+        command += ["--data-raw", data]
+    command.append(RUST_URL + path)
+    head = subprocess.run(command, capture_output=True, text=True, errors="replace",
+                          check=False).stdout
+    lines = head.splitlines()
+    status = lines[0].split(" ")[1] if lines and " " in lines[0] else "000"
+    found = {line.split(":", 1)[0].lower(): line.split(":", 1)[1].strip()
+             for line in lines[1:] if ":" in line}
+    reason = found.get("x-phab-fallback")
+    if status == "421" and reason is None:
+        reason = "(421 without a reason)"
+    if status == "000":
+        reason = "(no answer)"
+    return status, reason, found.get("location")
+
+
+def ask_system(viewers, minted, jobs):
+    """`--system`: asks every viewer the census's requests
+    (`system_requests()`), the results of the fulltext searches the search
+    box's posts save, robots.txt and the favicon on the alternate file
+    domain, and notes what nginx doesn't route to the service. Returns
+    `(viewer, kind, url, status, reason)` rows."""
+    lists = system_lists()
+    print(f"{len(lists['apps'])} applications ({len(lists['installed'])} installed), "
+          f"{len(lists['datasources'])} datasources with functions, "
+          f"{len(lists['methods'])} Conduit methods", file=sys.stderr)
+    gets, posts, conduit = system_requests(lists)
+    patterns = nginx_locations()
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    keys = api_tokens(users)
+    print(f"{len(gets)} pages, {len(posts)} posts, {len(conduit)} Conduit calls "
+          f"for {len(viewers)} viewers", file=sys.stderr)
+    rows = []
+    asked = [(viewer, kind, url) for viewer in viewers for kind, url in gets]
+    answers = ask_rust([(url, minted[viewer], None) for viewer, kind, url in asked], jobs)
+    rows += [(viewer, kind, url, status, reason)
+             for (viewer, kind, url), (status, reason) in zip(asked, answers)]
+    # The posts, one at a time: the search box's save a query, whose
+    # results are then asked.
+    results = []
+    for viewer in viewers:
+        for kind, path, fields in posts:
+            body = urllib.parse.urlencode({**fields, "__csrf__": tokens.get(viewer, "")})
+            status, reason, location = rust_head(path, minted[viewer], body,
+                                                 tokens.get(viewer))
+            shown = "&".join(f"{k}={v}" for k, v in fields.items()
+                             if k not in ("keys", "__ajax__", "__metablock__"))
+            rows.append((viewer, kind, f"POST {path} {shown}", status, reason))
+            if location and "/search/query/" in location:
+                results.append((viewer, kind.replace("post", "results"),
+                                urllib.parse.urlparse(location).path))
+    answers = ask_rust([(url, minted[viewer], None) for viewer, kind, url in results], jobs)
+    rows += [(viewer, kind, url, status, reason)
+             for (viewer, kind, url), (status, reason) in zip(results, answers)]
+    for viewer in users:
+        for kind, method, params in conduit:
+            body = urllib.parse.urlencode({
+                "params": json.dumps({**params, "__conduit__": {"token": keys[viewer]}}),
+                "output": "json", "__conduit__": "1"})
+            status, reason, _ = rust_head(f"/api/{method}", None, body)
+            rows.append((viewer, kind, f"{method} {json.dumps(params)}", status, reason))
+    cdn = urllib.parse.urlparse(lists.get("cdn") or "").netloc
+    if cdn:
+        for viewer in viewers:
+            for path in ("/robots.txt", "/favicon.ico"):
+                status, reason, _ = rust_head(path, None, None, None, cdn)
+                rows.append((viewer, "site (file domain)", f"//{cdn}{path}", status, reason))
+    routed_rows = []
+    conduit_kinds = {kind for kind, _, _ in conduit}
+    for viewer, kind, url, status, reason in rows:
+        if kind in conduit_kinds and not url.startswith(("/", "POST ")):
+            path = "/api/" + url.split(" ")[0]
+        elif url.startswith("POST "):
+            path = url.split(" ")[1]
+        elif url.startswith("//"):
+            path = "/" + url[2:].split("/", 1)[1]
+        else:
+            path = url
+        if not routed(path.split("?")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        routed_rows.append((viewer, kind, url, status, reason))
+    return routed_rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--viewers", default="alice,admin,emilio,valentin")
@@ -2187,6 +2497,9 @@ def main():
                         help="what real use writes in Files (moz-phab's and arc's uploads, "
                         "drops, raw diffs), then every file's pages, data, transforms, "
                         "documents and Conduit reads instead")
+    parser.add_argument("--system", action="store_true",
+                        help="the pages, dialogs, search box posts and Conduit calls of the "
+                        "administration and infrastructure applications instead")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -2256,6 +2569,11 @@ def main():
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)
         results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.system:
+        results = ask_system(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.feed:
         results = ask_feed(viewers, minted, args.jobs)

@@ -302,12 +302,16 @@ async fn has_transactions<S: WebState>(state: &S, phid: &str) -> Result<bool, Pa
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(class): Path<String>,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     if style == Style::Phabricator {
         if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {

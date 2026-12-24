@@ -118,6 +118,8 @@ pub(crate) struct Method {
     pub(crate) errors: Vec<MethodError>,
     pub(crate) scope: String,
     pub(crate) internal: bool,
+    /// `shouldRequireAuthentication()`.
+    pub(crate) requires_authentication: bool,
     /// How many documentation pages the method has (search and edit
     /// engines), or -1 when PHP needs a viewer to say.
     pub(crate) documentation_pages: i64,

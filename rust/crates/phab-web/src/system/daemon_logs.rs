@@ -110,7 +110,7 @@ async fn load_logs(
 /// `GET /daemon/log/`: every daemon, a page of 100.
 pub(crate) async fn log_list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     uri: Uri,
 ) -> Result<Page<SystemPage>, PageError> {
     let state = state.as_ref();
@@ -335,7 +335,7 @@ async fn phabricator_log_view<S: WebState>(
 /// `GET /daemon/log/<id>/`.
 pub(crate) async fn log_view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     style: Style,
     headers: HeaderMap,

@@ -945,6 +945,46 @@ enum ObjectName {
     /// What `phid.lookup` resolves: PHIDs, revisions, `@user`, plain
     /// hashtags.
     Lookup,
+    /// A monogram of another type with its ID (`(int)substr($name, 1)`).
+    Typed(NamedType, i64),
+}
+
+/// The other types of `canLoadNamedObject()`: spaces, events, buildables,
+/// Herald rules, files and panels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NamedType {
+    Space,
+    Event,
+    Buildable,
+    HeraldRule,
+    File,
+    Panel,
+}
+
+impl NamedType {
+    /// The type's application, which `PhabricatorObjectQuery` requires the
+    /// viewer to see, and its table.
+    fn application(self) -> &'static str {
+        match self {
+            Self::Space => "PhabricatorSpacesApplication",
+            Self::Event => "PhabricatorCalendarApplication",
+            Self::Buildable => "PhabricatorHarbormasterApplication",
+            Self::HeraldRule => "PhabricatorHeraldApplication",
+            Self::File => "PhabricatorFilesApplication",
+            Self::Panel => "PhabricatorDashboardApplication",
+        }
+    }
+
+    fn table(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Space => ("spaces", "spaces_namespace"),
+            Self::Event => ("calendar", "calendar_event"),
+            Self::Buildable => ("harbormaster", "harbormaster_buildable"),
+            Self::HeraldRule => ("herald", "herald_rule"),
+            Self::File => ("file", "file"),
+            Self::Panel => ("dashboard", "dashboard_panel"),
+        }
+    }
 }
 
 impl ObjectName {
@@ -994,8 +1034,23 @@ impl ObjectName {
             .iter()
             .filter(|matched| **matched)
             .count();
-        if matched > 1 || others {
+        if matched > 1 || (others && is_commit_name(name)) {
             return Err(PageError::Fallback("names of objects Rust doesn't look up"));
+        }
+        if others {
+            let kind = match first {
+                b'S' | b's' => NamedType::Space,
+                b'E' | b'e' => NamedType::Event,
+                b'B' | b'b' => NamedType::Buildable,
+                b'H' | b'h' => NamedType::HeraldRule,
+                b'F' => NamedType::File,
+                _ => NamedType::Panel,
+            };
+            // PHP's `(int)` saturates; such IDs name nothing Rust reads.
+            let id = rest
+                .parse()
+                .map_err(|_| PageError::Fallback("names with huge IDs"))?;
+            return Ok(Self::Typed(kind, id));
         }
         if repository {
             return Ok(Self::Repository);
@@ -1021,6 +1076,9 @@ async fn named_object<S: WebState>(
     let scope = crate::harbormaster::Scope::new(state, viewer);
     let phid = match ObjectName::classify(raw)? {
         ObjectName::Nothing => return Ok(None),
+        ObjectName::Typed(..) => {
+            return Err(PageError::Fallback("names of objects Rust doesn't look up"));
+        }
         ObjectName::Repository => {
             let found = repository::load_by_identifiers(
                 state.database(),
@@ -1072,9 +1130,98 @@ pub(crate) async fn object_jump<S: WebState>(
     viewer: &WebUser,
     query: &str,
 ) -> Result<Option<String>, PageError> {
+    if let ObjectName::Typed(kind, id) = ObjectName::classify(query)? {
+        return typed_object_uri(state, viewer, kind, id).await;
+    }
     Ok(named_object(state, viewer, query)
         .await?
         .map(|(_, handle)| handle.uri))
+}
+
+/// The URI of the object of type `kind` with ID `id`, if the viewer can
+/// see it and its application (`loadNamedObjects()` of the type's query,
+/// then the handle's URI: `/F1`, `/B1`, `/H1`, `/W1`, `/S1`). Objects
+/// whose visibility Rust doesn't check (events, spaces) are
+/// [`PageError::Fallback`] when they exist.
+async fn typed_object_uri<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    kind: NamedType,
+    id: i64,
+) -> Result<Option<String>, PageError> {
+    let database = state.database();
+    let (schema, table) = kind.table();
+    let sql = format!(
+        "SELECT phid FROM {} WHERE id = ?",
+        database.table(schema, table)
+    );
+    let found: Option<(Vec<u8>,)> = phab_db::sqlx::query_as(&sql)
+        .bind(id)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let Some((phid,)) = found else {
+        return Ok(None);
+    };
+    if !viewer
+        .can_see_applications(state, &[kind.application()])
+        .await?
+        .first()
+        .copied()
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    let phid = Phid::new(String::from_utf8_lossy(&phid).into_owned());
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let visible = match kind {
+        NamedType::Space | NamedType::Event => {
+            return Err(PageError::Fallback("names of objects Rust doesn't look up"));
+        }
+        NamedType::Buildable | NamedType::File => {
+            crate::harbormaster::load_handles(state, &scope, std::slice::from_ref(&phid))
+                .await?
+                .get(&phid)
+                .is_some_and(|handle| handle.uri.is_some())
+        }
+        NamedType::HeraldRule => {
+            let rules = phab_app_herald::web::load_rules(
+                database,
+                &phab_app_herald::web::RuleFilter {
+                    ids: Some(&[id]),
+                    ..phab_app_herald::web::RuleFilter::default()
+                },
+            )
+            .await?;
+            !crate::herald::rule::visible_rules(state, &scope, rules)
+                .await?
+                .is_empty()
+        }
+        NamedType::Panel => {
+            let panels = phab_app_dashboard::storage::load_panels_by_ids(database, &[id]).await?;
+            !phab_app_dashboard::storage::visible(
+                database,
+                state.config(),
+                &viewer.user.viewer(),
+                panels,
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?
+            .is_empty()
+        }
+    };
+    Ok(visible.then(|| {
+        let letter = match kind {
+            NamedType::Buildable => "B",
+            NamedType::HeraldRule => "H",
+            NamedType::File => "F",
+            NamedType::Panel => "W",
+            NamedType::Space => "S",
+            NamedType::Event => "E",
+        };
+        format!("/{letter}{id}")
+    }))
 }
 
 /// `getCommitObjectNamePattern()`: `rXYZ123`, `rXYZ:abc...`, `R12:abc...`
@@ -1546,19 +1693,28 @@ mod tests {
         assert_eq!(classify("rVCT"), Some(ObjectName::Repository));
         assert_eq!(classify("rvct"), Some(ObjectName::Nothing));
         assert_eq!(classify("PHID-USER-abc"), Some(ObjectName::Lookup));
-        for other in [
-            "PHID-FILE-abc",
-            "H1",
-            "h01",
-            "B2",
-            "F3",
-            "W4",
-            "S5",
-            "E6",
-            "deadbeef",
-        ] {
+        for other in ["PHID-FILE-abc", "deadbeef", "rVCT123"] {
             assert_eq!(classify(other), None, "{other}");
         }
+        assert_eq!(
+            classify("H1"),
+            Some(ObjectName::Typed(NamedType::HeraldRule, 1))
+        );
+        assert_eq!(
+            classify("h01"),
+            Some(ObjectName::Typed(NamedType::HeraldRule, 1))
+        );
+        assert_eq!(
+            classify("B2"),
+            Some(ObjectName::Typed(NamedType::Buildable, 2))
+        );
+        assert_eq!(classify("F3"), Some(ObjectName::Typed(NamedType::File, 3)));
+        assert_eq!(classify("f3"), Some(ObjectName::Nothing));
+        assert_eq!(classify("W4"), Some(ObjectName::Typed(NamedType::Panel, 4)));
+        assert_eq!(classify("S5"), Some(ObjectName::Typed(NamedType::Space, 5)));
+        assert_eq!(classify("S05"), Some(ObjectName::Nothing));
+        assert_eq!(classify("E6"), Some(ObjectName::Typed(NamedType::Event, 6)));
+        assert_eq!(classify("F99999999999999999999"), None);
         // Both a revision and a commit hash.
         assert_eq!(classify("d1234567"), None);
         assert_eq!(classify("F0"), Some(ObjectName::Nothing));

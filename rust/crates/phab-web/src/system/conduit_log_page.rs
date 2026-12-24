@@ -327,10 +327,9 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("saved Conduit queries"));
     }
     let methods = methods_where(state, viewer, |_| true).await?;
+    // An empty log is the table's "No data available." (the engine has no
+    // new user view).
     let mut calls = load_calls(state, viewer, key, &methods, after).await?;
-    if calls.is_empty() {
-        return Err(PageError::Fallback("an empty call log"));
-    }
     let next = (calls.len() > PAGE_SIZE).then(|| {
         calls.truncate(PAGE_SIZE);
         calls.last().map_or(0, |call| call.id)

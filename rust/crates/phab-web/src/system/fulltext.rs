@@ -1080,13 +1080,17 @@ pub(crate) fn pager_links(
 /// `GET /search/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
     RawQuery(raw): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if key == "advanced" {
         return Err(PageError::Fallback("the fulltext search form"));
     }

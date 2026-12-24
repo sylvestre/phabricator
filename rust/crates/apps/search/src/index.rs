@@ -51,6 +51,25 @@ pub struct Task {
 /// Reads the task data (`queueDocumentForIndexing()`'s); other shapes,
 /// which make PHP warn or fail, and other object types are unsupported.
 pub fn parse_task(data: &Value) -> Result<Task, Error> {
+    let (phid, force, strict) = parse_data(data)?;
+    let kind = Kind::of(&phid).ok_or_else(|| {
+        Error::unsupported("indexing objects other than revisions, users, projects and files")
+    })?;
+    Ok(Task {
+        phid,
+        kind,
+        force,
+        strict,
+    })
+}
+
+/// The document PHID of a task's data, if it is well formed.
+pub fn document_phid(data: &Value) -> Option<&str> {
+    data.get("documentPHID").and_then(Value::as_str)
+}
+
+/// The document PHID, `force` and `strict` of a task's data.
+pub fn parse_data(data: &Value) -> Result<(String, bool, bool), Error> {
     let Value::Object(data) = data else {
         return Err(Error::unsupported(
             "search task data which is not a dictionary",
@@ -61,9 +80,6 @@ pub fn parse_task(data: &Value) -> Result<Task, Error> {
             "search task data without a document PHID",
         ));
     };
-    let kind = Kind::of(phid).ok_or_else(|| {
-        Error::unsupported("indexing objects other than revisions, users and projects")
-    })?;
     // `setParameters(array $parameters)`.
     let force = match data.get("parameters") {
         None | Some(Value::Array(_)) => false,
@@ -75,12 +91,7 @@ pub fn parse_task(data: &Value) -> Result<Task, Error> {
         }
     };
     let strict = data.get("strict").is_some_and(php::is_truthy);
-    Ok(Task {
-        phid: phid.clone(),
-        kind,
-        force,
-        strict,
-    })
+    Ok((phid.clone(), force, strict))
 }
 
 /// The extensions to run, with the versions to save.
@@ -179,7 +190,7 @@ async fn fulltext_version(
 }
 
 /// `loadIndexVersions()`.
-async fn load_versions(
+pub(crate) async fn load_versions(
     database: &Database,
     phid: &str,
     keys: &[&str],
@@ -413,7 +424,7 @@ async fn materialize_members(database: &Database, object: &Object) -> Result<(),
 }
 
 /// `saveIndexVersions()`.
-async fn save_versions(
+pub(crate) async fn save_versions(
     database: &Database,
     phid: &str,
     versions: &[(&'static str, String)],

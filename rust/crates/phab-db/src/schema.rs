@@ -1070,6 +1070,21 @@ pub const CONTRACT: &[TableContract] = &[
     },
     // Search indexing (`phab-app-search`).
     TableContract {
+        database: "file",
+        table: "file",
+        columns: &["id", "phid", "name", "builtinKey"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_filename_ngrams",
+        columns: &["objectID", "ngram"],
+    },
+    TableContract {
+        database: "file",
+        table: "file_transformedfile",
+        columns: &["id", "originalPHID", "transformedPHID"],
+    },
+    TableContract {
         database: "search",
         table: "search_indexversion",
         columns: &[

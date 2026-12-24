@@ -91,6 +91,7 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorConduitSearchEngine", &[]),
     ("PhabricatorFlagSearchEngine", &[]),
     ("PhabricatorEditEngineSearchEngine", &[]),
+    ("PhabricatorSpacesNamespaceSearchEngine", &[]),
 ];
 
 impl Engine<'_> {

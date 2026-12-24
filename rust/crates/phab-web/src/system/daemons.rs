@@ -166,7 +166,7 @@ type Trigger = (i64, String, String, Option<i64>, Option<i64>);
 /// `GET /daemon/`.
 pub(crate) async fn console<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -815,7 +815,7 @@ fn displays_data_of_its_own(class: &str) -> bool {
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn task<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     style: Style,
     headers: HeaderMap,

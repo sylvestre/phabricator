@@ -12,7 +12,6 @@ use super::{Body, Link, PageBuilder, Section};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::state::WebState;
-use crate::viewer::WebUser;
 
 /// The title, the paragraphs (HTML) and the button of a reason.
 fn explanation(reason: &str) -> Option<(&'static str, Vec<String>, &'static str)> {
@@ -109,19 +108,27 @@ fn explanation(reason: &str) -> Option<(&'static str, Vec<String>, &'static str)
 /// `GET /readonly/<reason>/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: crate::style::Style,
     Path(reason): Path<String>,
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != crate::style::Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     use axum::response::IntoResponse as _;
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     if super::is_workflow(query.as_deref()) {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let (title, mut paragraphs, button) = explanation(&reason).ok_or(PageError::NotFound)?;
+    // An unknown reason: PHP's 404, the same page for logged-out visitors
+    // ([`crate::error_pages::ShownToVisitors`]).
+    let Some((title, mut paragraphs, button)) = explanation(&reason) else {
+        return crate::error_pages::shown_to_visitors(Err(PageError::NotFound));
+    };
     if viewer.user.is_admin {
         paragraphs.push(
             "As an administrator, you can review status information from the <a \
