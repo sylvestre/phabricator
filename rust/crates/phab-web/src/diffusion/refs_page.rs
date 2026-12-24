@@ -5,8 +5,7 @@
 //! commit and its "Compare" and "Browse" buttons.
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: query strings but `?offset=`, the branches of a commit, refs
-//! whose commits have builds, tags of imported commits whose authors
+//! leaves it: query strings but `?offset=`, refs whose commits have builds, tags of imported commits whose authors
 //! aren't users, and lists without refs.
 
 use axum::http::HeaderMap;
@@ -149,19 +148,16 @@ pub(super) async fn branches<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let offset = read_offset(&context, query)?;
-    if context
+    // The branches which contain the symbolic commit, if any.
+    let mut params = json!({"offset": offset, "limit": PAGE_SIZE + 1, "branch": null});
+    if let Some(contains) = context
         .commit
         .as_deref()
-        .is_some_and(|commit| !commit.is_empty())
+        .filter(|commit| !commit.is_empty())
     {
-        return Err(PageError::Fallback("the branches of a commit"));
+        params["contains"] = json!(contains);
     }
-    let found = context
-        .call(
-            &Query(BranchQuery),
-            json!({"offset": offset, "limit": PAGE_SIZE + 1, "branch": null}),
-        )
-        .await?;
+    let found = context.call(&Query(BranchQuery), params).await?;
     let mut found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
     // `sliceResults()`.
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -188,6 +184,13 @@ pub(super) async fn branches<S: WebState>(
             ))
         })
         .collect();
+    // `isBranch()`: the refs of `git branch --contains` have no type, so
+    // the publisher holds them all.
+    let typed: std::collections::HashSet<&str> = found
+        .iter()
+        .filter(|branch| branch.get("refType").and_then(Value::as_str) == Some("branch"))
+        .filter_map(|branch| branch.get("shortName")?.as_str())
+        .collect();
     if branches.is_empty() {
         return Err(PageError::Fallback("a repository without branches"));
     }
@@ -197,6 +200,7 @@ pub(super) async fn branches<S: WebState>(
     let mut permanent = std::collections::HashMap::new();
     for (name, _) in &branches {
         let is = publishes
+            && typed.contains(name.as_str())
             && branch_query::tracks_branch(repository, name)
                 .map_err(crate::harbormaster::method_error)?
             && branch_query::is_permanent_branch(repository, name)
@@ -304,19 +308,13 @@ pub(super) async fn tags<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let offset = read_offset(&context, query)?;
-    if context
-        .commit
-        .as_deref()
-        .is_some_and(|commit| !commit.is_empty())
-    {
-        return Err(PageError::Fallback("the tags of a commit"));
+    // The tags of the symbolic commit, if any.
+    let symbolic = context.commit.clone().filter(|commit| !commit.is_empty());
+    let mut params = json!({"limit": PAGE_SIZE + 1, "offset": offset});
+    if let Some(commit) = &symbolic {
+        params["commit"] = json!(commit);
     }
-    let found = context
-        .call(
-            &Query(TagsQuery),
-            json!({"limit": PAGE_SIZE + 1, "offset": offset}),
-        )
-        .await?;
+    let found = context.call(&Query(TagsQuery), params).await?;
     let mut found: Vec<Value> = found.as_array().cloned().unwrap_or_default();
     // `sliceResults()`.
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -441,7 +439,15 @@ pub(super) async fn tags<S: WebState>(
     let header = phabricator::header(&context, "Tags", "fa-tags").render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "tags");
     let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
-    let crumbs = phabricator::crumbs(&context, &Last::List("Tags"));
+    let mut crumbs = phabricator::crumbs(&context, &Last::List("Tags"));
+    // `buildCrumbs()` with a commit: "Tags for" the stable commit, linked.
+    if symbolic.is_some() {
+        let stable = context.stable().await?;
+        if let Some(last) = crumbs.last_mut() {
+            last.name = format!("Tags for {}", super::local_name(repository, &stable.hash));
+            last.href = Some(repository.commit_uri(&stable.hash));
+        }
+    }
     phabricator::render(
         state,
         headers,

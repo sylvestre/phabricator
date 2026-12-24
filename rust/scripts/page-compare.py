@@ -1081,6 +1081,15 @@ DIFFUSION_FILE_PAGES = [
     "/diffusion/2/browse/feature/;d61f24fe3e14bb3307532a9bc02968d7462cb336",
     "/diffusion/2/browse/master/;feature", f"/diffusion/2/browse/files/src/;{SEEDED_FIRST}",
     "/diffusion/2/browse/master/;v1",
+    # The branches which contain a commit, the tags of a commit (none:
+    # PHP's), and the comparisons PHP's links write with `?commit=`.
+    "/diffusion/2/branches/master/;85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/diffusion/2/branches/feature/;d61f24fe3e14bb3307532a9bc02968d7462cb336",
+    "/diffusion/2/branches/master/README;v1", "/diffusion/2/tags/master/;v1",
+    "/diffusion/2/tags/master/dir/;85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/diffusion/2/tags/master/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4",
+    "/diffusion/2/compare/?commit=85948bd7ad4beca2df6fabad0d7f08b90365eff5",
+    "/diffusion/2/compare/?commit=v1",
 ]
 
 # `wip/real-data`: the pages of the Mozilla sample `fallback-sweep.py` found

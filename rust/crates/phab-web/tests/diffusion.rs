@@ -946,6 +946,14 @@ async fn change_and_compare(fixture: &Fixture) {
     let page = self::page(fixture, "/diffusion/GIT/compare/?head=feature", ALICE).await;
     check!(page.contains("Compare Against"), page);
     check!(page.contains("name=\"against\" value=\"master\""), page);
+    // `?commit=`, which PHP's links write and its controller ignores.
+    let page = self::page(
+        fixture,
+        &format!("/diffusion/GIT/compare/?head=feature&commit={C2}"),
+        ALICE,
+    )
+    .await;
+    check!(page.contains("name=\"against\" value=\"master\""), page);
     let page = self::page(fixture, "/diffusion/GIT/browse/master/dir/", ALICE).await;
     check!(
         page.contains("href=\"/diffusion/GIT/compare/?head=master\""),

@@ -4671,11 +4671,25 @@ async fn repository_refs_render_in_both_styles() {
             "/diffusion/1/branches/?offset=1&x=1",
             "a query string the pages don't read",
         ),
-        ("/diffusion/1/tags/master/;v1", "the tags of a commit"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // The tags of a commit: "Tags for" the commit in the crumbs.
+    let page = text(get(&test_db, "/diffusion/1/tags/master/;v1", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            "<a href=\"/R1:d61f24fe3e14bb3307532a9bc02968d7462cb336\" class=\"phui-crumb-view \
+             phabricator-last-crumb\"><span class=\"phui-crumb-name\"> Tags for d61f24fe3e14</span>"
+        ),
+        "{page}"
+    );
+    // `git tag --contains`: the later tag too.
+    assert!(page.contains("title=\"v1\">v1</a>"), "{page}");
+    assert!(page.contains("title=\"v2\">v2</a>"), "{page}");
+    // The branches which contain a commit.
+    let page = text(get(&test_db, "/diffusion/1/branches/master/;v1", Some(ALICE)).await).await;
+    assert!(page.contains("diffusion-branch-list"), "{page}");
     test_db.drop_databases().await;
 }
 
