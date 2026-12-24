@@ -244,7 +244,7 @@ async fn hovercards_are_php_answers() {
         (
             vec![
                 ("__ajax__", "1"),
-                ("cards", r#"[{"objectPHID":"PHID-CMIT-x"}]"#),
+                ("cards", r#"[{"objectPHID":"PHID-RIDT-x"}]"#),
             ],
             "hovercards of other objects",
         ),
@@ -263,16 +263,9 @@ async fn hovercards_are_php_answers() {
         (
             vec![
                 ("__ajax__", "1"),
-                ("cards", r#"[{"objectPHID":"PHID-DREV-hidden"}]"#),
-            ],
-            "hovercards of hidden or unknown objects",
-        ),
-        (
-            vec![
-                ("__ajax__", "1"),
                 (
                     "cards",
-                    r#"[{"objectPHID":"PHID-USER-p2ejxxxls4jnndhjs4qb","contextPHID":"PHID-DREV-x"}]"#,
+                    r#"[{"objectPHID":"PHID-USER-p2ejxxxls4jnndhjs4qb","contextPHID":"PHID-CMIT-x"}]"#,
                 ),
             ],
             "hovercards with a context object",
@@ -305,6 +298,77 @@ async fn hovercards_are_php_answers() {
         .await;
     let response = send(&test_db, &[("__ajax__", "1")]).await;
     assert_eq!(fallback_reason(&response), "viewers with another language");
+}
+
+/// Cards PHP draws from handles alone, and users marked as not seeing the
+/// object of the card's context.
+#[tokio::test]
+async fn plain_and_exiled_cards_are_php_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The plain cards of handles: hidden and unknown objects, and objects
+    // no extension draws.
+    for (phid, name, full_name) in [
+        (
+            "PHID-DREV-hidden",
+            "Restricted Differential Revision",
+            "Restricted Differential Revision",
+        ),
+        (
+            "PHID-CMIT-x",
+            "Unknown Object (Diffusion Commit)",
+            "Unknown Object (Diffusion Commit)",
+        ),
+        ("PHID-APPS-PhabricatorHeraldApplication", "Herald", "Herald"),
+    ] {
+        let cards = format!(r#"[{{"objectPHID":"{phid}"}}]"#);
+        let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
+        assert!(
+            answer.contains(&format!(
+                r#"\u003cspan class=\"phui-header-header\"\u003e{name}\u003c\/span\u003e"#
+            )),
+            "{answer}"
+        );
+        assert!(
+            answer.contains(&format!(
+                r#"\u003cdiv class=\"phui-hovercard-body-header\"\u003e{full_name}\u003c\/div\u003e"#
+            )),
+            "{answer}"
+        );
+    }
+
+    // A user in the context of a revision the viewer sees and they don't
+    // (a mention), or of its diff (a reviewer): "This user can not see
+    // this object."; in the context of a revision the viewer can't see,
+    // nothing.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (4, 'Alice only', 'PHID-DREV-alice', 'needs-review', '', '', '{ALICE_PHID}', 1, 1, \
+               '{{}}', 'k', '{ALICE_PHID}', '{ALICE_PHID}', NULL, '{{}}', 'PHID-DIFF-4'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, sourceControlBaseRevision, sourcePath, sourceControlPath, \
+               lintStatus, unitStatus, lineCount, branch, bookmark, creationMethod, \
+               description, dateCreated, dateModified, viewPolicy, repositoryUUID) VALUES \
+             (4, 'PHID-DIFF-4', 4, '{ALICE_PHID}', NULL, NULL, NULL, 0, 0, 0, NULL, NULL, \
+               'web', NULL, 1, 1, 'users', NULL)"
+        ))
+        .await;
+    let exiled = "This user can not see this object.";
+    for (context, is_exiled) in [
+        ("PHID-DREV-alice", true),
+        ("PHID-DIFF-4", true),
+        ("PHID-DREV-hidden", false),
+        (D1_PHID, false),
+    ] {
+        let cards = format!(r#"{{"x":{{"objectPHID":"{BOB_PHID}","contextPHID":"{context}"}}}}"#);
+        let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
+        assert_eq!(answer.contains(exiled), is_exiled, "{context}: {answer}");
+        assert!(answer.contains("@bob"), "{answer}");
+    }
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

@@ -215,7 +215,7 @@ async fn policies_of_applications_are_explained(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = get(test_db, "/policy/explain/PHID-DREV-x/view/", ALICE).await;
+    let response = get(test_db, "/policy/explain/PHID-CMIT-x/view/", ALICE).await;
     assert_eq!(
         fallback_reason(&response),
         "the policies of an object not ported"

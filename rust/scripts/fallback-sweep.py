@@ -528,8 +528,10 @@ def ajax_requests():
         view = json_text({"left": latest, "right": latest, "old": ids, "new": ids})
         first.append((rev, "show older", f"/transactions/showolder/{phid}/"
                       f"?quoteTargetID=UQ0_2&quoteRef=D{rev}", {**workflow, "viewData": view}))
-        first.append((rev, "hovercard", "/search/hovercard/", {
-            "cards[0][objectPHID]": phid, "cards[1][objectPHID]": author}))
+        # `JX.HovercardList`: one card per request, its spec in the query
+        # string, keyed `<objectPHID>/<contextPHID>`.
+        for card in (phid, author):
+            first.append((rev, "hovercard", "/search/hovercard/?" + hovercard_query(card), {}))
         # View options (`PhabricatorChangesetViewStateEngine`), on the
         # first changeset of the latest diff: they save view state.
         if changesets[latest]:
@@ -569,6 +571,280 @@ def ajax_requests():
             "editengine.actions": "[]", "comment": f"Looks fine, see D{rev}.",
             "comment_metadata": "{}"}))
     return first, last
+
+
+# The typeahead sources of the tokenizers PHP's pages show (edit and
+# comment forms, search forms, remarkup's `@` and `#`, the header's search
+# box), as `(class, parameters)`.
+TYPEAHEADS = [
+    ("PhabricatorPeopleDatasource", None),
+    ("PhabricatorProjectDatasource", None),
+    ("PhabricatorProjectDatasource", '{"autocomplete":1}'),
+    ("PhabricatorMetaMTAMailableDatasource", None),
+    ("DifferentialReviewerDatasource", None),
+    ("DifferentialBlockingReviewerDatasource", None),
+    ("PhabricatorProjectOrUserDatasource", None),
+    ("PhabricatorPeopleUserFunctionDatasource", None),
+    ("PhabricatorMetaMTAMailableFunctionDatasource", None),
+    ("PhabricatorProjectMembersDatasource", None),
+    ("PhabricatorViewerDatasource", None),
+    ("PhabricatorSearchDatasource", None),
+    ("PhabricatorProjectLogicalDatasource", None),
+    ("DifferentialReviewerFunctionDatasource", None),
+    ("DifferentialResponsibleDatasource", None),
+    ("DiffusionRepositoryDatasource", None),
+    ("DiffusionRepositoryFunctionDatasource", None),
+    ("DifferentialRevisionStatusFunctionDatasource", None),
+    ("DiffusionAuditorDatasource", None),
+    ("PhabricatorEmojiDatasource", None),
+    ("PhabricatorPeopleOwnerDatasource", None),
+    ("PhabricatorProjectOrUserFunctionDatasource", None),
+]
+
+
+def search_requests():
+    """What PHP's pages ask of the policy, subscription, search and
+    typeahead applications for the copy's objects, as `(kind, path, data)`
+    (`data` is `None` for a GET, else `"workflow"` or the fields of an Ajax
+    post): the policy explanations of their headers' policy links, the
+    subscriber lists of their curtains, the handle dialogs, as pages and
+    as the dialogs of workflow requests; the hovercards of every handle
+    (one card each, and a revision's with its author's as its page loads
+    them); the typeahead results of each tokenizer for a few prefixes."""
+    requests = []
+    objects = collections.OrderedDict()
+    objects["revision"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_differential.differential_revision ORDER BY id")]
+    objects["user"] = [p for (p,) in query("SELECT phid FROM phabricator_user.user ORDER BY id")]
+    objects["project"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_project.project ORDER BY id")]
+    objects["repository"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_repository.repository ORDER BY id")]
+    objects["commit"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_repository.repository_commit ORDER BY id")]
+    objects["file"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_file.file ORDER BY id DESC LIMIT 40")]
+    objects["herald rule"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_herald.herald_rule ORDER BY id")]
+    objects["diff"] = [p for (p,) in query(
+        "SELECT phid FROM phabricator_differential.differential_diff ORDER BY id DESC LIMIT 40")]
+    capabilities = {
+        "revision": ("view", "edit"), "project": ("view", "edit", "join"),
+        "repository": ("view", "edit", "diffusion.push"), "file": ("view", "edit"),
+        "herald rule": ("view", "edit"), "diff": ("view",), "commit": ("view",),
+    }
+    applications = [
+        "PhabricatorDifferentialApplication", "PhabricatorDiffusionApplication",
+        "PhabricatorProjectApplication", "PhabricatorPeopleApplication",
+        "PhabricatorHeraldApplication", "PhabricatorFilesApplication",
+        "PhabricatorSearchApplication"]
+    for kind, phids in objects.items():
+        for phid in phids:
+            for capability in capabilities.get(kind, ()):
+                path = f"/policy/explain/{phid}/{capability}/"
+                requests.append((f"policy {kind}", path, None))
+                requests.append((f"policy {kind} workflow", path, "workflow"))
+            requests.append((f"handle {kind}", f"/search/handle/{phid}/", None))
+            requests.append((f"hovercard {kind}", "/search/hovercard/?" + hovercard_query(phid),
+                             {}))
+    # The reviewers of the revision pages, whose cards name the active
+    # diff as their context (`DifferentialReviewersView`).
+    for reviewer, diff in query(
+            "SELECT r.reviewerPHID, (SELECT d.phid FROM phabricator_differential.differential_diff d "
+            "WHERE d.revisionID = v.id ORDER BY d.id DESC LIMIT 1) "
+            "FROM phabricator_differential.differential_reviewer r "
+            "JOIN phabricator_differential.differential_revision v ON v.phid = r.revisionPHID "
+            "ORDER BY r.id"):
+        if diff and diff != "NULL":
+            requests.append(("hovercard reviewer", "/search/hovercard/?"
+                             + hovercard_query(reviewer, diff), {}))
+    for application in applications:
+        for capability in ("view", "edit"):
+            path = f"/policy/explain/PHID-APPS-{application}/{capability}/"
+            requests.append(("policy application", path, None))
+            requests.append(("policy application workflow", path, "workflow"))
+    # Subscriber lists: every object with subscribers (edge 21).
+    subscribed = []
+    for database in ("differential", "repository", "project", "file", "herald"):
+        try:
+            subscribed += [p for (p,) in query(
+                f"SELECT DISTINCT src FROM phabricator_{database}.edge WHERE type = 21")]
+        except subprocess.CalledProcessError:
+            pass
+    for phid in subscribed + objects["revision"][:5]:
+        kind = "subscribers " + phid[5:9]
+        requests.append((kind, f"/subscriptions/list/{phid}/", None))
+        requests.append((kind + " workflow", f"/subscriptions/list/{phid}/", "workflow"))
+    # Typeahead: the prefixes users type.
+    names = [n for (n,) in query(
+        "SELECT userName FROM phabricator_user.user ORDER BY id LIMIT 6")]
+    projects = [n for (n,) in query(
+        "SELECT name FROM phabricator_project.project ORDER BY id LIMIT 6")]
+    prefixes = ["", "a", "al", "D1", "r", "sec"] + [n[:3] for n in names] \
+        + [p.split()[0][:4].lower() for p in projects if p]
+    for source, parameters in TYPEAHEADS:
+        for prefix in dict.fromkeys(prefixes):
+            fields = {"q": prefix, "raw": prefix, "__ajax__": "true", "__metablock__": "1"}
+            if parameters:
+                fields["parameters"] = parameters
+            requests.append((f"typeahead {source}",
+                             f"/typeahead/class/{source}/?" + urllib.parse.urlencode(fields),
+                             None))
+    return requests
+
+
+def hovercard_query(phid, context=None):
+    """The query string of `JX.HovercardList`'s request of one card."""
+    import json
+    spec = {"objectPHID": phid}
+    if context:
+        spec["contextPHID"] = context
+    return urllib.parse.urlencode({"cards": json.dumps(
+        {f"{phid}/{context or ''}": spec}, separators=(",", ":"))})
+
+
+# Run in the copy's nginx container for each page (`id cookie path`):
+# prints the id and each reference of the page to the policy, subscription,
+# search and typeahead applications: policy and subscriber list links,
+# handle dialogs, the hovercard specs of its Javelin metadata, and the
+# sources of its tokenizers.
+REFERENCES = (
+    r"""curl -s --max-time 120 -H "Host: %s" -b "$2" "%s$3" | sed 's/&quot;/"/g; s/\\//g' """
+    r"""| grep -oE '/policy/explain/PHID-[A-Za-z0-9_-]+/[a-z.]+/|/subscriptions/list/PHID-"""
+    r"""[A-Za-z0-9-]+/|/search/handle/PHID-[A-Za-z0-9-]+/|"hovercardSpec":\{[^}]*\}"""
+    r"""|/typeahead/class/[A-Za-z]+/' | sort -u | sed "s/^/$1 /" > "$0/$1" """
+)
+
+
+def page_references(urls, phsid, jobs):
+    """The references of each page of `urls` (`REFERENCES`), as `{reference:
+    pages}`."""
+    import json
+    lines = "".join(f"{index} phsid={phsid} {url}\n" for index, url in enumerate(urls))
+    # Each page's references in a file of their own: the outputs of
+    # parallel commands interleave mid-line.
+    folder = "/tmp/sweep-references"
+    subprocess.run(["docker", "exec", NGINX, "sh", "-c", f"rm -rf {folder}; mkdir {folder}"],
+                   check=True)
+    subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         REFERENCES % (HOST, RUST_URL), folder],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "sh", "-c", f"cat {folder}/*; rm -rf {folder}"],
+        capture_output=True, text=True, errors="replace", check=True)
+    found = collections.defaultdict(set)
+    for line in done.stdout.splitlines():
+        index, _, reference = line.partition(" ")
+        if not index.isdigit():
+            continue
+        if reference.startswith('"hovercardSpec"'):
+            try:
+                spec = json.loads(reference.split(":", 1)[1])
+            except ValueError:
+                continue
+            reference = ("hovercard", spec.get("objectPHID"), spec.get("contextPHID"))
+        found[reference].add(urls[int(index)])
+    return found
+
+
+def referenced_requests(found):
+    """The requests a browser sends from the references `found`, as
+    `(kind, path, data, pages)`: policy and subscriber dialogs and handle
+    dialogs as workflow requests, hovercards as `JX.HovercardList` asks
+    them, tokenizers' sources with a few prefixes."""
+    requests = []
+    for reference, pages in found.items():
+        if isinstance(reference, tuple):
+            _, phid, context = reference
+            kind = "hovercard " + phid[5:9] + (" in context" if context else "")
+            requests.append((kind, "/search/hovercard/?" + hovercard_query(phid, context), {},
+                             len(pages)))
+        elif reference.startswith("/typeahead/"):
+            source = reference.split("/")[3]
+            for prefix in ("", "a", "al", "D1", "sec"):
+                fields = {"q": prefix, "raw": prefix, "__ajax__": "true", "__metablock__": "1"}
+                requests.append((f"typeahead {source}",
+                                 reference + "?" + urllib.parse.urlencode(fields), None,
+                                 len(pages)))
+        else:
+            kind = reference.split("/")[1] + " " + reference.split("/")[3][5:9]
+            requests.append((kind + " workflow", reference, "workflow", len(pages)))
+    return requests
+
+
+# The pages whose references `--search` follows (`pages()`'s kinds).
+REFERENCING_KINDS = (
+    "lists", "revision", "revision ?id=", "revision new", "diff", "commit", "user", "project",
+    "file", "herald rule", "herald transcript", "repository", "feed story")
+
+
+def search_corpus(viewer, minted, jobs):
+    """An `ajax-compare.py` corpus of what `--search` asks as Ajax requests
+    (the workflow requests of the policy, subscriber and handle dialogs,
+    hovercards, typeahead results), with the requests the pages reference
+    as `viewer`, each once."""
+    import json
+    kinds = pages()
+    urls = [url for kind in REFERENCING_KINDS for url in kinds.get(kind, [])]
+    listed = [(kind, path, data) for kind, path, data in search_requests()]
+    listed += [(kind, path, data) for kind, path, data, _ in referenced_requests(
+        page_references(urls, minted[viewer], jobs))]
+    corpus, seen = [], set()
+    for kind, path, data in listed:
+        path, _, query_string = path.partition("?")
+        fields = {"__ajax__": "true", "__metablock__": "1"}
+        fields.update(urllib.parse.parse_qsl(query_string, keep_blank_values=True))
+        if data == "workflow":
+            fields["__wflow__"] = "true"
+        elif data is None and not path.startswith("/typeahead/"):
+            continue
+        if "cards" in fields:
+            fields["cards"] = json.loads(fields["cards"])
+        key = (path, json.dumps(fields, sort_keys=True))
+        if key in seen:
+            continue
+        seen.add(key)
+        shown = " ".join(f"{k}={v}" for k, v in fields.items() if k not in (
+            "__ajax__", "__metablock__", "__wflow__"))
+        corpus.append({"name": f"{kind}: {path} {shown}".strip(), "path": path,
+                       "fields": fields})
+    return corpus
+
+
+def ask_search(viewers, minted, jobs):
+    """Asks `search_requests()` of every viewer, then what the pages of
+    `REFERENCING_KINDS` reference as that viewer (`referenced_requests()`);
+    returns `(viewer, kind, url, status, reason, pages)` rows, `pages` the
+    number of the viewer's pages referencing the request (0 for the
+    first)."""
+    tokens = {viewer: csrf_token(minted[viewer]) if viewer != "anonymous" else ""
+              for viewer in viewers}
+    listed = [(kind, path, data, 0) for kind, path, data in search_requests()]
+    kinds = pages()
+    urls = [url for kind in REFERENCING_KINDS for url in kinds.get(kind, [])]
+    posts, shown = [], []
+    for viewer in viewers:
+        found = page_references(urls, minted[viewer], jobs)
+        referenced = referenced_requests(found)
+        print(f"{viewer}: {len(urls)} pages, {len(found)} references", file=sys.stderr)
+        for kind, path, data, weight in listed + referenced:
+            if data is None:
+                posts.append((path, minted[viewer]))
+                shown.append((viewer, kind, path, weight))
+                continue
+            fields = {"__wflow__": "true"} if data == "workflow" else dict(data)
+            body = {"__ajax__": "true", "__metablock__": "1", **fields,
+                    "__csrf__": tokens[viewer]}
+            posts.append((path, minted[viewer], urllib.parse.urlencode(body),
+                          tokens[viewer] or None))
+            extra = "" if data in ("workflow", {}) else " " + "&".join(
+                f"{k}={v}" for k, v in data.items())
+            shown.append((viewer, kind, f"POST {path}{extra}", weight))
+    print(f"{len(posts)} requests in all", file=sys.stderr)
+    answers = ask_rust(posts, jobs)
+    return [(viewer, kind, url, status, reason, weight)
+            for (viewer, kind, url, weight), (status, reason) in zip(shown, answers)]
 
 
 DRAFT = (
@@ -890,6 +1166,9 @@ def ask_rust(requests, jobs):
     ranges = {}
     for line in done.stdout.splitlines():
         index, status, reason, styled, found = (line.split("\t") + ["", "", "", ""])[:5]
+        if not index.isdigit():
+            print(f"unparsed answer: {line[:200]}", file=sys.stderr)
+            continue
         ranges[int(index)] = [r for r in found.split(",") if r]
         reason = reason or None
         if status == "421" and reason is None:
@@ -950,6 +1229,12 @@ def main():
     parser.add_argument("--only", help="only the URLs matching this regex")
     parser.add_argument("--ajax", action="store_true",
                         help="the Ajax requests of the revision pages instead (posts)")
+    parser.add_argument("--search", action="store_true",
+                        help="the policy explanations, subscriber lists, handle dialogs, "
+                        "hovercards and typeahead results of the copy's objects instead")
+    parser.add_argument("--search-corpus", metavar="USER",
+                        help="print an ajax-compare.py corpus of the Ajax requests of "
+                        "--search, with the pages' references as USER")
     parser.add_argument("--write-corpus", metavar="USER[:author]",
                         help="print a web-write corpus of a reviewer's (or with :author, an "
                         "author's) writes on the real revisions, for web-write-parity.py")
@@ -962,6 +1247,11 @@ def main():
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
+    if args.search_corpus:
+        import json
+        minted = sessions([args.search_corpus])
+        print(json.dumps(search_corpus(args.search_corpus, minted, args.jobs), indent=1))
+        return
     if args.write_corpus:
         import json
         user, _, role = args.write_corpus.partition(":")
@@ -997,6 +1287,13 @@ def main():
         for (viewer, kind, path, fields), (status, reason) in zip(posts, posted):
             shown_fields = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
             results.append((viewer, kind, f"POST {path} {shown_fields}", status, reason))
+        urls = sorted({r[2] for r in results})
+    elif args.search:
+        weighted = ask_search(viewers, minted, args.jobs)
+        if args.only:
+            weighted = [r for r in weighted if re.search(args.only, r[2])]
+        print_referenced(weighted)
+        results = [r[:5] for r in weighted]
         urls = sorted({r[2] for r in results})
     elif args.ajax:
         first, last = ajax_requests()
@@ -1049,6 +1346,25 @@ def main():
     fell_urls = {r[2] for r in results if r[4]}
     print(f"\n{len(urls)} URLs, {len(fell_urls)} fall back for at least one viewer; "
           f"{len(results)} requests, {sum(1 for r in results if r[4])} fall back.")
+
+
+def print_referenced(weighted):
+    """The reasons of the requests real pages reference, ranked by the
+    pages referencing them (summed over viewers)."""
+    by_reason = collections.defaultdict(lambda: [0, 0, collections.Counter()])
+    for viewer, kind, url, status, reason, weight in weighted:
+        if weight:
+            entry = by_reason[reason or "(Rust)"]
+            entry[0] += weight
+            entry[1] += 1
+            entry[2][kind] += weight
+    print("| Reason (referenced by pages) | Page references | Requests | Kinds |")
+    print("|---|---|---|---|")
+    for reason, (weight, count, kinds_hit) in sorted(
+            by_reason.items(), key=lambda item: (-item[1][0], item[0])):
+        kinds_text = ", ".join(f"{k} ({n})" for k, n in kinds_hit.most_common(4))
+        print(f"| {reason} | {weight} | {count} | {kinds_text} |")
+    print()
 
 
 def natural(url):

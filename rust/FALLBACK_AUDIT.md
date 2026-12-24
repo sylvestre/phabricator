@@ -640,6 +640,33 @@ What stays PHP's, and why:
 - Renamed or restricted builtin forms.
 - Dashboard and panel edit transactions, which no census request hit on the dump or the seeded copy, so nothing was ported without evidence.
 
+## Search, subscriptions and policies: what pages ask (`wip/search-tail`)
+
+From `rust-port` 63b56166af. The sites of this family are guards; what decides is what pages make browsers ask. `fallback-sweep.py --search` enumerates, for alice, admin, emilio and valentin on a fresh copy, the policy dialogs (`/policy/explain/<phid>/<capability>/`, as pages and as workflow requests) of every revision, project, file, Herald rule, repository, commit, diff and application, `/search/handle/`, hovercards as `JX.HovercardList` asks them (one card per request, `cards` as JSON, with the reviewer list's diff or the comment's revision as context), the subscriber lists and typeahead prefixes, then counts how many rendered pages reference each request (policy, subscriber and handle links, `hovercardSpec`, `/typeahead/class/`). `--search-corpus USER` writes the same requests as an `ajax-compare.py` corpus. The dump has 3 policy rows, no saved or named query, no flag, no space, no calendar invitee and only user subscribers: the "saved queries" and "flags" guards are never reached by real data.
+
+Before (11,101 requests, 1,830 pages per viewer): 5,042 fall back; by page references: a datasource not ported 7,085 (`PhabricatorEmojiDatasource` 6,420, every remarkup field), hovercards with a context object 1,886 (reviewers in the context of the diff, mentions in the context of the revision), hovercards of other objects 879 (applications 815, commits 48, Herald rules 8, repositories 4), the policies of an object not ported 564 (files 452, Herald rules 108, repositories 4), view policies Rust can't describe 10, hidden objects 3, handles 2.
+
+Ported:
+
+1. **Hovercards with a context** (`hovercard.rs`): `loadHandleViewCapabilities()`: a user card in the context of a revision, or of a diff attached to one, says "This user can not see this object." when the viewer sees the context and the user doesn't (`visible_revisions` with the user as viewer). Contexts other than revisions and diffs, and diffs without a revision, stay PHP's.
+2. **Plain hovercards** (`PHUIHovercardView` of the handle alone): applications, repositories, files, diffs, Herald rules, and hidden or unknown objects ("Restricted …", "Unknown Object (…)"). Visible commits (`DiffusionHovercardEngineExtension`) and installs with spaces stay PHP's.
+3. **Policy explanations of files, Herald rules and repositories** (`system/policy.rs`, nginx `PHID-(FILE|HRUL|REPO)`): the special rules of each (files: viewable by the most open policy, editable by no one; Herald: the "Can Manage Global Rules" permission or the rule's owner), the object section, custom rules; a user policy names the user by full name as PHP does. Objects the viewer can't see (PHP explains its own refusal) and Herald's object rules stay PHP's.
+4. **Subscriber lists with projects and unknown users** (`subscriptions.rs`): project subscribers with their images ("Restricted Project" without link when hidden), "Unknown Object (User)", handles grouped by type as `PhabricatorHandleQuery` groups them. Other subscriber types stay PHP's.
+5. **Remarkup's emoji autocomplete** (`datasource.rs`, `catalog/emoji.json` copied from `resources/emoji/manifest.json`): `PhabricatorEmojiDatasource`, short names which are decimal integers sent as integers, as PHP's array keys make them.
+
+After (fab66, fresh, same 11,101 requests): 1,698 fall back; by page references 733: datasources of search forms 665 (`PhabricatorProjectLogicalDatasource` 200, `DifferentialResponsibleDatasource` 120, `DiffusionRepositoryFunctionDatasource` 120, `DifferentialReviewerFunctionDatasource` 80...), commit hovercards 48, view policies Rust can't describe 10, `RIDT` hovercards 4, files the viewer can't see 4 (build logs), handles 2.
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 1,522 | 1,263 | 2,359 | 426 |
+| admin | 1,557 | 1,247 | 2,392 | 412 |
+| emilio | 1,490 | 1,266 | 2,326 | 430 |
+| valentin | 1,490 | 1,266 | 2,326 | 430 |
+
+What stays PHP's, and why: the search forms' function datasources (typed functions and their own sources); `/search/handle/` of other types and the policies of diffs and commits (enumerated from the database, no page links them); commit hovercards (`DiffusionHovercardEngineExtension`); policies of objects the viewer can't see (PHP's explained refusal); the "saved queries" and "flags" guards (no real data reaches them); subscribers other than users and projects.
+
+Evidence: `parity/web-writes/search-tail.json` (admin) and `search-tail-alice.json`, 59 scenarios each (cards with contexts, plain and hidden cards, policy dialogs and pages of files, Herald rules and repositories with project, user and custom policies, subscriber lists with projects, archived and unknown ones, emoji prefixes): alice 55 same / 4 PHP, admin 54 / 5, 0 DIFFERENT; `ajax-compare.py` on the census corpus as alice (1,376 requests): 674 same / 702 PHP before, 1,147 / 229 after, 0 DIFFERENT; every emoji prefix of two letters and every last word's three (851): 851 same.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

@@ -880,7 +880,7 @@ pub(crate) fn response_document(
 }
 
 /// `FileTypeIcon::getFileIcon()`: by the extension of `pathinfo()`.
-fn file_type_icon(name: &str) -> &'static str {
+pub(crate) fn file_type_icon(name: &str) -> &'static str {
     // `pathinfo()`: the base name, then what follows its last dot.
     let base = name
         .trim_end_matches('/')

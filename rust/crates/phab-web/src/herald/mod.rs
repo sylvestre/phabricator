@@ -12,7 +12,7 @@ mod create;
 mod edit;
 mod forms;
 mod lists;
-mod rule;
+pub(crate) mod rule;
 mod rule_edit;
 pub(crate) mod rule_form;
 pub(crate) mod rule_page;
