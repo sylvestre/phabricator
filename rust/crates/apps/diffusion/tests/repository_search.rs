@@ -364,6 +364,15 @@ async fn attaches_uris_and_metrics() {
             "normalized": "hg.example.com/mozilla-central",
         })
     );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn attaches_subversion_and_empty_repositories() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+
     // Subversion URIs have no normalized form.
     assert!(matches!(
         search(

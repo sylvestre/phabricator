@@ -698,6 +698,10 @@ fn php_string(value: &Value) -> String {
 /// [`MethodError::Unsupported`] for URIs `PhutilURI` may read differently
 /// and for Subversion repositories (`getNormalizedURI()` has no type for
 /// them).
+#[expect(
+    clippy::too_many_lines,
+    reason = "each field of `getFieldValuesForConduit()`, in PHP's order"
+)]
 async fn uri_attachments(
     database: &Database,
     config: &phab_core::config::Config,
@@ -869,6 +873,60 @@ async fn metric_attachments(
         .collect())
 }
 
+/// The attachments of each repository, in the request's order
+/// (`array_select_keys()`): its projects, URIs and metrics.
+async fn attachments(
+    request: &ApiRequest<'_>,
+    requested: &[&str],
+    repositories: &[Repository],
+) -> Result<Vec<Map<String, Value>>, MethodError> {
+    let database = &request.context.database;
+    let mut projects: HashMap<Phid, Vec<Phid>> = HashMap::new();
+    if requested.contains(&"projects") {
+        let phids: Vec<Phid> = repositories
+            .iter()
+            .map(|repository| repository.phid.clone())
+            .collect();
+        for edge in edges::load_edges(database, &phids, &[edges::OBJECT_HAS_PROJECT], None).await? {
+            projects.entry(edge.src).or_default().push(edge.dst);
+        }
+    }
+    let mut uris = if requested.contains(&"uris") {
+        uri_attachments(database, &request.context.config, repositories).await?
+    } else {
+        HashMap::new()
+    };
+    let mut metrics = if requested.contains(&"metrics") {
+        metric_attachments(request, repositories).await?
+    } else {
+        HashMap::new()
+    };
+    repositories
+        .iter()
+        .map(|repository| {
+            let mut attachments = Map::new();
+            for key in requested {
+                let attachment = match *key {
+                    "projects" => json!({"projectPHIDs": projects
+                        .get(&repository.phid)
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .map(Phid::as_str)
+                        .collect::<Vec<_>>()}),
+                    "uris" => json!({"uris": uris
+                        .remove(repository.phid.as_str())
+                        .unwrap_or_default()}),
+                    _ => metrics
+                        .remove(&repository.id)
+                        .ok_or_else(|| MethodError::internal("metrics vanished"))?,
+                };
+                attachments.insert((*key).to_owned(), attachment);
+            }
+            Ok(attachments)
+        })
+        .collect()
+}
+
 /// One result: `getFieldValuesForConduit()` and the extensions' fields.
 fn result(repository: &Repository, columns: &Columns, attachments: Map<String, Value>) -> Value {
     let detail = |key: &str| repository.detail(key);
@@ -901,7 +959,7 @@ fn result(repository: &Repository, columns: &Columns, attachments: Map<String, V
                 "edit": columns.policies.1,
             },
         },
-        "attachments": attachments,
+        "attachments": Value::Object(attachments),
     })
 }
 
@@ -993,29 +1051,9 @@ impl Method for RepositorySearch {
             let page = paging.pager().slice(found);
             let database = &request.context.database;
             let columns = load_columns(database, &page.items).await?;
-            let mut projects: HashMap<Phid, Vec<Phid>> = HashMap::new();
-            if requested.contains(&"projects") {
-                let phids: Vec<Phid> = page
-                    .items
-                    .iter()
-                    .map(|repository| repository.phid.clone())
-                    .collect();
-                for edge in
-                    edges::load_edges(database, &phids, &[edges::OBJECT_HAS_PROJECT], None).await?
-                {
-                    projects.entry(edge.src).or_default().push(edge.dst);
-                }
-            }
-            let mut uris = if requested.contains(&"uris") {
-                uri_attachments(database, &request.context.config, &page.items).await?
-            } else {
-                HashMap::new()
-            };
-            let mut metrics = if requested.contains(&"metrics") {
-                metric_attachments(request, &page.items).await?
-            } else {
-                HashMap::new()
-            };
+            let mut attachments = attachments(request, &requested, &page.items)
+                .await?
+                .into_iter();
             let data: Vec<Value> = page
                 .items
                 .iter()
@@ -1023,24 +1061,7 @@ impl Method for RepositorySearch {
                     let columns = columns
                         .get(&repository.id)
                         .ok_or_else(|| MethodError::internal("repository row vanished"))?;
-                    let mut attachments = Map::new();
-                    for key in &requested {
-                        let attachment = match *key {
-                            "projects" => json!({"projectPHIDs": projects
-                                .get(&repository.phid)
-                                .map_or(&[][..], Vec::as_slice)
-                                .iter()
-                                .map(Phid::as_str)
-                                .collect::<Vec<_>>()}),
-                            "uris" => json!({"uris": uris
-                                .remove(&repository.phid.as_str().to_owned())
-                                .unwrap_or_default()}),
-                            _ => metrics
-                                .remove(&repository.id)
-                                .ok_or_else(|| MethodError::internal("metrics vanished"))?,
-                        };
-                        attachments.insert((*key).to_owned(), attachment);
-                    }
+                    let attachments = attachments.next().unwrap_or_default();
                     Ok(result(repository, columns, attachments))
                 })
                 .collect::<Result<_, MethodError>>()?;
