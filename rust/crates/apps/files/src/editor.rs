@@ -1,5 +1,6 @@
 //! `PhabricatorFileEditor`: what the Files web forms write (deleting a
-//! file, renaming it, its alternate text, its view policy), with a web
+//! file, renaming it, its alternate text, its view policy), and the
+//! actor's subscription and mute (the curtain's actions), with a web
 //! content source.
 //!
 //! An edit is planned first: the file as the editor reloads it, and the
@@ -11,13 +12,15 @@
 //! - the file row (`PhabricatorFile::save()`: Lisk saves every column; the
 //!   changed ones are written, and `metadata` as PHP encodes it again);
 //! - the transactions;
+//! - the subscriber and "muted by" edges, with their inverses;
 //! - the `PhabricatorApplicationTransactionPublishWorker` task, whose mail
 //!   (to the actor and the author, cc'ing the subscribers), feed story
 //!   and search indexing PHP's daemons do.
 //!
 //! Files have no Herald adapter. Left to PHP ([`EditError::Unsupported`]):
 //! files with a saved Herald header, metadata PHP wouldn't encode back the
-//! same (floats) and edits by viewers without a PHID.
+//! same (floats), edits by viewers without a PHID, and subscriptions or
+//! mutes without effect.
 
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::editor::{self as db_editor, TransactionRow, WEB_SOURCE};
@@ -61,6 +64,13 @@ pub enum Change {
     AltText(Option<String>),
     /// `core:view-policy`: the new view policy, which the caller checked.
     ViewPolicy(String),
+    /// `core:subscribers`: the actor subscribes (`true`, `'+'`) or
+    /// unsubscribes (`'-'`), as `PhabricatorSubscriptionsEditController`
+    /// edits.
+    Subscribe(bool),
+    /// `core:edge` of `PhabricatorMutedByEdgeType`: the actor mutes
+    /// (`true`) or unmutes the file (`PhabricatorSubscriptionsMuteController`).
+    Mute(bool),
 }
 
 impl Change {
@@ -70,6 +80,8 @@ impl Change {
             Self::Name(_) => "file:name",
             Self::AltText(_) => "file:alt",
             Self::ViewPolicy(_) => "core:view-policy",
+            Self::Subscribe(_) => "core:subscribers",
+            Self::Mute(_) => "core:edge",
         }
     }
 }
@@ -133,6 +145,8 @@ struct Planned {
     kind: &'static str,
     old: Value,
     new: Value,
+    /// `edge:type`, of an edge transaction.
+    edge_type: Option<i64>,
 }
 
 /// An edit ready to be written.
@@ -143,8 +157,15 @@ pub struct Plan {
     transactions: Vec<Planned>,
     deleted: bool,
     group_id: String,
+    /// The subscribers once the edit is written, newest first.
     subscribers: Vec<String>,
+    /// The users who muted the file once the edit is written, newest
+    /// first.
     muted: Vec<String>,
+    /// The subscribers the edit adds and removes.
+    subscriptions: (Vec<String>, Vec<String>),
+    /// The users the edit mutes and unmutes.
+    mutes: (Vec<String>, Vec<String>),
 }
 
 impl Plan {
@@ -216,6 +237,24 @@ pub async fn plan(
         return Err(EditError::Unsupported("files with a saved Herald header"));
     }
 
+    let file_phid = [Phid::new(file.phid.as_str())];
+    let destinations = |edge_type| {
+        let file_phid = &file_phid;
+        async move {
+            Ok::<Vec<String>, DbError>(
+                edges::load_destination_phids(database, file_phid, &[edge_type], None)
+                    .await?
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+            )
+        }
+    };
+    let mut subscribers = destinations(edges::OBJECT_HAS_SUBSCRIBER).await?;
+    let mut muted = destinations(edges::MUTED_BY).await?;
+    let mut subscriptions = (Vec::new(), Vec::new());
+    let mut mutes = (Vec::new(), Vec::new());
+
     let mut transactions = Vec::new();
     let mut deleted = false;
     let mut name = file.name.clone();
@@ -251,34 +290,57 @@ pub async fn plan(
                 let old = std::mem::replace(&mut view_policy, new.clone());
                 (json!(old), json!(new))
             }
+            Change::Subscribe(subscribe) => {
+                // `getPHIDList()`: the old list, the actor added last or
+                // removed.
+                let old = subscribers.clone();
+                let mut new: Vec<String> =
+                    old.iter().filter(|phid| *phid != actor).cloned().collect();
+                if *subscribe {
+                    new.push(actor.to_owned());
+                }
+                if new == old {
+                    return Err(EditError::Unsupported("edits without effect"));
+                }
+                // The new edge is the newest.
+                if *subscribe {
+                    subscribers.insert(0, actor.to_owned());
+                    subscriptions.0.push(actor.to_owned());
+                } else {
+                    subscribers.retain(|phid| phid != actor);
+                    subscriptions.1.push(actor.to_owned());
+                }
+                (json!(old), json!(new))
+            }
+            Change::Mute(mute) => {
+                if muted.iter().any(|phid| phid == actor) == *mute {
+                    return Err(EditError::Unsupported("edits without effect"));
+                }
+                // The slim values of edge transactions: the removed and the
+                // added PHIDs (`getModernOldEdgeTransactionData()`).
+                if *mute {
+                    muted.insert(0, actor.to_owned());
+                    mutes.0.push(actor.to_owned());
+                    (json!([]), json!([actor]))
+                } else {
+                    muted.retain(|phid| phid != actor);
+                    mutes.1.push(actor.to_owned());
+                    (json!([actor]), json!([]))
+                }
+            }
         };
         transactions.push(Planned {
             phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::FILE)).into_string(),
             kind: change.kind(),
             old,
             new,
+            edge_type: matches!(change, Change::Mute(_)).then_some(edges::MUTED_BY),
         });
     }
     let mut planned = file.clone();
     planned.name = name;
     planned.metadata = metadata;
     planned.view_policy = view_policy;
-
-    let file_phid = [Phid::new(file.phid.as_str())];
-    let destinations = |edge_type| {
-        let file_phid = &file_phid;
-        async move {
-            Ok::<Vec<String>, DbError>(
-                edges::load_destination_phids(database, file_phid, &[edge_type], None)
-                    .await?
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            )
-        }
-    };
-    let subscribers = destinations(edges::OBJECT_HAS_SUBSCRIBER).await?;
-    let muted = destinations(edges::MUTED_BY).await?;
     Ok(Plan {
         file: planned,
         actor: actor.to_owned(),
@@ -287,6 +349,8 @@ pub async fn plan(
         group_id: random::random_characters(32),
         subscribers,
         muted,
+        subscriptions,
+        mutes,
     })
 }
 
@@ -407,12 +471,16 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
         .map_err(DbError::from)?;
 
     let table = database.table("file", "file_transaction");
-    let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
     for planned in &plan.transactions {
         let (old, new) = (
             php::json_encode(&planned.old),
             php::json_encode(&planned.new),
         );
+        // The controllers set `edge:type` before the editor sets the group.
+        let metadata = php::json_encode(&match planned.edge_type {
+            Some(edge_type) => json!({"edge:type": edge_type, "core.groupID": plan.group_id}),
+            None => json!({"core.groupID": plan.group_id}),
+        });
         let row = TransactionRow {
             phid: &planned.phid,
             author: &plan.actor,
@@ -424,6 +492,30 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
             content_source: WEB_SOURCE,
         };
         db_editor::insert_transaction(connection, &table, row, now).await?;
+    }
+
+    // `applyExternalEffects()`: the edges of subscriptions and mutes.
+    let (subscribed, unsubscribed) = &plan.subscriptions;
+    if !subscribed.is_empty() || !unsubscribed.is_empty() {
+        db_editor::save_subscription_edges(
+            connection,
+            database,
+            &file.phid,
+            (subscribed, unsubscribed),
+            now,
+        )
+        .await?;
+    }
+    let (muting, unmuting) = &plan.mutes;
+    if !muting.is_empty() || !unmuting.is_empty() {
+        db_editor::save_edges(
+            connection,
+            database,
+            (&file.phid, edges::MUTED_BY, edges::MUTED),
+            (unmuting, muting),
+            now,
+        )
+        .await?;
     }
 
     let data = worker_data(plan);

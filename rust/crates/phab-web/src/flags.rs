@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_phid::handles;
 use phab_conduit::Method as _;
-use phab_core::Phid;
+use phab_core::{Phid, PhidType};
 use phab_db::Database;
 use serde_json::{Value, json};
 
@@ -294,18 +294,15 @@ pub(crate) async fn edit<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let object = Phid::new(phid.as_str());
-    let Some(type_name) = handles::type_name(object.phid_type()) else {
+    let Some(type_name) = object_type_name(&object) else {
         return Err(PageError::Fallback(
             "flags of objects whose handles aren't ported",
         ));
     };
-    let scope = Scope::new(state, &viewer);
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let is_workflow = workflow::is_workflow(&request);
-    let handle = handles::load(&scope.request(), std::slice::from_ref(&object))
-        .await
-        .map_err(method_error)?
-        .remove(&object)
+    let handle = object_handle(state, &viewer, &object)
+        .await?
         // `isComplete()`: hidden and unknown objects.
         // A workflow gets the 404 page too, which Rust draws in the
         // Phabricator style.
@@ -332,7 +329,7 @@ pub(crate) async fn edit<S: WebState>(
         } else {
             web_edit::check_form_post(state, &viewer, &request)?;
         }
-        save(state, &scope, &request, &object).await?;
+        save(state, &viewer, &request, &object).await?;
         // AphrontReloadResponse.
         if is_workflow {
             return workflow::redirect(state, &viewer, &request, None).await;
@@ -342,7 +339,7 @@ pub(crate) async fn edit<S: WebState>(
     let is_new = existing.is_none();
     if is_workflow {
         let (color, note) = existing.map_or((4, String::new()), |flag| (flag.color, flag.note));
-        let dialog = edit_dialog(&viewer, (type_name, is_new, handle.uri), (color, note));
+        let dialog = edit_dialog(&viewer, (type_name, is_new, handle), (color, note));
         return workflow::dialog(state, &viewer, &request, &dialog).await;
     }
     if style == Style::Phabricator {
@@ -358,7 +355,7 @@ pub(crate) async fn edit<S: WebState>(
             state,
             &viewer,
             request.headers(),
-            (type_name, is_new, handle.uri),
+            (type_name, is_new, handle),
             (color, note),
         )
         .await;
@@ -382,15 +379,81 @@ pub(crate) async fn edit<S: WebState>(
         }),
         action: uri.path().to_owned(),
         submit: if is_new { "Create Flag" } else { "Save" },
-        cancel: handle.uri,
+        cancel: handle,
     })
     .into_response())
 }
 
-/// Saves the flag the dialog posts, as `flag.edit` does.
+/// `HarbormasterBuildPlanPHIDType`.
+const BUILD_PLAN: PhidType = PhidType::new(*b"HMCP");
+
+/// `PhabricatorHandleQuery::getTypeName()` of the objects whose flag
+/// dialogs Rust draws: those of `phab_app_phid::handles`, files, Herald
+/// rules, commits and build plans.
+fn object_type_name(object: &Phid) -> Option<&'static str> {
+    handles::type_name(object.phid_type()).or(match object.phid_type() {
+        PhidType::FILE => Some("File"),
+        PhidType::HERALD_RULE => Some("Herald Rule"),
+        PhidType::COMMIT => Some("Diffusion Commit"),
+        BUILD_PLAN => Some("Build Plan"),
+        _ => None,
+    })
+}
+
+/// The URI of the object's handle when it is complete (the viewer sees
+/// it), `None` otherwise. The objects of applications the viewer can't
+/// use go to PHP.
+async fn object_handle<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    object: &Phid,
+) -> Result<Option<String>, PageError> {
+    let scope = Scope::new(state, viewer);
+    let application = match object.phid_type() {
+        PhidType::FILE => "PhabricatorFilesApplication",
+        PhidType::HERALD_RULE => "PhabricatorHeraldApplication",
+        PhidType::COMMIT => "PhabricatorDiffusionApplication",
+        BUILD_PLAN => "PhabricatorHarbormasterApplication",
+        _ => {
+            return Ok(
+                handles::load(&scope.request(), std::slice::from_ref(object))
+                    .await
+                    .map_err(method_error)?
+                    .remove(object)
+                    .map(|handle| handle.uri),
+            );
+        }
+    };
+    if !crate::harbormaster::can_use(state, viewer, application).await? {
+        return Err(PageError::Fallback(
+            "flags of objects of applications the viewer can't use",
+        ));
+    }
+    if object.phid_type() == PhidType::HERALD_RULE {
+        let rules = phab_app_herald::web::load_rules(
+            state.database(),
+            &phab_app_herald::web::RuleFilter {
+                phids: Some(std::slice::from_ref(object)),
+                ..phab_app_herald::web::RuleFilter::default()
+            },
+        )
+        .await?;
+        return Ok(crate::herald::rule::visible_rules(state, &scope, rules)
+            .await?
+            .pop()
+            .map(|rule| format!("/H{}", rule.id)));
+    }
+    let handles =
+        crate::harbormaster::load_handles(state, &scope, std::slice::from_ref(object)).await?;
+    Ok(handles.get(object).and_then(|handle| handle.uri.clone()))
+}
+
+/// Saves the flag the dialog posts, as `PhabricatorFlagEditController`
+/// does: the color (`getInt()`) and the note (`getStr()`, whose line
+/// breaks become newlines).
 async fn save<S: WebState>(
     state: &S,
-    scope: &Scope,
+    viewer: &WebUser,
     request: &LoginRequest,
     object: &Phid,
 ) -> Result<(), PageError> {
@@ -400,15 +463,17 @@ async fn save<S: WebState>(
     let color = posted_color(request.str("color"))?;
     let note = request
         .str("note")
-        .ok_or(PageError::Fallback("posts without a note"))?;
-    let mut params = serde_json::Map::new();
-    params.insert("objectPHID".to_owned(), json!(object.as_str()));
-    params.insert("color".to_owned(), json!(color));
-    params.insert("note".to_owned(), json!(note));
-    phab_app_flag::edit::FlagEdit
-        .execute(&scope.request_with(params))
-        .await
-        .map_err(method_error)?;
+        .ok_or(PageError::Fallback("posts without a note"))?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    phab_app_flag::edit::save_dialog(
+        state.database(),
+        (viewer.user.phid.as_str(), object.as_str()),
+        (color, &note),
+        state.now(),
+    )
+    .await
+    .map_err(method_error)?;
     Ok(())
 }
 

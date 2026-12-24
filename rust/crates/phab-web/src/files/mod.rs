@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 
 pub(crate) use curtain::{attach as curtain_attach, detach, list as curtain_list};
 pub(crate) use data::{data, download};
-pub(crate) use delete::delete;
+pub(crate) use delete::{delete, edit_error};
 pub(crate) use document::{document, load_for_render, render_response};
 pub(crate) use edit::edit;
 pub(crate) use engines::{Selection, parse_lines, single_byte_to_utf8};

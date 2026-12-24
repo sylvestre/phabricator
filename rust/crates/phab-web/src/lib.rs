@@ -50,6 +50,7 @@ mod notification_panel;
 mod notification_search;
 mod notifications;
 mod object_curtain;
+mod object_subscriptions;
 pub mod opt_in;
 mod page_handles;
 mod people;

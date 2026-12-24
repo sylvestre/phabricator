@@ -152,3 +152,63 @@ pub async fn save_edges(
     }
     Ok(())
 }
+
+/// `PhabricatorUnsubscribedFromObjectEdgeType`, the inverse of
+/// [`edges::OBJECT_HAS_UNSUBSCRIBER`].
+pub const UNSUBSCRIBED_FROM_OBJECT: i64 = 24;
+
+/// `PhabricatorSubscriptionsEditor::save()` for the subscribers a
+/// `core:subscribers` transaction adds and removes (`applyExternalEffects()`):
+/// who it unsubscribes loses the subscriber edge and gets an "unsubscribed"
+/// one, who it subscribes loses the "unsubscribed" edge and gets a
+/// subscriber one; `PhabricatorEdgeEditor` numbers the object's new edges
+/// in that order, with their inverses.
+pub async fn save_subscription_edges(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    object: &str,
+    (added, removed): (&[String], &[String]),
+    now: i64,
+) -> Result<(), DbError> {
+    let inverse = |edge_type| {
+        if edge_type == edges::OBJECT_HAS_SUBSCRIBER {
+            edges::SUBSCRIBED_TO_OBJECT
+        } else {
+            UNSUBSCRIBED_FROM_OBJECT
+        }
+    };
+    let changes = removed
+        .iter()
+        .map(|phid| {
+            (
+                phid,
+                edges::OBJECT_HAS_SUBSCRIBER,
+                edges::OBJECT_HAS_UNSUBSCRIBER,
+            )
+        })
+        .chain(added.iter().map(|phid| {
+            (
+                phid,
+                edges::OBJECT_HAS_UNSUBSCRIBER,
+                edges::OBJECT_HAS_SUBSCRIBER,
+            )
+        }));
+    // The edge editor removes every edge first, then adds.
+    let changes: Vec<_> = changes.collect();
+    for (phid, gone, _) in &changes {
+        delete_edge(connection, database, (object, *gone, phid)).await?;
+        delete_edge(connection, database, (phid, inverse(*gone), object)).await?;
+    }
+    for (seq, (phid, _, added)) in (0..).zip(&changes) {
+        insert_edge(connection, database, (object, *added, phid), seq, now).await?;
+        insert_edge(
+            connection,
+            database,
+            (phid, inverse(*added), object),
+            0,
+            now,
+        )
+        .await?;
+    }
+    Ok(())
+}

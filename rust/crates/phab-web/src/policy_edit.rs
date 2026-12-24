@@ -12,8 +12,8 @@
 //! workflow requests of PHP's policy controls alike: the answer is the same
 //! JSON.
 //!
-//! Ported: policies for revisions (an existing revision the viewer sees,
-//! or the type), projects and users (the types), with the rules Mozilla
+//! Ported: policies for revisions and projects (an existing object the
+//! viewer sees, or the type), users (the type), with the rules Mozilla
 //! uses ([`create::rule_classes()`]), and repositories (the type). The
 //! project selection (`select:project`) saves the project as the viewer's
 //! favorite and answers its entry. Left to PHP (`421`, before writing):
@@ -77,6 +77,9 @@ async fn object_type<S: WebState>(
     let object_type = match kind {
         "object" => {
             let phid = Phid::new(target);
+            if phid.phid_type() == PhidType::PROJECT {
+                return project_type(state, viewer, &phid).await;
+            }
             if phid.phid_type() != PhidType::REVISION {
                 return Err(PageError::Fallback("policies of other objects"));
             }
@@ -111,6 +114,43 @@ async fn object_type<S: WebState>(
         return Err(PageError::NotFound);
     }
     Ok(object_type)
+}
+
+/// The type of an existing project (`object/PHID-PROJ-…`, the edit forms'
+/// policy controls): PHP's 404 when it doesn't exist; a project the viewer
+/// can't see (the object query's policy exception) or whose application
+/// they can't use goes to PHP.
+async fn project_type<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<&'static str, PageError> {
+    let database = state.database();
+    let projects =
+        phab_app_project::storage::load_by_phid(database, std::slice::from_ref(phid)).await?;
+    if projects.is_empty() {
+        return Err(PageError::NotFound);
+    }
+    if !crate::harbormaster::can_use(state, viewer, "PhabricatorProjectApplication").await? {
+        return Err(PageError::Fallback(
+            "policies of objects of applications the viewer can't use",
+        ));
+    }
+    let (visible, _) = phab_app_project::policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        projects,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if visible.is_empty() {
+        return Err(PageError::Fallback(
+            "policies of objects the viewer can't see",
+        ));
+    }
+    Ok("PROJ")
 }
 
 /// The rules and default action the dialog starts from: those of the

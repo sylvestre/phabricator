@@ -5,8 +5,10 @@
 //! Herald run, mail and feed decisions.
 //!
 //! Revisions which don't exist get PHP's 400, those the viewer can't see
-//! its policy exception (as a page). Left to PHP (`421`, before writing):
-//! other objects (PHP answers 400 for those which can't be subscribed to),
+//! its policy exception (as a page). Files and Herald rules are muted
+//! through their own editors ([`crate::object_subscriptions`]). Left to PHP
+//! (`421`, before writing): other objects (PHP answers 400 for those which
+//! can't be subscribed to),
 //! the policy exceptions of workflow requests, Quicksand requests and workflow requests without Ajax, posts which
 //! aren't form posts or whose CSRF token is invalid (but Ajax ones: PHP's
 //! exception), read-only installs and what the editor leaves to PHP. The
@@ -87,6 +89,9 @@ pub(crate) async fn mute<S: WebState>(
     let page_headers = headers.clone();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let workflow = crate::workflow::is_workflow(&request);
+    if crate::object_subscriptions::is_handled(&phid) {
+        return mute_other(state, &viewer, (request, &page_headers), &uri, &phid).await;
+    }
     if phid.phid_type() != PhidType::REVISION {
         if SUBSCRIBABLE.contains(&phid.phid_type().as_str()) {
             return Err(PageError::Fallback("muting other objects"));
@@ -175,6 +180,71 @@ pub(crate) async fn mute<S: WebState>(
         (title, vec![paragraph.to_owned()], Some(submit)),
         Vec::new(),
         object_uri,
+    )
+    .into_response())
+}
+
+/// [`mute()`] of a file or a Herald rule ([`crate::object_subscriptions`]):
+/// the same dialog and post, through the object's editor. Objects which
+/// don't exist get PHP's 400.
+async fn mute_other<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, page_headers): (LoginRequest, &HeaderMap),
+    uri: &Uri,
+    phid: &Phid,
+) -> Result<Response, PageError> {
+    use crate::object_subscriptions::{self as objects, Edit};
+
+    let workflow = crate::workflow::is_workflow(&request);
+    if workflow {
+        // The checks of the answer, before anything is written.
+        crate::workflow::resources(state, viewer, &request).await?;
+    }
+    let Some(followed) = objects::load(state, viewer, phid).await? else {
+        return Ok(crate::flags::bad_request(state, page_headers));
+    };
+    let is_mute = !objects::is_muted(state, &followed, viewer).await?;
+    let is_form_post = if workflow {
+        let posted = crate::workflow::is_form_post(&request);
+        if posted {
+            crate::workflow::check_post(state, viewer, &request, true).await?;
+        }
+        posted
+    } else {
+        request.is_post()
+    };
+    if is_form_post {
+        if !workflow {
+            web_edit::check_form_post(state, viewer, &request)?;
+        }
+        objects::apply(state, viewer, &followed, Edit::Mute(is_mute)).await?;
+        // AphrontReloadResponse, to the handle's URI (none in Ajax).
+        if workflow {
+            return crate::workflow::redirect(state, viewer, &request, None).await;
+        }
+        return Ok(request.redirect(state.config(), &followed.uri));
+    }
+    let (title, paragraph, submit) = dialog_texts(is_mute);
+    if workflow {
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            paragraphs: vec![paragraph.to_owned()],
+            submit: Some(submit.to_owned()),
+            cancel_uri: followed.uri,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        return crate::workflow::dialog(state, viewer, &request, &dialog).await;
+    }
+    Ok(project_edit::dialog_page(
+        state,
+        viewer,
+        uri,
+        (title, vec![paragraph.to_owned()], Some(submit)),
+        Vec::new(),
+        followed.uri,
     )
     .into_response())
 }

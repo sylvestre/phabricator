@@ -9,7 +9,7 @@
 //! effect not listed here, goes to PHP.
 
 mod create;
-mod edit;
+pub(crate) mod edit;
 mod forms;
 mod lists;
 pub(crate) mod rule;

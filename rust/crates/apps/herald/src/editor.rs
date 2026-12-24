@@ -19,6 +19,13 @@
 //! Left to PHP ([`MethodError::Unsupported`], before anything is written):
 //! object rules, rules written by a newer Herald, and any enabled rule about
 //! Herald rules, which the Rust engine doesn't evaluate.
+//!
+//! `PhabricatorSubscriptionsEditController` and
+//! `PhabricatorSubscriptionsMuteController` edit rules too: the actor's
+//! `core:subscribers` (`'+'` or `'-'` themselves) and `core:edge` of the
+//! "muted by" edge, whose edges the editor writes with their inverses, the
+//! publish task listing the subscribers and muting users once they are
+//! written. Those without effect are left to PHP.
 
 use phab_conduit::edit::{self, Planned, Publication};
 use phab_conduit::{ApiRequest, MethodError};
@@ -132,6 +139,26 @@ pub enum Change {
         /// The conditions, actions and repetition policy.
         components: Components,
     },
+    /// `core:subscribers` of an existing rule: the actor subscribes
+    /// (`true`, `'+'`) or unsubscribes (`'-'`), as
+    /// `PhabricatorSubscriptionsEditController` edits.
+    Subscribe(bool),
+    /// `core:edge` of `PhabricatorMutedByEdgeType` of an existing rule:
+    /// the actor mutes (`true`) or unmutes it
+    /// (`PhabricatorSubscriptionsMuteController`).
+    Mute(bool),
+}
+
+/// The subscribers and muting users of a rule, newest first, and what an
+/// edit changes of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Followers {
+    subscribers: Vec<String>,
+    muted: Vec<String>,
+    /// The subscribers the edit adds and removes.
+    subscriptions: (Vec<String>, Vec<String>),
+    /// The users the edit mutes and unmutes.
+    mutes: (Vec<String>, Vec<String>),
 }
 
 /// The rule saved by an edit.
@@ -339,7 +366,11 @@ fn identical(old: &Value, new: &Value) -> bool {
 /// (`applyInternalEffects()`), none for an edit without effect; `true`
 /// when the conditions and actions change (`herald:edit`'s external
 /// effects).
-fn plan(state: &mut State, change: Change) -> Result<(Vec<Planned>, bool), MethodError> {
+fn plan(
+    state: &mut State,
+    change: Change,
+    (actor, followers): (&str, &mut Followers),
+) -> Result<(Vec<Planned>, bool), MethodError> {
     let rule = PhidType::HERALD_RULE;
     let is_new = state.id.is_none();
     let mut planned = Vec::new();
@@ -386,6 +417,52 @@ fn plan(state: &mut State, change: Change) -> Result<(Vec<Planned>, bool), Metho
             // The controller upgrades the rule it shows, but the editor
             // reloads an existing rule before it applies the transactions
             // (`applyTransactions()`): only new rules get the version.
+        }
+        Change::Subscribe(subscribe) => {
+            // `getPHIDList()`: the old list, the actor added last or
+            // removed.
+            let old = followers.subscribers.clone();
+            let mut new: Vec<String> = old.iter().filter(|phid| *phid != actor).cloned().collect();
+            if subscribe {
+                new.push(actor.to_owned());
+            }
+            if new == old {
+                return Err(unsupported("edits without effect"));
+            }
+            // The new edge is the newest.
+            if subscribe {
+                followers.subscribers.insert(0, actor.to_owned());
+                followers.subscriptions.0.push(actor.to_owned());
+            } else {
+                followers.subscribers.retain(|phid| phid != actor);
+                followers.subscriptions.1.push(actor.to_owned());
+            }
+            planned.push(Planned::new(
+                rule,
+                "core:subscribers",
+                (json!(old), json!(new)),
+            ));
+        }
+        Change::Mute(mute) => {
+            if followers.muted.iter().any(|phid| phid == actor) == mute {
+                return Err(unsupported("edits without effect"));
+            }
+            // The slim values of edge transactions: the removed and the
+            // added PHIDs (`getModernOldEdgeTransactionData()`).
+            let values = if mute {
+                followers.muted.insert(0, actor.to_owned());
+                followers.mutes.0.push(actor.to_owned());
+                (json!([]), json!([actor]))
+            } else {
+                followers.muted.retain(|phid| phid != actor);
+                followers.mutes.1.push(actor.to_owned());
+                (json!([actor]), json!([]))
+            };
+            let mut xaction = Planned::new(rule, "core:edge", values);
+            xaction
+                .metadata
+                .insert("edge:type".to_owned(), json!(edges::MUTED_BY));
+            planned.push(xaction);
         }
     }
     if is_new {
@@ -652,7 +729,15 @@ pub async fn apply(
         }
     };
     let is_new = state.id.is_none();
-    let (planned, replaces_children) = plan(&mut state, change)?;
+    if is_new && matches!(change, Change::Subscribe(_) | Change::Mute(_)) {
+        return Err(unsupported("subscriptions to new Herald rules"));
+    }
+    let mut followers = Followers::default();
+    if !is_new {
+        followers.subscribers = destinations(database, &state.phid, OBJECT_HAS_SUBSCRIBER).await?;
+        followers.muted = destinations(database, &state.phid, edges::MUTED_BY).await?;
+    }
+    let (planned, replaces_children) = plan(&mut state, change, (&actor, &mut followers))?;
     let saved = if is_new {
         None
     } else {
@@ -667,16 +752,6 @@ pub async fn apply(
             .map(|row| rows::text(&row, "header"))
             .transpose()?
     };
-    let subscribers = if is_new {
-        Vec::new()
-    } else {
-        destinations(database, &state.phid, OBJECT_HAS_SUBSCRIBER).await?
-    };
-    let muted = if is_new {
-        Vec::new()
-    } else {
-        destinations(database, &state.phid, edges::MUTED_BY).await?
-    };
 
     let id = save_rule(&mut transaction, database, &state, now).await?;
     let mut publication =
@@ -688,6 +763,29 @@ pub async fn apply(
         .await?;
     if replaces_children {
         save_children(&mut transaction, database, (id, &state)).await?;
+    }
+    // `applyExternalEffects()`: the edges of subscriptions and mutes.
+    let (subscribed, unsubscribed) = &followers.subscriptions;
+    if !subscribed.is_empty() || !unsubscribed.is_empty() {
+        phab_db::editor::save_subscription_edges(
+            &mut transaction,
+            database,
+            &state.phid,
+            (subscribed, unsubscribed),
+            now,
+        )
+        .await?;
+    }
+    let (muting, unmuting) = &followers.mutes;
+    if !muting.is_empty() || !unmuting.is_empty() {
+        phab_db::editor::save_edges(
+            &mut transaction,
+            database,
+            (&state.phid, edges::MUTED_BY, edges::MUTED),
+            (unmuting, muting),
+            now,
+        )
+        .await?;
     }
     let applied = publication.transaction_phids();
     let header = write_herald(
@@ -701,7 +799,11 @@ pub async fn apply(
         "objectPHID": state.phid,
         "actorPHID": actor,
         "xactionPHIDs": applied,
-        "state": worker_state(&state, (id, &actor, is_new), (&header, &subscribers, &muted)),
+        "state": worker_state(
+            &state,
+            (id, &actor, is_new),
+            (&header, &followers.subscribers, &followers.muted),
+        ),
     }));
     let task = worker::Task {
         class: "PhabricatorApplicationTransactionPublishWorker",
@@ -757,10 +859,19 @@ mod tests {
         let mut state = rule();
         // Enabling an enabled rule has no effect, and no transaction.
         assert_eq!(
-            plan(&mut state, Change::Disable(false)),
+            plan(
+                &mut state,
+                Change::Disable(false),
+                ("PHID-USER-alice", &mut Followers::default())
+            ),
             Ok((Vec::new(), false))
         );
-        let (planned, children) = plan(&mut state, Change::Disable(true)).unwrap();
+        let (planned, children) = plan(
+            &mut state,
+            Change::Disable(true),
+            ("PHID-USER-alice", &mut Followers::default()),
+        )
+        .unwrap();
         assert_eq!(planned.len(), 1);
         assert_eq!(
             (planned[0].old.clone(), planned[0].new.clone()),
@@ -781,7 +892,12 @@ mod tests {
             name: "Tag it".to_owned(),
             components: components.clone(),
         };
-        let (planned, children) = plan(&mut state, change).unwrap();
+        let (planned, children) = plan(
+            &mut state,
+            change,
+            ("PHID-USER-alice", &mut Followers::default()),
+        )
+        .unwrap();
         assert_eq!(planned.len(), 1);
         assert_eq!(planned[0].kind, "herald:name");
         assert!(!children);
@@ -797,7 +913,12 @@ mod tests {
             name: "New".to_owned(),
             components,
         };
-        let (planned, children) = plan(&mut state, change).unwrap();
+        let (planned, children) = plan(
+            &mut state,
+            change,
+            ("PHID-USER-alice", &mut Followers::default()),
+        )
+        .unwrap();
         let kinds: Vec<&str> = planned
             .iter()
             .map(|xaction| xaction.kind.as_str())
@@ -814,6 +935,42 @@ mod tests {
                 .iter()
                 .all(|xaction| xaction.metadata["core.create"] == json!(true))
         );
+    }
+
+    #[test]
+    fn plans_subscriptions_and_mutes_like_the_controllers() {
+        let mut state = rule();
+        let mut followers = Followers {
+            subscribers: vec!["PHID-USER-bob".to_owned()],
+            ..Followers::default()
+        };
+        let actor = "PHID-USER-carol";
+        let (planned, _) =
+            plan(&mut state, Change::Subscribe(true), (actor, &mut followers)).unwrap();
+        assert_eq!(planned[0].kind, "core:subscribers");
+        assert_eq!(planned[0].old, json!(["PHID-USER-bob"]));
+        assert_eq!(planned[0].new, json!(["PHID-USER-bob", actor]));
+        assert_eq!(followers.subscribers, [actor, "PHID-USER-bob"]);
+        assert_eq!(followers.subscriptions.0, [actor]);
+        // Subscribing again has no effect: PHP's editor goes on, Rust leaves
+        // it to PHP.
+        assert!(plan(&mut state, Change::Subscribe(true), (actor, &mut followers)).is_err());
+        let (planned, _) = plan(
+            &mut state,
+            Change::Subscribe(false),
+            (actor, &mut followers),
+        )
+        .unwrap();
+        assert_eq!(planned[0].new, json!(["PHID-USER-bob"]));
+        let (planned, _) = plan(&mut state, Change::Mute(true), (actor, &mut followers)).unwrap();
+        assert_eq!(planned[0].kind, "core:edge");
+        assert_eq!(
+            (planned[0].old.clone(), planned[0].new.clone()),
+            (json!([]), json!([actor]))
+        );
+        assert_eq!(planned[0].metadata["edge:type"], json!(68));
+        assert_eq!(followers.muted, [actor]);
+        assert!(plan(&mut state, Change::Mute(true), (actor, &mut followers)).is_err());
     }
 
     #[test]

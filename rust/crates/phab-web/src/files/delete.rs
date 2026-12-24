@@ -39,7 +39,7 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// An editor's error as a page error.
-pub(super) fn edit_error(error: EditError) -> PageError {
+pub(crate) fn edit_error(error: EditError) -> PageError {
     match error {
         EditError::Db(error) => PageError::from(error),
         // The form shows PHP's errors.

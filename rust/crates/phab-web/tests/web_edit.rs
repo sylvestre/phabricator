@@ -1084,9 +1084,12 @@ async fn muting_writes_the_muted_by_edge() {
     let data: serde_json::Value = serde_json::from_str(&data[1]).unwrap();
     assert_eq!(data["state"]["mailMutedPHIDs"], json!([]));
 
-    // Other subscribable objects are PHP's; the others are PHP's 400.
-    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
+    // Other subscribable objects are PHP's but files and Herald rules
+    // (`object_subscriptions`); the others are PHP's 400.
+    let response = post(&test_db, "/subscriptions/mute/PHID-CMIT-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "muting other objects");
+    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // A revision which doesn't exist: PHP's 400, nothing written.
@@ -1122,6 +1125,145 @@ async fn muting_writes_the_muted_by_edge() {
     let invalid = [("__form__", "1"), ("__csrf__", "B@nope")];
     let response = post(&test_db, "/subscriptions/mute/PHID-DREV-1/", DAVE, &invalid).await;
     assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+}
+
+/// A global Herald rule (H1) and Dave's personal one (H2).
+async fn insert_rules(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Global', 'PHID-USER-alice', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-1', 0, NULL), \
+             (2, 'Mine', 'PHID-USER-dave', 'differential', 1, 38, 1, 1, 'every', 'personal', \
+               'PHID-HRUL-2', 0, NULL)",
+        )
+        .await;
+}
+
+/// The worker tasks' publish states, in order.
+async fn publish_states(test_db: &TestDatabase) -> Vec<serde_json::Value> {
+    lines(
+        test_db,
+        "SELECT data AS line FROM `{ns}_worker`.worker_taskdata ORDER BY id",
+    )
+    .await
+    .iter()
+    .map(|data| serde_json::from_str::<serde_json::Value>(data).unwrap()["state"].clone())
+    .collect()
+}
+
+#[tokio::test]
+async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_files(&test_db).await;
+    insert_rules(&test_db).await;
+    let token = csrf_token(&test_db, "PHID-USER-dave", "dave-token").await;
+    let form = [("__form__", "1"), ("__csrf__", token.as_str())];
+
+    // Dave subscribes to Alice's file F1, then unsubscribes.
+    let response = post(&test_db, "/subscriptions/add/PHID-FILE-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/F1"
+    );
+    let file_transactions = "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, \
+         contentSource) AS line FROM `{ns}_file`.file_transaction ORDER BY id";
+    assert_eq!(
+        lines(&test_db, file_transactions).await,
+        vec![format!(
+            r#"core:subscribers [] ["PHID-USER-dave"] {WEB_SOURCE}"#
+        )]
+    );
+    let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_file`.edge \
+                 UNION ALL SELECT CONCAT_WS(' ', src, type, dst) AS line \
+                 FROM `{ns}_user`.edge ORDER BY line";
+    assert_eq!(
+        lines(&test_db, edges).await,
+        vec![
+            "PHID-FILE-1 21 PHID-USER-dave",
+            "PHID-USER-dave 22 PHID-FILE-1"
+        ]
+    );
+    let states = publish_states(&test_db).await;
+    assert_eq!(states[0]["mailCCPHIDs"], json!(["PHID-USER-dave"]));
+    assert_eq!(
+        states[0]["mailToPHIDs"],
+        json!(["PHID-USER-dave", "PHID-USER-alice"])
+    );
+    let response = post(&test_db, "/subscriptions/delete/PHID-FILE-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        lines(&test_db, edges).await,
+        vec![
+            "PHID-FILE-1 23 PHID-USER-dave",
+            "PHID-USER-dave 24 PHID-FILE-1"
+        ]
+    );
+    assert_eq!(publish_states(&test_db).await[1]["mailCCPHIDs"], json!([]));
+    // Unsubscribing again has no effect: PHP's.
+    let response = post(&test_db, "/subscriptions/delete/PHID-FILE-1/", DAVE, &form).await;
+    assert_eq!(fallback_reason(&response), "edits without effect");
+    // F2 is visible to no one but Alice.
+    let response = post(&test_db, "/subscriptions/add/PHID-FILE-2/", DAVE, &form).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "subscriptions to objects the viewer can't see"
+    );
+
+    // Dave mutes the global rule H1.
+    let dialog = get(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE).await;
+    assert!(dialog.contains("Mute this object?"), "{dialog}");
+    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/H1"
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, \
+               REPLACE(metadata, SUBSTRING(metadata, LOCATE('core.groupID', metadata) + 15, 32), \
+               'G')) AS line FROM `{ns}_herald`.herald_ruletransaction ORDER BY id"
+        )
+        .await,
+        vec![r#"core:edge [] ["PHID-USER-dave"] {"edge:type":68,"core.groupID":"G"}"#]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_herald`.edge"
+        )
+        .await,
+        vec!["PHID-HRUL-1 68 PHID-USER-dave"]
+    );
+    assert_eq!(
+        publish_states(&test_db).await[2]["mailMutedPHIDs"],
+        json!(["PHID-USER-dave"])
+    );
+    // And subscribes to it; his own personal rule H2 subscribes him
+    // automatically.
+    let response = post(&test_db, "/subscriptions/add/PHID-HRUL-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let response = post(&test_db, "/subscriptions/add/PHID-HRUL-2/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("Automatically Subscribed"), "{page}");
+    assert!(page.contains("<a href=\"/H2\">Cancel</a>"), "{page}");
+    // Rules which don't exist: PHP's 400 to the mute dialog, its "Bad
+    // Object" dialog to the subscribe action.
+    let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-nope/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = post(&test_db, "/subscriptions/add/PHID-HRUL-nope/", DAVE, &form).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "subscriptions to objects which don't exist"
+    );
 }
 
 #[tokio::test]
