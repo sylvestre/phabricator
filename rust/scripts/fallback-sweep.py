@@ -1876,6 +1876,9 @@ def diffusion_conduit_calls():
                {"constraints": {"statuses": [status]}})
               for status in ("none", "needs-audit", "audited", "concern-raised")]
     calls += [("repository.query", "repository.query", {}),
+              # arc's `ArcanistWorkflow`: the repository of a remote URI.
+              ("repository.query remoteURIs", "repository.query",
+               {"remoteURIs": ["https://github.com/mozilla/parity.git"]}),
               ("audit.query", "audit.query", {})]
     # The repository methods, on each repository (`repository` as a PHID,
     # a callsign or an ID, as clients name it).
