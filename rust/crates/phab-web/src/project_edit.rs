@@ -725,6 +725,12 @@ pub(crate) fn str_list(text: &str) -> Vec<String> {
     .collect()
 }
 
+/// `getStr()`: a value with its newlines normalized (browsers send a
+/// textarea's lines with CRLF).
+fn get_str(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// What the form posts, once each field is read as PHP reads it.
 struct Submitted {
     name: String,
@@ -740,7 +746,7 @@ impl Submitted {
         let field = |key: &str| {
             request
                 .str(key)
-                .map(str::to_owned)
+                .map(get_str)
                 .ok_or("form posts without every field")
         };
         if request.exists("slugs[]") || !request.array("slugs").is_empty() {
@@ -785,7 +791,7 @@ async fn missing_policies<S: WebState>(
     else {
         return Ok(None);
     };
-    let field = |key: &str| request.str(key).map(str::to_owned);
+    let field = |key: &str| request.str(key).map(get_str);
     let (Some(name), Some(description), Some(icon), Some(color), Some(slugs)) = (
         field("name"),
         field(DESCRIPTION),
@@ -860,13 +866,13 @@ async fn changes<S: WebState>(
         // when the project doesn't have them (a custom field's blocks have
         // no old value).
         Some(text) if Some(&text) == stored.as_ref() => {
-            remarkup::attaches_files(state.config(), &text).then_some(Change::Description(text))
+            remarkup::attaches_files(state.config(), &text)
+                .then_some(Change::Description(Some(text)))
         }
         same if same == stored => None,
         // Mentions and files are the editor's; an emptied description is
-        // null.
-        Some(text) if !text.contains('\r') => Some(Change::Description(text)),
-        _ => return Err(PageError::Fallback("description changes")),
+        // null (the row deleted).
+        edited => Some(Change::Description(edited)),
     };
     // PHP doesn't validate icons and colors: any value the column holds
     // is saved (the editor leaves longer ones to PHP).

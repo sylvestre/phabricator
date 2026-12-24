@@ -96,7 +96,7 @@ fn changes(raw: &[RawTransaction], custom_fields: bool) -> Result<Vec<Change>, M
             "color" => Change::Color(edit::string(kind, value)?),
             "slugs" => Change::Slugs(strings(value)?),
             // The custom field's `ConduitStringParameterType`.
-            "description" => Change::Description(edit::string(kind, value)?),
+            "description" => Change::Description(Some(edit::string(kind, value)?)),
             "members.add" => members(Operation::Add)?,
             "members.remove" => members(Operation::Remove)?,
             _ => members(Operation::Set)?,

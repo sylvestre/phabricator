@@ -1,0 +1,121 @@
+[
+ {
+  "name": "web: describe project 6 from a browser (CRLF lines)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds and tests.\r\n\r\nSee D1.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: change the description of project 6 from a browser (CRLF lines)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\r\nAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: empty the description of project 6 (null, the row deleted)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.\\nAnd tests.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: post project 6's description unchanged from a browser (CRLF: no effect)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))",
+   "INSERT INTO phabricator_project.project_customfieldstorage (objectPHID, fieldIndex, fieldValue) SELECT phid, '0.9QWd3nmyTs', 'Builds.\\nAnd tests.' FROM phabricator_project.project WHERE id = 6"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\r\nAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: a description with a lone CR",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "DELETE FROM phabricator_project.project_customfieldstorage WHERE objectPHID IN (SELECT phid FROM phabricator_project.project WHERE id IN (6, 7))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "Builds.\rAnd tests.",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: alice opens the advanced project search (saves the empty query)",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: alice edits a saved project query in the advanced search",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "projtail0001"
+  },
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE queryKey = 'projtail0001'",
+   "INSERT INTO phabricator_search.search_savedquery (parameters, dateCreated, dateModified, queryKey, engineClassName) VALUES ('{\"name\":\"rev\",\"slugs\":[],\"memberPHIDs\":[],\"watcherPHIDs\":[],\"status\":\"active\",\"isMilestone\":false,\"isRoot\":null,\"minDepth\":null,\"maxDepth\":null,\"subtypes\":[],\"icons\":[\"group\"],\"colors\":[\"red\"],\"parentPHIDs\":[],\"ancestorPHIDs\":[],\"query\":\"\",\"ids\":[],\"phids\":[],\"order\":\"name\"}', 1, 1, 'projtail0001', 'PhabricatorProjectSearchEngine')"
+  ]
+ }
+]

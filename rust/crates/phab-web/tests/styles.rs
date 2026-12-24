@@ -1317,6 +1317,38 @@ async fn the_people_and_project_lists_render_in_both_styles() {
         }
         assert_both_styles(&test_db, path, title, &expected).await;
     }
+    // The advanced search: the form alone, of the empty query PHP saves.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+        )
+        .await;
+    assert_both_styles(
+        &test_db,
+        "/project/query/advanced/",
+        "Query: Advanced Search",
+        &[
+            r#"<button type="submit" name="__submit__">Search</button>"#,
+            r#"type="checkbox" name="icons[]" value="project" />"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/project/query/advanced/", Some(ALICE)).await;
+    assert!(!text(response).await.contains("Save Query"));
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+    )
+    .await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    // The forms of builtin queries are PHP's.
+    let response = get(&test_db, "/project/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a builtin query"
+    );
 
     // What the list can't draw like PHP goes to PHP.
     test_db

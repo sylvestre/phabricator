@@ -138,8 +138,9 @@ pub enum Change {
     /// `core:join-policy`, which PHP doesn't validate.
     JoinPolicy(String),
     /// The description (`PhabricatorProjectDescriptionField`, a
-    /// `core:customfield` transaction).
-    Description(String),
+    /// `core:customfield` transaction); `None` empties it (the form's
+    /// empty value, which `readValueFromRequest()` reads as null).
+    Description(Option<String>),
     /// The mention edges the description adds (a `core:edge` transaction
     /// of `PhabricatorObjectMentionsObjectEdgeType`), which the editor
     /// plans itself (`expandRemarkupBlockTransactions()`).
@@ -1073,7 +1074,7 @@ fn remarkup_texts(changes: &[Change]) -> Result<Vec<String>, MethodError> {
     let mut texts = Vec::new();
     for change in changes {
         match change {
-            Change::Description(text) => texts.push(text.clone()),
+            Change::Description(Some(text)) => texts.push(text.clone()),
             // The curtain's attach and detach dialogs' explicit transaction,
             // alone.
             Change::Files(edit) if !edit.implicit && changes.len() == 1 => {}
@@ -1763,6 +1764,41 @@ async fn write_support(
     Ok(())
 }
 
+/// `applyApplicationTransactionExternalEffects()` of the description: an
+/// emptied description (null) deletes the row.
+async fn save_description(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    project: &str,
+    text: Option<&str>,
+) -> Result<(), MethodError> {
+    let table = database.table("project", "project_customfieldstorage");
+    let index = hash::digest_for_index(DESCRIPTION_KEY.as_bytes());
+    match text {
+        None => {
+            phab_db::sqlx::query(&format!(
+                "DELETE FROM {table} WHERE objectPHID = ? AND fieldIndex = ?"
+            ))
+            .bind(project)
+            .bind(index)
+            .execute(&mut *connection)
+            .await?;
+        }
+        Some(text) => {
+            phab_db::sqlx::query(&format!(
+                "INSERT INTO {table} (objectPHID, fieldIndex, fieldValue) VALUES (?, ?, ?) ON \
+                 DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue)"
+            ))
+            .bind(project)
+            .bind(index)
+            .bind(text)
+            .execute(&mut *connection)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError> {
     let database = &request.context.database;
     let now = request.now;
@@ -1810,19 +1846,8 @@ async fn write(request: &ApiRequest<'_>, plan: &Plan) -> Result<i64, MethodError
                 save_edges(connection, database, types, (removed, added), now).await?;
                 materialize |= edge_type == edges::PROJECT_HAS_MEMBER;
             }
-            // `applyApplicationTransactionExternalEffects()`: the value is
-            // a string, never null.
             (Change::Description(text), _) => {
-                phab_db::sqlx::query(&format!(
-                    "INSERT INTO {} (objectPHID, fieldIndex, fieldValue) VALUES (?, ?, ?) ON \
-                     DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue)",
-                    database.table("project", "project_customfieldstorage")
-                ))
-                .bind(project)
-                .bind(hash::digest_for_index(DESCRIPTION_KEY.as_bytes()))
-                .bind(text)
-                .execute(&mut *connection)
-                .await?;
+                save_description(connection, database, project, text.as_deref()).await?;
             }
             _ => {}
         }
