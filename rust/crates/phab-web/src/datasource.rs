@@ -1467,7 +1467,10 @@ mod tests {
         assert!(!is_php_integer_key("99999999999999999999"));
         let hundred = emoji().into_iter().find(|item| item.phid == "100").unwrap();
         assert_eq!(hundred.wire_format()[2], json!(100));
-        let ball = emoji().into_iter().find(|item| item.phid == "8ball").unwrap();
+        let ball = emoji()
+            .into_iter()
+            .find(|item| item.phid == "8ball")
+            .unwrap();
         assert_eq!(ball.wire_format()[2], json!("8ball"));
     }
 

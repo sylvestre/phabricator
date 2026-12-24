@@ -294,14 +294,16 @@ fn user_card(
     if is_exiled {
         // `addItem()` with the class `project-card-item-exiled`, before
         // its own.
-        let icon = icon_html(resources, "fa-eye-slash red", Some("project-card-item-icon"));
-        body.push_str(&format!(
-            concat!(
-                r#"<div class="project-card-item-exiled project-card-item">{icon}"#,
-                r#"<span class="project-card-item-text">This user can not see this object.</span></div>"#,
-            ),
-            icon = icon
-        ));
+        let icon = icon_html(
+            resources,
+            "fa-eye-slash red",
+            Some("project-card-item-icon"),
+        );
+        body.push_str(r#"<div class="project-card-item-exiled project-card-item">"#);
+        body.push_str(&icon);
+        body.push_str(
+            r#"<span class="project-card-item-text">This user can not see this object.</span></div>"#,
+        );
     }
     let image_class = if user.is_disabled {
         "phui-image-disabled project-card-image"
@@ -746,7 +748,10 @@ async fn exiled_cards<S: WebState>(
     users: &HashMap<Phid, UserFacts>,
 ) -> Result<std::collections::HashSet<String>, PageError> {
     let mut exiled = std::collections::HashSet::new();
-    let mut contexts: Vec<Phid> = cards.iter().filter_map(|card| card.context.clone()).collect();
+    let mut contexts: Vec<Phid> = cards
+        .iter()
+        .filter_map(|card| card.context.clone())
+        .collect();
     contexts.sort();
     contexts.dedup();
     if contexts.is_empty() {
@@ -976,6 +981,27 @@ fn plain_card(resources: &mut Resources, handle: &PlainHandle) -> String {
 }
 
 /// `GET|POST /search/hovercard/`.
+/// The `cards` of the answer: a list when the keys are `0..n`, as PHP's
+/// arrays encode, an object otherwise.
+fn cards_value(rendered: Vec<(&str, String)>) -> Value {
+    let keys: Vec<&str> = rendered.iter().map(|(key, _)| *key).collect();
+    if is_list(&keys) {
+        Value::Array(
+            rendered
+                .into_iter()
+                .map(|(_, html)| Value::String(html))
+                .collect(),
+        )
+    } else {
+        Value::Object(
+            rendered
+                .into_iter()
+                .map(|(key, html)| (key.to_owned(), Value::String(html)))
+                .collect(),
+        )
+    }
+}
+
 pub(crate) async fn hovercards<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1029,7 +1055,9 @@ pub(crate) async fn hovercards<S: WebState>(
         .iter()
         .map(|card| card.phid.clone())
         .filter(|phid| {
-            !users.contains_key(phid) && !revisions.contains_key(phid) && !projects.contains_key(phid)
+            !users.contains_key(phid)
+                && !revisions.contains_key(phid)
+                && !projects.contains_key(phid)
         })
         .collect();
     let plain = plain_handles(state, &viewer, &plain).await?;
@@ -1065,22 +1093,7 @@ pub(crate) async fn hovercards<S: WebState>(
         };
         rendered.push((card.key.as_str(), html));
     }
-    let keys: Vec<&str> = rendered.iter().map(|(key, _)| *key).collect();
-    let cards = if is_list(&keys) {
-        Value::Array(
-            rendered
-                .into_iter()
-                .map(|(_, html)| Value::String(html))
-                .collect(),
-        )
-    } else {
-        Value::Object(
-            rendered
-                .into_iter()
-                .map(|(key, html)| (key.to_owned(), Value::String(html)))
-                .collect(),
-        )
-    };
+    let cards = cards_value(rendered);
     let answer = resources
         .ajax_answer(&map, state.config(), "default", json!({ "cards": cards }))
         .ok_or(PageError::Fallback(

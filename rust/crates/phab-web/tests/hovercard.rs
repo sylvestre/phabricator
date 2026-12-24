@@ -275,6 +275,38 @@ async fn hovercards_are_php_answers() {
         assert_eq!(fallback_reason(&response), reason, "{fields:?}");
     }
 
+    // Users who are away, and those PHP marks, go to PHP.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET availabilityCache = '{{\"until\":{NOW}}}' \
+             WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let cards = format!(r#"[{{"objectPHID":"{D1_PHID}"}}]"#);
+    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+    assert_eq!(fallback_reason(&response), "users who are away");
+    let cards = format!(r#"[{{"objectPHID":"{BOB_PHID}"}}]"#);
+    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+    assert_eq!(fallback_reason(&response), "users who are away");
+    // Another language.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified) VALUES ('PHID-PSET-1', '{ALICE_PHID}', \
+               '{{\"translation\":\"fr_FR\"}}', 1, 1)"
+        ))
+        .await;
+    let response = send(&test_db, &[("__ajax__", "1")]).await;
+    assert_eq!(fallback_reason(&response), "viewers with another language");
+}
+
+/// Cards PHP draws from handles alone, and users marked as not seeing the
+/// object of the card's context.
+#[tokio::test]
+async fn plain_and_exiled_cards_are_php_answers() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
     // The plain cards of handles: hidden and unknown objects, and objects
     // no extension draws.
     for (phid, name, full_name) in [
@@ -337,30 +369,6 @@ async fn hovercards_are_php_answers() {
         assert_eq!(answer.contains(exiled), is_exiled, "{context}: {answer}");
         assert!(answer.contains("@bob"), "{answer}");
     }
-
-    // Users who are away, and those PHP marks, go to PHP.
-    test_db
-        .execute(&format!(
-            "UPDATE `{{ns}}_user`.user SET availabilityCache = '{{\"until\":{NOW}}}' \
-             WHERE phid = '{BOB_PHID}'"
-        ))
-        .await;
-    let cards = format!(r#"[{{"objectPHID":"{D1_PHID}"}}]"#);
-    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
-    assert_eq!(fallback_reason(&response), "users who are away");
-    let cards = format!(r#"[{{"objectPHID":"{BOB_PHID}"}}]"#);
-    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
-    assert_eq!(fallback_reason(&response), "users who are away");
-    // Another language.
-    test_db
-        .execute(&format!(
-            "INSERT INTO `{{ns}}_user`.user_preferences (phid, userPHID, preferences, \
-               dateCreated, dateModified) VALUES ('PHID-PSET-1', '{ALICE_PHID}', \
-               '{{\"translation\":\"fr_FR\"}}', 1, 1)"
-        ))
-        .await;
-    let response = send(&test_db, &[("__ajax__", "1")]).await;
-    assert_eq!(fallback_reason(&response), "viewers with another language");
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

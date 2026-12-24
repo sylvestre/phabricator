@@ -59,6 +59,28 @@ impl Described {
 
 /// `PhabricatorPolicyQuery` and `PhabricatorPolicy::getPolicyExplanation()`
 /// of each of `identifiers`.
+/// `PhabricatorUser::getFullName()` of the users among `objects`, by PHID:
+/// the user name and real name, as the handles name them.
+async fn user_full_names<S: WebState>(
+    state: &S,
+    objects: &[Phid],
+) -> Result<HashMap<String, String>, PageError> {
+    let user_phids: Vec<Phid> = objects
+        .iter()
+        .filter(|phid| phid.as_str().get(5..9) == Some("USER"))
+        .cloned()
+        .collect();
+    let users = phab_auth::user::load_users_by_phid(state.database(), &user_phids).await?;
+    Ok(users
+        .into_iter()
+        .filter(|user| !user.real_name.is_empty())
+        .map(|user| {
+            let name = format!("{} ({})", user.user_name, user.real_name);
+            (user.phid.as_str().to_owned(), name)
+        })
+        .collect())
+}
+
 pub(crate) async fn describe<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -75,12 +97,7 @@ pub(crate) async fn describe<S: WebState>(
     } else {
         harbormaster::load_handles(state, &Scope::new(state, viewer), &objects).await?
     };
-    let user_phids: Vec<Phid> = objects
-        .iter()
-        .filter(|phid| phid.as_str().get(5..9) == Some("USER"))
-        .cloned()
-        .collect();
-    let users = phab_auth::user::load_users_by_phid(state.database(), &user_phids).await?;
+    let full_names = user_full_names(state, &objects).await?;
     let mut described = HashMap::new();
     for identifier in identifiers {
         let (short_name, icon, explanation, is_custom) = match identifier.as_str() {
@@ -129,15 +146,11 @@ pub(crate) async fn describe<S: WebState>(
                 )
             }
             other if other.get(5..9) == Some("USER") => {
-                // `PhabricatorUser::getFullName()`, the handle's full name.
-                let full_name = match users.iter().find(|user| user.phid.as_str() == other) {
-                    Some(user) if !user.real_name.is_empty() => {
-                        format!("{} ({})", user.user_name, user.real_name)
-                    }
-                    _ => harbormaster::handle(&handles, &Phid::new(other))
+                let full_name = full_names.get(other).cloned().unwrap_or_else(|| {
+                    harbormaster::handle(&handles, &Phid::new(other))
                         .full_name
-                        .clone(),
-                };
+                        .clone()
+                });
                 (
                     full_name.clone(),
                     "fa-user",
@@ -204,6 +217,25 @@ fn capability_name(application: &Application, capability: &str) -> String {
     }
 }
 
+/// The explanation of an object's policy in the Phabricator style, for
+/// the object types Rust explains; `None` for the others.
+async fn explain_object_policy<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Option<Result<axum::response::Response, PageError>> {
+    let request = (phid, capability);
+    Some(match phid.get(5..9)? {
+        "DREV" => explain_revision(state, viewer, answer, request).await,
+        "PROJ" => explain_project(state, viewer, answer, request).await,
+        "FILE" => explain_file(state, viewer, answer, request).await,
+        "HRUL" => explain_herald_rule(state, viewer, answer, request).await,
+        "REPO" => explain_repository(state, viewer, answer, request).await,
+        _ => return None,
+    })
+}
+
 /// `GET /policy/explain/<phid>/<capability>/`, and the workflow requests
 /// of PHP's pages (the policy links of their headers): the dialog alone.
 pub(crate) async fn explain<S: WebState>(
@@ -230,30 +262,11 @@ pub(crate) async fn explain<S: WebState>(
         headers: &headers,
         workflow,
     };
-    if phid.starts_with("PHID-DREV-") && phabricator {
-        return explain_revision(state, &viewer, &answer, (&phid, &capability))
-            .await
-            .map_err(|error| answer.refusal(error));
-    }
-    if phid.starts_with("PHID-PROJ-") && phabricator {
-        return explain_project(state, &viewer, &answer, (&phid, &capability))
-            .await
-            .map_err(|error| answer.refusal(error));
-    }
-    if phabricator {
-        let explained = match phid.get(5..9) {
-            Some("FILE") => Some(explain_file(state, &viewer, &answer, (&phid, &capability)).await),
-            Some("HRUL") => {
-                Some(explain_herald_rule(state, &viewer, &answer, (&phid, &capability)).await)
-            }
-            Some("REPO") => {
-                Some(explain_repository(state, &viewer, &answer, (&phid, &capability)).await)
-            }
-            _ => None,
-        };
-        if let Some(explained) = explained {
-            return explained.map_err(|error| answer.refusal(error));
-        }
+    if phabricator
+        && let Some(explained) =
+            explain_object_policy(state, &viewer, &answer, (&phid, &capability)).await
+    {
+        return explained.map_err(|error| answer.refusal(error));
     }
     let Some(class) = phid.strip_prefix("PHID-APPS-") else {
         return Err(PageError::Fallback("the policies of an object not ported"));
@@ -766,7 +779,11 @@ async fn explain_object<S: WebState>(
     let body = object_section_body(capability_name, policy, &rules);
     let special = (!special.is_empty()).then(|| {
         let items = special.iter().fold(String::new(), |mut list, rule| {
-            let _ = write!(list, "<li class=\"remarkup-list-item\">{}</li>", escape(rule));
+            let _ = write!(
+                list,
+                "<li class=\"remarkup-list-item\">{}</li>",
+                escape(rule)
+            );
             list
         });
         format!(
@@ -823,7 +840,9 @@ async fn explain_file<S: WebState>(
     let file = crate::remarkup::visible_files(state, &viewer.user.viewer(), files)
         .await?
         .pop()
-        .ok_or(PageError::Fallback("the policies of objects the viewer can't see"))?;
+        .ok_or(PageError::Fallback(
+            "the policies of objects the viewer can't see",
+        ))?;
     let uploaded = "The user who uploaded a file can always view and edit it.";
     let (identifier, capability_name, special) = match capability {
         "view" => {
@@ -900,7 +919,9 @@ async fn explain_herald_rule<S: WebState>(
     let rule = crate::herald::rule::visible_rules(state, &scope, rules)
         .await?
         .pop()
-        .ok_or(PageError::Fallback("the policies of objects the viewer can't see"))?;
+        .ok_or(PageError::Fallback(
+            "the policies of objects the viewer can't see",
+        ))?;
     let (identifier, capability_name, special) = match (capability, rule.rule_type.as_str()) {
         ("view", _) => (most_open_policy(state).to_owned(), "Can View", None),
         ("edit", "global") => {
@@ -927,9 +948,7 @@ async fn explain_herald_rule<S: WebState>(
             Some("A personal rule can only be edited by its owner."),
         ),
         ("edit", _) => {
-            return Err(PageError::Fallback(
-                "the policies of object Herald rules",
-            ));
+            return Err(PageError::Fallback("the policies of object Herald rules"));
         }
         _ => return Err(PageError::NotFound),
     };
@@ -956,10 +975,10 @@ async fn explain_repository<S: WebState>(
 ) -> Result<axum::response::Response, PageError> {
     // `PhabricatorObjectQuery` finds nothing in an application the viewer
     // can't use.
+    use phab_app_differential::repository;
     if !harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
         return Err(PageError::NotFound);
     }
-    use phab_app_differential::repository;
     let database = state.database();
     let loaded = repository::load(database, &[Phid::new(phid)]).await?;
     if loaded.is_empty() {
@@ -976,7 +995,9 @@ async fn explain_repository<S: WebState>(
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?
     .pop()
-    .ok_or(PageError::Fallback("the policies of objects the viewer can't see"))?;
+    .ok_or(PageError::Fallback(
+        "the policies of objects the viewer can't see",
+    ))?;
     let (capability, capability_name) = match capability {
         "view" => (Capability::VIEW, "Can View"),
         "edit" => (Capability::EDIT, "Can Edit"),

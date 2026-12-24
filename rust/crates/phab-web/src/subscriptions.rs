@@ -126,7 +126,9 @@ async fn phabricator_list<S: WebState>(
     if subscribers.iter().any(|phid| {
         !phid.as_str().starts_with("PHID-USER-") && !phid.as_str().starts_with("PHID-PROJ-")
     }) {
-        return Err(PageError::Fallback("subscribers other than users and projects"));
+        return Err(PageError::Fallback(
+            "subscribers other than users and projects",
+        ));
     }
     let database = state.database();
     let users = phab_auth::user::load_users_by_phid(database, subscribers).await?;
@@ -135,7 +137,10 @@ async fn phabricator_list<S: WebState>(
     // each type first appears.
     let mut grouped: Vec<&Phid> = Vec::with_capacity(subscribers.len());
     for phid in subscribers {
-        if grouped.iter().any(|seen| seen.phid_type() == phid.phid_type()) {
+        if grouped
+            .iter()
+            .any(|seen| seen.phid_type() == phid.phid_type())
+        {
             continue;
         }
         grouped.extend(
@@ -147,7 +152,7 @@ async fn phabricator_list<S: WebState>(
     let mut items = Vec::new();
     for phid in grouped {
         if phid.as_str().starts_with("PHID-PROJ-") {
-            items.push(projects.item(phid)?);
+            items.push(projects.item(phid));
             continue;
         }
         let Some(user) = users.iter().find(|user| user.phid == *phid) else {
@@ -249,7 +254,10 @@ impl ProjectSubscribers {
         }
         let database = state.database();
         let projects = phab_app_project::storage::load_by_phid(database, &phids).await?;
-        found.existing = projects.iter().map(|project| project.phid.clone()).collect();
+        found.existing = projects
+            .iter()
+            .map(|project| project.phid.clone())
+            .collect();
         let (projects, graph) = phab_app_project::policy::visible_projects(
             database,
             state.config(),
@@ -280,9 +288,9 @@ impl ProjectSubscribers {
 
     /// `buildBody()`'s item of the project `phid`: archived projects are
     /// closed, not disabled.
-    fn item(&self, phid: &Phid) -> Result<crate::phui::views::ObjectItem, PageError> {
+    fn item(&self, phid: &Phid) -> crate::phui::views::ObjectItem {
         use crate::phui::views::ObjectItem;
-        Ok(match self.visible.get(phid) {
+        match self.visible.get(phid) {
             Some((name, uri, image, _)) => ObjectItem {
                 header: name.clone(),
                 href: Some(uri.clone()),
@@ -297,7 +305,7 @@ impl ProjectSubscribers {
                 },
                 ..ObjectItem::default()
             },
-        })
+        }
     }
 }
 
