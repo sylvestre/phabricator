@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use phab_app_dashboard::menu::{self, MenuItem, Mode};
 use phab_core::Config;
@@ -20,6 +20,7 @@ use super::{Engine, MenuRef, Owner, resolve};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::system::{Body, Item, Link, List, PageBuilder, Section};
 use crate::viewer::WebUser;
 
@@ -93,7 +94,7 @@ fn modes_page<S: WebState>(
 
 /// The item types the menu takes (`canAddToObject()`), in class order:
 /// their keys, names and icons.
-fn addable_types(engine: &Engine) -> Vec<(&'static str, &'static str, &'static str)> {
+pub(super) fn addable_types(engine: &Engine) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut types = vec![
         ("application", "Application", "fa-globe"),
         (menu::DASHBOARD, "Dashboard", "fa-dashboard"),
@@ -282,11 +283,20 @@ async fn list_page<S: WebState>(
 async fn configure<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    menu: MenuRef<'_>,
-    mode: Option<&str>,
-    uri: &Uri,
+    (menu, mode): (MenuRef<'_>, Option<&str>),
+    (uri, query, style, headers): (&Uri, Option<&str>, Style, &HeaderMap),
 ) -> Result<Response, PageError> {
     let mode = mode.map(custom_or_global).transpose()?;
+    if style == Style::Phabricator {
+        return super::phabricator::configure_page(
+            state,
+            viewer,
+            headers,
+            (menu, mode),
+            (uri, query),
+        )
+        .await;
+    }
     let engine = Engine::load(state, viewer, menu).await?;
     match mode {
         Some(mode) if engine.modes().contains(&mode) => {
@@ -302,8 +312,17 @@ pub(crate) async fn portal<S: WebState>(
     viewer: WebUser,
     Path(id): Path<String>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    configure(state.as_ref(), &viewer, MenuRef::Portal(&id), None, &uri).await
+    configure(
+        state.as_ref(),
+        &viewer,
+        (MenuRef::Portal(&id), None),
+        (&uri, query.as_deref(), style, &headers),
+    )
+    .await
 }
 
 /// `GET /portal/view/{id}/configure/{mode}/`.
@@ -312,13 +331,15 @@ pub(crate) async fn portal_mode<S: WebState>(
     viewer: WebUser,
     Path((id, mode)): Path<(String, String)>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     configure(
         state.as_ref(),
         &viewer,
-        MenuRef::Portal(&id),
-        Some(&mode),
-        &uri,
+        (MenuRef::Portal(&id), Some(&mode)),
+        (&uri, query.as_deref(), style, &headers),
     )
     .await
 }
@@ -329,8 +350,17 @@ pub(crate) async fn project<S: WebState>(
     viewer: WebUser,
     Path(id): Path<String>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    configure(state.as_ref(), &viewer, MenuRef::Project(&id), None, &uri).await
+    configure(
+        state.as_ref(),
+        &viewer,
+        (MenuRef::Project(&id), None),
+        (&uri, query.as_deref(), style, &headers),
+    )
+    .await
 }
 
 /// `GET /project/{id}/item/configure/{mode}/`.
@@ -339,13 +369,15 @@ pub(crate) async fn project_mode<S: WebState>(
     viewer: WebUser,
     Path((id, mode)): Path<(String, String)>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     configure(
         state.as_ref(),
         &viewer,
-        MenuRef::Project(&id),
-        Some(&mode),
-        &uri,
+        (MenuRef::Project(&id), Some(&mode)),
+        (&uri, query.as_deref(), style, &headers),
     )
     .await
 }
@@ -355,8 +387,17 @@ pub(crate) async fn home<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    configure(state.as_ref(), &viewer, MenuRef::Home, None, &uri).await
+    configure(
+        state.as_ref(),
+        &viewer,
+        (MenuRef::Home, None),
+        (&uri, query.as_deref(), style, &headers),
+    )
+    .await
 }
 
 /// `GET /home/menu/configure/{mode}/`.
@@ -365,8 +406,17 @@ pub(crate) async fn home_mode<S: WebState>(
     viewer: WebUser,
     Path(mode): Path<String>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    configure(state.as_ref(), &viewer, MenuRef::Home, Some(&mode), &uri).await
+    configure(
+        state.as_ref(),
+        &viewer,
+        (MenuRef::Home, Some(&mode)),
+        (&uri, query.as_deref(), style, &headers),
+    )
+    .await
 }
 
 /// `GET /favorites/menu/configure/`.
@@ -374,8 +424,17 @@ pub(crate) async fn favorites<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    configure(state.as_ref(), &viewer, MenuRef::Favorites, None, &uri).await
+    configure(
+        state.as_ref(),
+        &viewer,
+        (MenuRef::Favorites, None),
+        (&uri, query.as_deref(), style, &headers),
+    )
+    .await
 }
 
 /// `GET /favorites/menu/configure/{mode}/`.
@@ -384,13 +443,15 @@ pub(crate) async fn favorites_mode<S: WebState>(
     viewer: WebUser,
     Path(mode): Path<String>,
     uri: Uri,
+    style: Style,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     configure(
         state.as_ref(),
         &viewer,
-        MenuRef::Favorites,
-        Some(&mode),
-        &uri,
+        (MenuRef::Favorites, Some(&mode)),
+        (&uri, query.as_deref(), style, &headers),
     )
     .await
 }

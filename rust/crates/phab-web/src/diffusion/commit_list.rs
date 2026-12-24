@@ -1214,6 +1214,69 @@ pub(crate) async fn phabricator<S: WebState>(
     .await
 }
 
+/// The results of a query panel of the builtin query `key`
+/// (`renderResultList()` in the panel context): the lists of the groups
+/// which have commits (all the page's commits in one list when none has),
+/// built now, from the first page of `limit` commits (the query's page
+/// size otherwise), and whether there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    key: &str,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectList>, bool), PageError> {
+    if viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
+    }
+    let me = viewer.user.phid.clone();
+    let (list_query, size) = match key {
+        "active" => (ListQuery::Active(me), BUCKET_PAGE_SIZE),
+        "authored" => (ListQuery::Authored(me), PAGE_SIZE),
+        "audited" => (ListQuery::Audited(me), PAGE_SIZE),
+        "all" => (ListQuery::All, PAGE_SIZE),
+        _ => return Err(PageError::Fallback("the results of saved queries")),
+    };
+    let scope = Scope::new(state, viewer);
+    let sliced = commit_search::list_paged(
+        &scope.request(),
+        &list_query,
+        &search_page::PageCursor::paging(None, limit.unwrap_or(size)),
+    )
+    .await
+    .map_err(method_error)?;
+    let has_more = sliced.next.is_some();
+    let listed = sliced.items;
+    let context = Context::load(state, viewer, &listed).await?;
+    let handles = FuelHandles::load(state, viewer, &context, &listed).await?;
+    resources.require("diffusion-css");
+    let mut lists = Vec::new();
+    if key == "active" {
+        for (name, no_data, indexes) in bucket_groups(&listed, &context.audits, &viewer.user.phid) {
+            // Panels show no empty group.
+            if indexes.is_empty() {
+                continue;
+            }
+            let commits: Vec<&ListedCommit> = indexes.iter().map(|&index| &listed[index]).collect();
+            lists.push(ObjectList {
+                items: phui_items(resources, &context, &handles, &commits, true)?,
+                header: Some(name.to_owned()),
+                no_data: Some(no_data.to_owned()),
+                ..ObjectList::default()
+            });
+        }
+    }
+    if lists.is_empty() {
+        let commits: Vec<&ListedCommit> = listed.iter().collect();
+        lists.push(ObjectList {
+            items: phui_items(resources, &context, &handles, &commits, true)?,
+            no_data: Some("No commits found.".to_owned()),
+            ..ObjectList::default()
+        });
+    }
+    Ok((lists, has_more))
+}
+
 /// The page of a query's commits (`list_query`, `size` a page, in the
 /// groups of the required action bucket when `bucketed`), paged from
 /// `cursor` (`base` is the URI the pager's links alter), with the form's

@@ -27,7 +27,7 @@ use super::{HeaderMode, internal};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::phui::page::Chrome;
-use crate::phui::views::{Action, Button, Header, Icon, ListItem, ObjectBox};
+use crate::phui::views::{Action, Button, Header, Icon, ListItem, ObjectBox, ObjectItem};
 use crate::phui::{Attrs, Resources, TagView, phutil_tag};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -214,10 +214,82 @@ fn query_engine(panel: &Panel) -> Result<&'static crate::search_engines::SearchE
         .ok_or(PageError::Fallback("a query panel of an engine not ported"))
 }
 
+/// The results of a search engine whose result view is an object list
+/// (`setObjectList()`, `setNoDataString()`): the list, with the "View All
+/// Results" button of the query's page (`newTailButton()`) when the pager
+/// has more.
+fn object_list_results<'a>(
+    items: Vec<ObjectItem>,
+    no_data: &str,
+    more: Option<String>,
+) -> Box<dyn FnOnce(&mut Resources) -> String + Send + 'a> {
+    let list = crate::phui::views::ObjectList {
+        items,
+        no_data: Some(no_data.to_owned()),
+        tail: more
+            .map(|href| vec![("View All Results".to_owned(), href)])
+            .unwrap_or_default(),
+        ..crate::phui::views::ObjectList::default()
+    };
+    Box::new(move |resources: &mut Resources| list.render(resources))
+}
+
+/// The list PHP adds after the results of engines which return no object
+/// list, for its "View All Results" button (`newTailButton()`), when the
+/// pager has more.
+fn more_list(resources: &mut Resources, more: Option<&str>) -> String {
+    match more {
+        Some(href) => crate::phui::views::ObjectList {
+            allow_empty: true,
+            tail: vec![("View All Results".to_owned(), href.to_owned())],
+            ..crate::phui::views::ObjectList::default()
+        }
+        .render(resources),
+        None => String::new(),
+    }
+}
+
+/// A query panel's limit, which replaces the pager's page size
+/// (`(int)$panel->getProperty('limit')` when the property is truthy):
+/// positive integers, as numbers or digits; other values are PHP's.
+fn panel_limit(panel: &Panel) -> Result<Option<usize>, PageError> {
+    let Some(value) = panel.property("limit") else {
+        return Ok(None);
+    };
+    if !phab_core::php::is_truthy(value) {
+        return Ok(None);
+    }
+    let limit = match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text)
+            if text.bytes().all(|byte| byte.is_ascii_digit()) && text.len() < 10 =>
+        {
+            text.parse().ok()
+        }
+        _ => None,
+    };
+    limit
+        .filter(|limit| *limit > 0 && *limit < 0xffff)
+        .and_then(|limit| usize::try_from(limit).ok())
+        .map(Some)
+        .ok_or(PageError::Fallback("query panels with unusual limits"))
+}
+
 /// A query panel's query key.
 fn query_key(panel: &Panel) -> Result<String, PageError> {
     match panel.property("key") {
-        Some(Value::String(key)) => Ok(key.clone()),
+        // Builtin keys and saved queries' hashes (`digestForIndex()`:
+        // letters, digits, `.` and `_`): anything else, and keys of dots
+        // only, which "View All Results" would put in a URI, are PHP's.
+        Some(Value::String(key))
+            if key.bytes().any(|byte| byte != b'.')
+                && key.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
+        {
+            Ok(key.clone())
+        }
+        Some(Value::String(_)) => Err(PageError::Fallback("query panels with unusual keys")),
         _ => Err(PageError::Fallback("a query panel without a query")),
     }
 }
@@ -447,7 +519,11 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
     }
 
     /// `PhabricatorDashboardQueryPanelType::renderPanelContent()`: the
-    /// active revisions' groups, as the home page's panel shows them.
+    /// results of the engines Rust runs, as each engine renders them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per engine, as `renderResultList()` differs per engine"
+    )]
     async fn query(
         &self,
         resources: &mut Resources,
@@ -457,27 +533,129 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         let chrome = self
             .chrome
             .ok_or(PageError::Fallback("the results of query panels"))?;
-        if engine.class == "PhabricatorPeopleSearchEngine" {
-            return self.people_query(panel, chrome).await;
+        let (state, viewer) = (self.state, self.viewer);
+        // `canViewerUseQueryApplication()`: the query finds nothing for a
+        // viewer who can't use its application.
+        let application = match engine.class {
+            "DifferentialRevisionSearchEngine" => "PhabricatorDifferentialApplication",
+            "PhabricatorPeopleSearchEngine" => "PhabricatorPeopleApplication",
+            "PhabricatorRepositorySearchEngine" | "PhabricatorCommitSearchEngine" => {
+                "PhabricatorDiffusionApplication"
+            }
+            "PhabricatorProjectSearchEngine" => "PhabricatorProjectApplication",
+            "PhabricatorFlagSearchEngine" => "PhabricatorFlagsApplication",
+            "PhabricatorFeedSearchEngine" => "PhabricatorFeedApplication",
+            "HarbormasterBuildableSearchEngine"
+            | "HarbormasterBuildSearchEngine"
+            | "HarbormasterBuildPlanSearchEngine" => "PhabricatorHarbormasterApplication",
+            _ => return Err(PageError::Fallback("the results of query panels")),
+        };
+        if !crate::harbormaster::can_use(state, viewer, application).await? {
+            return Err(PageError::Fallback(
+                "query panels of applications the viewer can't use",
+            ));
         }
-        if engine.class == "PhabricatorRepositorySearchEngine" {
-            return self.repository_query(resources, panel, chrome).await;
+        let key = query_key(panel)?;
+        let limit = panel_limit(panel)?;
+        // `getQueryResultsPageURI()`, for "View All Results".
+        let more = |has_more: bool| has_more.then(|| format!("{}query/{key}/", engine.uri));
+        match engine.class {
+            "PhabricatorPeopleSearchEngine" => return self.people_query(panel, chrome).await,
+            "PhabricatorRepositorySearchEngine" => {
+                return self.repository_query(resources, panel, chrome).await;
+            }
+            "DifferentialRevisionSearchEngine" => {}
+            "PhabricatorProjectSearchEngine" => {
+                let (items, has_more) =
+                    crate::project_search::panel_results(state, viewer, &key, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No projects found.",
+                    more(has_more),
+                ));
+            }
+            // Saved flag queries filter by color and group: only the
+            // builtin query, as the other engines.
+            "PhabricatorFlagSearchEngine" if key == "all" => {
+                let (items, has_more) =
+                    crate::flag_search::panel_results(state, viewer, chrome, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No flags found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorCommitSearchEngine" => {
+                let (lists, has_more) = crate::diffusion::commit_list::panel_results(
+                    state, viewer, resources, &key, limit,
+                )
+                .await?;
+                let tail = more(has_more);
+                return Ok(Box::new(move |resources: &mut Resources| {
+                    let mut html: String =
+                        lists.iter().map(|list| list.render(resources)).collect();
+                    html.push_str(&more_list(resources, tail.as_deref()));
+                    html
+                }));
+            }
+            "PhabricatorFeedSearchEngine" => {
+                return self.feed_query(resources, chrome, &key, limit).await;
+            }
+            "HarbormasterBuildableSearchEngine" if key == "all" && !viewer.is_anonymous() => {
+                let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
+                let (items, page) =
+                    crate::harbormaster::list_pages::buildable_items(state, viewer, &paging)
+                        .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No buildables found.",
+                    more(page.next.is_some()),
+                ));
+            }
+            "HarbormasterBuildSearchEngine"
+                if crate::search_engines::BUILDS.iter().any(|(k, _)| *k == key)
+                    && !viewer.is_anonymous() =>
+            {
+                let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
+                let (items, page) = crate::harbormaster::list_pages::build_items(
+                    state,
+                    viewer,
+                    (chrome, resources),
+                    &key,
+                    &paging,
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No builds found.",
+                    more(page.next.is_some()),
+                ));
+            }
+            "HarbormasterBuildPlanSearchEngine"
+                if matches!(key.as_str(), "active" | "all") && !viewer.is_anonymous() =>
+            {
+                let (items, ids) = crate::harbormaster::list_pages::plan_items(
+                    state,
+                    viewer,
+                    &key,
+                    (None, limit.unwrap_or(100)),
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No build plans found.",
+                    more(ids.next.is_some()),
+                ));
+            }
+            _ => return Err(PageError::Fallback("the results of query panels")),
         }
-        if engine.class != "DifferentialRevisionSearchEngine"
-            || query_key(panel)? != "active"
-            || panel
-                .property("limit")
-                .is_some_and(phab_core::php::is_truthy)
-        {
-            return Err(PageError::Fallback("the results of query panels"));
-        }
-        let results = crate::revision_list::Panel::load(self.state, self.viewer).await?;
+        let results = crate::revision_list::QueryPanel::load(state, viewer, &key, limit).await?;
         Ok(results.render_results(resources, chrome))
     }
 
     /// The results of a query panel of `PhabricatorPeopleSearchEngine`: a
-    /// builtin query's users, as its list shows them, without a limit or
-    /// more than a page of them.
+    /// builtin query's users, as its list shows them, a page of the
+    /// panel's limit.
     async fn people_query(
         &self,
         panel: &Panel,
@@ -488,26 +666,19 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             .builtin(Some(&key))
             .ok_or(PageError::Fallback("the results of saved queries"))?
             .0;
-        if panel
-            .property("limit")
-            .is_some_and(phab_core::php::is_truthy)
-        {
-            return Err(PageError::Fallback("query panels with a limit"));
-        }
-        let items = crate::people_search::items(self.state, self.viewer, chrome, key).await?;
-        Ok(Box::new(move |resources: &mut Resources| {
-            crate::phui::views::ObjectList {
-                items,
-                no_data: Some("No accounts found.".to_owned()),
-                ..crate::phui::views::ObjectList::default()
-            }
-            .render(resources)
-        }))
+        let limit = panel_limit(panel)?;
+        let (items, has_more) =
+            crate::people_search::items(self.state, self.viewer, chrome, key, limit).await?;
+        Ok(object_list_results(
+            items,
+            "No accounts found.",
+            has_more.then(|| format!("/people/query/{key}/")),
+        ))
     }
 
     /// The results of a query panel of `PhabricatorRepositorySearchEngine`:
     /// the repositories of the `active` or `all` query, as the list shows
-    /// them, without a limit or more than a page of them.
+    /// them, a page of the panel's limit.
     async fn repository_query(
         &self,
         resources: &mut Resources,
@@ -518,31 +689,65 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         if !matches!(key.as_str(), "active" | "all") {
             return Err(PageError::Fallback("the results of saved queries"));
         }
-        if panel
-            .property("limit")
-            .is_some_and(phab_core::php::is_truthy)
-        {
-            return Err(PageError::Fallback("query panels with a limit"));
-        }
+        let limit = panel_limit(panel)?.unwrap_or(100);
         let (items, ids) = crate::diffusion::list::panel_items(
             self.state,
             self.viewer,
             resources,
             chrome,
-            (100, None),
+            (limit, None),
             key == "all",
         )
         .await?;
-        if ids.next.is_some() {
-            return Err(PageError::Fallback("more than a page of repositories"));
+        Ok(object_list_results(
+            items,
+            "No repositories found for this query.",
+            ids.next
+                .is_some()
+                .then(|| format!("/diffusion/query/{key}/")),
+        ))
+    }
+
+    /// The results of a query panel of `PhabricatorFeedSearchEngine`: the
+    /// stories of the builtin query `key` (the viewer's projects' for
+    /// "Tags", every story when they have none), the first page of the
+    /// panel's limit, in the feed's frame, as the home page shows them.
+    async fn feed_query(
+        &self,
+        resources: &mut Resources,
+        chrome: &'a Chrome,
+        key: &str,
+        limit: Option<usize>,
+    ) -> Result<Box<dyn FnOnce(&mut Resources) -> String + Send + 'a>, PageError> {
+        if self.viewer.is_anonymous() {
+            return Err(PageError::Fallback("logged out"));
         }
+        let references = match key {
+            "all" => Vec::new(),
+            "projects" => crate::feed::viewer_projects(self.state, self.viewer).await?,
+            _ => return Err(PageError::Fallback("the results of saved queries")),
+        };
+        let mut feed = crate::feed_builder::load(
+            self.state,
+            self.viewer,
+            crate::feed_builder::Query {
+                keys: None,
+                references: (!references.is_empty()).then_some(&references[..]),
+                after: None,
+                before: None,
+                limit: limit.unwrap_or(100),
+                pager: true,
+            },
+        )
+        .await?;
+        feed.render_markup(resources);
+        let feed_box = feed.build_view(resources, chrome, "No Stories.")?;
+        let frame = crate::phui::div("phabricator-feed-frame", &feed_box.render(resources));
+        let tail = feed.has_more.then(|| format!("/feed/query/{key}/"));
         Ok(Box::new(move |resources: &mut Resources| {
-            crate::phui::views::ObjectList {
-                items,
-                no_data: Some("No repositories found for this query.".to_owned()),
-                ..crate::phui::views::ObjectList::default()
-            }
-            .render(resources)
+            let mut html = frame;
+            html.push_str(&more_list(resources, tail.as_deref()));
+            html
         }))
     }
 

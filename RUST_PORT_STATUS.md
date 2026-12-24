@@ -8369,3 +8369,34 @@ Branch `wip/harbormaster-tail`, from `rust-port` 63b56166af: Harbormaster's rema
   as alice, `harbormaster-show-older.json` 5 / 2 / 0; on fab74 after `seed-public-install.sh`:
   anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5. Every DIFFERENT is D9115's. Workspace
   tests with MySQL 2191 passed / 0 failed of 2191 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-23 (Dashboards, panels and menus)
+Branch `wip/dashboards-tail`, from `rust-port` fbcb50f1d8. The dump has no dashboard, panel or
+portal, so the census (`fallback-sweep.py --dashboards`) ran on fresh copies as they are and
+after `seed-wide-dashboards.php` (query panels of every builtin query of fifteen engines, with
+and without limits, saved queries, text and tab panels, personal menus); rust/FALLBACK_AUDIT.md
+has the method and the tables.
+
+- **Query panels' results** for every engine whose list Rust draws: revisions (builtin, bucketed
+  and saved queries), commits, projects, people, repositories, flags, the feed, Harbormaster's
+  buildables, builds and plans; the panel's limit as page size, "View All Results" in the list
+  or in the empty list PHP appends after content results. Applications the viewer can't use,
+  logged-out viewers, Herald, notification, identity and portal panels 421.
+- **Menu configuration in the Phabricator style** (`buildMenuEditModeContent()`,
+  `buildItemConfigureContent()`) for the home, favorites, portal and project menus.
+- **Menu items without page content** show the item's empty view; archived and invalid
+  dashboards theirs.
+- **Form items of every engine's builtin form** (`favorites.rs::BUILTIN_FORMS`, 34 engines),
+  and builtin forms saved unchanged.
+- **Census**: real data 197 requests left to PHP → 6 (the builtin home item, Diviner and Pholio
+  item forms); seeded 1398 → 247 (Herald, notification, identity and portal panels, saved
+  commit queries).
+- **Parity**: `parity/ajax/dashboard-query-panels.json` (164 posts; as admin and alice 124 same,
+  40 left to PHP, 0 DIFFERENT); `page-compare.py --viewer-pages dashboards` (after the seed:
+  admin 156 / 0 / 42, alice 152 / 0 / 46).
+- Shared files touched: `queue.rs`, `revision_list.rs`, `people_search.rs`, `project_search.rs`,
+  `flag_search.rs`, `diffusion/commit_list.rs`, `harbormaster/list_pages.rs` (item builders
+  shared with panels), `favorites.rs`, `profile_menu/{mod,phabricator,configure}.rs`,
+  `dashboards/phui_panels.rs`, `tests/styles.rs`, `scripts/fallback-sweep.py`,
+  `scripts/page-compare.py`.
+- Checks (release build of b9357be0ed): `parity-all.sh` on two fresh copies (fab66, fab67; a first run on other copies lost its output to a full `/tmp` and was redone): writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159), verdicts == scenarios. page-compare on a fresh fab68: alice 855 / 5 / 4, admin 917 / 11 / 4 (one more page Rust's), common 64 / 15 / 0, `realdata` 416 / 0 / 4; on fab69 after `seed-public-install.sh`: anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2188 passed / 0 failed (2188 announced), nginx routing ok, fmt and clippy clean.

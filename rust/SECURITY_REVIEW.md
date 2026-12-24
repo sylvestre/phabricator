@@ -980,3 +980,31 @@ Relecture indépendante de `git diff 63b56166af...83d1fd1f39 -- rust/crates` : r
 - **Réglages des étapes** : les pages des autres types ne couvrent qu'Abort Older Builds, Arc Lint, Arc Unit et Wait for Previous, sans champ ; les types inconnus vont à PHP ; les titres de transaction ne rendent que les quatre champs HTTP déjà portés, échappés, aucun identifiant secret. Une cible d'étape supprimée ou invisible n'affiche que l'erreur fixe de PHP.
 - **Politiques** : seules les globales et « Custom Policy » sont nommées ; projet, utilisateur et objet vont à PHP.
 - Notes : le commentaire de `step_page` vaut pour les quatre types actuels ; une étape existante mais non visible est « Denied » parce que sa visibilité ne dépend que de son plan.
+
+## Ajouts du 23 décembre, tableaux de bord et menus (`wip/dashboards-tail`)
+
+Fichiers : `rust/crates/phab-web/src/dashboards/phui_panels.rs`, `revision_list.rs` (`QueryPanel`), `queue.rs`, `people_search.rs`, `project_search.rs`, `flag_search.rs`, `diffusion/commit_list.rs`, `harbormaster/list_pages.rs`, `favorites.rs`, `profile_menu/{mod,phabricator,configure}.rs` ; corpus `parity/ajax/dashboard-query-panels.json`, liste `dashboards` de `page-compare.py`.
+
+- **Résultats des panneaux de requête** : chaque moteur réutilise la requête de sa liste, déjà filtrée par la politique du spectateur (révisions, commits, projets avec espaces, personnes, dépôts, flags du seul spectateur, flux, constructions) : un panneau ne montre que ce que le spectateur verrait sur la liste elle-même, comme PHP. Le panneau lui-même et le tableau de bord sont chargés avec leur politique avant (chemin existant), les onglets d'un panneau à onglets restent des panneaux avec leur propre politique (chemin existant). La limite du panneau n'est acceptée qu'entière, positive et sous 65535 (sinon PHP), et ne remplace que la taille de page.
+- **Application de la requête** : PHP rend une liste vide quand le spectateur ne peut pas utiliser l'application de la requête (`canViewerUseQueryApplication()`) ; Rust renvoie ces panneaux à PHP avant toute requête, donc ne montre jamais plus.
+- **Visiteurs non connectés** : les nouveaux panneaux de requête vont à PHP (« logged out ») ; rien ne change pour les installations publiques.
+- **Requêtes enregistrées** : seules celles de Differential, chargées par clé avec `RevisionQuery::load_any` (une requête est lisible par quiconque en connaît la clé, comme en PHP) ; une clé inconnue va à PHP.
+- **Configuration des menus (style Phabricator)** : mêmes contrôles que la page moderne déjà portée : modes ouverts au spectateur (`getViewerEditModes()` : personnel s'il est connecté, global s'il peut modifier l'objet), aucun mode → 404, un seul → redirection ; les actions d'un élément ne sont dessinées que s'il peut le modifier. Les écritures (réordonner, cacher, épingler) restent les chemins existants, avec leur vérification CSRF.
+- **Éléments « formulaire »** : un formulaire n'est montré que si son application est utilisable par le spectateur ; sinon « (Restricted/Invalid Form) » et l'élément est caché, comme PHP. Un formulaire intégré enregistré n'est traité comme intégré que s'il garde son nom, est actif et visible des utilisateurs (`users`) ; sinon PHP.
+- **Éléments sans contenu** : la vue vide ne dépend que du type de l'élément, déjà résolu avec la politique du spectateur (les éléments d'applications qu'il ne voit pas restent cachés).
+
+Pas de question ouverte.
+
+**Suites de la relecture de `wip/dashboards-tail`** (deux points bas, corrigés) :
+- Panneaux de requête des flags : seule la requête intégrée `all` est dessinée par Rust ; les requêtes enregistrées (filtres de couleur et de groupe) vont à PHP. Toute clé de requête qui n'est pas faite de lettres, chiffres, `-` et `_` va à PHP avant qu'un URI « View All Results » ne soit construit (plus de chemin arbitraire du même site choisi par l'auteur du panneau).
+- Formulaires intégrés enregistrés : comptés comme intégrés seulement avec la politique la plus ouverte de l'installation (`getMostOpenPolicy()` : « public » quand `policy.allow-public` est actif, « users » sinon) ; une copie restreinte aux utilisateurs sur une installation publique va à PHP, qui montre « (Restricted/Invalid Form) » aux visiteurs. Tests : `dashboard_pages_render_in_the_phabricator_style`, `stored_builtin_forms_keep_their_policy_on_public_installs`.
+
+## Relecture de `wip/dashboards-tail` (2026-12-24)
+
+Relecture indépendante de `git diff fbcb50f1d8...6f9a13f263 -- rust/crates` : rien de grave ni de moyen, deux remarques basses corrigées sur la branche avant la fusion.
+
+- **Panneaux de requête** : `can_use` (le `canViewerUseQueryApplication()` de PHP) est vérifié pour chaque moteur avant toute requête ; chaque moteur passe par les mêmes listes filtrées par le lecteur que sa propre page (révisions, commits, projets avec espaces, personnes, dépôts, fil, Harbormaster) ; les visiteurs non connectés vont à PHP. Requêtes enregistrées de Differential chargées par clé et classe de moteur comme PHP, jetons `viewer()` résolus au lecteur, paramètres inhabituels à PHP. Limites : entiers positifs sous 0xFFFF, jamais dans le SQL. Les URI « View All Results » sont préfixées du chemin du moteur et échappées.
+- **Configuration des menus** : routes réservées aux utilisateurs connectés (plus strict que le 404 de PHP) ; le mode global exige la capacité d'édition de l'application, du projet ou du portail ; les éléments personnels ne sont chargés que pour le lecteur ; pages GET en lecture seule, les écritures passent par les contrôles existants.
+- **Éléments de formulaire** : formulaires intégrés seulement, utilisables selon l'application ; sinon « (Restricted/Invalid Form) » sans lien, comme PHP.
+- **Basse 1, corrigée** : un panneau de drapeaux ignorait sa clé de requête et construisait « View All Results » depuis la clé stockée brute (lien vers n'importe quel chemin du même site, échappé, sans fuite : seuls les drapeaux du lecteur) ; toute clé autre que `all` va maintenant à PHP.
+- **Basse 2, corrigée** : une copie enregistrée d'un formulaire intégré à la politique « users » comptait comme l'intégré, dont la politique est la plus ouverte (« public » avec `policy.allow-public`) ; sur une installation publique, un visiteur aurait vu son nom et son lien de création. Corrigé sur la branche.

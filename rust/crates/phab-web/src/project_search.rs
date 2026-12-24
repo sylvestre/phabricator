@@ -314,6 +314,45 @@ pub(crate) async fn render<S: WebState>(
     )
 }
 
+/// The results of a query panel of the builtin query `key`: the first
+/// page of `limit` projects (the pager's page size otherwise), as the list
+/// shows them, and whether there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    if viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
+    }
+    if ENGINE.builtin(Some(key)).is_none() {
+        return Err(PageError::Fallback("the results of saved queries"));
+    }
+    let spaces = crate::system::spaces::ViewerSpaces::load(state, viewer).await?;
+    if !spaces.any_active() {
+        return Err(PageError::Fallback("a viewer without an active space"));
+    }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let viewer_phid = viewer.user.phid.as_str().to_owned();
+    let list_query = phab_app_project::web::ListQuery {
+        member: (key == "joined").then(|| viewer_phid.clone()),
+        watcher: (key == "watching").then(|| viewer_phid.clone()),
+        active_only: key != "all",
+    };
+    let sliced = phab_app_project::web::list_paged(
+        &scope.request(),
+        &list_query,
+        &search_page::PageCursor::paging(None, limit.unwrap_or(crate::search_form::PAGE_SIZE)),
+    )
+    .await
+    .map_err(crate::harbormaster::method_error)?;
+    let has_more = sliced.next.is_some();
+    let icons = Icons::load(state.config());
+    let items = list_items(state, viewer, &spaces, &icons, sliced.items, has_more).await?;
+    Ok((items, has_more))
+}
+
 /// The checks of every page of the engine: the viewer's spaces (with an
 /// active one when spaces exist), no subtypes or configured forms, and a
 /// viewer who can create projects (whose crumb action is the builtin

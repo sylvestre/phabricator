@@ -17,7 +17,7 @@ mod buildable;
 mod command;
 mod dialogs;
 mod forms;
-mod list_pages;
+pub(crate) mod list_pages;
 mod lists;
 mod log;
 mod log_render;

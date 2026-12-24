@@ -1288,6 +1288,195 @@ impl Panel {
     }
 }
 
+/// The results of a query panel of `DifferentialRevisionSearchEngine`
+/// (`PhabricatorDashboardQueryPanelType::renderPanelContent()` in the
+/// panel context): a builtin query or a query somebody saved, a page of
+/// the panel's limit (or the query's page size), its groups which have
+/// revisions, and the "View All Results" button when there are more.
+pub(crate) struct QueryPanel {
+    /// The list views: a header and what an empty one says.
+    views: Vec<(Option<&'static str>, Option<&'static str>, Vec<Revision>)>,
+    facts: Facts,
+    /// `getQueryResultsPageURI()`, when the pager has more results.
+    more: Option<String>,
+}
+
+impl QueryPanel {
+    /// Runs the query `key` with pages of `limit` revisions, when the
+    /// panel has one, or a fallback for what Rust doesn't run like PHP.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "builtin, bucketed and saved queries, as `renderPanelContent()` runs them"
+    )]
+    pub(crate) async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        key: &str,
+        limit: Option<usize>,
+    ) -> Result<Self, PageError> {
+        if viewer.is_anonymous() {
+            return Err(PageError::Fallback("logged out"));
+        }
+        let (bucketed, revisions, has_more) = if ENGINE.builtin(Some(key)).is_some() {
+            if let Some(bucket) = bucket(key) {
+                let size = limit.unwrap_or(queue::BUCKET_PAGE_SIZE);
+                let (groups, next, _) =
+                    queue::bucket_groups_sized(state, viewer, bucket, None, size).await?;
+                (Some(groups), Vec::new(), next.is_some())
+            } else {
+                let scope = crate::harbormaster::Scope::new(state, viewer);
+                let author = (key == "authored").then_some(&viewer.user.phid);
+                let page = phab_app_differential::search::list_paged(
+                    &scope.request(),
+                    author,
+                    &search_page::PageCursor::paging(None, limit.unwrap_or(100)),
+                )
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+                (None, page.items, page.next.is_some())
+            }
+        } else {
+            // `PhabricatorSavedQueryQuery`: a query PHP doesn't find is
+            // the panel's exception.
+            let saved = match RevisionQuery::load_any(state, key).await {
+                Err(PageError::NotFound) => {
+                    return Err(PageError::Fallback("query panels of unknown queries"));
+                }
+                other => other?,
+            };
+            let scope = crate::harbormaster::Scope::new(state, viewer);
+            let mut constraints = saved.constraints(
+                &viewer.user.phid,
+                state.config().truthy("differential.close-on-accept"),
+            );
+            constraints.created = saved.created_epochs(state, viewer).await?;
+            let bucket = saved.result_bucket();
+            let responsible = match bucket {
+                Some(_) => {
+                    let phids = queue::evaluated_responsibles(
+                        state,
+                        viewer,
+                        saved.tokens_of("responsiblePHIDs"),
+                    )
+                    .await?;
+                    if phids.is_empty() {
+                        return Err(PageError::Fallback(
+                            "bucketed saved queries without responsible users",
+                        ));
+                    }
+                    phids
+                }
+                None => Vec::new(),
+            };
+            let size = limit.unwrap_or(if bucket.is_some() {
+                queue::BUCKET_PAGE_SIZE
+            } else {
+                100
+            });
+            let page = phab_app_differential::search::saved_query_paged(
+                &scope.request(),
+                constraints,
+                saved.order.as_deref(),
+                &search_page::PageCursor::paging(None, size),
+            )
+            .await
+            .map_err(crate::harbormaster::method_error)?;
+            let has_more = page.next.is_some();
+            match bucket {
+                Some(bucket) => {
+                    let sticky_accept = state
+                        .config()
+                        .value("differential.sticky-accept")
+                        .is_none_or(phab_core::php::is_truthy);
+                    let groups = phab_app_differential::buckets::group(
+                        page.items,
+                        &responsible,
+                        &viewer.user.phid,
+                        bucket,
+                        sticky_accept,
+                    )
+                    .into_iter()
+                    .map(|group| (group.name, group.no_data, group.revisions))
+                    .collect();
+                    (Some(groups), Vec::new(), has_more)
+                }
+                None => (None, page.items, has_more),
+            }
+        };
+        let mut views: Vec<(Option<&'static str>, Option<&'static str>, Vec<Revision>)> =
+            match bucketed {
+                // Panels show no empty group.
+                Some(groups) => groups
+                    .into_iter()
+                    .filter(|(_, _, revisions)| !revisions.is_empty())
+                    .map(|(name, no_data, revisions)| (Some(name), no_data, revisions))
+                    .collect(),
+                None => vec![(None, None, revisions)],
+            };
+        if views.is_empty() {
+            views.push((None, Some("No revisions found."), Vec::new()));
+        }
+        let all: Vec<Revision> = views
+            .iter()
+            .flat_map(|(_, _, revisions)| revisions.iter().cloned())
+            .collect();
+        let facts = load_facts(state, viewer, &all).await?;
+        Ok(Self {
+            views,
+            facts,
+            more: has_more.then(|| format!("/differential/query/{key}/")),
+        })
+    }
+
+    /// `renderResultList()`, then the panel's "View All Results" list:
+    /// a single view renders now (it is reduced to a list view), several
+    /// when the panel renders them.
+    pub(crate) fn render_results<'a>(
+        self,
+        resources: &mut Resources,
+        chrome: &'a Chrome,
+    ) -> Box<dyn FnOnce(&mut Resources) -> String + Send + 'a> {
+        let Self { views, facts, more } = self;
+        let tail = move |resources: &mut Resources| match &more {
+            Some(href) => ObjectList {
+                allow_empty: true,
+                tail: vec![("View All Results".to_owned(), href.clone())],
+                ..ObjectList::default()
+            }
+            .render(resources),
+            None => String::new(),
+        };
+        let list = |resources: &mut Resources,
+                    (header, no_data, revisions): &(
+            Option<&'static str>,
+            Option<&'static str>,
+            Vec<Revision>,
+        ),
+                    facts: &Facts| ObjectList {
+            items: build_items(resources, chrome, revisions, facts),
+            header: header.map(str::to_owned),
+            no_data: no_data.map(str::to_owned),
+            ..ObjectList::default()
+        };
+        if views.len() == 1 {
+            let single = list(resources, &views[0], &facts);
+            return Box::new(move |resources: &mut Resources| {
+                let mut html = single.render(resources);
+                html.push_str(&tail(resources));
+                html
+            });
+        }
+        Box::new(move |resources: &mut Resources| {
+            let mut html = String::new();
+            for view in &views {
+                html.push_str(&list(resources, view, &facts).render(resources));
+            }
+            html.push_str(&tail(resources));
+            html
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

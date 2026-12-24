@@ -67,6 +67,7 @@ viewer; `--tsv` writes every request (viewer, URL, status, reason).
 import argparse
 import collections
 import html
+import json
 import os
 import random
 import re
@@ -266,6 +267,104 @@ def harbormaster(kinds):
         f"/harbormaster/log/view/{log}/", f"/harbormaster/log/view/{log}/$2-4",
         f"/harbormaster/log/view/{log}/$3", f"/harbormaster/log/render/{log}/",
         f"/harbormaster/log/render/{log}/$2-4", f"/harbormaster/log/download/{log}/")]
+
+
+MENU_ITEM_TYPES = ("application", "dashboard", "divider", "editengine", "label", "link",
+                   "motivator", "portal", "project")
+
+
+def dashboard_pages():
+    """The pages of dashboards, panels, portals and profile menus (the
+    home page's, favorites', projects' and portals'), grouped by kind:
+    what a user opens of them, and their edit forms (GET only)."""
+    kinds = collections.OrderedDict()
+    kinds["home and lists"] = [
+        "/", "/home/", "/favorites/", "/dashboard/", "/dashboard/query/all/",
+        "/dashboard/query/open/", "/dashboard/query/authored/", "/dashboard/panel/",
+        "/dashboard/panel/query/all/", "/dashboard/panel/query/active/",
+        "/dashboard/panel/query/authored/", "/portal/", "/portal/query/all/",
+        "/dashboard/console/", "/dashboard/edit/", "/dashboard/panel/edit/",
+        "/dashboard/panel/edit/?panelType=text", "/dashboard/panel/edit/?panelType=query",
+        "/dashboard/panel/edit/?panelType=tabs", "/portal/edit/",
+    ]
+    kinds["menu configuration"] = [
+        f"/{menu}/menu/{page}/" for menu in ("home", "favorites")
+        for page in ("configure", "configure/global", "configure/custom")]
+    kinds["menu item forms"] = [
+        f"/{menu}/menu/new/{scope}/{kind}/" for menu in ("home", "favorites")
+        for scope in ("global", "custom") for kind in MENU_ITEM_TYPES]
+    menus = query(
+        "SELECT c.id, c.profilePHID, c.builtinKey, c.menuItemKey, "
+        "(SELECT p.id FROM phabricator_project.project p WHERE p.phid = c.profilePHID), "
+        "(SELECT o.id FROM phabricator_dashboard.dashboard_portal o "
+        "WHERE o.phid = c.profilePHID) "
+        "FROM phabricator_search.search_profilepanelconfiguration c ORDER BY c.id")
+    kinds["menu items"] = []
+    for item, profile, builtin, _, project, portal in menus:
+        if profile == "PHID-APPS-PhabricatorHomeApplication":
+            base = "/home/menu/"
+        elif profile == "PHID-APPS-PhabricatorFavoritesApplication":
+            base = "/favorites/menu/"
+        elif project != "NULL":
+            base = f"/project/{project}/item/"
+        elif portal != "NULL":
+            base = f"/portal/view/{portal}/"
+        else:
+            continue
+        kinds["menu items"] += [f"{base}view/{item}/", f"{base}edit/{item}/"]
+        if builtin != "NULL":
+            kinds["menu items"].append(f"{base}builtin/{builtin}/")
+    kinds["project menus"] = [
+        f"/project/{pid}/item/{page}/" for (pid,) in query(
+            "SELECT id FROM phabricator_project.project ORDER BY id")
+        for page in ("configure", "configure/global")]
+    kinds["dashboard"] = [
+        page for (did,) in query(
+            "SELECT id FROM phabricator_dashboard.dashboard ORDER BY id")
+        for page in (f"/dashboard/view/{did}/", f"/dashboard/edit/{did}/",
+                     f"/dashboard/install/{did}/")]
+    kinds["panel"] = [
+        page for (wid,) in query(
+            "SELECT id FROM phabricator_dashboard.dashboard_panel ORDER BY id")
+        for page in (f"/W{wid}", f"/dashboard/panel/edit/{wid}/",
+                     f"/dashboard/panel/render/{wid}/")]
+    kinds["portal"] = [
+        page for (oid,) in query(
+            "SELECT id FROM phabricator_dashboard.dashboard_portal ORDER BY id")
+        for page in (f"/portal/view/{oid}/", f"/portal/view/{oid}/configure/",
+                     f"/portal/edit/{oid}/")]
+    return kinds
+
+
+def async_panels(urls, minted, viewers):
+    """The posts the asynchronous panels of `urls` send as each viewer
+    opens them (`dashboard-async-panel`, through `JX.Workflow`), read from
+    PHP's pages (Rust's may be PHP's): `(viewer, kind, path, fields)`."""
+    found = []
+    for viewer in viewers:
+        for url in urls:
+            done = subprocess.run(
+                ["curl", "-s", "--max-time", "120", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                 "-b", f"phsid={minted[viewer]}", STACK + url],
+                capture_output=True, text=True, errors="replace", check=False)
+            for data in re.findall(r'data-javelin-init-data="([^"]*)"', done.stdout):
+                behaviors = json.loads(html.unescape(data))
+                if not isinstance(behaviors, dict):
+                    continue
+                for panel in behaviors.get("dashboard-async-panel", []):
+                    # `JX.Request` leaves nulls out; booleans are
+                    # "true" and "false".
+                    fields = {"__wflow__": "true",
+                              "parentPanelPHIDs": ",".join(panel["parentPanelPHIDs"])}
+                    for key in ("headerMode", "contextPHID", "movable", "panelKey"):
+                        value = panel.get(key)
+                        if value is not None:
+                            fields[key] = json.dumps(value) if isinstance(value, bool) \
+                                else str(value)
+                    request = (viewer, "async panel", panel["uri"], fields)
+                    if request not in found:
+                        found.append(request)
+    return found
 
 
 def git(path, *args):
@@ -854,6 +953,9 @@ def main():
     parser.add_argument("--write-corpus", metavar="USER[:author]",
                         help="print a web-write corpus of a reviewer's (or with :author, an "
                         "author's) writes on the real revisions, for web-write-parity.py")
+    parser.add_argument("--dashboards", action="store_true",
+                        help="the pages of dashboards, panels, portals and profile menus "
+                        "instead, and the posts of their asynchronous panels")
     parser.add_argument("--file-ajax", action="store_true",
                         help="also post the Ajax requests of the file pages "
                         "(blame, each engine's document)")
@@ -870,7 +972,33 @@ def main():
     if args.cold_caches:
         cold_caches()
     warm_favicon(next(iter(minted.values())))
-    if args.ajax:
+    if args.dashboards:
+        kinds = dashboard_pages()
+        urls = [(kind, url) for kind, listed in kinds.items() for url in listed
+                if not args.only or re.search(args.only, url)]
+        jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
+        users = [viewer for viewer in viewers if viewer != "anonymous"]
+        shown = [url for kind, url in urls
+                 if kind in ("home and lists", "dashboard", "panel", "portal", "menu items")
+                 and ("/view/" in url or url.startswith("/W") or url in ("/", "/home/"))]
+        posts = async_panels(shown, minted, viewers)
+        print(f"{len(urls)} URLs, {len(jobs)} requests, {len(posts)} panel posts",
+              file=sys.stderr)
+        answers = ask_rust([(url, minted[viewer], None) for viewer, kind, url in jobs],
+                           args.jobs)
+        results = [(viewer, kind, url, status, reason)
+                   for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
+        tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+        posted = ask_rust(
+            [(path, minted[viewer], urllib.parse.urlencode(
+                {"__ajax__": "true", "__metablock__": "1", **fields,
+                 "__csrf__": tokens.get(viewer, "")}), tokens.get(viewer))
+             for viewer, kind, path, fields in posts], args.jobs)
+        for (viewer, kind, path, fields), (status, reason) in zip(posts, posted):
+            shown_fields = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
+            results.append((viewer, kind, f"POST {path} {shown_fields}", status, reason))
+        urls = sorted({r[2] for r in results})
+    elif args.ajax:
         first, last = ajax_requests()
         keep = (lambda listed: [r for r in listed if not args.only
                                 or re.search(args.only, r[2] + " " + str(r[3]))])

@@ -569,16 +569,26 @@ impl Loaded {
             .iter()
             .any(|item| item.menu_item_key == favorites::EDIT_FORM)
         {
-            if favorites::has_configured_forms(state).await? {
+            let engines: Vec<&str> = items
+                .iter()
+                .filter(|item| item.menu_item_key == favorites::EDIT_FORM)
+                .filter_map(|item| item.property("formKey"))
+                .filter_map(favorites::builtin_form)
+                .map(|form| form.engine)
+                .chain(favorites::QUICK_CREATE.iter().map(|form| form.engine))
+                .collect();
+            if favorites::has_configured_defaults(state, &engines).await? {
                 return Err(PageError::Fallback("configured quick-create forms"));
             }
             // The builtin forms are visible to everyone who can use their
             // application (`initializeNewConfiguration()`), whether or not
             // they may create objects, as the main menu's favorites list
             // them.
-            for form in favorites::QUICK_CREATE {
-                let usable = harbormaster::can_use(state, viewer, form.application).await?;
-                forms.insert(format!("{}/default", form.engine), usable);
+            for form in favorites::BUILTIN_FORMS {
+                if engines.contains(&form.engine) {
+                    let usable = harbormaster::can_use(state, viewer, form.application).await?;
+                    forms.insert(format!("{}/default", form.engine), usable);
+                }
             }
         }
         Ok(Self {
@@ -808,15 +818,20 @@ fn resolve_item(
         ),
         favorites::EDIT_FORM => {
             let form_key = item.property("formKey").unwrap_or_default();
-            let form = favorites::QUICK_CREATE
-                .iter()
-                .find(|form| form_key == format!("{}/default", form.engine));
-            let Some(form) = form else {
+            let Some(form) = favorites::builtin_form(form_key) else {
                 return Err(PageError::Fallback("menu items of other forms"));
             };
-            let name = named(form.name);
+            // A form the viewer can't see isn't attached (`getForm()`).
             let usable = loaded.forms.get(form_key).copied().unwrap_or(false);
-            let view = usable.then(|| MenuView::link(name.clone(), form.uri, form.icon));
+            let name = if usable {
+                named(form.name)
+            } else {
+                "(Restricted/Invalid Form)".to_owned()
+            };
+            let view = form
+                .uri
+                .filter(|_| usable)
+                .map(|uri| MenuView::link(name.clone(), uri, form.icon));
             simple("Form", Some("fa-plus"), name, view)
         }
         "project" => {
