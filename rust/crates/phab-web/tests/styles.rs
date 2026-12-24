@@ -8529,6 +8529,8 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ("all", None),
         ("abcdef123456", Some("the results of query panels")),
         ("../../x", Some("query panels with unusual keys")),
+        ("..", Some("query panels with unusual keys")),
+        ("ab.cd_ef1234", Some("the results of query panels")),
     ] {
         test_db
             .execute(&format!(

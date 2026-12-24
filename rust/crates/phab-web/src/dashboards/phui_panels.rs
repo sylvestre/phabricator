@@ -278,13 +278,14 @@ fn panel_limit(panel: &Panel) -> Result<Option<usize>, PageError> {
 /// A query panel's query key.
 fn query_key(panel: &Panel) -> Result<String, PageError> {
     match panel.property("key") {
-        // Builtin keys and saved queries' hashes: anything else (which
-        // "View All Results" would put in a URI) is PHP's.
+        // Builtin keys and saved queries' hashes (`digestForIndex()`:
+        // letters, digits, `.` and `_`): anything else, and keys of dots
+        // only, which "View All Results" would put in a URI, are PHP's.
         Some(Value::String(key))
-            if !key.is_empty()
-                && key
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) =>
+            if key.bytes().any(|byte| byte != b'.')
+                && key.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
         {
             Ok(key.clone())
         }
