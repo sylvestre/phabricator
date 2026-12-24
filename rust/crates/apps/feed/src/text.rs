@@ -155,9 +155,8 @@ pub async fn story_texts(
     }
     phids.sort();
     phids.dedup();
-    let (own, others): (Vec<Phid>, Vec<Phid>) = phids
-        .into_iter()
-        .partition(|phid| handles::is_title_handle(phid));
+    let (own, others): (Vec<Phid>, Vec<Phid>) =
+        phids.into_iter().partition(handles::is_title_handle);
     let mut handles = handles::load_title_handles(database, config, viewer, &own, now).await?;
     if !others.is_empty() {
         let names = names.ok_or(StoryError::Unsupported(

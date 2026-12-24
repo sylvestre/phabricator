@@ -8400,3 +8400,31 @@ has the method and the tables.
   `dashboards/phui_panels.rs`, `tests/styles.rs`, `scripts/fallback-sweep.py`,
   `scripts/page-compare.py`.
 - Checks (release build of b9357be0ed): `parity-all.sh` on two fresh copies (fab66, fab67; a first run on other copies lost its output to a full `/tmp` and was redone): writes 1194 / 9 / 0 (1203), web-writes 2102 / 57 / 0 (2159), verdicts == scenarios. page-compare on a fresh fab68: alice 855 / 5 / 4, admin 917 / 11 / 4 (one more page Rust's), common 64 / 15 / 0, `realdata` 416 / 0 / 4; on fab69 after `seed-public-install.sh`: anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2188 passed / 0 failed (2188 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Feed and notifications)
+Branch `wip/feed-tail`, from `rust-port` 92ec081458. Census with `fallback-sweep.py --feed
+--unread 15` (lists, pagers, user and project feeds, every story page, the notification menu with
+unread notifications, `feed.query`/`feed.query_id` in every view and filter, `feed.for_email.*`
+page by page, as alice, admin, emilio and valentin); rust/FALLBACK_AUDIT.md has the tables.
+
+- **`feed.query` and `feed.query_id` as text** (`renderText()`): titles of revision, commit,
+  project and application stories in the text target, handles by link name, policies by full
+  name; buildables and applications through `phab-web` (`FeedTitleNames`). `html` views, object
+  policies, other handles and calls without a user 421.
+- **Notification menu**: the comments of the loaded stories rendered as `/notification/` does,
+  instead of leaving links and mentions to PHP.
+- **`feed.for_email.*`**: commit stories counted against the limit (no event), instead of
+  leaving the first page to PHP.
+- **`FeedPublisherWorker`**: stories about commits and applications.
+- **Census**: 339 requests left to PHP of 3,704 → 29 (project tokens the viewer can't see, a
+  cursor on a story hidden from two viewers, the `html` views), plus 48 `feed.for_email`
+  requests the copy's configuration (no `lando.url`) sends to PHP.
+- **Parity**: `parity/writes/feed-text.json` and `feed-text-alice.json` (17 same, 2 PHP's, 0
+  DIFFERENT each), `parity/web-writes/notification-panel-alice.json` (3 same),
+  `parity/workers/FeedPublisherWorker.json` (19 same); scratch runs over every user filter (0
+  differences) and the menu of all 88 users with notifications (88 / 88 same).
+- Shared files touched: `apps/feed/src/story.rs` (`APPLICATIONS`), `apps/feed/src/handles.rs`
+  (short and full names, commits as title handles), `phab-web/src/harbormaster/mod.rs`
+  (`Scope::for_user`), `phab-web/src/{ai_change,timeline}.rs` (patterns),
+  `bins/phab-server/src/main.rs`, `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `scripts/worker-parity.py` (the copy's Rust container).

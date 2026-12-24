@@ -207,6 +207,26 @@ async fn load(
             .or_insert_with(|| Handle::restricted("Project"));
     }
 
+    load_commits(database, config, viewer, phids, now, &mut handles).await?;
+
+    for phid in phids {
+        if !handles.contains_key(phid) {
+            let name = type_name(phid.phid_type()).expect("types are checked above");
+            handles.insert(phid.clone(), Handle::unknown(name));
+        }
+    }
+    Ok(handles)
+}
+
+/// The handles of the commits among `phids`, into `handles`.
+async fn load_commits(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+    handles: &mut HashMap<Phid, Handle>,
+) -> Result<(), StoryError> {
     // `PhabricatorRepositoryCommitPHIDType`: the monogram, the full name
     // with the summary; the commits of repositories the viewer can't see
     // are restricted.
@@ -258,12 +278,5 @@ async fn load(
             );
         }
     }
-
-    for phid in phids {
-        if !handles.contains_key(phid) {
-            let name = type_name(phid.phid_type()).expect("types are checked above");
-            handles.insert(phid.clone(), Handle::unknown(name));
-        }
-    }
-    Ok(handles)
+    Ok(())
 }

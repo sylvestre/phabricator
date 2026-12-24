@@ -93,7 +93,7 @@ fn story_dictionary(story: &StoryRow) -> Value {
 }
 
 /// The `text` view of a story.
-fn story_text(story: &StoryRow, text: Option<String>) -> Value {
+fn story_text(story: &StoryRow, text: Option<&str>) -> Value {
     json!({
         "id": story.id.to_string(),
         "phid": story.phid,
@@ -226,7 +226,7 @@ impl Method for FeedQueryId {
                     View::Data => Ok(story_dictionary(story)),
                     View::Text => texts
                         .remove(&story.id)
-                        .map(|text| story_text(story, text))
+                        .map(|text| story_text(story, text.as_deref()))
                         .ok_or(MethodError::Unsupported("feed stories Rust can't render")),
                     View::Html => Err(MethodError::Unsupported("feed stories rendered as HTML")),
                     View::Unknown => Err(MethodError::Conduit {
