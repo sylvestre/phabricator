@@ -1914,23 +1914,22 @@ pub(crate) async fn build_older_events<S: WebState>(
     let scope = Scope::new(state, viewer);
     let request = scope.request();
     let missing = || PageError::Fallback("objects which don't load");
-    let (table, title): (_, fn(&Transaction) -> Result<Option<Title>, PageError>) =
-        if phid.as_str().starts_with("PHID-HMBB-") {
-            viewer.require_logged_in()?;
-            harbormaster::buildables_by_phid(&request, std::slice::from_ref(phid))
-                .await
-                .map_err(method_error)?
-                .pop()
-                .ok_or_else(missing)?;
-            (TransactionTable::Buildable, buildable_title)
-        } else {
-            harbormaster::builds_by_phid(&request, std::slice::from_ref(phid))
-                .await
-                .map_err(method_error)?
-                .pop()
-                .ok_or_else(missing)?;
-            (TransactionTable::Build, build_title)
-        };
+    let (table, title): (_, TitleOf) = if phid.as_str().starts_with("PHID-HMBB-") {
+        viewer.require_logged_in()?;
+        harbormaster::buildables_by_phid(&request, std::slice::from_ref(phid))
+            .await
+            .map_err(method_error)?
+            .pop()
+            .ok_or_else(missing)?;
+        (TransactionTable::Buildable, buildable_title)
+    } else {
+        harbormaster::builds_by_phid(&request, std::slice::from_ref(phid))
+            .await
+            .map_err(method_error)?
+            .pop()
+            .ok_or_else(missing)?;
+        (TransactionTable::Build, build_title)
+    };
     let transactions = harbormaster::transactions(state.database(), table, phid).await?;
     let timeline =
         PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), title).await?;
@@ -2258,6 +2257,9 @@ fn buildable_title(transaction: &Transaction) -> Result<Option<Title>, PageError
 /// its creation (`getCreateObjectTitle()`, which renders the plan's
 /// hovercard link and throws it away), what the creation set is hidden,
 /// the others are PHP's.
+/// A timeline's titles, by kind of object.
+type TitleOf = fn(&Transaction) -> Result<Option<Title>, PageError>;
+
 fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
     if hidden_creation(transaction) {
         return Ok(None);
@@ -2301,80 +2303,87 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
         })),
         // `HarbormasterBuildPlanBehaviorTransaction`: the behavior and its
         // options by name when they are known, as they are otherwise.
-        "behavior" => {
-            let key = transaction.metadata.get("behavior-key");
-            let behavior = key
-                .and_then(serde_json::Value::as_str)
-                .and_then(behavior_name);
-            let option = |value: &serde_json::Value| match value {
-                serde_json::Value::Null => Ok(String::new()),
-                serde_json::Value::String(text) => Ok(behavior
-                    .and_then(|(_, options)| {
-                        options
-                            .iter()
-                            .find(|(known, _)| known == text)
-                            .map(|(_, name)| (*name).to_owned())
-                    })
-                    .unwrap_or_else(|| text.clone())),
-                _ => Err(PageError::Fallback("an unusual build plan behavior")),
-            };
-            let name = match (behavior, key) {
-                (Some((name, _)), _) => name.to_owned(),
-                (None, None | Some(serde_json::Value::Null)) => String::new(),
-                (None, Some(serde_json::Value::String(key))) => key.clone(),
-                (None, Some(_)) => {
-                    return Err(PageError::Fallback("an unusual build plan behavior"));
-                }
-            };
-            let value = |text: &str| {
-                format!(
-                    "<span class=\"phui-timeline-value\">{}</span>",
-                    escape(text)
-                )
-            };
-            Ok(Some(Title {
-                text: format!(
-                    " changed the {} behavior for this plan from {} to {}.",
-                    value(&name),
-                    value(&option(&transaction.old_value)?),
-                    value(&option(&transaction.new_value)?)
-                ),
-                icon: "fa-pencil",
-                color: None,
-                discard_object: false,
-            }))
-        }
+        "behavior" => behavior_title(transaction),
         // Policies (`PhabricatorApplicationTransaction::getTitle()`);
         // changes from before the creation flags without an old value are
         // hidden.
-        kind @ ("core:view-policy" | "core:edit-policy") => {
-            let is_create = transaction.metadata_flag("core.create");
-            if !is_create && transaction.old_value.is_null() {
-                return Ok(None);
-            }
-            let what = if kind == "core:view-policy" {
-                "visibility"
-            } else {
-                "edit policy"
-            };
-            let name = |value, state| {
-                crate::herald::webhook_page::policy_title_name(value, state, &transaction.phid)
-            };
-            let new = name(&transaction.new_value, "new")?;
-            Ok(Some(Title {
-                text: if is_create {
-                    format!(" created this object with {what} \"{new}\".")
-                } else {
-                    let old = name(&transaction.old_value, "old")?;
-                    format!(" changed the {what} from \"{old}\" to \"{new}\".")
-                },
-                icon: "fa-lock",
-                color: None,
-                discard_object: false,
-            }))
-        }
+        kind @ ("core:view-policy" | "core:edit-policy") => policy_title(kind, transaction),
         _ => Err(PageError::Fallback("a build plan transaction not ported")),
     }
+}
+
+/// `HarbormasterBuildPlanBehaviorTransaction`: the behavior and its
+/// options by name when they are known, as they are otherwise.
+fn behavior_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
+    let key = transaction.metadata.get("behavior-key");
+    let behavior = key
+        .and_then(serde_json::Value::as_str)
+        .and_then(behavior_name);
+    let option = |value: &serde_json::Value| match value {
+        serde_json::Value::Null => Ok(String::new()),
+        serde_json::Value::String(text) => Ok(behavior
+            .and_then(|(_, options)| {
+                options
+                    .iter()
+                    .find(|(known, _)| known == text)
+                    .map(|(_, name)| (*name).to_owned())
+            })
+            .unwrap_or_else(|| text.clone())),
+        _ => Err(PageError::Fallback("an unusual build plan behavior")),
+    };
+    let name = match (behavior, key) {
+        (Some((name, _)), _) => name.to_owned(),
+        (None, None | Some(serde_json::Value::Null)) => String::new(),
+        (None, Some(serde_json::Value::String(key))) => key.clone(),
+        (None, Some(_)) => {
+            return Err(PageError::Fallback("an unusual build plan behavior"));
+        }
+    };
+    let value = |text: &str| {
+        format!(
+            "<span class=\"phui-timeline-value\">{}</span>",
+            escape(text)
+        )
+    };
+    Ok(Some(Title {
+        text: format!(
+            " changed the {} behavior for this plan from {} to {}.",
+            value(&name),
+            value(&option(&transaction.old_value)?),
+            value(&option(&transaction.new_value)?)
+        ),
+        icon: "fa-pencil",
+        color: None,
+        discard_object: false,
+    }))
+}
+
+/// The title of a plan's view or edit policy transaction (`kind`).
+fn policy_title(kind: &str, transaction: &Transaction) -> Result<Option<Title>, PageError> {
+    let is_create = transaction.metadata_flag("core.create");
+    if !is_create && transaction.old_value.is_null() {
+        return Ok(None);
+    }
+    let what = if kind == "core:view-policy" {
+        "visibility"
+    } else {
+        "edit policy"
+    };
+    let name = |value, state| {
+        crate::herald::webhook_page::policy_title_name(value, state, &transaction.phid)
+    };
+    let new = name(&transaction.new_value, "new")?;
+    Ok(Some(Title {
+        text: if is_create {
+            format!(" created this object with {what} \"{new}\".")
+        } else {
+            let old = name(&transaction.old_value, "old")?;
+            format!(" changed the {what} from \"{old}\" to \"{new}\".")
+        },
+        icon: "fa-lock",
+        color: None,
+        discard_object: false,
+    }))
 }
 
 /// `HarbormasterBuildPlanBehavior::newPlanBehaviors()`: the name of a

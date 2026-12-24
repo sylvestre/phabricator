@@ -6984,15 +6984,13 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one fixture, each page of it")]
 async fn harbormaster_histories_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
     };
     insert_bobs_revision(&test_db).await;
     insert_buildable(&test_db).await;
-    // The commands of the build worker (by the application when no one
-    // sent them), the plan's status, behaviors and policies, a step of
+    // The commands of the build worker, the plan's status, behaviors and policies, a step of
     // another implementation; the build's target runs step 1, deleted
     // since.
     test_db
@@ -7003,8 +7001,7 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
              ('PHID-XACT-HMBD-one', '{BOB_PHID}', 'PHID-HMBD-one', 'public', 'no-one', NULL, 0, \
                'message/restart', 'null', '\"restart\"', \
                '{{\"source\":\"daemon\",\"params\":[]}}', '[]', 60, 60), \
-             ('PHID-XACT-HMBD-two', 'PHID-APPS-PhabricatorHarbormasterApplication', \
-               'PHID-HMBD-one', 'public', 'no-one', NULL, 0, 'message/abort', 'null', \
+             ('PHID-XACT-HMBD-two', '{ALICE_PHID}', 'PHID-HMBD-one', 'public', 'no-one', NULL, 0, 'message/abort', 'null', \
                '\"abort\"', '{{\"source\":\"daemon\",\"params\":[]}}', '[]', 900, 900); \
              INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplantransaction (phid, \
                authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
@@ -7041,8 +7038,8 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
         "/harbormaster/plan/1/",
         &[
             " disabled this build plan.",
-            r#" changed the Hold Drafts behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
-            " changed the edit policy from &quot;All Users&quot; to &quot;Administrators&quot;.",
+            r#" changed the <span class="phui-timeline-value">Hold Drafts</span> behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
+            r#" changed the edit policy from "All Users" to "Administrators"."#,
         ],
     )
     .await;
@@ -7065,12 +7062,14 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
     test_db
         .execute(
             "UPDATE `{ns}_harbormaster`.harbormaster_buildtransaction \
-             SET transactionType = 'message/other'; \
-             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'",
+             SET transactionType = 'message/other'",
         )
         .await;
     let response = get(&test_db, "/harbormaster/build/1/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a build transaction not ported");
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'")
+        .await;
     for path in [
         "/harbormaster/step/view/2/",
         "/harbormaster/step/edit/2/",
@@ -7081,7 +7080,10 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
             page.contains("<title>You Shall Not Pass: Restricted Build Plan</title>"),
             "{path}: {page}"
         );
-        assert!(page.contains("Administrators can take this action."), "{page}");
+        assert!(
+            page.contains("Administrators can take this action."),
+            "{page}"
+        );
     }
     test_db.drop_databases().await;
 }
