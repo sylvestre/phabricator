@@ -225,6 +225,8 @@ check "transaction dialogs go to Rust with the opt-in" "rust" -X POST -d '__wflo
 check "transaction dialogs Rust leaves are replayed with their body" "php /transactions/detail/PHID-XACT-DREV-abc/ __wflow__=fallback" -X POST -d '__wflow__=fallback' -b "$optin" "$site/transactions/detail/PHID-XACT-DREV-abc/"
 check "comment quotes go to Rust with the opt-in" "rust /transactions/quote/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/quote/PHID-XACT-DREV-abc/"
 check "custom policies of transactions go to Rust with the opt-in" "rust /transactions/new/PHID-XACT-APPS-abc/" -b "$optin" "$site/transactions/new/PHID-XACT-APPS-abc/"
+check "older events of builds go to Rust with the opt-in" "rust" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/showolder/PHID-HMBD-abc/"
+check "older events of projects go to PHP" "php /transactions/showolder/PHID-PROJ-abc/ __wflow__=true" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/showolder/PHID-PROJ-abc/"
 check "edit engines go to Rust with the opt-in" "rust /transactions/editengine/" -b "$optin" "$site/transactions/editengine/"
 check "edit engine forms go to Rust with the opt-in" "rust /transactions/editengine/files.file/query/all/" -b "$optin" "$site/transactions/editengine/files.file/query/all/"
 check "edit engine form previews go to PHP" "php /transactions/editengine/files.file/view/default/ " -b "$optin" "$site/transactions/editengine/files.file/view/default/"

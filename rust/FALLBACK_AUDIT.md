@@ -754,6 +754,74 @@ Evidence: `parity/writes/projects-tail.json` (admin, 17 scenarios: 8 same, 9 lef
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab65, fab67): writes 1237 / 20 / 0 (1257), web-writes 2230 / 67 / 0 (2297), verdicts == scenarios; page-compare alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 432 / 0 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5 (every DIFFERENT is D9115's).
 
+## Transactions, edit engines and Conduit core (`wip/transactions-tail`)
+
+From `rust-port` 37fda6c83a, on fresh copies of the dump (`cebu-20261216.sql`). `fallback-sweep.py --transactions` asks, as alice, admin, mak and sthompson (and as a logged-out visitor after `seed-public-install.sh`, `--viewers anonymous`):
+
+- every transaction link of the pages PHP draws for the census's 1,155 pages (revisions, Herald rules, Harbormaster, dashboards, projects, repositories and their manage and history pages): change details (`detail`, `old`, `new`), raw comments, comment histories, edits, removals and quotes, as pages and as the workflow requests the timelines send; the "Show Older" links with their view data;
+- the edit engine pages, three levels deep from `/transactions/editengine/` (engines, form lists and their queries, forms, defaults, locks, orders);
+- the Conduit core: `conduit.ping`, `conduit.getcapabilities`, `conduit.query` and `user.whoami` in every encoding (JSON, form, GET, no parameters, the console's and `output=human`, a bad token), an unknown method, `transaction.search` (JSON and form), the search variants, and the error paths of seven `*.edit` methods (no transactions, a map, an empty list, items without type or value, unknown types, unknown objects and integer identifiers).
+
+Before (`rust-port` 37fda6c83a):
+
+| Reason | Requests |
+|---|---|
+| a page without its Phabricator style (the form lists of engines and their queries) | 80 |
+| (not routed) edit engine forms' `view`, `edit/nocreate` and `defaults` pages | 72 |
+| `*.edit` calls with unusual transaction lists (none, a map) and unusual transactions (no type) | 72 |
+| a saved search query (form lists' advanced search and saved queries) | 48 |
+| policy exceptions Rust doesn't explain (forms a non-administrator can't edit) | 48 |
+| human-readable output (Conduit's console and `output=human`) | 36 |
+| `*.edit` errors on revisions the viewer can't see, identifiers other than IDs and PHIDs, plans the viewer can't edit, unknown types, commits and repositories | 87 |
+| edit engines with other create policies (sort pages) | 24 |
+| an emptied comment's raw, edit and remove dialogs ("a removed comment") | 10 |
+| others (unknown methods, a form limit, `phid.lookup` names, empty lists) | 26 |
+| total: 978 URLs, 2,466 requests | 503 |
+
+As a logged-out visitor: 500 of 502 requests left to PHP, among them 139 references each to raw comment pages, raw comment dialogs and quotes, Herald rule details (6) and an application policy's rules (2), all "logged out".
+
+Ported:
+
+1. **Emptied and removed comments** (`transactions.rs`, `comment_edit.rs`): an emptied comment (`isDeleted` 1, which a removal by hand leaves) shows its raw, edit and remove dialogs and pages with an empty text, as PHP; its quote is PHP's 404 (`isEmptyComment()`, PHP's `trim()` characters); a removed comment (`isDeleted` 2) is PHP's plain `400 Bad Request` (`Aphront400Response`) on every dialog, page and post, the history's included.
+2. **Malformed transaction lists of every `*.edit` method** (`phab-conduit/src/edit.rs`, `transactions_error()`): `getRawConduitTransactions()`'s exceptions (`ERR-CONDUIT-CORE`, its messages with the item's key) for transactions which are missing or not a list, items which aren't dictionaries or lack `type` or `value`, before the object is loaded, as PHP; Differential checks them before the creation path.
+3. **Logged-out visitors' transaction dialogs** (`transactions.rs`): raw comments, change details, comment histories and custom policy rules (the controllers which `shouldAllowPublic()`) for visitors of a public install, as pages and as the dialogs their timelines open, filtered as for users (the transaction query's policies); quote, edit and remove pages (users only in PHP) give visitors PHP's login page. The modern style stays PHP's for them.
+4. **Harbormaster's "Show Older"** (`rust-web.conf`): builds', buildables', plans' and steps' older timeline pages were ported by `wip/harbormaster-tail` but not routed.
+
+Evidence:
+
+- `parity/writes/conduit-edit-errors.json` (as admin): 130 malformed calls over 13 `*.edit` methods: 130 same.
+- `parity/web-writes/transactions-tail-alice.json`: 22 scenarios (emptied and removed comments: dialogs, pages, posts, the quote, an emptied comment's history): 22 same.
+- `parity/web-writes-public/transactions-tail-anonymous.json`: 16 visitor scenarios (raw pages and dialogs with and without an anonymous session, a comment on a revision visitors can't see, an edited comment's history, a summary edit's details, Herald rule details, an application policy's rules, the login page of quote, edit and remove): 16 same.
+- `parity/ajax/harbormaster-show-older.json` as alice after `seed-harbormaster-tail.py`: 5 same, 2 left to PHP (unchanged).
+
+After (same requests on a fresh copy; the census adds one request, a comment history):
+
+| Reason | Requests |
+|---|---|
+| a page without its Phabricator style | 80 |
+| (not routed) edit engine forms' pages | 72 |
+| a saved search query | 48 |
+| policy exceptions Rust doesn't explain | 48 |
+| human-readable output | 36 |
+| `*.edit` errors on objects (revisions the viewer can't see, other identifiers, plans the viewer can't edit, unknown types, commits and repositories) | 75 |
+| edit engines with other create policies | 24 |
+| others | 26 |
+| total: 978 URLs, 2,467 requests | 409 |
+
+As a logged-out visitor: 214 of 502 left to PHP (the quotes, which the timelines post: PHP's login dialog; the edit engine pages).
+
+Checks: see RUST_PORT_STATUS.md (2026-12-24, transactions tail).
+
+Sites in `fallback-sites.py`: Transactions and edit engines 99 → 97, Conduit core 58 → 58.
+
+What stays PHP's, and why:
+
+- The edit engine form lists and their queries in the Phabricator style, the form pages (`view`, the form preview) and the defaults, lock and order pages of non-administrators: administrators' configuration pages, a few views a month; the policy exceptions of non-administrators name an object policy Rust doesn't explain.
+- Conduit's console output and `output=human`, and calls authenticated by a web session cookie: the console is a developer tool whose session path (CSRF of the web session) is security-sensitive; PHP keeps it.
+- `*.edit` errors about the object (revisions the viewer can't see, monograms such as `R1`, plans the viewer can't edit, unknown objects of Diffusion): each method's own refusal path, which arc, moz-phab and Lando don't take.
+- Quote posts from visitors (PHP's login dialog) and edits and removals of emptied comments (posts): PHP's.
+- `conduit.connect`, `conduit.getcertificate`, MFA, passwords, OAuth and one-time tokens: PHP's by rule.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

@@ -327,9 +327,12 @@ async fn comment_edits_and_removals() {
             format!("2 | PHID-USER-alice | {{\"core.groupID\":\"g\"}} | {NOW} | 2"),
         ]
     );
+    // Removing it again: PHP's `Aphront400Response`, nothing written.
     assert_eq!(
-        fallback_reason(&post(&test_db, "alice", "remove", "alice", &[("__form__", "1")]).await),
-        "a removed comment"
+        post(&test_db, "alice", "remove", "alice", &[("__form__", "1")])
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
     );
 
     // Another user's comment: PHP's policy exception, nothing written.

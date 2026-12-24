@@ -27,10 +27,16 @@ pub struct RawTransaction {
 }
 
 /// `getRawConduitTransactions()`: a list of dictionaries with a `type`
-/// and a `value`. PHP's exceptions for anything else quote the keys, and
-/// are left to PHP; so are types which are not strings.
+/// and a `value`. Anything else gets PHP's exception
+/// ([`transactions_error()`]); lists with other keys than a list's
+/// (form-encoded calls, maps) and types which are not strings are left
+/// to PHP.
 pub fn raw_transactions(request: &ApiRequest<'_>) -> Result<Vec<RawTransaction>, MethodError> {
-    let items: Vec<&Value> = match request.value("transactions") {
+    let value = request.value("transactions");
+    if let Some(error) = transactions_error(value) {
+        return Err(error);
+    }
+    let items: Vec<&Value> = match value {
         Some(Value::Array(items)) => items.iter().collect(),
         Some(Value::Object(items)) if items.is_empty() => Vec::new(),
         _ => return Err(MethodError::Unsupported("unusual transaction lists")),
@@ -45,6 +51,48 @@ pub fn raw_transactions(request: &ApiRequest<'_>) -> Result<Vec<RawTransaction>,
             _ => Err(MethodError::Unsupported("unusual transactions")),
         })
         .collect()
+}
+
+/// The exception `getRawConduitTransactions()` raises for the
+/// `transactions` parameter `value`, if any: it must be an array (a JSON
+/// list or object, PHP's `is_array()`) of arrays with a `type` and a
+/// `value` key, each error naming the first item's key which lacks one.
+pub fn transactions_error(value: Option<&Value>) -> Option<MethodError> {
+    const KEY: &str = "transactions";
+    let items: Vec<(String, &Value)> = match value {
+        Some(Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .map(|(key, item)| (key.to_string(), item))
+            .collect(),
+        Some(Value::Object(items)) => items
+            .iter()
+            .map(|(key, item)| (key.clone(), item))
+            .collect(),
+        _ => {
+            return Some(pager::core_error(format!(
+                "Parameter \"{KEY}\" is not a list of transactions."
+            )));
+        }
+    };
+    for (key, item) in items {
+        // `array_key_exists()`: a JSON list has integer keys only.
+        let has = |name: &str| item.as_object().is_some_and(|map| map.contains_key(name));
+        let problem = if !(item.is_object() || item.is_array()) {
+            "is not a dictionary."
+        } else if !has("type") {
+            "is missing a \"type\" field. Each transaction must have a type field."
+        } else if !has("value") {
+            "is missing a \"value\" field. Each transaction must have a value field."
+        } else {
+            continue;
+        };
+        return Some(pager::core_error(format!(
+            "Parameter \"{KEY}\" must contain a list of transaction descriptions, but item \
+             with key \"{key}\" {problem}"
+        )));
+    }
+    None
 }
 
 /// How `newObjectFromIdentifier()` finds the object.
@@ -570,6 +618,54 @@ impl Publication {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn info(error: Option<MethodError>) -> Option<String> {
+        match error {
+            Some(MethodError::Conduit { code, info }) => {
+                assert_eq!(code, "ERR-CONDUIT-CORE");
+                info
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn refuses_transaction_lists_like_php() {
+        let prefix = "Parameter \"transactions\" must contain a list of transaction \
+                      descriptions, but item with key";
+        assert_eq!(
+            info(transactions_error(None)).unwrap(),
+            "Parameter \"transactions\" is not a list of transactions."
+        );
+        assert!(transactions_error(Some(&json!("x"))).is_some());
+        assert!(transactions_error(Some(&json!([]))).is_none());
+        assert!(transactions_error(Some(&json!({}))).is_none());
+        assert!(transactions_error(Some(&json!([{"type": null, "value": null}]))).is_none());
+        assert_eq!(
+            info(transactions_error(Some(
+                &json!({"type": "comment", "value": "x"})
+            )))
+            .unwrap(),
+            format!("{prefix} \"type\" is not a dictionary.")
+        );
+        assert_eq!(
+            info(transactions_error(Some(
+                &json!([{"type": "a", "value": 1}, ["a"]])
+            )))
+            .unwrap(),
+            format!(
+                "{prefix} \"1\" is missing a \"type\" field. Each transaction must have a \
+                 type field."
+            )
+        );
+        assert_eq!(
+            info(transactions_error(Some(&json!({"k": {"type": "a"}})))).unwrap(),
+            format!(
+                "{prefix} \"k\" is missing a \"value\" field. Each transaction must have a \
+                 value field."
+            )
+        );
+    }
 
     #[test]
     fn finds_empty_text_like_php() {

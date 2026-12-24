@@ -1406,6 +1406,312 @@ def ask_feed(viewers, minted, jobs):
     return results
 
 
+# Run in the copy's nginx container for each page (`id cookie path`):
+# PHP's page (`X-Phab-Skip-Rust`), and each reference in it to the
+# transactions application: the comment and change links of its
+# timeline (each quote link with the `ref` the timeline posts), the
+# "Show Older Changes" link with the view data of the page's behavior,
+# and the links to the edit engines' pages.
+TX_REFERENCES = (
+    r"""curl -s --max-time 120 -H "Host: %s" -H "X-Phab-Skip-Rust: 1" -b "$2" "http://127.0.0.1$3" """
+    r"""| sed 's/&quot;/"/g; s/&amp;/\&/g; s/\\//g' """
+    r"""| grep -oE '/transactions/(detail|old|new|raw|history|edit|remove)/PHID-[A-Za-z0-9-]+/"""
+    r"""|/transactions/quote/PHID-[A-Za-z0-9-]+/"(,"ref":"[^"]*")?"""
+    r"""|/transactions/showolder/PHID-[A-Za-z0-9-]+/[^"<> ]*|"viewData":(\{[^}]*\}|\[\])"""
+    r"""|/transactions/editengine/[^"<>#? ]*' | sort -u | sed "s/^/$1 /" > "$0/$1" """
+)
+
+
+def tx_references(urls, phsid, jobs):
+    """The transaction references of each of PHP's pages of `urls`
+    (`TX_REFERENCES`) as the viewer `phsid`: `{(reference, data): pages}`,
+    `data` the quote's `ref` or Show Older's view data."""
+    lines = "".join(f"{index} {'phsid=' + phsid if phsid else 'none=1'} {url}\n"
+                    for index, url in enumerate(urls))
+    folder = "/tmp/sweep-tx-references"
+    subprocess.run(["docker", "exec", NGINX, "sh", "-c", f"rm -rf {folder}; mkdir {folder}"],
+                   check=True)
+    subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         TX_REFERENCES % HOST, folder],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "sh", "-c", f"cat {folder}/*; rm -rf {folder}"],
+        capture_output=True, text=True, errors="replace", check=True)
+    per_page = collections.defaultdict(list)
+    for line in done.stdout.splitlines():
+        index, _, reference = line.partition(" ")
+        if index.isdigit():
+            per_page[int(index)].append(reference)
+    found = collections.defaultdict(set)
+    for index, references in per_page.items():
+        view_data = next((r.split(":", 1)[1] for r in references
+                          if r.startswith('"viewData"')), "{}")
+        for reference in references:
+            if reference.startswith('"viewData"'):
+                continue
+            data = None
+            if reference.startswith("/transactions/quote/"):
+                path, _, rest = reference.partition('"')
+                ref = re.search(r'"ref":"([^"]*)"', rest)
+                reference, data = path, (ref.group(1) if ref else "")
+            elif reference.startswith("/transactions/showolder/"):
+                data = view_data
+            found[(reference, data)].add(urls[index])
+    return found
+
+
+# Conduit calls of the census (`conduit_core_calls()`), each `(kind,
+# method, encoding, params)`: `json` is how arc and moz-phab call (a
+# `params` field of JSON with `__conduit__`, `output=json`,
+# `__conduit__=1`), `form` how Lando's and python-phabricator's clients
+# do (`api.token` and each parameter as form fields, PHP-style arrays),
+# `console` the API console's form (`params[name]=<json>`, `output=human`,
+# with the web session), `get` a query string, `none` no token.
+def conduit_core_calls(phids):
+    revision = phids.get("revision", "PHID-DREV-none")
+    calls = []
+    for method in ("conduit.ping", "conduit.getcapabilities", "conduit.query", "user.whoami"):
+        calls += [(f"{method} {encoding}", method, encoding, {})
+                  for encoding in ("json", "form", "get", "none")]
+        calls.append((f"{method} console", method, "console", {}))
+        calls.append((f"{method} human", method, "human", {}))
+        calls.append((f"{method} bad token", method, "bad-token", {}))
+    calls += [
+        ("unknown parameter", "conduit.ping", "json", {"nope": 1}),
+        ("unknown method", "nope.nope", "json", {}),
+        ("removed application's method", "maniphest.search", "json", {}),
+        ("search json", "differential.revision.search", "json",
+         {"constraints": {"phids": [revision]}, "attachments": {"reviewers": True}}),
+        ("search form", "differential.revision.search", "form",
+         {"constraints": {"phids": [revision]}, "attachments": {"reviewers": True}}),
+        ("search json limit", "differential.revision.search", "json", {"limit": 5}),
+        ("search form limit", "differential.revision.search", "form", {"limit": "5"}),
+        ("search console", "differential.revision.search", "console",
+         {"constraints": {"phids": [revision]}}),
+        ("user.search form", "user.search", "form", {"constraints": {"usernames": ["alice"]}}),
+        ("project.search form", "project.search", "form", {"queryKey": "active"}),
+        ("phid.lookup form", "phid.lookup", "form", {"names": ["D1", "T1"]}),
+        ("differential.query form", "differential.query", "form", {"ids": ["1", "2"]}),
+        ("transaction.search json", "transaction.search", "json", {"objectIdentifier": revision}),
+        ("transaction.search form", "transaction.search", "form",
+         {"objectIdentifier": revision, "limit": "10"}),
+    ]
+    # The shared validation of the `*.edit` methods, as clients get it
+    # wrong: no transactions, a map, an unknown type, a value of the
+    # wrong type, an object that doesn't exist, a transaction without a
+    # type.
+    for method, ident in (("differential.revision.edit", revision),
+                          ("project.edit", phids.get("project", "PHID-PROJ-none")),
+                          ("diffusion.repository.edit", phids.get("repository", "R1")),
+                          ("harbormaster.buildplan.edit", phids.get("plan", "PHID-HMCP-none")),
+                          ("portal.edit", phids.get("portal", "PHID-CDPT-none")),
+                          ("dashboard.panel.edit", phids.get("panel", "PHID-DSHP-none")),
+                          ("diffusion.commit.edit", phids.get("commit", "PHID-CMIT-none"))):
+        calls += [
+            (f"*.edit no transactions", method, "json", {"objectIdentifier": ident}),
+            (f"*.edit empty list", method, "json",
+             {"objectIdentifier": ident, "transactions": []}),
+            (f"*.edit map", method, "json",
+             {"objectIdentifier": ident, "transactions": {"type": "comment", "value": "x"}}),
+            (f"*.edit unknown type", method, "json",
+             {"objectIdentifier": ident, "transactions": [{"type": "nope", "value": "x"}]}),
+            (f"*.edit without type", method, "json",
+             {"objectIdentifier": ident, "transactions": [{"value": "x"}]}),
+            (f"*.edit unknown object", method, "json",
+             {"objectIdentifier": "PHID-XXXX-nope", "transactions": [
+                 {"type": "comment", "value": "x"}]}),
+            (f"*.edit integer object", method, "json",
+             {"objectIdentifier": 999999, "transactions": [{"type": "comment", "value": "x"}]}),
+            (f"*.edit form", method, "form",
+             {"objectIdentifier": ident, "transactions": [{"type": "nope", "value": "x"}]}),
+            (f"*.edit subscribers not a list", method, "json",
+             {"objectIdentifier": ident, "transactions": [
+                 {"type": "subscribers.add", "value": "PHID-USER-nope"}]}),
+        ]
+    return calls
+
+
+def php_form(value, prefix=""):
+    """`http_build_query()`'s fields of `value`."""
+    if isinstance(value, dict):
+        items = value.items()
+    elif isinstance(value, list):
+        items = enumerate(value)
+    else:
+        if value is True:
+            value = "1"
+        elif value is False:
+            value = "0"
+        return [(prefix, str(value))]
+    fields = []
+    for key, item in items:
+        fields += php_form(item, f"{prefix}[{key}]" if prefix else str(key))
+    return fields
+
+
+def conduit_body(encoding, params, token, csrf=""):
+    """The body (or query string, for `get`) of a Conduit call."""
+    if encoding == "json":
+        return urllib.parse.urlencode({
+            "params": json.dumps({**params, "__conduit__": {"token": token}},
+                                 separators=(",", ":")),
+            "output": "json", "__conduit__": "1"})
+    if encoding == "bad-token":
+        return urllib.parse.urlencode({
+            "params": json.dumps({**params, "__conduit__": {"token": "api-nope"}}),
+            "output": "json", "__conduit__": "1"})
+    if encoding in ("form", "get"):
+        return urllib.parse.urlencode([("api.token", token)] + php_form(params))
+    if encoding == "human":
+        return urllib.parse.urlencode({
+            "params": json.dumps({**params, "__conduit__": {"token": token}}),
+            "output": "human"})
+    if encoding == "console":
+        fields = [(f"params[{key}]", json.dumps(value)) for key, value in params.items()]
+        return urllib.parse.urlencode(fields + [("output", "human"), ("__csrf__", csrf),
+                                                ("__form__", "1")])
+    if encoding == "none":
+        return urllib.parse.urlencode({"params": json.dumps(params), "output": "json"})
+    raise ValueError(encoding)
+
+
+def editengine_pages(phsid, jobs):
+    """The pages of the edit engines as PHP's lists link them, three levels
+    down from `/transactions/editengine/`."""
+    seen = {"/transactions/editengine/"}
+    frontier = ["/transactions/editengine/"]
+    for _ in range(3):
+        found = tx_references(frontier, phsid, jobs)
+        frontier = sorted({ref for (ref, _), _ in found.items()
+                           if ref.startswith("/transactions/editengine/")} - seen)
+        seen.update(frontier)
+    return sorted(seen, key=natural)
+
+
+# The pages whose timelines `--transactions` follows.
+TIMELINE_KINDS = (
+    "revision", "revision ?id=", "diff", "commit", "user", "project", "file", "herald rule",
+    "repository", "buildable", "harbormaster plan", "harbormaster step", "harbormaster build")
+
+
+def transaction_requests(viewer, phsid, jobs):
+    """What `viewer`'s browser asks of the transactions application from
+    PHP's pages, and what mail links to: `(kind, path, data, pages)`,
+    `data` `None` for a GET, else the fields of a workflow post."""
+    kinds = pages()
+    extra = dashboard_pages()
+    urls = [url for kind in TIMELINE_KINDS for url in kinds.get(kind, [])]
+    urls += [url for kind in ("dashboard", "panel", "portal") for url in extra.get(kind, [])]
+    # Projects' and repositories' timelines are on their Manage pages.
+    urls += [url.replace("/manage/", "/manage/history/") for url in kinds.get("repository", [])
+             if url.endswith("/manage/")]
+    urls = list(dict.fromkeys(url for url in urls if not url.endswith("/edit/")))
+    found = tx_references(urls, phsid, jobs)
+    requests = []
+    for (reference, data), shown_on in found.items():
+        weight = len(shown_on)
+        parts = reference.split("/")
+        action = parts[2]
+        if action == "editengine":
+            continue
+        if action == "showolder":
+            kind = f"showolder {parts[3][5:9]}"
+            requests.append((kind, reference, {"__wflow__": "true", "viewData": data}, weight))
+            continue
+        kind = f"{action} {parts[3][10:14]}"
+        if action == "quote":
+            requests.append((kind, reference, {"__wflow__": "true", "ref": data}, weight))
+            continue
+        # The timeline opens each as a dialog; mail links to the page.
+        requests.append((kind + " dialog", reference, {"__wflow__": "true"}, weight))
+        requests.append((kind + " page", reference, None, weight))
+    print(f"{viewer}: {len(urls)} pages, {len(found)} references", file=sys.stderr)
+    return requests
+
+
+def nginx_locations():
+    """The locations of `rust/nginx/*.conf` which send a request to the
+    service, as `(exact, regex)` patterns."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nginx")
+    patterns = []
+    for name in ("rust-web.conf", "rust-routes.conf"):
+        with open(os.path.join(folder, name)) as conf:
+            for line in conf:
+                found = re.match(r"\s*location\s+(=|~\*?)\s+(\S+)\s*\{", line)
+                if found:
+                    patterns.append((found.group(1), found.group(2)))
+    return patterns
+
+
+def routed(path, patterns):
+    """Whether nginx sends `path` (without its query) to the service."""
+    for kind, pattern in patterns:
+        if kind == "=" and path == pattern:
+            return True
+        if kind.startswith("~") and re.search(pattern, path, re.I if kind == "~*" else 0):
+            return True
+    return False
+
+
+def ask_transactions(viewers, minted, jobs):
+    """`--transactions`: asks every viewer's transaction requests
+    (`transaction_requests()`), the edit engines' pages and the Conduit
+    calls (`conduit_core_calls()`) of the service, and notes those nginx
+    doesn't route to it. Returns `(viewer, kind, url, status, reason,
+    pages)` rows."""
+    patterns = nginx_locations()
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    keys = api_tokens(users)
+    phids = dict(
+        revision=query("SELECT phid FROM phabricator_differential.differential_revision "
+                       "ORDER BY id LIMIT 1")[0][0],
+        project=query("SELECT phid FROM phabricator_project.project ORDER BY id LIMIT 1")[0][0],
+        plan=(query("SELECT phid FROM phabricator_harbormaster.harbormaster_buildplan "
+                    "ORDER BY id LIMIT 1") or [["PHID-HMCP-none"]])[0][0],
+        commit=(query("SELECT phid FROM phabricator_repository.repository_commit "
+                      "ORDER BY id LIMIT 1") or [["PHID-CMIT-none"]])[0][0])
+    asked, shown = [], []
+    engine_pages = editengine_pages(minted[users[0]] if users else None, jobs)
+    for viewer in viewers:
+        listed = transaction_requests(viewer, minted[viewer], jobs)
+        listed += [("editengine page", url, None, 1) for url in engine_pages]
+        for kind, path, data, weight in listed:
+            if data is None:
+                asked.append((path, minted[viewer]))
+                shown.append((viewer, kind, path, weight))
+            else:
+                body = {"__ajax__": "true", "__metablock__": "1", **data,
+                        "__csrf__": tokens.get(viewer, "")}
+                asked.append((path, minted[viewer], urllib.parse.urlencode(body),
+                              tokens.get(viewer) or None))
+                shown.append((viewer, kind, f"POST {path}", weight))
+    for viewer in users:
+        for kind, method, encoding, params in conduit_core_calls(phids):
+            body = conduit_body(encoding, params, keys[viewer], tokens[viewer])
+            path = f"/api/{method}"
+            if encoding == "get":
+                asked.append((f"{path}?{body}", None))
+            else:
+                session = minted[viewer] if encoding == "console" else None
+                asked.append((path, session, body,
+                              tokens[viewer] if encoding == "console" else None))
+            shown.append((viewer, f"conduit {kind}", f"{method} {encoding} "
+                          + json.dumps(params, separators=(",", ":")), 1))
+    print(f"{len(asked)} requests in all", file=sys.stderr)
+    answers = ask_rust(asked, jobs)
+    rows = []
+    for (viewer, kind, url, weight), (status, reason) in zip(shown, answers):
+        path = url.split(" ")[1] if url.startswith("POST ") else url.split(" ")[0]
+        if kind.startswith("conduit "):
+            path = "/api/" + url.split(" ")[0]
+        if not routed(path.split("?")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        rows.append((viewer, kind, url, status, reason, weight))
+    return rows
+
+
 def csrf_token(phsid):
     """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
     done = subprocess.run(
@@ -1605,6 +1911,9 @@ def main():
     parser.add_argument("--feed", action="store_true",
                         help="the feed's and notifications' pages, Ajax, Conduit and "
                         "writes instead")
+    parser.add_argument("--transactions", action="store_true",
+                        help="the transaction dialogs and pages PHP's timelines and mail "
+                        "link to, the edit engines' pages and Conduit's core calls instead")
     parser.add_argument("--unread", type=int, metavar="N",
                         help="first mark each viewer's N newest notifications unread")
     parser.add_argument("--cold-caches", action="store_true",
@@ -1660,6 +1969,13 @@ def main():
         urls = sorted({r[2] for r in results})
     elif args.search:
         weighted = ask_search(viewers, minted, args.jobs)
+        if args.only:
+            weighted = [r for r in weighted if re.search(args.only, r[2])]
+        print_referenced(weighted)
+        results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.transactions:
+        weighted = ask_transactions(viewers, minted, args.jobs)
         if args.only:
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)

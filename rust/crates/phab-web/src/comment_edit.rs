@@ -175,10 +175,10 @@ async fn post_edit<S: WebState>(
     removal: bool,
 ) -> Result<Response, PageError> {
     let workflow = crate::workflow::is_workflow(&request);
-    // PHP loads the transaction first, and refuses to edit a removed
-    // comment (`Aphront400Response`) before the form's checks.
+    // PHP loads the transaction first, and refuses to edit or remove a
+    // removed comment (`Aphront400Response`) before the form's checks.
     let (transaction, revision) = transactions::load(state, viewer, phid).await?;
-    if !removal && transactions::comment_is_removed(state, &transaction).await? {
+    if transactions::comment_is_removed(state, &transaction).await? {
         if workflow {
             crate::workflow::resources(state, viewer, &request).await?;
         }

@@ -1520,6 +1520,24 @@ FEED_TAIL_PAGES = [f"/feed/{key}/" for key in (
     f"/project/profile/{id}/" for id in range(1, 7)] + [
     "/notification/query/unread/", "/feed/query/projects/"]
 REALDATA_PAGES += [page for page in FEED_TAIL_PAGES if page not in REALDATA_PAGES]
+# `wip/transactions-tail`: the raw comments, change details and policy
+# rules visitors' timelines link (every 14th public comment), and the
+# login page of the users-only quote, edit and remove pages, as a
+# visitor (`realdata-anonymous`); an emptied comment's raw page
+# (`realdata`).
+TRANSACTIONS_TAIL_VISITOR_PAGES = [f"/transactions/raw/PHID-XACT-DREV-{phid}/" for phid in (
+    "27azw22wkrsdy4k", "5ud7etb37k5dbgx", "be3ro5ss7ne67lc", "fnzp53oouvt2noa",
+    "i2ydjawustsjebw", "lknu4rxb2wsqc5d", "oakoo5ssgn2hqva", "teai5pq3nyl4jar",
+    "weifc7i3hfxxqrs", "yfcau2722mmqa3e")] + [
+    f"/transactions/detail/PHID-XACT-HRUL-{phid}/" for phid in (
+        "7dttyztctc4zkve", "lovjitxtnsjazhd", "u6emajp4l453lem")] + [
+    "/transactions/new/PHID-XACT-APPS-cxtyouf3bdhuewp/",
+    "/transactions/history/PHID-XACT-DREV-27azw22wkrsdy4k/",
+    "/transactions/raw/PHID-XACT-DREV-7gfzpgtdblw5oh6/"] + [
+    f"/transactions/{kind}/PHID-XACT-DREV-27azw22wkrsdy4k/"
+    for kind in ("quote", "edit", "remove")]
+VISITOR_PAGES += TRANSACTIONS_TAIL_VISITOR_PAGES
+REALDATA_PAGES += ["/transactions/raw/PHID-XACT-DREV-s45lwryo7wo7vmq/"]
 # `wip/harbormaster-tail`: builds and buildables with their commands,
 # plans with behaviors, statuses and policies changed, a new plan, steps
 # of other implementations and targets of a deleted step, seeded through

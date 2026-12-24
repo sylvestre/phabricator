@@ -1080,3 +1080,28 @@ Relecture indépendante de `git diff 5c8997635b...989a6f527f -- rust/crates` : r
 - **Historique de gestion** : noms et hashtags échappés ; la description n'est qu'un lien vers `/transactions/detail/`, qui garde ses contrôles ; projets archivés à PHP.
 - **Recherche avancée** : requêtes enregistrées chargées par clé comme PHP (sans propriétaire), clé d'un autre moteur à PHP, jetons d'utilisateur résolus avec le lecteur, visiteurs à PHP.
 - Notes : requêtes supplémentaires avant le contrôle de capacité (différence de temps entre deux renvois à PHP, sans portée) ; contrôle des fichiers et écriture non atomiques (un fichier attaché dans l'intervalle équivaut à un fichier attaché juste après).
+
+## Ajouts du 24 décembre, transactions et cœur de Conduit (`wip/transactions-tail`)
+
+Fichiers : `rust/crates/phab-web/src/{transactions,comment_edit}.rs`, `rust/crates/phab-conduit/src/edit.rs`, `rust/crates/apps/differential/src/edit.rs`, `rust/nginx/rust-web.conf` ; corpus `parity/writes/conduit-edit-errors.json`, `parity/web-writes/transactions-tail-alice.json`, `parity/web-writes-public/transactions-tail-anonymous.json` ; `scripts/fallback-sweep.py --transactions`.
+
+- **Commentaires vidés et retirés** : un commentaire vidé (`isDeleted` 1) n'a plus de texte ; ses dialogues brut, modification et retrait le montrent vide, comme PHP, après les mêmes contrôles qu'avant (transaction visible du lecteur, commentaire de l'auteur pour modifier et retirer, jeton CSRF pour les envois). Un commentaire retiré (`isDeleted` 2) donne le `400 Bad Request` de PHP partout, sans rien révéler de plus ; la citation d'un commentaire vide donne le 404 de PHP. Les envois de modification et de retrait d'un commentaire vidé restent à PHP.
+- **Visiteurs déconnectés d'une installation publique** : seuls les contrôleurs que PHP ouvre au public (`shouldAllowPublic()` : détail, brut, historique, règles de politique) répondent aux visiteurs, avec le lecteur anonyme dans les mêmes filtres que pour un utilisateur (politique de l'objet et de la transaction, transactions cachées) ; un commentaire d'une révision invisible donne la page de connexion de PHP. Citer, modifier et retirer, réservés aux utilisateurs dans PHP, donnent la page de connexion aux GET des visiteurs (`UsersOnly`) ; leurs POST restent à PHP. Les requêtes de workflow des visiteurs (`PublicPostViewer`) n'écrivent rien. Le style moderne reste à PHP pour eux.
+- **Listes de transactions mal formées des `*.edit`** : les exceptions de `getRawConduitTransactions()` (`ERR-CONDUIT-CORE`) ne citent que la clé de l'élément fautif, comme PHP, et sont levées avant tout chargement d'objet : elles ne révèlent rien de l'objet visé (existence, visibilité). Aucune écriture.
+- **« Show Older » de Harbormaster** : déjà porté et relu (`wip/harbormaster-tail`), seulement routé ; les étapes de plans invisibles et ce que Rust ne dessine pas restent à PHP.
+- Restent à PHP par choix : la console et la sortie `output=human` de Conduit, et les appels authentifiés par le cookie de session web (chemin CSRF sensible) ; `conduit.connect`, `conduit.getcertificate`, MFA, mots de passe, OAuth et jetons à usage unique par règle.
+
+Pas de question ouverte.
+
+## Relecture de `wip/transactions-tail` (2026-12-24)
+
+Relecture indépendante de `git diff 37fda6c83a...8d3d72c5d3 -- rust/crates` : rien de grave ni de moyen ; deux points faibles, corrigés à la fusion.
+
+- **Contrôleurs ouverts aux visiteurs** : détail, texte brut, historique et règles de politique personnalisée, exactement ceux que PHP rend publics (`shouldAllowPublic`) ; aperçu remarkup et « Show Older » restent à PHP pour eux (plus strict) ; citation, édition et suppression donnent la page de connexion, leurs POST vont à PHP ; sans `policy.allow-public`, tout visiteur va à PHP.
+- **Filtrage** : application, objet (exception de politique ou connexion, comme PHP), puis politique propre de la transaction (404) ; Herald, projets et formulaires suivent le même ordre ou vont à PHP ; mêmes codes que PHP, donc pas d'oracle au-delà du sien.
+- **Commentaires vidés et supprimés** : vidés affichés vides, citation en 404 ; supprimés en 400 partout, historique compris ; aucun chemin ne montre un texte supprimé.
+- **Erreurs des `*.edit`** : celles de `getRawConduitTransactions()` à l'identique, levées avant le chargement de l'objet, ne citant que la clé fautive.
+- **« Show Older » de Harbormaster** : seule la route change ; requêtes filtrées par politique, étapes visibles seulement, visiteurs à PHP.
+- **Faible (corrigé)** : l'historique d'un commentaire ne testait pas contre le lecteur les politiques « users » de la transaction et de chaque version, si bien qu'un visiteur aurait pu voir une ancienne version « users » d'un commentaire devenu public (PHP filtre chaque version ; PHP donne toujours une politique publique aux commentaires, seules des lignes anciennes seraient concernées). Pour un visiteur, « users » va désormais à PHP.
+- **Faible (corrigé)** : un commentaire supprimé que le lecteur ne voit pas donnait 400 au lieu du 404 de PHP (qui n'attache que les commentaires visibles) ; la visibilité est désormais contrôlée avant.
+- Note : sur une installation publique où Differential est restreint, Rust donne la page de connexion là où PHP donnerait sans doute 404 ; la réponse ne dépend pas de l'objet.

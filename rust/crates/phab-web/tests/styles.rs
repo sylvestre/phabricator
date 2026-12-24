@@ -7724,20 +7724,54 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Its raw text, edit and remove dialogs show it empty; it has nothing
+    // to quote (`hasComment()`).
+    assert_page_contains(
+        &test_db,
+        "/transactions/raw/PHID-XACT-DREV-edited001/",
+        &["<textarea readonly=\"readonly\" class=\"\" id=\"UQ0_0\">\n</textarea>"],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/edit/PHID-XACT-DREV-edited001/",
+        &["<textarea name=\"text\" class=\"remarkup-assist-textarea\" id=\"UQ0_0\">\n</textarea>"],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/transactions/remove/PHID-XACT-DREV-edited001/",
+        &["<title>Remove Comment</title>"],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/transactions/quote/PHID-XACT-DREV-edited001/?__ajax__=1",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_transaction_comment SET isDeleted = 2 \
              WHERE phid = 'PHID-XCMT-edited003'",
         )
         .await;
-    let response = get(
-        &test_db,
-        "/transactions/history/PHID-XACT-DREV-edited001/",
-        Some(ALICE),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(text(response).await.contains("400 Bad Request"));
+    // A removed comment: `Aphront400Response` for every dialog, as pages
+    // and as the timelines' requests (the edit and remove dialogs' are
+    // posts, `comment_edit.rs`'s tests).
+    for page in ["history", "raw", "edit", "remove", "quote"] {
+        let ajax = !matches!(page, "edit" | "remove");
+        for query in ["", "?__ajax__=1&__metablock__=1"]
+            .into_iter()
+            .take(1 + usize::from(ajax))
+        {
+            let path = format!("/transactions/{page}/PHID-XACT-DREV-edited001/{query}");
+            let response = get(&test_db, &path, Some(ALICE)).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+            assert!(text(response).await.contains("400 Bad Request"), "{path}");
+        }
+    }
     test_db.drop_databases().await;
 }
 
@@ -11664,7 +11698,9 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         "{page}"
     );
     // The history of a comment on a revision the visitor can't see: the
-    // login page (Rust login on); on one they see, PHP's.
+    // login page (Rust login on); on one they see, the history as for
+    // users (this fixture's comment has a content source Rust leaves to
+    // PHP).
     let response = get_logged_out_with(
         &test_db,
         "/transactions/history/PHID-XACT-DREV-hidden01/",
@@ -11683,9 +11719,9 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         None,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "logged out");
-    // The modern style, workflows and the 404s of pages Rust hasn't
-    // checked for visitors stay PHP's.
+    assert_eq!(fallback_reason(&response), "unusual content sources");
+    // The modern style and the 404s of pages Rust hasn't checked for
+    // visitors stay PHP's.
     for (path, cookie) in [
         (
             "/differential/changeset/?ref=999",
@@ -11694,8 +11730,8 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         ("/herald/", Some("phab_style=modern")),
         ("/project/manage/999/", None),
         (
-            "/transactions/history/PHID-XACT-DREV-comment02/?__wflow__=1",
-            None,
+            "/transactions/history/PHID-XACT-DREV-comment02/",
+            Some("phab_style=modern"),
         ),
     ] {
         let response = get_logged_out(&test_db, path, cookie).await;
