@@ -1,0 +1,242 @@
+[
+ {
+  "name": "visitor: policy page: F54's view policy",
+  "path": "/policy/explain/PHID-FILE-w2zp4zhb3p575ymjr3ta/view/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy page: H19's edit policy",
+  "path": "/policy/explain/PHID-HRUL-minealice000019/edit/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy page: R2's view policy",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/view/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: subscribers page: D3 with projects and a user who doesn't exist",
+  "path": "/subscriptions/list/{D3}/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_differential.edge WHERE src = '{D3}' AND type = 21",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@bob}', 1000, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1001, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-3kt2nmhl44vlb2qkxazd', 1002, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-USER-doesnotexist', 1003, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@alice}', 1004, 0)"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: ''",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'a'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 's'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "s",
+   "raw": "s",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'smi'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "smi",
+   "raw": "smi",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'smile'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "smile",
+   "raw": "smile",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'thumbs'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "thumbs",
+   "raw": "thumbs",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'thumbs u'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "thumbs u",
+   "raw": "thumbs u",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: '+1'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "+1",
+   "raw": "+1",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'heart eyes'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "heart eyes",
+   "raw": "heart eyes",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'x'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "x",
+   "raw": "x",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'zz'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "zz",
+   "raw": "zz",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'Sm'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "Sm",
+   "raw": "Sm",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'flag'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "flag",
+   "raw": "flag",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: '_'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "_",
+   "raw": "_",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: '-1'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "-1",
+   "raw": "-1",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: '100'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "100",
+   "raw": "100",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: remarkup's emoji autocomplete: 'face with'",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "q": "face with",
+   "raw": "face with",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "",
+  "method": "GET"
+ }
+]
