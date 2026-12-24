@@ -232,7 +232,8 @@ $context = stream_context_create(array('http' => array(
 $body = @file_get_contents($in['url'], false, $context);
 echo json_encode(array(
   'headers' => isset($http_response_header) ? $http_response_header : array(),
-  'body' => (string)$body,
+  // In base64: json_encode() refuses bodies which aren't UTF-8 (files).
+  'body' => base64_encode((string)$body),
 ));
 """
 
@@ -592,7 +593,8 @@ def post(side, scenario, phsid, token):
             # Rust leaves the form to PHP, and wrote nothing.
             WP.fallback_reason("\n".join(headers))
             return None
-        return (status, location, oauth_state(page(answered["body"]), cookies),
+        body = base64.b64decode(answered["body"]).decode("utf-8", "replace")
+        return (status, location, oauth_state(page(body), cookies),
                 phabricator_style(headers), set_cookies(headers, known))
     raise ValueError(side)
 

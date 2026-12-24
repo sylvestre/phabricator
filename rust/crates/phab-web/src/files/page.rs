@@ -298,6 +298,38 @@ fn attachments_table(resources: &mut Resources, file: &File, attachments: &[Atta
     .render(resources)
 }
 
+/// The "Chunks" tab: the counts, then each chunk's offsets and whether
+/// it is complete.
+fn chunks_view(resources: &mut Resources, chunks: &[(i64, i64, bool)]) -> String {
+    let rows = chunks
+        .iter()
+        .map(|(start, end, complete)| {
+            vec![
+                Some(start.to_string()),
+                Some(end.to_string()),
+                Some(if *complete { "Yes" } else { "No" }.to_owned()),
+            ]
+        })
+        .collect();
+    let table = Table {
+        headers: vec!["Offset".to_owned(), "End".to_owned(), "Complete".to_owned()],
+        column_classes: vec!["", "", "wide"],
+        rows,
+        zebra: true,
+        ..Table::default()
+    }
+    .render(resources);
+    let completed = chunks.iter().filter(|(_, _, complete)| *complete).count();
+    crate::phui::views::property_list_with_raw(
+        resources,
+        &[
+            ("Total Chunks", chunks.len().to_string()),
+            ("Completed Chunks", completed.to_string()),
+        ],
+        &table,
+    )
+}
+
 /// The events of a file's timeline as `/transactions/showolder/` answers
 /// them: the page the cursor names, with the link to the next one, which
 /// keeps the request's quote target. Files which don't load, the viewer
@@ -401,6 +433,13 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::Fallback("storage Rust doesn't describe"));
     }
     let data = storage.load_data(database).await.map_err(method_error)?;
+    // The "Chunks" tab of a chunked file.
+    let chunks = if storage.engine == ENGINE_CHUNKS {
+        Some(files::chunks(database, &storage.handle).await?)
+    } else {
+        None
+    };
+
     let kind = Kind::of(&file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
     // The source engine highlights text with Pygments, when it shows.
     let source = if selected_engine(&kind, selection.engine)? == Engine::Source {
@@ -491,29 +530,33 @@ pub(crate) async fn render<S: WebState>(
     let (file_ref, attachments_ref) = (&file, &attachments);
     metadata_box.children = Box::new(move |resources: &mut Resources| {
         let properties = std::mem::take(&mut properties);
-        layout::tab_group(
-            resources,
-            vec![
-                Tab {
-                    key: "details".to_owned(),
-                    name: "Details".to_owned(),
-                    content: Box::new(move |resources: &mut Resources| {
-                        property_list(resources, &properties)
-                    }),
-                    color: None,
-                },
-                Tab {
-                    key: "attached".to_owned(),
-                    name: "Attached".to_owned(),
-                    content: Box::new(move |resources: &mut Resources| {
-                        attachments_table(resources, file_ref, attachments_ref)
-                    }),
-                    color: None,
-                },
-            ],
-            "details",
-            false,
-        )
+        let mut tabs = vec![
+            Tab {
+                key: "details".to_owned(),
+                name: "Details".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    property_list(resources, &properties)
+                }),
+                color: None,
+            },
+            Tab {
+                key: "attached".to_owned(),
+                name: "Attached".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    attachments_table(resources, file_ref, attachments_ref)
+                }),
+                color: None,
+            },
+        ];
+        if let Some(chunks) = chunks {
+            tabs.push(Tab {
+                key: "chunks".to_owned(),
+                name: "Chunks".to_owned(),
+                content: Box::new(move |resources: &mut Resources| chunks_view(resources, &chunks)),
+                color: None,
+            });
+        }
+        layout::tab_group(resources, tabs, "details", false)
     });
     main.push_str(&metadata_box.render(&mut resources));
     // A logged-out visitor who can't see the comment form: no form, and a

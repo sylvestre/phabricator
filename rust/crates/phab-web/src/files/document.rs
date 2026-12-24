@@ -574,8 +574,9 @@ async fn load_data<S: WebState>(state: &S, file: &File) -> Result<Vec<u8>, PageE
 /// they collect). Shared by `/file/document/` and Diffusion's
 /// `document/`, whose [`super::engines::RenderingEngine`]s differ.
 ///
-/// The file must be stored raw in MySQL (bounded by the MySQL engine's
-/// size), as `PhabricatorDocumentRef::loadData()` reads it. Left to PHP:
+/// The file must be stored raw in MySQL, whole (bounded by the MySQL
+/// engine's size) or in chunks, as `PhabricatorDocumentRef::loadData()`
+/// reads it. Left to PHP:
 /// other storage, text which is not UTF-8 without an `encode` setting
 /// Rust converts (PHP guesses its encoding, [`engines::text_data()`]),
 /// JSON PHP formats with a message, and what the engines leave to it.
@@ -594,7 +595,10 @@ pub(crate) async fn render_response<S: WebState>(
         .await
         .map_err(method_error)?
         .ok_or(PageError::Fallback("a file without storage"))?;
-    if storage.engine != ENGINE_BLOB || storage.format != files::storage::FORMAT_RAW {
+    // Raw data in MySQL, whole or in chunks.
+    if !matches!(storage.engine.as_str(), ENGINE_BLOB | ENGINE_CHUNKS)
+        || storage.format != files::storage::FORMAT_RAW
+    {
         return Err(PageError::Fallback("storage Rust doesn't describe"));
     }
     let data = storage.load_data(database).await.map_err(method_error)?;

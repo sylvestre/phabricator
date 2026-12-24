@@ -1350,6 +1350,22 @@ pub(crate) fn property_list_with_text(
     div("phui-property-list-section", &format!("{container}{text}"))
 }
 
+/// [`property_list()`] followed by raw content (`addRawContent()`, like
+/// a table), HTML.
+pub(crate) fn property_list_with_raw(
+    resources: &mut Resources,
+    properties: &[(&str, String)],
+    raw: &str,
+) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    let container = property_container(resources, &properties, false);
+    let raw = div("phui-property-list-raw-content", raw);
+    div("phui-property-list-section", &format!("{container}{raw}"))
+}
+
 /// [`property_list()`] followed by sections (`addSectionHeader()`, then
 /// `addTextContent()` of HTML), in one section of the list.
 pub(crate) fn property_list_with_sections(

@@ -295,6 +295,43 @@ async fn file_data(test_db: &TestDatabase) {
         .await,
         "the download dialog"
     );
+    // The dialog to a workflow request: its form posts to the absolute
+    // download URI, so it carries no CSRF token (`phabricator_form()`).
+    let response = get(
+        test_db,
+        "/file/download/key1xxxxxxxxxxxxxxxx/PHID-FILE-1/notes_v1_.txt?__wflow__=true&__ajax__=true",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(bytes(response).await).unwrap();
+    assert!(text.starts_with("for (;;);"), "{text}");
+    assert!(
+        text.contains(
+            r#"action=\"http:\/\/phab.test\/file\/download\/key1xxxxxxxxxxxxxxxx\/PHID-FILE-1\/notes_v1_.txt\""#
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(r"Download file \u003cstrong\u003enotes \u0026quot;v1\u0026quot;.txt\u003c\/strong\u003e (24 B)?"),
+        "{text}"
+    );
+    assert!(!text.contains("__csrf__"), "{text}");
+    // Its post downloads, without a CSRF token: nothing is written.
+    let response = send(
+        test_db,
+        Request::post("/file/download/key1xxxxxxxxxxxxxxxx/PHID-FILE-1/notes_v1_.txt")
+            .header("cookie", ALICE)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        header_value(&response, "content-disposition"),
+        Some(r#"attachment; filename="notes \"v1\".txt""#)
+    );
+    assert_eq!(bytes(response).await, b"hello world, hello files");
     // ...but not for Git LFS.
     let response = get(
         test_db,
@@ -402,7 +439,7 @@ async fn file_data(test_db: &TestDatabase) {
     }
     let response = send(
         test_db,
-        Request::post("/file/download/key1xxxxxxxxxxxxxxxx/PHID-FILE-1/x")
+        Request::put("/file/download/key1xxxxxxxxxxxxxxxx/PHID-FILE-1/x")
             .body(Body::empty())
             .unwrap(),
     )

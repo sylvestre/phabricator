@@ -961,8 +961,16 @@ pub(crate) fn form(
     content: &str,
 ) -> String {
     let post = matches!(attributes.get("method"), Some(A::Text(method)) if method.eq_ignore_ascii_case("POST"));
+    // `phabricator_form()` gives no CSRF token to a form whose action is
+    // an absolute URI (`#^(https?:|//)#`), lest it leak to another site:
+    // the download dialog's form posts to the file's CDN URI.
+    let absolute = matches!(
+        attributes.get("action"),
+        Some(A::Text(action))
+            if action.starts_with("http:") || action.starts_with("https:") || action.starts_with("//")
+    );
     let mut body = String::new();
-    if post {
+    if post && !absolute {
         body.push_str(&phutil_tag(
             "input",
             &Attrs::new()
@@ -2378,6 +2386,26 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn forms_to_absolute_uris_get_no_csrf_token() {
+        let render = |action: &str| {
+            form(
+                &mut Resources::new(0),
+                "B@token",
+                Attrs::new().with("action", action).with("method", "POST"),
+                "",
+            )
+        };
+        assert!(render("/file/download/k/PHID-FILE-1/x").contains("B@token"));
+        for action in ["http://cdn.test/x", "https://cdn.test/x", "//cdn.test/x"] {
+            let html = render(action);
+            assert!(
+                !html.contains("__csrf__") && !html.contains("__form__"),
+                "{html}"
+            );
+        }
+    }
 
     #[test]
     fn object_pages_ignore_parameters_but_php_own() {
