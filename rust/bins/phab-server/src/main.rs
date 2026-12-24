@@ -42,6 +42,8 @@ fn methods(login: bool) -> Registry {
     let images: Arc<dyn phab_app_people::profile_image::ProfileImages> =
         Arc::new(phab_web::ProfileImageUris);
     phab_app_people::register_profile_images(&mut registry, &images);
+    let names: Arc<dyn phab_app_feed::text::TitleNames> = Arc::new(phab_web::FeedTitleNames);
+    phab_app_feed::register_title_names(&mut registry, &names);
     registry
 }
 

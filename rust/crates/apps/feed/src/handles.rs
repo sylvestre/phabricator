@@ -1,12 +1,12 @@
 //! Handles for feed titles (`PhabricatorHandleQuery` as the viewer): what a
-//! title shows of the users, revisions and projects it names.
+//! title shows of the users, revisions, projects and commits it names.
 
 use std::collections::HashMap;
 
-use phab_app_differential::storage;
+use phab_app_differential::{commit, storage};
 use phab_app_project as project;
 use phab_core::{Config, Phid, PhidType};
-use phab_db::Database;
+use phab_db::{Database, DbError, rows};
 use phab_policy::Viewer;
 
 use crate::story::StoryError;
@@ -16,6 +16,12 @@ use crate::story::StoryError;
 pub struct Handle {
     /// `getLinkName()`: the username for users, the full name otherwise.
     pub name: String,
+    /// `getName()`: a project's name, a commit's monogram; the link name
+    /// otherwise.
+    pub short_name: String,
+    /// `getFullName()`: "username (Real Name)" for users; the link name
+    /// otherwise.
+    pub full_name: String,
     /// `getURI()`; `None` for objects the viewer can't see or which don't
     /// exist.
     pub uri: Option<String>,
@@ -24,18 +30,22 @@ pub struct Handle {
 impl Handle {
     /// A handle for an object the viewer may not see: "Restricted User".
     fn restricted(type_name: &str) -> Self {
+        Self::named(format!("Restricted {type_name}"), None)
+    }
+
+    /// A handle whose names are all `name`.
+    fn named(name: String, uri: Option<String>) -> Self {
         Self {
-            name: format!("Restricted {type_name}"),
-            uri: None,
+            short_name: name.clone(),
+            full_name: name.clone(),
+            name,
+            uri,
         }
     }
 
     /// A handle for an object which doesn't exist.
     fn unknown(type_name: &str) -> Self {
-        Self {
-            name: format!("Unknown Object ({type_name})"),
-            uri: None,
-        }
+        Self::named(format!("Unknown Object ({type_name})"), None)
     }
 }
 
@@ -45,13 +55,15 @@ fn type_name(phid_type: PhidType) -> Option<&'static str> {
         PhidType::USER => Some("User"),
         PhidType::REVISION => Some("Differential Revision"),
         PhidType::PROJECT => Some("Project"),
+        PhidType::COMMIT => Some("Diffusion Commit"),
         _ => None,
     }
 }
 
-/// Whether [`load_handles()`] knows the type of this object.
+/// Whether [`load_handles()`] knows the type of this object: a user, a
+/// revision or a project.
 pub fn is_supported(phid: &Phid) -> bool {
-    type_name(phid.phid_type()).is_some()
+    phid.phid_type() != PhidType::COMMIT && type_name(phid.phid_type()).is_some()
 }
 
 fn by_type(phids: &[Phid], phid_type: PhidType) -> Vec<Phid> {
@@ -79,16 +91,59 @@ pub async fn load_handles(
             "feed title names an object whose handle is not ported",
         ));
     }
+    load(database, config, viewer, phids, now).await
+}
+
+/// Whether [`load_title_handles()`] knows the type of this object: a user,
+/// a revision, a project or a commit.
+pub fn is_title_handle(phid: &Phid) -> bool {
+    type_name(phid.phid_type()).is_some()
+}
+
+/// [`load_handles()`], commits too.
+pub async fn load_title_handles(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+) -> Result<HashMap<Phid, Handle>, StoryError> {
+    load(database, config, viewer, phids, now).await
+}
+
+async fn load(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+) -> Result<HashMap<Phid, Handle>, StoryError> {
+    if !phids
+        .iter()
+        .all(|phid| type_name(phid.phid_type()).is_some())
+    {
+        return Err(StoryError::Unsupported(
+            "feed title names an object whose handle is not ported",
+        ));
+    }
     let mut handles = HashMap::new();
 
     // Users can be seen by everyone who can log in.
     for user in
         phab_auth::user::load_users_by_phid(database, &by_type(phids, PhidType::USER)).await?
     {
+        // `PhabricatorUser::getFullName()`.
+        let full_name = if user.real_name.is_empty() {
+            user.user_name.clone()
+        } else {
+            format!("{} ({})", user.user_name, user.real_name)
+        };
         handles.insert(
             user.phid.clone(),
             Handle {
                 uri: Some(format!("/p/{}/", user.user_name)),
+                short_name: user.user_name.clone(),
+                full_name,
                 name: user.user_name,
             },
         );
@@ -106,10 +161,13 @@ pub async fn load_handles(
             storage::VisibilityError::Policy(error) => StoryError::Policy(error),
         })?;
     for revision in visible {
+        let full_name = format!("D{}: {}", revision.id, revision.title);
         handles.insert(
             revision.phid.clone(),
             Handle {
-                name: format!("D{}: {}", revision.id, revision.title),
+                name: full_name.clone(),
+                short_name: format!("D{}", revision.id),
+                full_name,
                 uri: Some(format!("/D{}", revision.id)),
             },
         );
@@ -137,10 +195,10 @@ pub async fn load_handles(
     for project in &visible {
         handles.insert(
             project.phid.clone(),
-            Handle {
-                name: project.display_name(graph.parent(project)),
-                uri: Some(project.uri()),
-            },
+            Handle::named(
+                project.display_name(graph.parent(project)),
+                Some(project.uri()),
+            ),
         );
     }
     for phid in loaded {
@@ -149,6 +207,8 @@ pub async fn load_handles(
             .or_insert_with(|| Handle::restricted("Project"));
     }
 
+    load_commits(database, config, viewer, phids, now, &mut handles).await?;
+
     for phid in phids {
         if !handles.contains_key(phid) {
             let name = type_name(phid.phid_type()).expect("types are checked above");
@@ -156,4 +216,67 @@ pub async fn load_handles(
         }
     }
     Ok(handles)
+}
+
+/// The handles of the commits among `phids`, into `handles`.
+async fn load_commits(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+    handles: &mut HashMap<Phid, Handle>,
+) -> Result<(), StoryError> {
+    // `PhabricatorRepositoryCommitPHIDType`: the monogram, the full name
+    // with the summary; the commits of repositories the viewer can't see
+    // are restricted.
+    let commit_phids = by_type(phids, PhidType::COMMIT);
+    let commits = commit::load_visible_by_phids(database, config, viewer, &commit_phids, now)
+        .await
+        .map_err(StoryError::from)?;
+    let rewritten = commit::rewritten_to(database, commits.values()).await?;
+    for (phid, found) in &commits {
+        let (name, full_name) = found.handle_names(rewritten.get(phid).map(String::as_str));
+        handles.insert(
+            phid.clone(),
+            Handle {
+                name: full_name.clone(),
+                short_name: name,
+                full_name,
+                uri: Some(found.uri()),
+            },
+        );
+    }
+    let hidden: Vec<Phid> = commit_phids
+        .into_iter()
+        .filter(|phid| !commits.contains_key(phid))
+        .collect();
+    if !hidden.is_empty() {
+        // Commits which exist in a repository which exists are hidden by
+        // its policy; others are unknown. Commits whose repository is
+        // gone are PHP's.
+        let sql = format!(
+            "SELECT c.phid, r.id AS repository FROM {} c LEFT JOIN {} r \
+             ON r.id = c.repositoryID WHERE c.phid IN ({})",
+            database.table("repository", "repository_commit"),
+            database.table("repository", "repository"),
+            phab_db::placeholders(hidden.len())
+        );
+        let found = phab_db::bind_all(phab_db::sqlx::query(&sql), hidden.iter().map(Phid::as_str))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?;
+        for row in &found {
+            if rows::opt_int(row, "repository")?.is_none() {
+                return Err(StoryError::Unsupported(
+                    "feed title names a commit without repository",
+                ));
+            }
+            handles.insert(
+                Phid::new(rows::text(row, "phid")?),
+                Handle::restricted("Diffusion Commit"),
+            );
+        }
+    }
+    Ok(())
 }

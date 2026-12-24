@@ -2,17 +2,18 @@
 //! `PhabricatorFeedQuery` by chronological key, newest first, and answers
 //! a dictionary of stories keyed by PHID.
 //!
-//! Ported: `filterPHIDs`, `limit`, `after`, `before` and the `data` view.
-//! Left to PHP: the rendered views (`html`, `html-summary`, `text`) when
-//! there are stories, and what [`crate::story::visible_stories()`] leaves
-//! to PHP.
+//! Ported: `filterPHIDs`, `limit`, `after`, `before`, the `data` view and
+//! the `text` view ([`crate::text`]). Left to PHP: the HTML views (`html`,
+//! `html-summary`) when there are stories, the titles [`crate::text`]
+//! leaves to PHP, and what [`crate::story::visible_stories()`] leaves to
+//! PHP.
 
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{Phid, php};
 use serde_json::{Map, Value, json};
 
-use crate::query_id::{ERR_UNKNOWN_TYPE, View, php_array};
+use crate::query_id::{ERR_UNKNOWN_TYPE, View, object_phid, page_texts, php_array};
 use crate::story::{Column, Order, Page, StoryRow};
 use crate::{APPLICATION, story};
 
@@ -20,7 +21,11 @@ const QUERY_CLASS: &str = "PhabricatorFeedQuery";
 const DEFAULT_LIMIT: usize = 100;
 
 /// `feed.query`.
-pub struct FeedQuery;
+#[derive(Default)]
+pub struct FeedQuery {
+    /// What the text view needs of the pages.
+    pub names: Option<std::sync::Arc<dyn crate::text::TitleNames>>,
+}
 
 /// `filterPHIDs`: `withFilterPHIDs()` when the value is truthy.
 fn filter_phids(value: Option<&Value>) -> Result<Option<Vec<Phid>>, MethodError> {
@@ -53,6 +58,18 @@ fn story_dictionary(story: &StoryRow) -> Value {
         "authorPHID": story.author_phid,
         "chronologicalKey": story.chronological_key.to_string(),
         "data": php_array(&story.story_data),
+    })
+}
+
+/// The `text` view of a story.
+fn story_text(story: &StoryRow, text: Option<&str>) -> Value {
+    json!({
+        "class": story.story_type,
+        "epoch": story.epoch(),
+        "authorPHID": story.author_phid,
+        "chronologicalKey": story.chronological_key.to_string(),
+        "objectPHID": object_phid(story),
+        "text": text,
     })
 }
 
@@ -157,13 +174,20 @@ impl Method for FeedQuery {
             )
             .await?;
             let page = paging.pager().slice(stories);
+            let mut texts = page_texts(request, self.names.as_ref(), view, &page.items).await?;
 
             let mut results = Map::new();
             for story in &page.items {
                 let data = match view {
                     View::Data => story_dictionary(story),
-                    View::Rendered => {
-                        return Err(MethodError::Unsupported("rendered feed stories"));
+                    View::Text => {
+                        let text = texts
+                            .remove(&story.id)
+                            .ok_or(MethodError::Unsupported("feed stories Rust can't render"))?;
+                        story_text(story, text.as_deref())
+                    }
+                    View::Html => {
+                        return Err(MethodError::Unsupported("feed stories rendered as HTML"));
                     }
                     View::Unknown => {
                         return Err(MethodError::Conduit {

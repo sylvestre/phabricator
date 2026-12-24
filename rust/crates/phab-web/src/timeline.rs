@@ -42,8 +42,11 @@ fn handle_html(handle: Option<&Handle>) -> String {
         Some(Handle {
             name,
             uri: Some(uri),
+            ..
         }) => format!("<a href=\"{}\">{}</a>", escape(uri), escape(name)),
-        Some(Handle { name, uri: None }) => escape(name),
+        Some(Handle {
+            name, uri: None, ..
+        }) => escape(name),
         None => "Unknown Object".to_owned(),
     }
 }

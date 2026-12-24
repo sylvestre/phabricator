@@ -98,6 +98,11 @@ impl Scope {
         }
     }
 
+    /// The viewer of a Conduit call made by `user`.
+    pub(crate) fn for_user(context: Context, user: User, now: i64) -> Self {
+        Self { context, user, now }
+    }
+
     pub(crate) fn request(&self) -> ApiRequest<'_> {
         self.request_with(serde_json::Map::new())
     }

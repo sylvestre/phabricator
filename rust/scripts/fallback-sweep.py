@@ -52,6 +52,18 @@ form's preview, which save the viewer's view state and comment draft: a
 copy only. These are posts with the viewer's CSRF token (from PHP's `/D1`), as
 `JX.Request` sends them.
 
+`--feed` asks instead what feed and notifications draw for each viewer
+(`feed_requests()`): the feed's lists and pages (every page of
+`/feed/` by its `?after=` cursor, each user's and project's stories,
+their profiles, each story), the notification lists, the notification
+menu (`/notification/panel/`, posted as the menu's `JX.Request` posts
+it), Conduit's `feed.query` and `feed.query_id` (every view, filtered by
+each user and project, paged) with a token minted for the viewer, then
+"Mark All Read" (`/notification/clear/`, a write: a copy only).
+`--unread N` first marks each viewer's N newest notifications unread
+(and clears their cached counts), as a user's menu is between visits:
+the copy's dump has every notification read.
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -94,6 +106,20 @@ foreach (array_slice($argv, 1) as $name) {
     ->executeOne();
   echo $name."\\t".id(new PhabricatorAuthSessionEngine())
     ->establishSession(PhabricatorAuthSession::TYPE_WEB, $user->getPHID(), false)."\\n";
+}'''
+
+
+MINT_TOKEN = '''<?php
+require_once "/app/phabricator/scripts/init/init-script.php";
+foreach (array_slice($argv, 1) as $name) {
+  $user = id(new PhabricatorPeopleQuery())
+    ->setViewer(PhabricatorUser::getOmnipotentUser())
+    ->withUsernames(array($name))
+    ->executeOne();
+  $token = PhabricatorConduitToken::initializeNewToken(
+    $user->getPHID(), PhabricatorConduitToken::TYPE_STANDARD);
+  $token->save();
+  echo $name."\\t".$token->getToken()."\\n";
 }'''
 
 
@@ -1051,6 +1077,131 @@ def json_text(value):
     import json
     return json.dumps(value, separators=(",", ":"))
 
+def api_tokens(names):
+    """Conduit API tokens minted for the users `names` on the copy."""
+    names = [name for name in names if name != "anonymous"]
+    if not names:
+        return {}
+    done = subprocess.run(
+        ["docker", "exec", "-i", PHP, "sh", "-c",
+         "cat > /tmp/sweep-token.php && php /tmp/sweep-token.php " + " ".join(names)],
+        input=MINT_TOKEN, capture_output=True, text=True, check=True)
+    return dict(line.split("\t") for line in done.stdout.splitlines() if "\t" in line)
+
+
+def mark_unread(viewers, count):
+    """Marks the `count` newest notifications of each viewer unread and
+    deletes their cached unread counts (a copy only)."""
+    if DB == "phabricator-phabdb-1":
+        raise SystemExit("--unread only runs on a parity copy")
+    for viewer in viewers:
+        if viewer == "anonymous":
+            continue
+        name = viewer.replace("'", "")
+        query("UPDATE phabricator_feed.feed_storynotification n JOIN (SELECT chronologicalKey "
+              "FROM phabricator_feed.feed_storynotification WHERE userPHID = (SELECT phid FROM "
+              f"phabricator_user.user WHERE userName = '{name}') ORDER BY chronologicalKey DESC "
+              f"LIMIT {int(count)}) k ON k.chronologicalKey = n.chronologicalKey "
+              "SET n.hasViewed = 0 WHERE n.userPHID = (SELECT phid FROM phabricator_user.user "
+              f"WHERE userName = '{name}')")
+    query("DELETE FROM phabricator_user.user_cache WHERE cacheType = 'user.notification.count.v1'")
+
+
+# `PhabricatorFeedSearchEngine`'s page size.
+FEED_PAGE = 100
+
+
+def feed_requests():
+    """What feed and notifications draw: `(gets, ajax, conduit, writes)`.
+    `gets` are `(kind, url)` for every viewer; `ajax` and `writes` are
+    `(kind, path, fields)` posted with the viewer's CSRF token; `conduit`
+    are `(kind, method, params)` sent with the viewer's API token."""
+    keys = [key for (key,) in query(
+        "SELECT chronologicalKey FROM phabricator_feed.feed_storydata "
+        "ORDER BY chronologicalKey DESC")]
+    users = query("SELECT u.userName, u.phid FROM phabricator_user.user u WHERE u.phid IN "
+                  "(SELECT authorPHID FROM phabricator_feed.feed_storydata) ORDER BY u.id")
+    projects = query("SELECT id, phid FROM phabricator_project.project ORDER BY id")
+    gets = [("lists", url) for url in (
+        "/", "/feed/", "/feed/query/all/", "/feed/query/projects/", "/notification/",
+        "/notification/query/all/", "/notification/query/unread/")]
+    # The next pages of the feed, as each page's last story names them.
+    gets += [("feed pager", f"/feed/?after={keys[at]}")
+             for at in range(FEED_PAGE - 1, len(keys), FEED_PAGE)]
+    gets += [("feed pager", f"/feed/query/all/?after={keys[at]}")
+             for at in range(FEED_PAGE - 1, len(keys), FEED_PAGE)]
+    gets += [("user feed", f"/feed/?userPHIDs={phid}") for _, phid in users]
+    gets += [("user profile", f"/p/{name}/") for name, _ in users]
+    gets += [("project feed", f"/feed/?projectPHIDs={phid}") for _, phid in projects]
+    gets += [("project profile", f"/project/profile/{pid}/") for pid, _ in projects]
+    gets += [("feed story", f"/feed/{key}/") for key in reversed(keys)]
+    ajax = [("notification menu", "/notification/panel/", {})]
+    conduit = []
+    for method in ("feed.query", "feed.query_id"):
+        conduit.append((method, method, {}))
+        for view in ("data", "html", "html-summary", "text"):
+            conduit.append((f"{method} view", method, {"view": view, "limit": 100}))
+    conduit += [("feed.query pager", "feed.query", {"after": keys[at], "limit": FEED_PAGE})
+                for at in range(FEED_PAGE - 1, len(keys), FEED_PAGE)]
+    conduit += [("feed.query user", "feed.query", {"filterPHIDs": [phid], "view": "text"})
+                for _, phid in users]
+    conduit += [("feed.query project", "feed.query", {"filterPHIDs": [phid]})
+                for _, phid in projects]
+    # Mozilla's email service pages through every story by ID (and, the
+    # older method, by chronological key).
+    ids = [sid for (sid,) in query("SELECT id FROM phabricator_feed.feed_storydata ORDER BY id")]
+    conduit += [("feed.for_email", "feed.for_email.query_id", {"storyLimit": 100, "after": int(sid)})
+                for sid in [0] + ids[99::100]]
+    oldest = sorted(keys)
+    conduit += [("feed.for_email", "feed.for_email.query", {"storyLimit": 100, "after": key})
+                for key in ["0"] + oldest[99::100]]
+    writes = [("mark all read", "/notification/clear/",
+               {"chronoKey": keys[0] if keys else "0"})]
+    return gets, ajax, conduit, writes
+
+
+def ask_feed(viewers, minted, jobs):
+    """Asks `feed_requests()` of every viewer: `(viewer, kind, url,
+    status, reason)` rows."""
+    gets, ajax, conduit, writes = feed_requests()
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    keys = api_tokens(users)
+    print(f"{len(gets)} pages, {len(ajax)} Ajax, {len(conduit)} Conduit, {len(writes)} writes "
+          f"for {len(viewers)} viewers", file=sys.stderr)
+    results = []
+    jobs_get = [(viewer, kind, url) for viewer in viewers for kind, url in gets]
+    answers = ask_rust([(url, minted[viewer], None) for viewer, kind, url in jobs_get], jobs)
+    results += [(viewer, kind, url, status, reason)
+                for (viewer, kind, url), (status, reason) in zip(jobs_get, answers)]
+
+    def posts(listed, jobs):
+        requests = [(viewer, kind, path, fields) for viewer in viewers
+                    for kind, path, fields in listed]
+        answers = ask_rust(
+            [(path, minted[viewer], urllib.parse.urlencode(
+                {"__ajax__": "true", "__metablock__": "1", **fields,
+                 "__csrf__": tokens.get(viewer, "")}), tokens.get(viewer) or None)
+             for viewer, kind, path, fields in requests], jobs)
+        for (viewer, kind, path, fields), (status, reason) in zip(requests, answers):
+            shown = "&".join(f"{k}={v}" for k, v in fields.items())
+            results.append((viewer, kind, f"POST {path} {shown}".rstrip(), status, reason))
+
+    posts(ajax, jobs)
+    calls = [(viewer, kind, method, params) for viewer in users
+             for kind, method, params in conduit]
+    answers = ask_rust(
+        [(f"/api/{method}", None, urllib.parse.urlencode({
+            "params": json.dumps({**params, "__conduit__": {"token": keys[viewer]}},
+                                 separators=(",", ":")),
+            "output": "json", "__conduit__": "1"}), None)
+         for viewer, kind, method, params in calls], jobs)
+    for (viewer, kind, method, params), (status, reason) in zip(calls, answers):
+        shown = json.dumps(params, separators=(",", ":"))
+        results.append((viewer, kind, f"{method} {shown}", status, reason))
+    posts(writes, 1)
+    return results
+
 
 def csrf_token(phsid):
     """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
@@ -1155,7 +1306,7 @@ def ask_rust(requests, jobs):
         ask_rust.ranges = {}
         return []
     lines = "".join(
-        f"{index} phsid={phsid} {path} {data or '-'} {token or '-'}\n"
+        f"{index} {'phsid=' + phsid if phsid else 'none=1'} {path} {data or '-'} {token or '-'}\n"
         for index, (path, phsid, data, token) in enumerate(
             (*request, "-", "-")[:4] for request in requests))
     done = subprocess.run(
@@ -1244,6 +1395,11 @@ def main():
     parser.add_argument("--file-ajax", action="store_true",
                         help="also post the Ajax requests of the file pages "
                         "(blame, each engine's document)")
+    parser.add_argument("--feed", action="store_true",
+                        help="the feed's and notifications' pages, Ajax, Conduit and "
+                        "writes instead")
+    parser.add_argument("--unread", type=int, metavar="N",
+                        help="first mark each viewer's N newest notifications unread")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -1261,6 +1417,8 @@ def main():
     minted = sessions(viewers)
     if args.cold_caches:
         cold_caches()
+    if args.unread:
+        mark_unread(viewers, args.unread)
     warm_favicon(next(iter(minted.values())))
     if args.dashboards:
         kinds = dashboard_pages()
@@ -1294,6 +1452,11 @@ def main():
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)
         results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.feed:
+        results = ask_feed(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.ajax:
         first, last = ajax_requests()

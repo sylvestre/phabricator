@@ -667,6 +667,68 @@ What stays PHP's, and why: the search forms' function datasources (typed functio
 
 Evidence: `parity/web-writes/search-tail.json` (admin) and `search-tail-alice.json`, 59 scenarios each (cards with contexts, plain and hidden cards, policy dialogs and pages of files, Herald rules and repositories with project, user and custom policies, subscriber lists with projects, archived and unknown ones, emoji prefixes): alice 55 same / 4 PHP, admin 54 / 5, 0 DIFFERENT; `ajax-compare.py` on the census corpus as alice (1,376 requests): 674 same / 702 PHP before, 1,147 / 229 after, 0 DIFFERENT; every emoji prefix of two letters and every last word's three (851): 851 same.
 
+## Feed and notifications (`wip/feed-tail`)
+
+From `rust-port` 92ec081458, on fresh copies of the dump (`cebu-20261216.sql`). The dump holds 553 stories, all `PhabricatorApplicationTransactionFeedStory`: 500 about revisions, 44 about projects, 5 about commits (`audit:commit`), 4 about applications (`application.policy`). Their transactions: `differential:inline` 176, `core:comment` 148, `differential:update` 86, request review 67, `core:create` 59, edges 58, view and edit policies 50 each, accept 44, status 44, plan changes 34, reject 17, Bugzilla custom fields 4, `harbormaster:buildable` 2, subscribers 2, abandon 1; projects' creation 38. Notifications: 1,059 rows, all about revisions and all read, for 88 users.
+
+`fallback-sweep.py --feed [--unread N]` asks, as alice, admin, emilio and valentin:
+
+- the feed and notification lists (`/`, `/feed/`, its builtin queries, `/notification/` and its queries), every pager cursor (each 100th story), every user's and project's feed and profile, and every story page (`/feed/<key>/`);
+- the notification menu (`/notification/panel/`), after marking the N newest notifications of each viewer unread (`--unread`), since the dump has none unread;
+- `feed.query` and `feed.query_id` in every view (`data`, `text`, `html`, `html-summary`), their pagers, and `feed.query` filtered on every user and project, with an API token of each viewer;
+- `feed.for_email.query` and `feed.for_email.query_id` page by page;
+- "Mark All Read" (`/notification/clear/`).
+
+Before (`rust-port` 92ec081458, `--unread 15`):
+
+| Reason | URLs | Requests |
+|---|---|---|
+| rendered feed stories (`feed.query`/`feed.query_id` `text` and `html` views, and `feed.query` per user and project) | 81 | 324 |
+| tokens of projects the viewer can't see (`/feed/?projectPHIDs=`) | 3 | 9 |
+| a cursor the viewer can't load (a cursor on story 54, about D52, which emilio and valentin can't see) | 2 | 4 |
+| comments which may render links or embeds (the notification menu) | 1 | 2 |
+| total: 926 URLs, 3,704 requests | 87 | 339 |
+
+Ported:
+
+1. **`feed.query` and `feed.query_id` as text** (`apps/feed/src/text.rs`; `renderText()`): the primary transaction's `getTitleForFeed()` in the text target, for stories about revisions, commits, projects and applications, through the titles the feed pages use (`phab_app_differential::title`); handles by `getLinkName()` (users by user name, other objects by full name, restricted and unknown objects as PHP names them), values quoted, policies by `getFullName()` (global policies, "Members of Project: …", "Only User: …", "Custom Policy"). Buildables and applications, whose handles `phab-web` renders, come through a trait the server registers (`FeedTitleNames`). Stories are filtered by `story::load_visible()` with the caller as viewer, like the feed pages.
+2. **The notification menu's comments** (`notification_panel.rs`): PHP renders the comments of every loaded story first; Rust now renders them as `/notification/` does (`remarkup::render_phui` with the viewer, marks numbered across the menu), instead of leaving every comment with a link or a mention to PHP.
+3. **`feed.for_email.*` over commit stories** (`email/other.rs`): commit stories are filtered with revisions' by `story::load_visible()` (they count against `storyLimit` and move the cursor, without an event), instead of sending the first page to PHP.
+4. **`FeedPublisherWorker` on stories about commits and applications** (`push.rs`): loaded through `story::load_visible()` as the omnipotent viewer; applications this fork removed don't load (a permanent failure, as PHP's `loadFeedStory()`).
+
+Evidence:
+
+- `parity/writes/feed-text.json` (as admin) and `feed-text-alice.json` (as alice): 19 calls each over the real stories (pages of 100 by ID and by key, the application and failed-build stories, filters on users, a project and revisions): 17 same, 2 left to PHP (the `html` views), 0 DIFFERENT for each.
+- `parity/web-writes/notification-panel-alice.json`: alice's menu with every notification read, every one unread, and a comment mentioning her and linking a revision: 3 same.
+- `parity/workers/FeedPublisherWorker.json` (`worker-parity.py`): the 9 commit and application stories with and without a hook, and a story about a removed application: 19 same.
+- Scratch comparisons on the copy: `feed.query`/`feed.query_id` text for every page and user filter as the four viewers, 0 differences; the menu of all 88 users with notifications, each with 200 unread, 88 / 88 same.
+- `page-compare.py` `realdata` gained the feed-tail pages (application, commit and build stories, the feeds of the users with most notifications, project profiles, unread notifications).
+
+After (same copy and requests, plus the 12 `feed.for_email` pages):
+
+| Reason | URLs | Requests |
+|---|---|---|
+| no lando.url (`feed.for_email` on the copy, whose configuration has no `lando.url`) | 12 | 48 |
+| feed stories rendered as HTML (`html` and `html-summary` views) | 4 | 16 |
+| tokens of projects the viewer can't see | 3 | 9 |
+| a cursor the viewer can't load | 2 | 4 |
+| total: 938 URLs, 3,752 requests | 21 | 77 |
+
+Without the `feed.for_email` pages, which the copy's configuration sends to PHP: 339 requests left to PHP → 29.
+
+Checks (release build of 43a05f52fa): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1259 / 13 / 0 (1272: the 38 scenarios of `feed-text` and `feed-text-alice`, 34 same and 4 left to PHP), web-writes 2105 / 57 / 0 (2162: the 3 of `notification-panel-alice`), verdicts == scenarios. page-compare on a fresh fab73: alice 855 / 5 / 4, admin 917 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 447 / 0 / 4 (15 more pages, all same); on fab74 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2195 passed / 0 failed of 2195 announced, nginx routing ok, fmt and clippy clean.
+
+Sites in `fallback-sites.py` for the area: 154 → 165. The text view and the worker's new paths each keep their own refusals (an object policy, a handle `phab-web` doesn't render, a call without a user, comments on commits), where the old code had one site for all of them.
+
+What stays PHP's, and why:
+
+- The `html` and `html-summary` views of `feed.query` and `feed.query_id`: they render the pages' story views without a web viewer (dates without a time zone, no hovercards), which Rust has no code for; bots ask for text or data.
+- Text titles naming an object policy (`obj.*`), handles neither the feed nor `phab-web` renders, and calls without a user (`feed.query` from a public install's anonymous Conduit): PHP's.
+- Project feed filters naming projects the viewer can't see: the token layer is `wip/search-tail`'s.
+- A cursor on a story the viewer can't see: PHP's pager error, rare outside the census's synthetic cursors.
+- `feed.for_email` without `lando.url`: install configuration (production has it).
+- Story types this fork never writes (the legacy `PhabricatorFeedStory*` classes) and comments on commits in the worker.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
@@ -873,22 +935,23 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | by rule: auth | 1 | silent, MFA or lock override transactions (1) |
 | PHP fails | 1 | rule data PHP fails to decode (1) |
 
-### Feed and notifications (139 sites)
+### Feed and notifications (165 sites)
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|
-| other | 46 | feed story without transactions (3); feed story without an object (2); rendered feed stories (2); feed story with transactions of another object type (2); a notification query from the URI (1); unread notifications about objects other than revisions (1) |
-| malformed input | 35 | feed story data is not a dictionary (3); feed story with invalid transactions (3); feed.query with unusual filterPHIDs (2); invalid JSON in a column (2); an unusual URI (2); an unusual Bugzilla answer (2) |
-| not ported | 18 | handles Rust can't render (3); feed visibility of a transaction is not ported (3); feed stories Rust can't load (2); notification titles Rust doesn't render (1); feed stories Rust can't render (1); profile images PHP must cache (1) |
-| forwarded | 13 | <reason> (13) |
-| install config | 13 | a Celerity map Rust can't read (2); resources missing from the Celerity map (2); writes on a read-only install (2); an unusual bugzilla.timeout (2); an unusual bugzilla.url (2); no lando.url (1) |
-| pagers | 5 | more than a page of notifications (2); a cursor the viewer can't load (1); a cursor matching several stories (1); an empty email feed without cursor (1) |
-| visibility / policies | 3 | revision tags the viewer can't see (1); policies Rust can't render (1); capabilities Rust can't name (1) |
+| other | 48 | feed story without transactions (3); feed story without an object (2); feed story about objects other than revisions, commits, projects and applications (2); feed stories rendered as HTML (2); feed story with transactions of another object type (2); a notification query from the URI (1) |
+| malformed input | 35 | feed story data is not a dictionary (3); feed story with invalid transactions (3); feed.query with unusual filterPHIDs (2); an unusual Bugzilla answer (2); invalid JSON in a column (2); an unusual URI (2) |
+| not ported | 26 | feed title names an object whose handle is not ported (5); feed stories Rust can't render (3); handles Rust can't render (3); feed visibility of a transaction is not ported (3); feed stories Rust can't load (2); profile images PHP must cache (1) |
+| forwarded | 17 | <reason> (17) |
+| install config | 14 | writes on a read-only install (3); a Celerity map Rust can't read (2); resources missing from the Celerity map (2); an unusual bugzilla.timeout (2); an unusual bugzilla.url (2); no bugzilla.url (1) |
+| saved queries | 8 | saved query parameters not ported (3); unusual saved query parameters (2); a saved notification query (1); saved queries with a limit (1); functions in saved queries (1) |
+| pagers | 4 | a cursor the viewer can't load (1); more than a page of notifications (1); an empty email feed without cursor (1); a cursor matching several stories (1) |
+| pager edges | 4 | pager links Rust can't write (1); notifications before a cursor past one round (1); several cursors (1); invalid cursors or overheated queries (1) |
+| visibility / policies | 3 | policies Rust can't render (1); capabilities Rust can't name (1); revision tags the viewer can't see (1) |
 | query strings | 2 | query parameters (2) |
-| saved queries | 1 | a saved notification query (1) |
+| PHP fails | 2 | feed story which PHP fails to load (2) |
 | Ajax / workflow | 1 | a workflow request (1) |
 | by rule: auth | 1 | markup cached more than once (1) |
-| PHP fails | 1 | feed story which PHP fails to load (1) |
 
 ### Projects (109 sites)
 

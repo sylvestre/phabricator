@@ -144,7 +144,7 @@ Workflows (2026-12-22, `wip/workflows`): JX.Workflow dialogs of real pages: the 
 
 | Method | PHP status | Port | Note |
 |---|---|---|---|
-| `feed.query` | unstable | shadowed | new: read-only, the `data` view (rendered views go to PHP). |
+| `feed.query` | unstable | shadowed | new: read-only, the `data` and `text` views (`renderText()`: titles of revision, commit, project and application stories, handles by link name, policies by full name; `wip/feed-tail`); the `html` views, object policies, handles Rust doesn't render and calls without a user go to PHP. `parity/writes/feed-text*.json` |
 
 ### Files
 
@@ -194,7 +194,7 @@ Workflows (2026-12-22, `wip/workflows`): JX.Workflow dialogs of real pages: the 
 |---|---|---|---|
 | `bmoexternalaccount.search` | stable | shadowed |  |
 | `bugzilla.account.search` | stable | shadowed |  |
-| `feed.query_id` | unstable | shadowed |  |
+| `feed.query_id` | unstable | shadowed | the `data` and `text` views, as `feed.query` (`wip/feed-tail`) |
 | `policy.create` | stable | Rust |  |
 | `policy.query` | stable | shadowed |  |
 
@@ -209,7 +209,7 @@ Workflows (2026-12-22, `wip/workflows`): JX.Workflow dialogs of real pages: the 
 | Method | PHP status | Port | Note |
 |---|---|---|---|
 | `feed.for_email.query` | unstable | shadowed | bug summaries fetched with the API key in the `X-Bugzilla-API-Key` header (Bug 2096675) |
-| `feed.for_email.query_id` | unstable | shadowed | as `feed.for_email.query` |
+| `feed.for_email.query_id` | unstable | shadowed | as `feed.for_email.query`; commit stories count against the limit without an event (`wip/feed-tail`) |
 | `feed.for_email.status` | unstable | shadowed |  |
 | `feed.for_email.status_id` | unstable | shadowed |  |
 
@@ -627,7 +627,7 @@ Workflows (2026-12-22, `wip/workflows`): JX.Workflow dialogs of real pages: the 
 | Route | Controller | Port | Note |
 |---|---|---|---|
 | `/notification/[query/{queryKey}/]` | `PhabricatorNotificationListController` | partial | new: `all` and `unread`; saved queries and `?unread=` 421. Phabricator style (`notification_search.rs`, on `search_page.rs` and the panel's rendering): `all` and `unread`, PHP's page byte for byte, CSRF tokens and the brand aside, with the "Mark All Read" button and the comments of the loaded stories rendered first (their mentions' metadata); the notifications the panel doesn't render, more than a page of notifications, query strings and the chrome's fallbacks go to PHP Since 2026-12-21 (`wip/common-fallbacks`): the cursor pages and lists past 100 notifications in the Phabricator style, `?before=` as `PhabricatorNotificationQuery` pages it (its `loadPage()` keeps `chronologicalKey DESC`: the newest rows past the cursor, oldest first for the pager); a cursor which isn't one of the viewer's notifications stays PHP's. Named queries' pages of every list ignore plain parameters (kept in the pager's links). Since 2026-12-22 (`wip/logged-out-2`): `/notification/` gives logged-out visitors of a public install PHP's login page with the `next_uri` cookie when Rust login is on (PHP otherwise). |
-| `/notification/panel/` | `PhabricatorNotificationPanelController` | partial | the JSON of the notification menu of PHP's pages, byte for byte (`notification_panel.rs`): the ten newest notifications, with the feed builder's titles (`feed_builder::TitlePlan`: the stories `/feed/` draws, with the metadata of the links `DifferentialTransaction` and `PhabricatorAuditTransaction` render and throw away; `titles.expected` pins the revision ones down), dates in the viewer's zone and time format; phantom notifications PHP would discard (it writes), unread notifications about objects other than revisions, an uncached unread count, other stories and titles, comments which may render links or embeds, authors who are away or can't be reached, hidden tags and what `/search/hovercard/` leaves to PHP 421. `parity/ajax/notifications.json` |
+| `/notification/panel/` | `PhabricatorNotificationPanelController` | partial | the JSON of the notification menu of PHP's pages, byte for byte (`notification_panel.rs`): the ten newest notifications, with the feed builder's titles (`feed_builder::TitlePlan`: the stories `/feed/` draws, with the metadata of the links `DifferentialTransaction` and `PhabricatorAuditTransaction` render and throw away; `titles.expected` pins the revision ones down), dates in the viewer's zone and time format; phantom notifications PHP would discard (it writes), unread notifications about objects other than revisions, an uncached unread count, other stories and titles, comments the pages' remarkup leaves to PHP (comments are rendered as `/notification/` renders them since `wip/feed-tail`), authors who are away or can't be reached, hidden tags and what `/search/hovercard/` leaves to PHP 421. `parity/ajax/notifications.json` |
 | `/notification/clear/` | `PhabricatorNotificationClearController` | partial | write: the dialog (a Rust page), and form posts marking the notifications up to `chronoKey` read and clearing the unread count cache; workflow requests, links carrying a CSRF token and invalid tokens 421. `parity/web-writes/notifications-alice.json` (alice) Phabricator style (`notification_panel.rs`): PHP's page byte for byte, CSRF tokens and the brand aside: the dialog ("No notifications to mark as read.", or "Really mark all notifications as read?" with `chronoKey`) as a page; parameters other than `chronoKey` 421. |
 
 ### People (`PhabricatorPeopleApplication`)
@@ -813,6 +813,7 @@ What `phd start` launches, and the task classes of `phab-worker` which run witho
 | `PhabricatorRepositoryPullLocalDaemon` | `phab-worker pull-daemon` | partial | Git repositories observed over local paths, HTTP(S) and `git://`; the rest exit 3 |
 | `PhabricatorTriggerDaemon` | `phab-worker trigger-daemon` | partial | triggers (metronomic, one-time, never and daily routine clocks; schedule task action), the 25 garbage collectors, Calendar's reminder check; exits 3 on subscription or log triggers, Calendar reminders to send and `daemon.lock-log`. `parity/workers/garbage-collectors.json` (`bin/garbage collect` against `phab-worker garbage collect`) |
 | `bin/garbage collect` | `phab-worker garbage collect` | partial | batches with files in other storage engines than MySQL and local disk, or with transforms, and mail with attachments exit 3 |
+| `FeedPublisherWorker` | `phab-worker` | partial | loads the story as `loadFeedStory()` (revisions, projects, users; since `wip/feed-tail` commits and applications through the feed pages' filter as the omnipotent viewer) and queues a `FeedPublisherHTTPWorker` per `feed.http-hooks`; stories it can't load like PHP (other objects, comments on commits, transactions PHP throws on) exit 3; `parity/workers/FeedPublisherWorker.json` |
 | `FileDeletionWorker` | `phab-worker` | partial | files in MySQL or local disk storage, without transforms; `parity/workers/FileDeletionWorker.json` |
 | `DiffusionUpdateObjectAfterCommitWorker` | `phab-worker` | partial | closing a revision with the Git commit which lands it (`updateRevisionWithCommit()`): the commit's diff with its binary files, the comparison with the revision's diff (`changedPriorToCommitURI`), the `wrong` and `wrongbuilds` warnings, the update, the "has commit" edge and the close, with Herald and the publish tasks. Drafts (their first broadcast), `differential.close-on-accept`, commits Git or the file storage can't give as PHP does (failures, chunks, images, other engines), revisions without diffs, commits with audits, and what the editor leaves to PHP exit 3; `parity/workers/update-after-commit.json` |
 | `PhabricatorWorkerBulkJobCreateWorker`, `PhabricatorWorkerBulkJobTaskWorker` | – | not ported | bulk edits: arbitrary edit engine transactions on arbitrary objects |

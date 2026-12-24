@@ -18,11 +18,12 @@
 //! Ported: notifications about revisions whose titles name their author
 //! and the revision only, in the types `tests/oracle/titles.expected`
 //! pins down, by users who can be reached and aren't away, about
-//! revisions whose tags the viewer can see. Left to PHP (`421`):
+//! revisions whose tags the viewer can see, with the comments of the
+//! stories rendered (not shown) as on `/notification/`. Left to PHP (`421`):
 //! requests which aren't Ajax, notifications PHP would discard as
 //! phantoms (about objects the viewer can no longer see, which it marks
 //! read), an unread count PHP must cache, other stories and titles,
-//! comments which may render links or embeds, more than a page of
+//! comments the pages' remarkup leaves to PHP, more than a page of
 //! notifications to look through, and the viewers and installs
 //! `/search/hovercard/` leaves to PHP. The clear action writes for form
 //! posts with a valid CSRF token; workflow requests and links carrying a
@@ -181,32 +182,6 @@ async fn visible_revisions<S: WebState>(
     .into_iter()
     .map(|revision| (revision.phid.clone(), revision))
     .collect())
-}
-
-/// Whether PHP's feed engine renders `comment` without Javelin metadata,
-/// resources or behaviors: no mention, project tag, object reference,
-/// embed, link or Review Helper frontmatter, judged on the whole text
-/// (PHP renders a summary of it). Conservative: text which merely looks
-/// like one of those is refused too.
-pub(crate) fn is_inert_comment(comment: &str) -> bool {
-    const MARKERS: [&str; 9] = ["@", "#", "{", "}", "[", "]", "://", "mailto:", "---"];
-    if MARKERS.iter().any(|marker| comment.contains(marker)) {
-        return false;
-    }
-    let bytes = comment.as_bytes();
-    for (index, pair) in bytes.windows(2).enumerate() {
-        // Monograms (`D12`, `T3`, `rXYZ123`, `R2:abc`) have a letter
-        // followed by a digit.
-        if pair[0].is_ascii_alphabetic() && pair[1].is_ascii_digit() {
-            return false;
-        }
-        // Repository callsigns (`rXYZ`) start a word.
-        let starts_word = index == 0 || !bytes[index - 1].is_ascii_alphanumeric();
-        if starts_word && pair[0] == b'r' && pair[1].is_ascii_uppercase() {
-            return false;
-        }
-    }
-    true
 }
 
 /// A notification the panel shows.
@@ -684,15 +659,20 @@ pub(crate) async fn panel<S: WebState>(
     }
 
     let (shown, loaded) = load_notifications(state, &viewer).await?;
-    if loaded
+    // `loadAllFromRows()`: the comments of every loaded story, rendered
+    // (not shown) before the titles, as on `/notification/`
+    // ([`crate::notification_search`]): their mentions take the first
+    // metadata IDs of the answer.
+    let texts: Vec<&str> = loaded
         .iter()
-        .flat_map(|story| &story.comments)
-        .any(|comment| !is_inert_comment(comment))
-    {
-        return Err(PageError::Fallback(
-            "comments which may render links or embeds",
-        ));
-    }
+        .flat_map(|story| {
+            story
+                .comments
+                .iter()
+                .map(|text| crate::feed_builder::summarize(text))
+        })
+        .collect();
+    let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
     let notifications = shown
         .iter()
         .map(|(story, unread)| notification(story, *unread))
@@ -706,6 +686,7 @@ pub(crate) async fn panel<S: WebState>(
     };
 
     let mut resources = Resources::new(block);
+    crate::remarkup::number_all_marks(&mut resources, &mut markup, None);
     let mut rendered = String::new();
     for item in &notifications {
         rendered.push_str(&render_notification(&mut resources, item, &shared)?);
@@ -994,30 +975,6 @@ mod tests {
 
     use super::*;
     use crate::hovercard::Handle;
-
-    #[test]
-    fn plain_comments_are_inert() {
-        assert!(is_inert_comment("Looks good to me, thanks!"));
-        assert!(is_inert_comment(
-            "Fixed in the next version.\n\n**Nit**: rename it."
-        ));
-        for comment in [
-            "cc @alice",
-            "See D12.",
-            "Like T3",
-            "see rMOZ",
-            "{F12}",
-            "[[ wiki ]]",
-            "https://example.com",
-            "#project",
-            "---\nreviewhelper:\n---",
-            "mailto:a",
-        ] {
-            assert!(!is_inert_comment(comment), "{comment}");
-        }
-        // Words which merely contain an uppercase letter after an "r".
-        assert!(is_inert_comment("our Rust code"));
-    }
 
     #[test]
     fn datetimes_are_formatted_like_php() {

@@ -188,10 +188,13 @@ SPEC = importlib.util.spec_from_file_location(
 WP = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(WP)
 
-RUST = "phabricator-phab-rust-1"
-RUST_WORKER = f"docker exec {RUST} phab-worker --once --id {{id}}"
-RUST_REPOSITORY = f"docker exec {RUST} phab-worker repository {{args}}"
-RUST_TOOL = f"docker exec {RUST} phab-worker {{tool}} {{args}}"
+# On a parity copy (`parity-copy.sh`'s env.sh), its Rust container, whose
+# deployed binaries are in /opt/fab.
+RUST = os.environ.get("PHAB_COMPARE_RUST", "phabricator-phab-rust-1")
+WORKER = "/opt/fab/phab-worker" if os.environ.get("PARITY_COPY") else "phab-worker"
+RUST_WORKER = f"docker exec {RUST} {WORKER} --once --id {{id}}"
+RUST_REPOSITORY = f"docker exec {RUST} {WORKER} repository {{args}}"
+RUST_TOOL = f"docker exec {RUST} {WORKER} {{tool}} {{args}}"
 # `phab-worker --once`: the handler left the task to PHP.
 DECLINED = 3
 # Columns of the task's own row which depend on how it was leased.

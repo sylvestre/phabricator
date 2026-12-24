@@ -311,7 +311,7 @@ async fn rejects_cursors_and_views_like_php() {
         (vec![], json!({"limit": 100, "after": null, "before": null}))
     );
     assert!(matches!(
-        query(&context, "view=text").await,
+        query(&context, "view=html").await,
         Response::Fallback(_)
     ));
     assert!(matches!(
@@ -539,6 +539,87 @@ async fn feed_query_rejects_cursors_and_views_like_php() {
     );
     assert!(matches!(
         call_method(&context, "feed.query", "view=html").await,
+        Response::Fallback(_)
+    ));
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn renders_stories_as_text() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    add_stories(&test_db).await;
+
+    // Alice has no user row: her handle is an unknown object.
+    let envelope = answer(&context, "view=text&limit=1").await;
+    assert_eq!(
+        envelope.result,
+        json!({
+            "data": [{
+                "id": "1",
+                "phid": "PHID-STRY-1",
+                "class": STORY,
+                "epoch": EPOCH,
+                "authorPHID": "PHID-USER-alice",
+                "chronologicalKey": chronological_key(1).to_string(),
+                "objectPHID": "PHID-DREV-open",
+                "text": "Unknown Object (User) accepted D1: a.",
+            }],
+            // max(1, "1") returns the integer.
+            "cursor": {"limit": 1, "after": "1", "before": null},
+        })
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, \
+               isApproved, accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)",
+        )
+        .await;
+    let texts: Vec<Value> = answer(&context, "view=text").await.result["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|story| story["text"].clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            json!("alice accepted D1: a."),
+            json!("alice closed D1: a."),
+            json!("alice abandoned D1: a."),
+        ]
+    );
+    let envelope = feed_query(&context, "view=text&limit=1").await;
+    assert_eq!(
+        envelope.result,
+        json!({
+            "PHID-STRY-7": {
+                "class": STORY,
+                "epoch": EPOCH,
+                "authorPHID": "PHID-USER-alice",
+                "chronologicalKey": chronological_key(7).to_string(),
+                "objectPHID": "PHID-DREV-open",
+                "text": "alice abandoned D1: a.",
+            },
+        })
+    );
+
+    // A title naming an object the feed crate doesn't load goes to PHP
+    // without the pages' handles.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_transaction SET \
+               transactionType = 'harbormaster:buildable', newValue = '\"failed\"', \
+               metadata = '{\"harbormaster:buildablePHID\":\"PHID-HMBB-1\"}' \
+             WHERE phid = 'PHID-XACT-DREV-7'",
+        )
+        .await;
+    assert!(matches!(
+        call_method(&context, "feed.query", "view=text&limit=1").await,
         Response::Fallback(_)
     ));
 

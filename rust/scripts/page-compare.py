@@ -1506,6 +1506,20 @@ HERALD_TAIL_PAGES = [f"/H{id}" for id in range(201, 209)] + [
     f"/herald/transcript/{id}/" for id in range(9001, 9007)] + [
     "/herald/transcript/9005/fields/", "/herald/transcript/9006/fields/"]
 REALDATA_PAGES += HERALD_TAIL_PAGES
+# `wip/feed-tail`: the stories whose text feed.query now renders
+# (applications' policies, commits, failed builds), the feeds of the users
+# with the most notifications, project profiles and the unread
+# notifications.
+FEED_TAIL_PAGES = [f"/feed/{key}/" for key in (
+    "6496932462400408921", "6528173616811350796", "7709175074957792694",
+    "7709175092066811416", "7710881968825828876")] + [
+    f"/feed/?userPHIDs={phid}" for phid in (
+        "PHID-USER-fif5kbialmk5jf3cg56r", "PHID-USER-w6q5l3kaxetnw3ll5gbd",
+        "PHID-USER-z2iwsx5hy5bhy65l3quz", "PHID-USER-kxlbw73w3gsykpyegwne",
+        "PHID-USER-kt4yrzahq5gfksa6ubo5")] + [
+    f"/project/profile/{id}/" for id in range(1, 7)] + [
+    "/notification/query/unread/", "/feed/query/projects/"]
+REALDATA_PAGES += [page for page in FEED_TAIL_PAGES if page not in REALDATA_PAGES]
 # `wip/harbormaster-tail`: builds and buildables with their commands,
 # plans with behaviors, statuses and policies changed, a new plan, steps
 # of other implementations and targets of a deleted step, seeded through

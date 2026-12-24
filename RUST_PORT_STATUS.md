@@ -8435,3 +8435,32 @@ policies" family of the fallback audit, ranked by what rendered pages make brows
   corpus as alice: 1,147 same / 229 PHP / 0 DIFFERENT (674 / 702 before); 851 emoji prefixes same.
   Workspace tests with MySQL 2192 passed / 0 failed (2192 announced), nginx routing ok, fmt and
   clippy clean.
+
+## 2026-12-24 (Feed and notifications)
+Branch `wip/feed-tail`, from `rust-port` 92ec081458. Census with `fallback-sweep.py --feed
+--unread 15` (lists, pagers, user and project feeds, every story page, the notification menu with
+unread notifications, `feed.query`/`feed.query_id` in every view and filter, `feed.for_email.*`
+page by page, as alice, admin, emilio and valentin); rust/FALLBACK_AUDIT.md has the tables.
+
+- **`feed.query` and `feed.query_id` as text** (`renderText()`): titles of revision, commit,
+  project and application stories in the text target, handles by link name, policies by full
+  name; buildables and applications through `phab-web` (`FeedTitleNames`). `html` views, object
+  policies, other handles and calls without a user 421.
+- **Notification menu**: the comments of the loaded stories rendered as `/notification/` does,
+  instead of leaving links and mentions to PHP.
+- **`feed.for_email.*`**: commit stories counted against the limit (no event), instead of
+  leaving the first page to PHP.
+- **`FeedPublisherWorker`**: stories about commits and applications.
+- **Census**: 339 requests left to PHP of 3,704 → 29 (project tokens the viewer can't see, a
+  cursor on a story hidden from two viewers, the `html` views), plus 48 `feed.for_email`
+  requests the copy's configuration (no `lando.url`) sends to PHP.
+- **Parity**: `parity/writes/feed-text.json` and `feed-text-alice.json` (17 same, 2 PHP's, 0
+  DIFFERENT each), `parity/web-writes/notification-panel-alice.json` (3 same),
+  `parity/workers/FeedPublisherWorker.json` (19 same); scratch runs over every user filter (0
+  differences) and the menu of all 88 users with notifications (88 / 88 same).
+- Shared files touched: `apps/feed/src/story.rs` (`APPLICATIONS`), `apps/feed/src/handles.rs`
+  (short and full names, commits as title handles), `phab-web/src/harbormaster/mod.rs`
+  (`Scope::for_user`), `phab-web/src/{ai_change,timeline}.rs` (patterns),
+  `bins/phab-server/src/main.rs`, `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `scripts/worker-parity.py` (the copy's Rust container).
+- Checks (release build of 43a05f52fa): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1259 / 13 / 0 (1272: the 38 scenarios of `feed-text` and `feed-text-alice`, 34 same and 4 left to PHP), web-writes 2105 / 57 / 0 (2162: the 3 of `notification-panel-alice`), verdicts == scenarios. page-compare on a fresh fab73: alice 855 / 5 / 4, admin 917 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 447 / 0 / 4 (15 more pages, all same); on fab74 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2195 passed / 0 failed of 2195 announced, nginx routing ok, fmt and clippy clean.

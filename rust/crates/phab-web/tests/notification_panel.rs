@@ -331,11 +331,18 @@ async fn the_panel_renders_like_php() {
             chronological_key(3)
         ))
         .await;
-    let response = panel(&test_db).await;
+    // PHP renders it (not shown) before the titles: the mention's
+    // hovercard takes the first metadata ID.
+    let body = text(panel(&test_db).await).await;
+    let answer: Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("an Ajax answer"))
+            .expect("JSON");
     assert_eq!(
-        fallback(&response),
-        Some("comments which may render links or embeds")
+        answer["javelin_metadata"][0],
+        json!({"hovercardSpec": {"objectPHID": "PHID-USER-alice"}}),
+        "{body}"
     );
+    assert!(body.contains("added a comment to"), "{body}");
     test_db
         .execute(
             "UPDATE `{ns}_differential`.differential_transaction_comment SET content = 'Thanks'",

@@ -26,6 +26,7 @@ const DATABASES: &[&str] = &[
     "spaces",
     "conduit",
     "application",
+    "audit",
 ];
 const EPOCH: u64 = 1_700_000_000;
 const NOW: i64 = 1_700_000_000;
@@ -1277,6 +1278,89 @@ async fn counts_project_and_application_stories() {
     );
     let page = query(&context, method, "after=7").await;
     assert_eq!(page["cursor"], json!({"limit": 100, "after": 8}));
+}
+
+#[tokio::test]
+async fn counts_commit_stories() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let commits = "`{ns}_audit`.audit_transaction";
+    add_transaction(
+        &test_db,
+        11,
+        "PHID-DREV-1",
+        ALICE,
+        "differential.revision.abandon",
+        "null",
+        "true",
+        "{}",
+        None,
+    )
+    .await;
+    add_story(&test_db, 1, "PHID-DREV-1", ALICE, &[11]).await;
+    // 2: a commit imported: shown in feed, but not emailed.
+    add_other_transaction(
+        &test_db,
+        commits,
+        "PHID-XACT-CMIT-2",
+        "PHID-CMIT-git",
+        "audit:commit",
+        "null",
+        r#"{"authorPHID":"PHID-USER-alice","summary":"s"}"#,
+        "{}",
+    )
+    .await;
+    add_other_story(&test_db, 2, "PHID-CMIT-git", "PHID-XACT-CMIT-2").await;
+    // 3: a commit which doesn't exist: the story doesn't load.
+    add_other_transaction(
+        &test_db,
+        commits,
+        "PHID-XACT-CMIT-3",
+        "PHID-CMIT-gone",
+        "audit:commit",
+        "null",
+        r#"{"authorPHID":"PHID-USER-alice","summary":"s"}"#,
+        "{}",
+    )
+    .await;
+    add_other_story(&test_db, 3, "PHID-CMIT-gone", "PHID-XACT-CMIT-3").await;
+    add_transaction(
+        &test_db,
+        41,
+        "PHID-DREV-1",
+        ALICE,
+        "differential.revision.reclaim",
+        "null",
+        "true",
+        "{}",
+        None,
+    )
+    .await;
+    add_story(&test_db, 4, "PHID-DREV-1", ALICE, &[41]).await;
+
+    let method = "feed.for_email.query_id";
+    let feed_ids = |page: &Value| -> Vec<u64> {
+        page["data"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["feedId"].as_u64().unwrap())
+            .collect()
+    };
+    // Stories 1 and 2 fill the page; the commit's has no event.
+    let page = query(&context, method, "storyLimit=2").await;
+    assert_eq!(feed_ids(&page), vec![1]);
+    assert_eq!(page["cursor"], json!({"limit": 2, "after": 2}));
+    // Story 3 doesn't count.
+    let page = query(&context, method, "storyLimit=1&after=2").await;
+    assert_eq!(feed_ids(&page), vec![4]);
+    assert_eq!(page["cursor"], json!({"limit": 1, "after": 4}));
+    let page = query(&context, "feed.for_email.query", "storyLimit=2").await;
+    assert_eq!(
+        page["cursor"],
+        json!({"limit": 2, "after": key(2).to_string()})
+    );
 }
 
 #[tokio::test]
