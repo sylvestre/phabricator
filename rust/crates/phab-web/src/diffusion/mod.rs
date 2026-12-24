@@ -380,9 +380,11 @@ impl Context {
 
     /// `getCommit()`: the symbolic commit, or the stable one.
     async fn commit(&self) -> Result<String, PageError> {
+        // `getCommit()`: a falsy symbolic commit ("" or "0") falls back to
+        // the stable commit.
         match &self.commit {
-            Some(commit) => Ok(commit.clone()),
-            None => Ok(self.stable().await?.hash),
+            Some(commit) if phab_core::php::is_truthy_str(commit) => Ok(commit.clone()),
+            _ => Ok(self.stable().await?.hash),
         }
     }
 
