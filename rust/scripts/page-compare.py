@@ -1628,6 +1628,10 @@ DASHBOARD_PAGES = [
     f"/W{id}" for id in range(1, 86)
 ] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)]
 
+# The dump's home menu items left to PHP before `wip/dashboards-tail-2`
+# (as admin): the builtin home page item and the forms of the Diviner and
+# Pholio items.
+REALDATA_PAGES += ["/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/"]
 
 # `wip/system-tail`: object names and the header's search box's jumps to
 # files, Herald rules, buildables and panels (and the monograms of types
