@@ -6680,9 +6680,24 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Archived projects and timelines with other transactions are PHP's.
+    // Archived projects are PHP's.
     let response = get(&test_db, "/project/manage/2/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "archived projects");
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn project_histories_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project_slug (projectPHID, slug, dateCreated, \
+               dateModified) VALUES ('PHID-PROJ-alpha', 'alpha', 1, 1)",
+        )
+        .await;
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
@@ -6717,8 +6732,8 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
         &[
             r#"</a> renamed this project from <span class="phui-timeline-value">Alpha</span> to <span class="phui-timeline-value">Alpha &lt;i&gt;</span>."#,
             r#"</a> changed project hashtags, added <span class="phui-timeline-value">#first</span>, <span class="phui-timeline-value">#a&amp;b</span>; removed <span class="phui-timeline-value">#old</span>."#,
-            r#"</a> activated this project."#,
-            r#"</a> locked this project's membership."#,
+            "</a> activated this project.",
+            "</a> locked this project's membership.",
             r#"</a> edited Description. <a href="/transactions/detail/PHID-XACT-PROJ-descr001/" data-sigil="workflow">(Show Details)</a>"#,
             "fa-check",
             "fa-tag",

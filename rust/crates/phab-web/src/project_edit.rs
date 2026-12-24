@@ -10,15 +10,18 @@
 //! `std:project:internal:description`, `icon`, `color`, `slugs`,
 //! `policy.view`, `policy.edit`, `policy.join`), so the replay of a post
 //! Rust leaves to PHP is PHP's own form post. Rust writes the name, icon,
-//! color, hashtags and policies (known policies the viewer keeps, as
-//! `validatePolicyTransaction()` checks them; the join policy unchecked,
-//! as PHP); PHP's other transactions have no effect when their values
-//! didn't change, and are dropped as `setContinueOnNoEffect()` does. Left
-//! to PHP (`421`, before writing): changes to the description, policies
-//! which would exclude the viewer, object and custom policies but for the
-//! join policy, values the form doesn't offer, invalid CSRF tokens,
-//! the form of milestones, subprojects, parents and archived projects,
-//! projects the viewer can't edit, installs with custom fields, subtypes,
+//! color, hashtags, description (read as `getStr()` reads it, CRLF lines
+//! made LF; emptied, its row deleted) and policies (known policies the
+//! viewer keeps, as `validatePolicyTransaction()` checks them; the join
+//! policy unchecked, as PHP); PHP's other transactions have no effect when
+//! their values didn't change, and are dropped as `setContinueOnNoEffect()`
+//! does. Root projects the viewer can't edit get PHP's policy exception.
+//! Left to PHP (`421`, before writing): policies which would exclude the
+//! viewer, object and custom policies but for the join policy, a new view
+//! policy of a project with files whose secrets PHP scrambles, values the
+//! form doesn't offer, invalid CSRF tokens, the form of milestones,
+//! subprojects, parents and archived projects, the subprojects and
+//! milestones the viewer can't edit, installs with custom fields, subtypes,
 //! spaces or configured project forms, a subproject whose parent the
 //! viewer watches, and every edit the editor leaves to PHP, which includes
 //! the validation errors PHP shows on the form but those of a rename

@@ -452,30 +452,7 @@ fn title(
             "fa-pencil"
         }
         _ if crate::project_manage::is_policy(kind) => {
-            let what = match kind {
-                "core:view-policy" => "visibility",
-                "core:edit-policy" => "edit policy",
-                _ => "join policy",
-            };
-            let link = |value: &Value| -> Result<String, PageError> {
-                value
-                    .as_str()
-                    .and_then(|policy| policies.get(policy))
-                    .cloned()
-                    .ok_or(PageError::Fallback("policies Rust can't describe"))
-            };
-            if transaction.metadata_flag("core.create") {
-                pieces.push(Piece::Html(format!(
-                    " created this object with {what} \"{}\".",
-                    link(new)?
-                )));
-            } else {
-                pieces.push(Piece::Html(format!(
-                    " changed the {what} from \"{}\" to \"{}\".",
-                    link(old)?,
-                    link(new)?
-                )));
-            }
+            pieces.push(policy_title(transaction, policies)?);
             "fa-lock"
         }
         "core:edge" => {
@@ -542,6 +519,35 @@ fn title(
         _ => return Err(PageError::Fallback("a project transaction not ported")),
     };
     Ok((icon, None, pieces))
+}
+
+/// The title of a policy transaction, after its author.
+fn policy_title(
+    transaction: &Transaction,
+    policies: &HashMap<String, String>,
+) -> Result<Piece, PageError> {
+    let what = match transaction.transaction_type.as_str() {
+        "core:view-policy" => "visibility",
+        "core:edit-policy" => "edit policy",
+        _ => "join policy",
+    };
+    let link = |value: &Value| -> Result<String, PageError> {
+        value
+            .as_str()
+            .and_then(|policy| policies.get(policy))
+            .cloned()
+            .ok_or(PageError::Fallback("policies Rust can't describe"))
+    };
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    Ok(Piece::Html(if transaction.metadata_flag("core.create") {
+        format!(" created this object with {what} \"{}\".", link(new)?)
+    } else {
+        format!(
+            " changed the {what} from \"{}\" to \"{}\".",
+            link(old)?,
+            link(new)?
+        )
+    }))
 }
 
 /// The title of a hashtag transaction, after its author
