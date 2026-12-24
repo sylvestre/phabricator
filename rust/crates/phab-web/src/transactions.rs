@@ -108,6 +108,17 @@ pub(crate) fn in_workflow(request: &LoginRequest, error: PageError) -> PageError
     }
 }
 
+/// A logged-out visitor of a public install (the controllers which
+/// `shouldAllowPublic()`: details, raw comments, histories and policy
+/// rules): their dialogs and the pages of the Phabricator style, as for
+/// users; the modern style is PHP's.
+fn visitor_style(viewer: &WebUser, style: crate::style::Style) -> Result<(), PageError> {
+    if viewer.is_anonymous() && style != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("logged out"));
+    }
+    Ok(())
+}
+
 /// Posts which aren't workflow requests: PHP renders them as the pages,
 /// which Rust only draws for `GET`.
 fn require_get(method: &Method) -> Result<(), PageError> {
@@ -601,12 +612,13 @@ async fn detail_phabricator<S: WebState>(
 /// PHP's timelines.
 pub(crate) async fn detail<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    visitor_style(&viewer, style)?;
     let query = uri.query().map(str::to_owned);
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return detail_phabricator(
@@ -652,28 +664,14 @@ pub(crate) async fn detail<S: WebState>(
 /// PHP's timelines.
 pub(crate) async fn history<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    visitor_style(&viewer, style)?;
     let query = uri.query().map(str::to_owned);
-    // A logged-out visitor (`shouldAllowPublic()`): the policy exception
-    // of a revision they can't see, which the transaction query raises
-    // (the login page); the history of a comment they see is PHP's, as
-    // are workflows, the modern style and PHP's 404s.
-    if viewer.is_anonymous() {
-        if style != crate::style::Style::Phabricator
-            || workflow_request(method.clone(), uri.clone(), headers.clone(), &body).is_some()
-        {
-            return Err(PageError::Fallback("logged out"));
-        }
-        require_get(&method)?;
-        plain_request(query.as_deref())?;
-        load(state.as_ref(), &viewer, &phid).await?;
-        return Err(PageError::Fallback("logged out"));
-    }
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return history_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
             .await
@@ -853,12 +851,13 @@ pub(crate) struct RawPage {
 /// of the comment.
 pub(crate) async fn raw<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    visitor_style(&viewer, style)?;
     let query = uri.query().map(str::to_owned);
     if let Some(request) = workflow_request(method.clone(), uri.clone(), headers.clone(), &body) {
         return raw_phabricator(state.as_ref(), &viewer, (&headers, Some(&request)), &phid)
@@ -899,7 +898,7 @@ pub(crate) struct EditPage {
 /// conversations are never locked.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
@@ -937,7 +936,7 @@ pub(crate) async fn edit<S: WebState>(
 /// confirmation of removing the comment, which PHP does.
 pub(crate) async fn remove<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
@@ -1021,7 +1020,7 @@ fn quote_text(content: &str, author: &str, reference: Option<&str>) -> String {
 /// comment quoted for a comment form, as `{"quoteText": ...}`.
 pub(crate) async fn quote<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
@@ -1157,12 +1156,13 @@ async fn load_application_transaction<S: WebState>(
 /// go to PHP.
 pub(crate) async fn value<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    visitor_style(&viewer, style)?;
     let query = uri.query().map(str::to_owned);
     let workflow = workflow_request(method.clone(), uri.clone(), headers.clone(), &body);
     if let Some(request) = &workflow {
