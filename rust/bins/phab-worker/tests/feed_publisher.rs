@@ -23,6 +23,8 @@ const DATABASES: &[&str] = &[
     "repository",
     "project",
     "user",
+    "audit",
+    "application",
 ];
 const EPOCH: u64 = 1_700_000_000;
 
@@ -488,6 +490,87 @@ async fn uninstalled_applications_hide_their_stories() {
     assert_archived(&fixture.run(uninstalled, id).await, "1");
     let id = fixture.schedule(&json!({"key": key(9)}), 2000).await;
     assert_archived(&fixture.run(Config::default(), id).await, "0");
+    fixture.finish().await;
+}
+
+/// Stories about commits and applications load as the feed pages load
+/// them, as the omnipotent viewer.
+#[tokio::test]
+async fn loads_commit_and_application_stories() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, versionControlSystem, \
+               details, dateCreated, dateModified, viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-git', 'mozilla-central', 'git', '{}', 1, 1, 'no-one', 'admin', \
+               'admin'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
+             (1, 1, 'PHID-CMIT-git', 'abcdef0123', 1, 'none', 's', 15)",
+        )
+        .await;
+    let imported = r#"{"authorPHID":"PHID-USER-alice","summary":"s"}"#;
+    // 1: a commit hidden from everyone.
+    fixture
+        .transaction(
+            "audit`.`audit_transaction",
+            "PHID-XACT-CMIT-1",
+            "PHID-CMIT-git",
+            "audit:commit",
+            ("null", imported),
+            "{}",
+        )
+        .await;
+    fixture
+        .story(1, "PHID-CMIT-git", &["PHID-XACT-CMIT-1"], None)
+        .await;
+    // 2: a commit which doesn't exist.
+    fixture
+        .transaction(
+            "audit`.`audit_transaction",
+            "PHID-XACT-CMIT-2",
+            "PHID-CMIT-gone",
+            "audit:commit",
+            ("null", imported),
+            "{}",
+        )
+        .await;
+    fixture
+        .story(2, "PHID-CMIT-gone", &["PHID-XACT-CMIT-2"], None)
+        .await;
+    // 3: an application's policy. 4: an application this fork removed.
+    for (story, application) in [
+        (3, "PhabricatorDifferentialApplication"),
+        (4, "PhabricatorManiphestApplication"),
+    ] {
+        let transaction = format!("PHID-XACT-APPS-{story}");
+        let object = format!("PHID-APPS-{application}");
+        fixture
+            .transaction(
+                "application`.`application_applicationtransaction",
+                &transaction,
+                &object,
+                "application.policy",
+                ("\"users\"", "\"admin\""),
+                r#"{"capability.name":"view"}"#,
+            )
+            .await;
+        fixture.story(story, &object, &[&transaction], None).await;
+    }
+    for (story, result, queued) in [(1, "0", 1), (2, "1", 0), (3, "0", 1), (4, "1", 0)] {
+        let id = fixture.schedule(&json!({"key": key(story)}), 2000).await;
+        let archived = fixture.run(hooks(&["http://hook.test/"]), id).await;
+        assert_archived(&archived, result);
+        let others = fixture.other_tasks(id).await;
+        assert_eq!(others.len(), queued, "story {story}");
+        fixture
+            .test_db
+            .execute("DELETE FROM `{ns}_worker`.worker_activetask")
+            .await;
+    }
     fixture.finish().await;
 }
 

@@ -22,48 +22,6 @@ use super::store::strict_text;
 use super::{Fail, Result};
 use crate::story::{self, StoryRow, TRANSACTION_STORY, Unported, VisibleStory};
 
-/// The applications of this fork (`PhabricatorApplication::
-/// getAllApplications()`): an application story whose object isn't one of
-/// them can't load.
-const APPLICATIONS: &[&str] = &[
-    "PhabricatorAlmanacApplication",
-    "PhabricatorApplicationsApplication",
-    "PhabricatorAuditApplication",
-    "PhabricatorAuthApplication",
-    "PhabricatorCalendarApplication",
-    "PhabricatorCelerityApplication",
-    "PhabricatorConduitApplication",
-    "PhabricatorConfigApplication",
-    "PhabricatorDaemonsApplication",
-    "PhabricatorDashboardApplication",
-    "PhabricatorDifferentialApplication",
-    "PhabricatorDiffusionApplication",
-    "PhabricatorFavoritesApplication",
-    "PhabricatorFeedApplication",
-    "PhabricatorFilesApplication",
-    "PhabricatorFlagsApplication",
-    "PhabricatorHarbormasterApplication",
-    "PhabricatorHelpApplication",
-    "PhabricatorHeraldApplication",
-    "PhabricatorHomeApplication",
-    "PhabricatorMetaMTAApplication",
-    "PhabricatorNotificationsApplication",
-    "PhabricatorPassphraseApplication",
-    "PhabricatorPeopleApplication",
-    "PhabricatorPolicyApplication",
-    "PhabricatorProjectApplication",
-    "PhabricatorReviewHelperApplication",
-    "PhabricatorSearchApplication",
-    "PhabricatorSettingsApplication",
-    "PhabricatorSpacesApplication",
-    "PhabricatorSubscriptionsApplication",
-    "PhabricatorSupportApplication",
-    "PhabricatorSystemApplication",
-    "PhabricatorTestApplication",
-    "PhabricatorTransactionsApplication",
-    "PhabricatorTypeaheadApplication",
-];
-
 /// `PhabricatorProjectSilencedEdgeType`.
 const PROJECT_SILENCED: i64 = 61;
 
@@ -220,7 +178,7 @@ async fn object_loads(
     object: &Phid,
 ) -> Result<bool> {
     match kind {
-        Kind::Application => Ok(APPLICATIONS
+        Kind::Application => Ok(story::APPLICATIONS
             .iter()
             .any(|class| object.as_str().strip_prefix("PHID-APPS-") == Some(class))),
         Kind::Project => Ok(super::store::load_project(database, config, now, object)

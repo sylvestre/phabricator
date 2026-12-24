@@ -7,10 +7,12 @@
 //! `willFilterPage()` drop it: its class doesn't exist, an object it needs
 //! doesn't load (`PhabricatorObjectQuery`), or none of its transactions shows
 //! in feed (`isVisibleInFeed()`). This is ported for stories about
-//! revisions, projects and users; any other story is
+//! revisions, projects and users, and for stories about commits and
+//! applications through [`story::load_visible()`] (the filter of the feed
+//! pages, as the omnipotent viewer); any other story is
 //! [`StoryError::Unsupported`], and so is a story on which PHP would throw
 //! instead of answering (the transaction handles of malformed values, a
-//! comment transaction without its comment).
+//! comment transaction without its comment, any comment on a commit).
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +24,7 @@ use phab_db::{Database, DbError, edges, rows};
 use phab_policy::{ApplicationPolicies, Viewer, application};
 use serde_json::Value;
 
-use crate::story::{StoryError, StoryRow, TRANSACTION_STORY};
+use crate::story::{self, StoryError, StoryRow, TRANSACTION_STORY, Unported};
 
 /// The objects a story can be about, with where their transactions are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,6 +311,56 @@ fn needs(row: &StoryRow) -> Result<Option<Needs>, StoryError> {
     }))
 }
 
+/// The type of a story's object when it is a commit or an application,
+/// whose stories [`loaded_story()`] loads.
+fn loaded_object_type(row: &StoryRow) -> Option<PhidType> {
+    let object = row.story_data.get("objectPHID")?.as_str()?;
+    let phid_type = Phid::new(object).phid_type();
+    matches!(phid_type, PhidType::COMMIT | PhidType::APPLICATION).then_some(phid_type)
+}
+
+/// A story about a commit or an application as the omnipotent viewer
+/// loads it: [`story::load_visible()`] drops it when an object it needs
+/// doesn't load and when none of its transactions shows in feed. A
+/// transaction PHP would throw on, and comments (whose markup
+/// `loadAllFromRows()` reads), are PHP's.
+async fn loaded_story(
+    database: &Database,
+    config: &Config,
+    row: StoryRow,
+    phid_type: PhidType,
+    now: i64,
+) -> Result<Option<StoryRow>, StoryError> {
+    // `PhabricatorObjectQuery` skips the types of uninstalled applications.
+    let installed = application::application_for_phid_type(phid_type)
+        .is_none_or(|class| ApplicationPolicies::from_config(config).is_installed(class));
+    if !installed {
+        return Ok(None);
+    }
+    let stories = story::load_visible(
+        database,
+        config,
+        &Viewer::omnipotent(),
+        vec![row],
+        now,
+        Unported::Fail,
+    )
+    .await?;
+    let Some(found) = stories.visible.into_iter().next() else {
+        return Ok(None);
+    };
+    if !found
+        .transactions
+        .iter()
+        .all(|(transaction, _)| loads_without_throwing(transaction, None))
+    {
+        return Err(StoryError::Unsupported(
+            "feed story which PHP fails to load",
+        ));
+    }
+    Ok(Some(found.row))
+}
+
 /// `loadFeedStory()` without its exception: the story with chronological
 /// key `key` if the omnipotent viewer loads it, `None` if PHP finds none.
 pub async fn load_feed_story(
@@ -326,6 +378,9 @@ pub async fn load_feed_story(
     // subclass of `PhabricatorFeedStory`.
     if !row.story_type.eq_ignore_ascii_case(TRANSACTION_STORY) {
         return Ok(None);
+    }
+    if let Some(phid_type) = loaded_object_type(&row) {
+        return loaded_story(database, config, row, phid_type, now).await;
     }
     let Some(needs) = needs(&row)? else {
         return Ok(None);

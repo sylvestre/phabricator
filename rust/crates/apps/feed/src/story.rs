@@ -19,6 +19,48 @@ use thiserror::Error;
 /// as PHP drops rows whose class does not exist.
 pub const TRANSACTION_STORY: &str = "PhabricatorApplicationTransactionFeedStory";
 
+/// The applications of this fork (`PhabricatorApplication::
+/// getAllApplications()`): an application story whose object isn't one of
+/// them can't load.
+pub const APPLICATIONS: &[&str] = &[
+    "PhabricatorAlmanacApplication",
+    "PhabricatorApplicationsApplication",
+    "PhabricatorAuditApplication",
+    "PhabricatorAuthApplication",
+    "PhabricatorCalendarApplication",
+    "PhabricatorCelerityApplication",
+    "PhabricatorConduitApplication",
+    "PhabricatorConfigApplication",
+    "PhabricatorDaemonsApplication",
+    "PhabricatorDashboardApplication",
+    "PhabricatorDifferentialApplication",
+    "PhabricatorDiffusionApplication",
+    "PhabricatorFavoritesApplication",
+    "PhabricatorFeedApplication",
+    "PhabricatorFilesApplication",
+    "PhabricatorFlagsApplication",
+    "PhabricatorHarbormasterApplication",
+    "PhabricatorHelpApplication",
+    "PhabricatorHeraldApplication",
+    "PhabricatorHomeApplication",
+    "PhabricatorMetaMTAApplication",
+    "PhabricatorNotificationsApplication",
+    "PhabricatorPassphraseApplication",
+    "PhabricatorPeopleApplication",
+    "PhabricatorPolicyApplication",
+    "PhabricatorProjectApplication",
+    "PhabricatorReviewHelperApplication",
+    "PhabricatorSearchApplication",
+    "PhabricatorSettingsApplication",
+    "PhabricatorSpacesApplication",
+    "PhabricatorSubscriptionsApplication",
+    "PhabricatorSupportApplication",
+    "PhabricatorSystemApplication",
+    "PhabricatorTestApplication",
+    "PhabricatorTransactionsApplication",
+    "PhabricatorTypeaheadApplication",
+];
+
 #[derive(Debug, Error)]
 /// Why stories could not be loaded.
 pub enum StoryError {
@@ -527,8 +569,16 @@ impl VisibleObjects {
             now,
         )
         .await?;
-        // `PhabricatorApplicationQuery`: an application's view policy.
-        let applications = object_phids(PhidType::APPLICATION);
+        // `PhabricatorApplicationQuery`: the applications of this fork,
+        // with their view policy.
+        let applications: Vec<Phid> = object_phids(PhidType::APPLICATION)
+            .into_iter()
+            .filter(|phid| {
+                phid.as_str()
+                    .strip_prefix("PHID-APPS-")
+                    .is_some_and(|class| APPLICATIONS.contains(&class))
+            })
+            .collect();
         let policies = ApplicationPolicies::from_config(config);
         let subjects: Vec<PolicySubject> = revisions
             .iter()

@@ -1,0 +1,187 @@
+[
+ {
+  "name": "feed publisher: story 1, an application's policy (a user policy)",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6496549796884286502"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 1, an application's policy (a user policy), with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6496549796884286502"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 2, an application's policy (from a user policy)",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6496932462400408921"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 2, an application's policy (from a user policy), with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6496932462400408921"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 11, an application's policy (to a project policy)",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6528173616811350796"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 11, an application's policy (to a project policy), with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6528173616811350796"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 12, an application's policy (to a custom policy)",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6538772384585922754"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 12, an application's policy (to a custom policy), with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "6538772384585922754"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 46, a Git commit",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175067316311499"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 46, a Git commit, with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175067316311499"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 47, a Git commit",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175064948365026"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 47, a Git commit, with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175064948365026"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 48, a Git commit",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175074957792694"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 48, a Git commit, with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175074957792694"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 49, a Git commit",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175074572467060"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 49, a Git commit, with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175074572467060"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: story 50, a Git commit",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175092066811416"
+  },
+  "priority": 2000
+ },
+ {
+  "name": "feed publisher: story 50, a Git commit, with a hook",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7709175092066811416"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ },
+ {
+  "name": "feed publisher: a story about an application this fork removed (doesn't load)",
+  "class": "FeedPublisherWorker",
+  "data": {
+   "key": "7301444403200099901"
+  },
+  "priority": 2000,
+  "setup": [
+   "INSERT INTO phabricator_application.application_applicationtransaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-APPS-parityfeed01', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-APPS-PhabricatorManiphestApplication', 'public', 'admin', NULL, 0, 'application.policy', '\"users\"', '\"admin\"', '{}', '{\"capability.name\":\"view\"}', 1, 1)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-parityfeed01', 7301444403200099901, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\":\"PHID-APPS-PhabricatorManiphestApplication\",\"transactionPHIDs\":{\"PHID-XACT-APPS-parityfeed01\":\"PHID-XACT-APPS-parityfeed01\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, 1)",
+   "INSERT INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-APPS-PhabricatorManiphestApplication', 7301444403200099901)",
+   "INSERT INTO phabricator_config.config_entry (namespace, configKey, value, isDeleted, phid, dateCreated, dateModified) VALUES ('default', 'feed.http-hooks', '[\"http://fake-http.test/feed\"]', 0, 'PHID-CONF-parityfeedhook', 1, 1)"
+  ]
+ }
+]
