@@ -834,6 +834,26 @@ async fn profiles(test_db: &TestDatabase) {
         "http://phabricator.test/people/manage/2/"
     );
     assert_eq!(transactions(test_db, "PHID-USER-alice").await.len(), count);
+    // A browser's line breaks, which `getStr()` normalizes: the title
+    // changes, to the same text as PHP's.
+    let response = post(
+        test_db,
+        ALICE,
+        "/people/editprofile/2/",
+        &fields("Tester\r\nof\rthings", ""),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/people/manage/2/"
+    );
+    let profile = lines(
+        test_db,
+        "SELECT REPLACE(title, '\\n', '|') AS line \
+         FROM `{ns}_user`.user_profile WHERE userPHID = 'PHID-USER-alice'",
+    )
+    .await;
+    assert_eq!(profile, ["Tester|of|things"]);
     let (status, _) = get(test_db, ALICE, "/people/editprofile/99/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

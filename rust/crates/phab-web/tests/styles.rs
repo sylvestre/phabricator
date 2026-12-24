@@ -1380,7 +1380,7 @@ async fn the_people_and_project_lists_render_in_both_styles() {
     assert_eq!(response.status(), StatusCode::FOUND);
     let target = response.headers()["location"].to_str().unwrap().to_owned();
     let key = target
-        .strip_prefix("http://phabricator.test/people/query/")
+        .strip_prefix("http://phab-rust-1.tail153c3.ts.net/people/query/")
         .and_then(|rest| rest.strip_suffix("/#R"))
         .expect(&target);
     let saved = rows(
@@ -1738,6 +1738,26 @@ async fn profile_commits_and_manage_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Alice's profile form, then bob's, which she can't edit.
+    assert_page_contains(
+        &test_db,
+        "/people/editprofile/4/",
+        &[
+            "<title>\u{265f} Edit Profile</title>",
+            r#"name="user:realname" value="Alice Liddell" id="UQ0_0" />"#,
+            "Edit Profile: alice (Alice Liddell)",
+            r#"<span class="phui-header-header">Profile</span>"#,
+            r#"<a class="button button-grey has-text icon-last phui-button-default " href="/people/manage/4/" role="button">"#,
+        ],
+    )
+    .await;
+    // PHP's policy exception, a page of its own.
+    let page = text(get(&test_db, "/people/editprofile/5/", Some(ALICE)).await).await;
+    assert!(
+        page.contains("Only you can edit your information."),
+        "{page}"
+    );
+    assert!(!page.contains("user:realname"), "{page}");
     // A project's subprojects and milestones: none yet.
     assert_page_contains(
         &test_db,
