@@ -73,10 +73,6 @@ impl Panel<'_> {
 }
 
 /// `GET /` in the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the menu, then the three panels, in the order PHP renders them"
-)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,

@@ -545,9 +545,9 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         let application = match engine.class {
             "DifferentialRevisionSearchEngine" => "PhabricatorDifferentialApplication",
             "PhabricatorPeopleSearchEngine" => "PhabricatorPeopleApplication",
-            "PhabricatorRepositorySearchEngine" | "PhabricatorCommitSearchEngine" => {
-                "PhabricatorDiffusionApplication"
-            }
+            "PhabricatorRepositorySearchEngine"
+            | "PhabricatorCommitSearchEngine"
+            | "DiffusionRepositoryIdentitySearchEngine" => "PhabricatorDiffusionApplication",
             "PhabricatorProjectSearchEngine" => "PhabricatorProjectApplication",
             "PhabricatorFlagSearchEngine" => "PhabricatorFlagsApplication",
             "PhabricatorFeedSearchEngine" => "PhabricatorFeedApplication",
@@ -558,7 +558,6 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                 "PhabricatorHeraldApplication"
             }
             "PhabricatorNotificationSearchEngine" => "PhabricatorNotificationsApplication",
-            "DiffusionRepositoryIdentitySearchEngine" => "PhabricatorDiffusionApplication",
             "PhabricatorDashboardPortalSearchEngine" => "PhabricatorDashboardApplication",
             _ => return Err(PageError::Fallback("the results of query panels")),
         };
