@@ -4149,8 +4149,14 @@ async fn plan(
     finder: Option<FileFinder>,
     editor: Editor,
 ) -> Result<Plan, MethodError> {
-    let is_new = is_creation(request)?;
     let explains = editor.source == Source::Conduit && editor.acting_as.is_none();
+    // `getRawConduitTransactions()` comes first, before the identifier.
+    if explains
+        && let Some(error) = phab_conduit::edit::transactions_error(request.value("transactions"))
+    {
+        return Err(error);
+    }
+    let is_new = is_creation(request)?;
     // `getConduitTransactions()` checks every type, once the revision is
     // loaded, before it reads any value.
     if explains

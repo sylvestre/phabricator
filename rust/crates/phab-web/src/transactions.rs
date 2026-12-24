@@ -261,7 +261,10 @@ async fn edit_phabricator<S: WebState>(
     use crate::phui::form::{self, Control};
     use crate::phui::views::{Dialog, LazyHtml};
     let (transaction, revision) = load(state, viewer, phid).await?;
-    let comment = current_comment(state, viewer, &transaction).await?;
+    let comment = match shown_comment(state, viewer, (headers, workflow), &transaction).await? {
+        Ok(comment) => comment,
+        Err(response) => return Ok(response),
+    };
     if transaction
         .metadata_value("core.mfa")
         .is_some_and(phab_core::php::is_truthy)
@@ -303,7 +306,9 @@ async fn remove_phabricator<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::views::Dialog;
     let (transaction, revision) = load(state, viewer, phid).await?;
-    current_comment(state, viewer, &transaction).await?;
+    if let Err(response) = shown_comment(state, viewer, (headers, workflow), &transaction).await? {
+        return Ok(response);
+    }
     let dialog = Dialog {
         title: "Remove Comment".to_owned(),
         submit_uri: Some(path.to_owned()),
@@ -334,7 +339,10 @@ async fn raw_phabricator<S: WebState>(
     use crate::phui::form::{self, Control};
     use crate::phui::views::{Dialog, LazyHtml};
     let (transaction, revision) = load(state, viewer, phid).await?;
-    let comment = current_comment(state, viewer, &transaction).await?;
+    let comment = match shown_comment(state, viewer, (headers, workflow), &transaction).await? {
+        Ok(comment) => comment,
+        Err(response) => return Ok(response),
+    };
     let controls = vec![Control::TextArea {
         label: String::new(),
         name: None,
@@ -377,8 +385,8 @@ async fn history_phabricator<S: WebState>(
     // An emptied comment (`isDeleted` 1) has its history; a removed one
     // (2) gets `Aphront400Response`.
     if version.is_deleted && comment_is_removed(state, &transaction).await? {
-        if workflow.is_some() {
-            return Err(PageError::Fallback("a removed comment"));
+        if let Some(request) = workflow {
+            crate::workflow::resources(state, viewer, request).await?;
         }
         return Ok(crate::flags::bad_request(state, headers));
     }
@@ -767,6 +775,34 @@ pub(crate) async fn current_comment<S: WebState>(
     visible_comment(state, viewer, version).await
 }
 
+/// The comment the dialogs of a transaction show (`getComment()`), if the
+/// viewer can see it: an emptied comment (`isDeleted` 1) is shown, empty;
+/// a removed one (2) gets PHP's `Aphront400Response`, before anything
+/// else, for pages and workflow requests alike (`Err(Ok(response))`).
+pub(crate) async fn shown_comment<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, workflow): (&HeaderMap, Option<&LoginRequest>),
+    transaction: &Transaction,
+) -> Result<Result<storage::Comment, Response>, PageError> {
+    let version = current_version(state, transaction).await?;
+    if version.is_deleted && comment_is_removed(state, transaction).await? {
+        if let Some(request) = workflow {
+            crate::workflow::resources(state, viewer, request).await?;
+        }
+        return Ok(Err(crate::flags::bad_request(state, headers)));
+    }
+    Ok(Ok(visible_comment(state, viewer, version).await?))
+}
+
+/// `PhabricatorApplicationTransactionComment::isEmptyComment()`: nothing
+/// but what PHP's `trim()` strips.
+fn is_empty_comment(content: &str) -> bool {
+    content
+        .trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b'])
+        .is_empty()
+}
+
 /// The current version of the transaction's comment, deleted or not.
 async fn current_version<S: WebState>(
     state: &S,
@@ -988,12 +1024,17 @@ pub(crate) async fn quote<S: WebState>(
     viewer: WebUser,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<axum::response::Response, PageError> {
     let (transaction, _) = load(state.as_ref(), &viewer, &phid).await?;
-    let comment = current_comment(state.as_ref(), &viewer, &transaction).await?;
+    let comment =
+        match shown_comment(state.as_ref(), &viewer, (&headers, None), &transaction).await? {
+            Ok(comment) => comment,
+            Err(response) => return Ok(response),
+        };
     // `hasComment()`.
-    if comment.content.trim().is_empty() {
+    if is_empty_comment(&comment.content) {
         return Err(PageError::NotFound);
     }
     let author = std::slice::from_ref(&comment.author_phid);
