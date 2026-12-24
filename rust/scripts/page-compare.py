@@ -459,7 +459,7 @@ POLICY_EXPLAIN_PAGES = [
     # (`wip/search-tail`).
     f"/policy/explain/PHID-{phid}/{capability}/"
     for phid, capability in (
-        ("FILE-w2zijlyfubbne6ylz6wb", "view"), ("FILE-w2zijlyfubbne6ylz6wb", "edit"),
+        ("FILE-w2zp4zhb3p575ymjr3ta", "view"), ("FILE-w2zp4zhb3p575ymjr3ta", "edit"),
         ("HRUL-actblocking00012", "edit"), ("HRUL-minealice000019", "edit"),
         ("REPO-paritygit000000", "view"), ("REPO-paritygit000000", "edit"))]
 
