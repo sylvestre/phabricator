@@ -123,20 +123,41 @@ async fn phabricator_list<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Crumb, Dialog, LazyHtml, ObjectBox, ObjectItem, ObjectList};
 
-    if subscribers
-        .iter()
-        .any(|phid| !phid.as_str().starts_with("PHID-USER-"))
-    {
-        return Err(PageError::Fallback("subscribers other than users"));
+    if subscribers.iter().any(|phid| {
+        !phid.as_str().starts_with("PHID-USER-") && !phid.as_str().starts_with("PHID-PROJ-")
+    }) {
+        return Err(PageError::Fallback("subscribers other than users and projects"));
     }
     let database = state.database();
     let users = phab_auth::user::load_users_by_phid(database, subscribers).await?;
-    let mut items = Vec::new();
+    let projects = ProjectSubscribers::load(state, viewer, subscribers).await?;
+    // `PhabricatorHandleQuery` groups the handles by type, in the order
+    // each type first appears.
+    let mut grouped: Vec<&Phid> = Vec::with_capacity(subscribers.len());
     for phid in subscribers {
-        let user = users
-            .iter()
-            .find(|user| user.phid == *phid)
-            .ok_or(PageError::Fallback("subscribers who don't exist"))?;
+        if grouped.iter().any(|seen| seen.phid_type() == phid.phid_type()) {
+            continue;
+        }
+        grouped.extend(
+            subscribers
+                .iter()
+                .filter(|other| other.phid_type() == phid.phid_type()),
+        );
+    }
+    let mut items = Vec::new();
+    for phid in grouped {
+        if phid.as_str().starts_with("PHID-PROJ-") {
+            items.push(projects.item(phid)?);
+            continue;
+        }
+        let Some(user) = users.iter().find(|user| user.phid == *phid) else {
+            // The handle of a user who doesn't exist.
+            items.push(ObjectItem {
+                header: "Unknown Object (User)".to_owned(),
+                ..ObjectItem::default()
+            });
+            continue;
+        };
         if user.is_mailing_list || !user.is_approved || !user.is_email_verified {
             return Err(PageError::Fallback("subscribers Rust can't describe"));
         }
@@ -197,6 +218,87 @@ async fn phabricator_list<S: WebState>(
         title_html.as_deref(),
     )
     .await
+}
+
+/// The project subscribers of a list, as their handles show them: the
+/// projects the viewer sees, with their profile image; "Restricted
+/// Project" for the others, "Unknown Object (Project)" for those which
+/// don't exist (without a link or an image).
+struct ProjectSubscribers {
+    visible: std::collections::HashMap<Phid, (String, String, String, bool)>,
+    existing: std::collections::HashSet<Phid>,
+}
+
+impl ProjectSubscribers {
+    async fn load<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        subscribers: &[Phid],
+    ) -> Result<Self, PageError> {
+        let phids: Vec<Phid> = subscribers
+            .iter()
+            .filter(|phid| phid.as_str().starts_with("PHID-PROJ-"))
+            .cloned()
+            .collect();
+        let mut found = Self {
+            visible: std::collections::HashMap::new(),
+            existing: std::collections::HashSet::new(),
+        };
+        if phids.is_empty() {
+            return Ok(found);
+        }
+        let database = state.database();
+        let projects = phab_app_project::storage::load_by_phid(database, &phids).await?;
+        found.existing = projects.iter().map(|project| project.phid.clone()).collect();
+        let (projects, graph) = phab_app_project::policy::visible_projects(
+            database,
+            state.config(),
+            &viewer.user.viewer(),
+            projects,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        let images = crate::datasource::project_images(state, viewer, &projects).await?;
+        for project in &projects {
+            let image = images
+                .get(&project.phid)
+                .cloned()
+                .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+            found.visible.insert(
+                project.phid.clone(),
+                (
+                    project.display_name(graph.parent(project)),
+                    project.uri(),
+                    image,
+                    project.is_archived(),
+                ),
+            );
+        }
+        Ok(found)
+    }
+
+    /// `buildBody()`'s item of the project `phid`: archived projects are
+    /// closed, not disabled.
+    fn item(&self, phid: &Phid) -> Result<crate::phui::views::ObjectItem, PageError> {
+        use crate::phui::views::ObjectItem;
+        Ok(match self.visible.get(phid) {
+            Some((name, uri, image, _)) => ObjectItem {
+                header: name.clone(),
+                href: Some(uri.clone()),
+                image_uri: Some(image.clone()),
+                ..ObjectItem::default()
+            },
+            None => ObjectItem {
+                header: if self.existing.contains(phid) {
+                    "Restricted Project".to_owned()
+                } else {
+                    "Unknown Object (Project)".to_owned()
+                },
+                ..ObjectItem::default()
+            },
+        })
+    }
 }
 
 /// The refusals of a post: PHP's 404 page and explained policy exceptions

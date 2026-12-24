@@ -1,0 +1,576 @@
+[
+ {
+  "name": "hovercard: emilio, who can't see D1, in the context of D1 (a mention)",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-USER-fif5kbialmk5jf3cg56r/{D1}": {
+     "objectPHID": "PHID-USER-fif5kbialmk5jf3cg56r",
+     "contextPHID": "{D1}"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: emilio in the context of D1's active diff (a reviewer list)",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-USER-fif5kbialmk5jf3cg56r/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "PHID-USER-fif5kbialmk5jf3cg56r",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: bob, a reviewer of D1, in the context of D1's diff",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "{@bob}/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "{@bob}",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: bob and emilio in the context of D1's diff, and alice alone",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "{@bob}/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "{@bob}",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    },
+    "PHID-USER-fif5kbialmk5jf3cg56r/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "PHID-USER-fif5kbialmk5jf3cg56r",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    },
+    "{@alice}/": {
+     "objectPHID": "{@alice}"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a user in the context of a diff which doesn't exist",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "{@bob}/PHID-DIFF-doesnotexist": {
+     "objectPHID": "{@bob}",
+     "contextPHID": "PHID-DIFF-doesnotexist"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a project in the context of D1's diff",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-PROJ-cvurjiwfvh756mv2vhvi/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "PHID-PROJ-cvurjiwfvh756mv2vhvi",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a user in the context of a commit (left to PHP)",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "{@bob}/PHID-CMIT-3eggks6trcbkxwbswzns": {
+     "objectPHID": "{@bob}",
+     "contextPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: Herald",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-APPS-PhabricatorHeraldApplication/": {
+     "objectPHID": "PHID-APPS-PhabricatorHeraldApplication"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: an application which doesn't exist",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-APPS-PhabricatorNopeApplication/": {
+     "objectPHID": "PHID-APPS-PhabricatorNopeApplication"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: R2",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-REPO-paritygit000000/": {
+     "objectPHID": "PHID-REPO-paritygit000000"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: F149",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-FILE-w2zijlyfubbne6ylz6wb/": {
+     "objectPHID": "PHID-FILE-w2zijlyfubbne6ylz6wb"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: D1's diff",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-DIFF-f5lg6rbaoabsxfxwgbp3/": {
+     "objectPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: H12, a global rule",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-HRUL-actblocking00012/": {
+     "objectPHID": "PHID-HRUL-actblocking00012"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: H19, alice's rule",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-HRUL-minealice000019/": {
+     "objectPHID": "PHID-HRUL-minealice000019"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a Herald rule which doesn't exist",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-HRUL-doesnotexist/": {
+     "objectPHID": "PHID-HRUL-doesnotexist"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a commit which doesn't exist",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-CMIT-doesnotexist/": {
+     "objectPHID": "PHID-CMIT-doesnotexist"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a user who doesn't exist",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-USER-doesnotexist/": {
+     "objectPHID": "PHID-USER-doesnotexist"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: D51 (secure)",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "{D51}/": {
+     "objectPHID": "{D51}"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: bmo-partner-confidential",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-PROJ-3kt2nmhl44vlb2qkxazd/": {
+     "objectPHID": "PHID-PROJ-3kt2nmhl44vlb2qkxazd"
+    }
+   }
+  }
+ },
+ {
+  "name": "hovercard: a commit (left to PHP)",
+  "path": "/search/hovercard/",
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "cards": {
+    "PHID-CMIT-3eggks6trcbkxwbswzns/": {
+     "objectPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"
+    }
+   }
+  }
+ },
+ {
+  "name": "policy dialog: F149's view policy",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: F149's edit policy",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: a file's join policy (404)",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/join/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: a file which doesn't exist",
+  "path": "/policy/explain/PHID-FILE-doesnotexist/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: a file visible to a project",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_file.file SET viewPolicy = 'PHID-PROJ-cvurjiwfvh756mv2vhvi' WHERE id = 149"
+  ]
+ },
+ {
+  "name": "policy dialog: a file visible to bob",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_file.file SET viewPolicy = '{@bob}' WHERE id = 149"
+  ]
+ },
+ {
+  "name": "policy dialog: a file with a custom policy",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_file.file SET viewPolicy = 'PHID-PLCY-ofzfbypnshhskeqnmwp4' WHERE id = 149"
+  ]
+ },
+ {
+  "name": "policy dialog: H12's edit policy (global)",
+  "path": "/policy/explain/PHID-HRUL-actblocking00012/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: H12's view policy",
+  "path": "/policy/explain/PHID-HRUL-actblocking00012/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: H19's edit policy (alice's)",
+  "path": "/policy/explain/PHID-HRUL-minealice000019/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: a Herald rule which doesn't exist",
+  "path": "/policy/explain/PHID-HRUL-doesnotexist/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: R2's view policy",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: R2's edit policy",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: R2's push policy (404)",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/diffusion.push/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "policy dialog: R2 visible to bmo-core-security",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'PHID-PROJ-cvurjiwfvh756mv2vhvi' WHERE phid = 'PHID-REPO-paritygit000000'"
+  ]
+ },
+ {
+  "name": "policy page: F149's view policy",
+  "path": "/policy/explain/PHID-FILE-w2zijlyfubbne6ylz6wb/view/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "policy page: H19's edit policy",
+  "path": "/policy/explain/PHID-HRUL-minealice000019/edit/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "policy page: R2's view policy",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/view/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "subscribers dialog: D3 with projects and a user who doesn't exist",
+  "path": "/subscriptions/list/{D3}/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "DELETE FROM phabricator_differential.edge WHERE src = '{D3}' AND type = 21",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@bob}', 1000, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1001, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-3kt2nmhl44vlb2qkxazd', 1002, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-USER-doesnotexist', 1003, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-doesnotexist', 1004, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@alice}', 1005, 0)"
+  ]
+ },
+ {
+  "name": "subscribers page: D3 with projects and a user who doesn't exist",
+  "path": "/subscriptions/list/{D3}/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_differential.edge WHERE src = '{D3}' AND type = 21",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@bob}', 1000, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1001, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-3kt2nmhl44vlb2qkxazd', 1002, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-USER-doesnotexist', 1003, 0)",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, '{@alice}', 1004, 0)"
+  ]
+ },
+ {
+  "name": "subscribers dialog: D3 with an archived project",
+  "path": "/subscriptions/list/{D3}/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "DELETE FROM phabricator_differential.edge WHERE src = '{D3}' AND type = 21",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1000, 0)",
+   "UPDATE phabricator_project.project SET status = 100 WHERE phid = 'PHID-PROJ-cvurjiwfvh756mv2vhvi'"
+  ]
+ },
+ {
+  "name": "subscribers dialog: D3 with a package (left to PHP)",
+  "path": "/subscriptions/list/{D3}/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "DELETE FROM phabricator_differential.edge WHERE src = '{D3}' AND type = 21",
+   "INSERT INTO phabricator_differential.edge (src, type, dst, dateCreated, seq) VALUES ('{D3}', 21, 'PHID-OPKG-doesnotexist', 1000, 0)"
+  ]
+ }
+]

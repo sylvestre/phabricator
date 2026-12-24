@@ -56,11 +56,13 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> PageError 
     PageError::Internal(Box::new(error))
 }
 
-/// A card asked for: its key in `cards` and its object.
+/// A card asked for: its key in `cards`, its object and its context
+/// object (`contextPHID`, when truthy).
 #[derive(Debug, PartialEq, Eq)]
 struct Card {
     key: String,
     phid: Phid,
+    context: Option<Phid>,
 }
 
 /// `getJSONMap('cards')`: the cards, in order, as `{"objectPHID": ...}`
@@ -84,9 +86,15 @@ fn parse_cards(text: Option<&str>) -> Result<Vec<Card>, PageError> {
         let Value::Object(card) = card else {
             return Err(unusual);
         };
-        if card.get("contextPHID").is_some_and(php::is_truthy) {
-            return Err(PageError::Fallback("hovercards with a context object"));
-        }
+        let context = match card.get("contextPHID") {
+            Some(Value::String(context)) if php::is_truthy(&Value::String(context.clone())) => {
+                Some(Phid::new(context.as_str()))
+            }
+            Some(other) if php::is_truthy(other) => {
+                return Err(PageError::Fallback("hovercards with a context object"));
+            }
+            _ => None,
+        };
         if card
             .keys()
             .any(|key| key != "objectPHID" && key != "contextPHID")
@@ -99,6 +107,7 @@ fn parse_cards(text: Option<&str>) -> Result<Vec<Card>, PageError> {
         cards.push(Card {
             key,
             phid: Phid::new(phid.as_str()),
+            context,
         });
     }
     Ok(cards)
@@ -242,6 +251,7 @@ fn user_card(
     resources: &mut Resources,
     facts: &UserFacts,
     (zone, now, has_calendar): (&jiff::tz::TimeZone, i64, bool),
+    is_exiled: bool,
 ) -> Result<String, PageError> {
     let user = &facts.user;
     resources.require("phui-hovercard-view-css");
@@ -279,6 +289,18 @@ fn user_card(
             resources,
             "fa-calendar-o",
             r#"<div class="">Available</div>"#,
+        ));
+    }
+    if is_exiled {
+        // `addItem()` with the class `project-card-item-exiled`, before
+        // its own.
+        let icon = icon_html(resources, "fa-eye-slash red", Some("project-card-item-icon"));
+        body.push_str(&format!(
+            concat!(
+                r#"<div class="project-card-item-exiled project-card-item">{icon}"#,
+                r#"<span class="project-card-item-text">This user can not see this object.</span></div>"#,
+            ),
+            icon = icon
         ));
     }
     let image_class = if user.is_disabled {
@@ -697,6 +719,262 @@ async fn load_revisions<S: WebState>(
     Ok(found)
 }
 
+/// The PHID types whose cards Rust draws: users, revisions and projects
+/// (their extensions), the plain cards of applications, repositories,
+/// files, diffs and Herald rules, and of commits the viewer can't see.
+const GENERIC_TYPES: [PhidType; 9] = [
+    PhidType::USER,
+    PhidType::REVISION,
+    PhidType::PROJECT,
+    PhidType::APPLICATION,
+    PhidType::REPOSITORY,
+    PhidType::FILE,
+    PhidType::DIFF,
+    PhidType::HERALD_RULE,
+    PhidType::COMMIT,
+];
+
+/// The keys of the user cards PHP marks as exiled
+/// (`loadHandleViewCapabilities()`): their context object is a revision
+/// the viewer sees (mentions in its comments) or a diff of one (the
+/// reviewers of a revision page name its active diff), and the user can't
+/// see the revision. Other contexts go to PHP.
+async fn exiled_cards<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    cards: &[Card],
+    users: &HashMap<Phid, UserFacts>,
+) -> Result<std::collections::HashSet<String>, PageError> {
+    let mut exiled = std::collections::HashSet::new();
+    let mut contexts: Vec<Phid> = cards.iter().filter_map(|card| card.context.clone()).collect();
+    contexts.sort();
+    contexts.dedup();
+    if contexts.is_empty() {
+        return Ok(exiled);
+    }
+    if contexts
+        .iter()
+        .any(|context| !matches!(context.phid_type(), PhidType::DIFF | PhidType::REVISION))
+    {
+        return Err(PageError::Fallback("hovercards with a context object"));
+    }
+    let database = state.database();
+    let mut revisions: HashMap<Phid, Revision> = HashMap::new();
+    // Revisions (the context of mentions in their comments): those the
+    // viewer sees.
+    let named: Vec<Phid> = contexts
+        .iter()
+        .filter(|context| context.phid_type() == PhidType::REVISION)
+        .cloned()
+        .collect();
+    let loaded = storage::load_revisions(database, &named).await?;
+    for revision in storage::visible_revisions(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?
+    {
+        revisions.insert(revision.phid.clone(), revision);
+    }
+    // `PhabricatorObjectQuery` as the viewer: the diffs they see.
+    let diffs: Vec<Phid> = contexts
+        .iter()
+        .filter(|context| context.phid_type() == PhidType::DIFF)
+        .cloned()
+        .collect();
+    let scope = harbormaster::Scope::new(state, viewer);
+    let visible: Vec<Phid> =
+        phab_app_differential::diff_search::visible_diffs(&scope.request(), &diffs)
+            .await
+            .map_err(harbormaster::method_error)?
+            .into_iter()
+            .map(|(_, phid)| phid)
+            .collect();
+    for context in &visible {
+        let sql = format!(
+            "SELECT r.phid FROM {} d JOIN {} r ON r.id = d.revisionID WHERE d.phid = ?",
+            database.table("differential", "differential_diff"),
+            database.table("differential", "differential_revision")
+        );
+        let revision = phab_db::sqlx::query(&sql)
+            .bind(context.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .map(|row| phab_db::rows::text(&row, "phid").map(Phid::new))
+            .transpose()?
+            .ok_or(PageError::Fallback(
+                "hovercards in the context of a diff without a revision",
+            ))?;
+        let revision = storage::load_revisions(database, &[revision])
+            .await?
+            .pop()
+            .ok_or(PageError::Fallback(
+                "hovercards in the context of a diff without a revision",
+            ))?;
+        revisions.insert(context.clone(), revision);
+    }
+    for card in cards {
+        let (Some(context), Some(facts)) = (&card.context, users.get(&card.phid)) else {
+            continue;
+        };
+        let Some(revision) = revisions.get(context) else {
+            continue;
+        };
+        // The diff's policy is the most open one and defers to its
+        // revision (its automatic capability and extended policy).
+        let sees = storage::visible_revisions(
+            database,
+            state.config(),
+            &facts.user.viewer(),
+            vec![revision.clone()],
+            state.now(),
+        )
+        .await
+        .map_err(internal)?;
+        if sees.is_empty() {
+            exiled.insert(card.key.clone());
+        }
+    }
+    Ok(exiled)
+}
+
+/// A handle as a plain card shows it.
+#[derive(Debug, Clone)]
+struct PlainHandle {
+    /// `getName()`.
+    name: String,
+    /// `getFullName()`.
+    full_name: String,
+}
+
+/// The handles of the plain cards (`PhabricatorHandleQuery`): the names
+/// of applications, repositories, files, diffs and Herald rules the viewer
+/// sees, and "Restricted ..." or "Unknown Object (...)" for the objects
+/// they can't see or which don't exist. Commits the viewer sees have
+/// Diffusion's card, which goes to PHP.
+async fn plain_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, PlainHandle>, PageError> {
+    let mut found = HashMap::new();
+    if phids.is_empty() {
+        return Ok(found);
+    }
+    // `PHUISpacesNamespaceContextView` names the object's space.
+    if spaces_exist(state).await? {
+        return Err(PageError::Fallback("plain hovercards with Spaces"));
+    }
+    let (rules, others): (Vec<Phid>, Vec<Phid>) = phids
+        .iter()
+        .cloned()
+        .partition(|phid| phid.phid_type() == PhidType::HERALD_RULE);
+    let scope = harbormaster::Scope::new(state, viewer);
+    let handles = harbormaster::load_handles(state, &scope, &others).await?;
+    for phid in &others {
+        let handle = harbormaster::handle(&handles, phid);
+        let visible = handle.uri.is_some() || phid.phid_type() == PhidType::APPLICATION;
+        if visible
+            && matches!(
+                phid.phid_type(),
+                PhidType::USER | PhidType::REVISION | PhidType::PROJECT | PhidType::COMMIT
+            )
+        {
+            // Drawn by an extension: only hidden and unknown ones are plain.
+            return Err(PageError::Fallback("hovercards of commits"));
+        }
+        found.insert(
+            phid.clone(),
+            PlainHandle {
+                name: handle.name.clone(),
+                full_name: handle.full_name.clone(),
+            },
+        );
+    }
+    if !rules.is_empty() {
+        found.extend(herald_rule_handles(state, &scope, &rules).await?);
+    }
+    Ok(found)
+}
+
+/// The handles of Herald rules (`HeraldRulePHIDType::loadHandles()`): the
+/// monogram, and the monogram and name, of the rules the viewer sees.
+async fn herald_rule_handles<S: WebState>(
+    state: &S,
+    scope: &harbormaster::Scope,
+    phids: &[Phid],
+) -> Result<HashMap<Phid, PlainHandle>, PageError> {
+    let rules = phab_app_herald::web::load_rules(
+        state.database(),
+        &phab_app_herald::web::RuleFilter {
+            phids: Some(phids),
+            ..phab_app_herald::web::RuleFilter::default()
+        },
+    )
+    .await?;
+    let existing: Vec<Phid> = rules.iter().map(|rule| rule.phid.clone()).collect();
+    let visible = crate::herald::rule::visible_rules(state, scope, rules).await?;
+    let mut found = HashMap::new();
+    for phid in phids {
+        let name = match visible.iter().find(|rule| rule.phid == *phid) {
+            Some(rule) => {
+                let monogram = format!("H{}", rule.id);
+                found.insert(
+                    phid.clone(),
+                    PlainHandle {
+                        full_name: format!("{monogram} {}", rule.name),
+                        name: monogram,
+                    },
+                );
+                continue;
+            }
+            None if existing.contains(phid) => "Restricted Herald Rule".to_owned(),
+            None => "Unknown Object (Herald Rule)".to_owned(),
+        };
+        found.insert(
+            phid.clone(),
+            PlainHandle {
+                full_name: name.clone(),
+                name,
+            },
+        );
+    }
+    Ok(found)
+}
+
+/// `PHUIHovercardView` of a handle no extension draws: its name as the
+/// header, its full name as the body's header.
+fn plain_card(resources: &mut Resources, handle: &PlainHandle) -> String {
+    resources.require("phui-hovercard-view-css");
+    let full_name = &handle.full_name;
+    let body = if php::is_truthy(&Value::String(full_name.clone())) {
+        format!(
+            r#"<div class="phui-hovercard-body-header">{}</div>"#,
+            escape(full_name)
+        )
+    } else {
+        String::new()
+    };
+    // The header renders last, as the container does.
+    resources.require("phui-header-view-css");
+    format!(
+        concat!(
+            r#"<div class="phui-hovercard-wrapper "><div class="phui-hovercard-container grouped">"#,
+            r#"<div class="phui-hovercard-head"><div class="phui-header-shell "><h1 class="phui-header-view">"#,
+            r#"<div class="phui-header-row"><div class="phui-header-col2">"#,
+            r#"<span class="phui-header-header">{name}</span></div><div class="phui-header-col3"></div>"#,
+            r#"</div></h1></div></div><div class="phui-hovercard-body grouped">{body}</div></div></div>"#,
+        ),
+        name = escape(&handle.name),
+        body = body,
+    )
+}
+
 /// `GET|POST /search/hovercard/`.
 pub(crate) async fn hovercards<S: WebState>(
     State(state): State<Arc<S>>,
@@ -735,17 +1013,26 @@ pub(crate) async fn hovercards<S: WebState>(
         phids.dedup();
         phids
     };
-    if cards.iter().any(|card| {
-        !matches!(
-            card.phid.phid_type(),
-            PhidType::USER | PhidType::REVISION | PhidType::PROJECT
-        )
-    }) {
+    if cards
+        .iter()
+        .any(|card| !GENERIC_TYPES.contains(&card.phid.phid_type()))
+    {
         return Err(PageError::Fallback("hovercards of other objects"));
     }
     let users = load_users(state, &of_type(PhidType::USER)).await?;
     let projects = load_projects(state, &viewer, &of_type(PhidType::PROJECT)).await?;
     let revisions = load_revisions(state, &viewer, &of_type(PhidType::REVISION)).await?;
+    let exiled = exiled_cards(state, &viewer, &cards, &users).await?;
+    // The cards of objects no extension draws (hidden or unknown ones, and
+    // types without an extension): PHP's card of their handle.
+    let plain: Vec<Phid> = cards
+        .iter()
+        .map(|card| card.phid.clone())
+        .filter(|phid| {
+            !users.contains_key(phid) && !revisions.contains_key(phid) && !projects.contains_key(phid)
+        })
+        .collect();
+    let plain = plain_handles(state, &viewer, &plain).await?;
     let mut linked: Vec<Phid> = Vec::new();
     for facts in revisions.values() {
         linked.extend(facts.revision.author_phid.iter().cloned());
@@ -759,13 +1046,19 @@ pub(crate) async fn hovercards<S: WebState>(
     let mut rendered = Vec::new();
     for card in &cards {
         let html = if let Some(facts) = users.get(&card.phid) {
-            user_card(&mut resources, facts, (&zone, state.now(), has_calendar))?
+            user_card(
+                &mut resources,
+                facts,
+                (&zone, state.now(), has_calendar),
+                exiled.contains(&card.key),
+            )?
         } else if let Some(facts) = revisions.get(&card.phid) {
             revision_card(&mut resources, facts, &handles)?
         } else if let Some(facts) = projects.get(&card.phid) {
             project_card(&mut resources, facts)?
+        } else if let Some(handle) = plain.get(&card.phid) {
+            plain_card(&mut resources, handle)
         } else {
-            // PHP's card of a handle it can't load.
             return Err(PageError::Fallback(
                 "hovercards of hidden or unknown objects",
             ));
@@ -811,12 +1104,21 @@ mod tests {
             cards,
             [Card {
                 key: "0".to_owned(),
-                phid: Phid::new("PHID-USER-a")
+                phid: Phid::new("PHID-USER-a"),
+                context: None,
             }]
         );
         assert_eq!(parse_cards(None).unwrap(), []);
         assert!(parse_cards(Some("3")).is_err());
-        assert!(parse_cards(Some(r#"[{"objectPHID":"x","contextPHID":"y"}]"#)).is_err());
+        assert_eq!(
+            parse_cards(Some(r#"[{"objectPHID":"x","contextPHID":"y"}]"#)).unwrap()[0].context,
+            Some(Phid::new("y"))
+        );
+        assert_eq!(
+            parse_cards(Some(r#"[{"objectPHID":"x","contextPHID":null}]"#)).unwrap()[0].context,
+            None
+        );
+        assert!(parse_cards(Some(r#"[{"objectPHID":"x","contextPHID":["y"]}]"#)).is_err());
         assert!(is_list(&["0", "1"]));
         assert!(!is_list(&["1", "0"]));
         assert!(!is_list(&["a"]));
