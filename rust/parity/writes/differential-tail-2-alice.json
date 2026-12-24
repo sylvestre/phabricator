@@ -1,0 +1,320 @@
+[
+ {
+  "name": "by PHID: a comment on the author's own revision (moz-phab's reorganise)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-6jeocacn4a5nmaiqtulz",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Reorganised."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: abandon the author's own revision (moz-phab abandon)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "abandon",
+     "value": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: reviewers and a title",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-6jeocacn4a5nmaiqtulz",
+   "transactions": [
+    {
+     "type": "reviewers.add",
+     "value": [
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "title",
+     "value": "Bug 1002 - A new title"
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a revision the viewer can't see (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-jdmyrhgge3owijdnl6yr",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by ID: a revision the viewer can't see (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "4",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by ID as an integer: a revision the viewer can't see (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": 5,
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a revision the viewer can't see, with an invalid type",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-jdmyrhgge3owijdnl6yr",
+   "transactions": [
+    {
+     "type": "nonsense",
+     "value": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a revision PHID no revision has",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-nosuchrevision0",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a user's PHID",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a PHID of an unknown type",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-ZZZZ-nothing",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a revision its repository hides (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-2sj7m2nfbseplup7mu2m",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users', repositoryPHID = 'PHID-REPO-paritygit000000' WHERE id = 3",
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'PHID-USER-gjsswwcaxvzc2p3qhkkk' WHERE phid = 'PHID-REPO-paritygit000000'"
+  ]
+ },
+ {
+  "name": "by ID: a revision its repository hides (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "3",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users', repositoryPHID = 'PHID-REPO-paritygit000000' WHERE id = 3",
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'PHID-USER-gjsswwcaxvzc2p3qhkkk' WHERE phid = 'PHID-REPO-paritygit000000'"
+  ]
+ },
+ {
+  "name": "getcommitmessage: a revision its repository hides (policy exception)",
+  "method": "differential.getcommitmessage",
+  "params": {
+   "revision_id": 3
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET viewPolicy = 'users', repositoryPHID = 'PHID-REPO-paritygit000000' WHERE id = 3",
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'PHID-USER-gjsswwcaxvzc2p3qhkkk' WHERE phid = 'PHID-REPO-paritygit000000'"
+  ]
+ },
+ {
+  "name": "getcommitmessage: a revision the viewer can't see (policy exception)",
+  "method": "differential.getcommitmessage",
+  "params": {
+   "revision_id": 4
+  }
+ },
+ {
+  "name": "getcommitmessage edit: a revision the viewer can't see (policy exception)",
+  "method": "differential.getcommitmessage",
+  "params": {
+   "revision_id": 4,
+   "edit": "edit"
+  }
+ },
+ {
+  "name": "getcommitpaths: a revision the viewer can't see (policy exception)",
+  "method": "differential.getcommitpaths",
+  "params": {
+   "revision_id": 5
+  }
+ },
+ {
+  "name": "getrevision: a revision the viewer can't see (policy exception)",
+  "method": "differential.getrevision",
+  "params": {
+   "revision_id": 4
+  }
+ },
+ {
+  "name": "createcomment: a revision the viewer can't see (policy exception)",
+  "method": "differential.createcomment",
+  "params": {
+   "revision_id": 4,
+   "message": "Hi.",
+   "action": "comment"
+  }
+ },
+ {
+  "name": "edge.search: a form-encoded limit above 1000",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "10000"
+  },
+  "result": true
+ },
+ {
+  "name": "edge.search: a form-encoded limit of 50",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "50"
+  },
+  "result": true
+ },
+ {
+  "name": "edge.search: a form-encoded limit of 1",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "1"
+  },
+  "result": true
+ },
+ {
+  "name": "edge.search: a form-encoded limit of 0",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "0"
+  },
+  "result": true
+ },
+ {
+  "name": "edge.search: a form-encoded limit of 1000",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "1000"
+  },
+  "result": true
+ },
+ {
+  "name": "edge.search: a form-encoded limit with leading zeros",
+  "method": "edge.search",
+  "params": {
+   "sourcePHIDs": [
+    "PHID-DREV-edjtusnk22iepdwjfktk"
+   ],
+   "types": [
+    "revision.parent",
+    "revision.child"
+   ],
+   "limit": "007"
+  },
+  "result": true
+ },
+ {
+  "name": "transaction.search: a form-encoded limit",
+  "method": "transaction.search",
+  "params": {
+   "objectIdentifier": "PHID-DREV-6jeocacn4a5nmaiqtulz",
+   "limit": "2"
+  },
+  "result": true
+ }
+]

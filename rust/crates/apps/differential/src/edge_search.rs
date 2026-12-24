@@ -32,8 +32,9 @@ const SEQUENCE: Column = Column::new("seq");
 /// `ConduitAPIMethod::newPager()`: the limit, 100 by default, between 1
 /// and 1000, with the value the cursor echoes. A string of digits, as
 /// form-encoded calls (Lando's, the bots') send it, compares as its number
-/// in `min()` and `max()`, which return it as given when it is strictly
-/// between the bounds (and their first argument when equal).
+/// in `min()` and `max()`, which return it as given when it is above 1 and
+/// at most 1000 (PHP 8.4's `min()` returns its last argument when they are
+/// equal, `max()` its first).
 pub(crate) fn limit(value: Option<&Value>) -> Result<(usize, Value), MethodError> {
     let bounded = |limit: i64| {
         let size = usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)?;
@@ -50,7 +51,7 @@ pub(crate) fn limit(value: Option<&Value>) -> Result<(usize, Value), MethodError
             if !text.is_empty() && text.len() <= 18 && text.bytes().all(|b| b.is_ascii_digit()) =>
         {
             let number: i64 = text.parse().map_err(MethodError::internal)?;
-            if number > 1 && number < 1000 {
+            if number > 1 && number <= 1000 {
                 let size = usize::try_from(number).map_err(MethodError::internal)?;
                 Ok((size, Value::String(text.clone())))
             } else {
@@ -392,7 +393,8 @@ mod tests {
         assert_eq!(limit(Some(&json!("050"))), Ok((50, json!("050"))));
         assert_eq!(limit(Some(&json!("1"))), Ok((1, json!(1))));
         assert_eq!(limit(Some(&json!("0"))), Ok((1, json!(1))));
-        assert_eq!(limit(Some(&json!("1000"))), Ok((1000, json!(1000))));
+        assert_eq!(limit(Some(&json!("1000"))), Ok((1000, json!("1000"))));
+        assert_eq!(limit(Some(&json!(1000))), Ok((1000, json!(1000))));
         assert_eq!(
             limit(Some(&json!("5x"))),
             Err(MethodError::Unsupported("an unusual limit"))

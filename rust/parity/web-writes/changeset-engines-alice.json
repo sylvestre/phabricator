@@ -1,0 +1,246 @@
+[
+ {
+  "name": "web: changeset engines: view a changeset of D1 as source (no view state yet)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "engine": "source"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: view a changeset of D1 as source, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "1up",
+   "ref": "1",
+   "engine": "source"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: view a production changeset as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "91133",
+   "engine": "source"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: an empty engine (the default rendering)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "engine": ""
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: an engine no changeset has",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "2",
+   "engine": "bogus"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: view as source and hide at once",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "engine": "source",
+   "hidden": "1"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: render a changeset stored as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: view as source again (nothing saved)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "engine": "source"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: pick a renderer of a changeset stored as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "renderer": "1up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: show more context of a changeset stored as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "range": "0-20/0-20"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: compare a changeset stored as source with its old file",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1/-1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: view a comparison as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1/-1",
+   "engine": "source"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: pick the Jupyter engine (PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "engine": "jupyter"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: changeset engines: render a changeset stored with the Jupyter engine (PHP)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"jupyter\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ },
+ {
+  "name": "web: changeset engines: highlight a changeset stored as source",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "device": "2up",
+   "ref": "1",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_viewstate (viewerPHID, objectPHID, viewState, dateCreated, dateModified) VALUES ('{@alice}', '{D1}', '{\"changesets\":{\"QGKStjd4dOvU\":{\"engine\":{\"1\":{\"value\":\"source\",\"epoch\":1794600000,\"diffID\":1,\"changesetID\":1}}}}}', 1794600000, 1794600000)"
+  ]
+ }
+]

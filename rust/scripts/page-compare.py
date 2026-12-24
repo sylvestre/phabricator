@@ -1561,6 +1561,14 @@ TRANSACTIONS_TAIL_VISITOR_PAGES = [f"/transactions/raw/PHID-XACT-DREV-{phid}/" f
     for kind in ("quote", "edit", "remove")]
 VISITOR_PAGES += TRANSACTIONS_TAIL_VISITOR_PAGES
 REALDATA_PAGES += ["/transactions/raw/PHID-XACT-DREV-s45lwryo7wo7vmq/"]
+# `wip/differential-tail-2`: the revision history form's "Show Diff" with
+# the Base radio, which has no value (`vs=on`), on real revisions, for
+# users (`realdata`) and visitors (`realdata-anonymous`).
+DIFFERENTIAL_TAIL_PAGES = [f"/D{rev}?vs=on&id={diff}" for rev, diff in (
+    (9112, 9115), (9112, 9114), (9117, 9127), (9117, 9126), (9126, 9145), (9131, 9165),
+    (9131, 9163), (9139, 9190), (9148, 9215), (9148, 9213), (9157, 9238))]
+REALDATA_PAGES += DIFFERENTIAL_TAIL_PAGES
+VISITOR_PAGES += DIFFERENTIAL_TAIL_PAGES
 # `wip/harbormaster-tail`: builds and buildables with their commands,
 # plans with behaviors, statuses and policies changed, a new plan, steps
 # of other implementations and targets of a deleted step, seeded through
