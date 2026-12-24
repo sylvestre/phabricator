@@ -8435,3 +8435,39 @@ policies" family of the fallback audit, ranked by what rendered pages make brows
   corpus as alice: 1,147 same / 229 PHP / 0 DIFFERENT (674 / 702 before); 851 emoji prefixes same.
   Workspace tests with MySQL 2192 passed / 0 failed (2192 announced), nginx routing ok, fmt and
   clippy clean.
+
+## 2026-12-24 (Projects' tail: what users do on projects)
+
+Branch `wip/projects-tail`, from `rust-port` 5c8997635b: the remaining Projects fallbacks, ranked
+by what the copy's 38 real projects make users reach (no subproject, milestone, space, subtype or
+custom field in the data).
+
+- **Census** (`fallback-sweep.py --projects`, new: every project's forms and dialogs as pages and
+  workflow requests, each viewer's writes one at a time, the Conduit calls of arc, moz-phab, Lando
+  and BMO's group sync), alice, admin, emilio and valentin: before 5,410 requests, 291 fall back
+  (description edits from browsers 143, the picture form 143, the advanced search 4, BMO's policy
+  edits 12); after 5,452, 156 (the picture form 143, `project.edit` of hidden projects 7, policies
+  excluding the actor 4, groups created with policies 2). Project pages after those writes: 572 of
+  1,288 fell back (Manage timelines 429), 143 after (profiles' feed stories, `wip/feed-tail`).
+- **Ported**: descriptions from browsers (CRLF, `getStr()`) and emptied descriptions; the advanced
+  search's form (Phabricator style, the empty query saved as PHP saves it, saved queries); PHP's
+  policy exception of root projects the viewer can't edit (edit form, member and watcher dialogs,
+  picture form); `project.edit`'s `view`, `edit` and `join` (`validatePolicyTransaction()`);
+  Manage timelines with renames, hashtags, descriptions ("Show Details"), the status, the lock and
+  the default picture chosen again.
+- **Fix**: a project's new view policy from the web form didn't scramble its attached files'
+  secrets (`scrambleFileSecrets()`): such edits now go to PHP, from the form and from Conduit.
+- **Left to PHP**: the picture form (builtins in `find`'s order, GD), pictures set, projects created
+  with policies, policies excluding the actor, `project.edit` of hidden projects, subprojects,
+  milestones, spaces, subtypes, custom fields, builtin and named advanced searches.
+- New: `fallback-sweep.py --projects`, `seed-projects-tail.py` and page-compare's `projects-tail`
+  list (admin 12 / 1 / 0: the picture form is PHP's; alice 13 / 0 / 0),
+  `parity/writes/projects-tail.json` (17), `projects-tail-alice.json` (6),
+  `parity/web-writes/projects-tail-alice.json` (20).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab65,
+  fab67): writes 1237 / 20 / 0 (1257: projects-tail 8 / 9 / 0, projects-tail-alice 4 / 2 / 0),
+  web-writes 2230 / 67 / 0 (2297: projects-tail-alice 19 / 1 / 0), verdicts == scenarios. page-compare on a fresh fab68: alice
+  861 / 5 / 4, admin 923 / 11 / 4 (one page more Rust's than the baseline), common 64 / 15 / 0, after
+  `seed-herald-tail.py` `realdata` (admin) 432 / 0 / 4; on a fresh public fab69 anonymous
+  61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with
+  MySQL 2197 passed / 0 failed (2197 announced), nginx routing ok, fmt and clippy clean.

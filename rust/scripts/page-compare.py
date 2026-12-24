@@ -1517,7 +1517,7 @@ REALDATA_PAGES += HERALD_TAIL_PAGES
 # seeded through PHP by `seed-projects-tail.py` once the other lists are
 # compared: `--viewer-pages projects-tail <phsid>`, as admin and alice.
 PROJECTS_TAIL_PAGES = [
-    "/project/manage/6/", "/project/view/6/", "/tag/one/", "/project/manage/7/",
+    "/project/manage/6/", "/project/view/6/", "/tag/build_reviewers_co/", "/project/manage/7/",
     "/project/view/7/", "/project/edit/7/", "/project/members/7/add/", "/project/picture/7/",
     "/project/edit/6/", "/project/members/7/", "/project/query/advanced/", "/project/",
     "/project/query/all/",
