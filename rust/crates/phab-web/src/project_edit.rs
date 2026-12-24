@@ -901,6 +901,13 @@ async fn changes<S: WebState>(
         excluded[0] =
             web_edit::forced_global_policy_excludes(state, viewer, Capability::VIEW, &view).await?
                 && !is_member(state, viewer, project).await?;
+        // `scrambleFileSecrets()`: the attached files whose own policy
+        // isn't open get new secrets, which Rust leaves to PHP.
+        if web_edit::has_files_to_scramble(state, &project.phid).await? {
+            return Err(PageError::Fallback(
+                "view policies of projects with files to scramble",
+            ));
+        }
         changes.push(Change::ViewPolicy(view));
     }
     if edit != project.edit_policy {

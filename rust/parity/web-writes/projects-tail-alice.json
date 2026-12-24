@@ -258,5 +258,42 @@
   "fields": {
    "phid": "PHID-VOID-00000000000000000000"
   }
+ },
+ {
+  "name": "web: alice makes project 6, with a private file, visible to herself (left to PHP: the file's new secret)",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)",
+   "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) SELECT p.phid, f.phid, NULL, 'attach', 1, 1 FROM phabricator_project.project p, phabricator_file.file f WHERE p.id = 6 AND f.id = (SELECT MIN(id) FROM phabricator_file.file WHERE viewPolicy NOT IN ('public', 'users'))"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
+ },
+ {
+  "name": "web: alice makes project 6 visible to herself",
+  "path": "/project/edit/6/",
+  "sql": [
+   "UPDATE phabricator_project.project SET viewPolicy = 'users', editPolicy = 'users', joinPolicy = 'users', icon = 'project', color = 'blue' WHERE id IN (6, 7)"
+  ],
+  "fields": {
+   "editEngine": "true",
+   "name": "Build Reviewers",
+   "std:project:internal:description": "",
+   "icon": "project",
+   "color": "blue",
+   "slugs": "",
+   "policy.view": "PHID-USER-smtgbo5evsea6efnaz7m",
+   "policy.edit": "users",
+   "policy.join": "users"
+  }
  }
 ]

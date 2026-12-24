@@ -811,11 +811,34 @@ def project_requests():
         ("project.query names", "project.query", {"names": ["secure-revision"]}),
         ("project.query members", "project.query", {"members": ["PHID-USER-none"]}),
     ]
+    users = [u for (u,) in query(
+        "SELECT phid FROM phabricator_user.user WHERE isDisabled = 0 AND isSystemAgent = 0 "
+        "ORDER BY id LIMIT 3")]
+    calls += [
+        ("project.search members constraint", "project.search",
+         {"constraints": {"members": users[:1]}}),
+        ("project.search watchers constraint", "project.search",
+         {"constraints": {"watchers": users[:1]}}),
+    ]
     for (pid, phid, *_rest) in projects[:3]:
-        calls += [
-            ("project.edit no-op", "project.edit",
-             {"objectIdentifier": phid, "transactions": []}),
+        edits = [
+            ("no-op", []),
+            # What BMO's group sync sends.
+            ("members.add", [{"type": "members.add", "value": users[1:2]}]),
+            ("members.remove", [{"type": "members.remove", "value": users[1:2]}]),
+            ("members.set", [{"type": "members.set", "value": users[:2]}]),
+            ("description", [{"type": "description", "value": "Synced.\nFrom BMO."}]),
+            ("view policy", [{"type": "view", "value": phids[1]}]),
+            ("policies", [{"type": "edit", "value": "admin"}, {"type": "join", "value": "admin"}]),
         ]
+        calls += [(f"project.edit {kind}", "project.edit",
+                   {"objectIdentifier": phid, "transactions": transactions})
+                  for kind, transactions in edits]
+    calls.append(("project.edit create", "project.edit", {"transactions": [
+        {"type": "name", "value": "census-new-group"},
+        {"type": "description", "value": "A group."},
+        {"type": "view", "value": "admin"}, {"type": "edit", "value": "admin"},
+        {"type": "join", "value": "admin"}, {"type": "members.set", "value": users[:1]}]}))
     requests += [("conduit", kind, f"/api/{method}", params) for kind, method, params in calls]
     return requests
 
