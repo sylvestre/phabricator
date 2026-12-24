@@ -133,6 +133,8 @@ TOKEN_CODE = re.compile(r"'[0-9a-f]{40}'")
 
 # How long something took, like a Herald transcript's duration.
 DURATION = re.compile(r"(?<![\w.])\d+\.\d{5,}(?![\w.])")
+# The duration column of Herald transcripts, whatever its digits.
+TRANSCRIPT_DURATION = re.compile(r"^(\(\d+,_binary '[^']*',<now>,'<host>',)[0-9.Ee+-]+")
 
 
 def sh(command, stdin=None):
@@ -623,6 +625,9 @@ def normalize(changes, known, started, finished):
         if table == "phabricator_herald.herald_transcript":
             # The machine which evaluated the rules.
             values = HOST.sub(r"\1'<host>'", values)
+            # Its duration, after the host: `DURATION` misses one which
+            # prints with fewer than five decimals (0.0002).
+            values = TRANSCRIPT_DURATION.sub(r"\1<duration>", values)
         if table == "phabricator_worker.worker_taskdata":
             # PHP lists the CCs in the order of their subscriber edges'
             # `dateCreated`, which is its `time()` at each edge write: the
