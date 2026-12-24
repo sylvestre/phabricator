@@ -288,6 +288,13 @@ fn title(
             value(new)?
         )),
         "panels" => edit(" changed the panels on this dashboard.".to_owned()),
+        // The properties of query, text and tab panels (only panels have
+        // them) have no title of their own: `getTitle()`'s default, outside
+        // developer mode (which the timeline leaves to PHP), with the
+        // panel's PHID type name.
+        "query.application" | "search.query" | "search.limit" | "text.text" | "tabs.tabs" => {
+            edit(" edited this Panel.".to_owned())
+        }
         "core:view-policy" => policy("visibility")?,
         "core:edit-policy" => policy("edit policy")?,
         "dashboard:status" => match new.as_str() {

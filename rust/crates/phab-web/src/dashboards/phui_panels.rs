@@ -11,8 +11,14 @@
 //! asynchronously, and the results of the active revisions (the home
 //! page's panel, `revision_list::Panel`) otherwise.
 //!
-//! Left to PHP (`421`): the results of other query panels, or of panels
-//! with a limit, panels nested deeper than
+//! Query panels show their results, with or without a limit, for the
+//! engines whose lists Rust draws: revisions and commits (builtin and
+//! saved queries), projects, people, repositories, flags, the feed,
+//! Harbormaster's buildables, builds and plans, Herald rules and webhooks,
+//! notifications, repository identities and portals (builtin queries).
+//!
+//! Left to PHP (`421`): the results of other query panels and logged-out
+//! visitors' panels of most engines, panels nested deeper than
 //! PHP allows, tab panels without tabs or whose tabs aren't a list,
 //! text panels with remarkup Rust doesn't render like PHP, and query
 //! panels of engines Rust doesn't know.

@@ -6,8 +6,9 @@
 //!
 //! Left to PHP (`421`), on top of what the chrome, the menu, the panels'
 //! lists and the feed builder can't draw: query strings, a default item
-//! other than the builtin home page (a dashboard), and installs whose
-//! file storage Rust can't describe.
+//! other than the builtin home page or a dashboard, and installs whose
+//! file storage Rust can't describe. [`home_view()`] also draws the home
+//! menu's builtin item (`/home/menu/view/<id>/`).
 
 use axum::http::HeaderMap;
 use axum::response::Response;

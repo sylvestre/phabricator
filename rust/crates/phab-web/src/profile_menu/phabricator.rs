@@ -12,8 +12,10 @@
 //! item's empty view ("Empty"; nothing on the home menu, whose content is
 //! its upload target), archived and invalid dashboards theirs.
 //!
-//! Left to PHP (`421`): the builtin home page and "Manage Portal" items
-//! and menus without any item, on top of what the dashboard, the
+//! The home menu's builtin home page item shows `PHUIHomeView`, as `/`.
+//!
+//! Left to PHP (`421`): the "Manage Portal" item and menus without any
+//! item, on top of what the dashboard, the
 //! navigation and the chrome leave it (projects' pictures, subprojects).
 
 use axum::http::{HeaderMap, Uri};
