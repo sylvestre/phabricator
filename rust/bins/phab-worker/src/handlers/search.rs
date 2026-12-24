@@ -2,8 +2,9 @@
 //! (`queueDocumentForIndexing()`) once an object changed: it rebuilds the
 //! object's search indexes ([`phab_app_search`]).
 //!
-//! Ported for Differential revisions, users and projects without parent,
-//! subprojects or milestones; other objects, and those whose text or
+//! Ported for Differential revisions, users, projects without parent,
+//! subprojects or milestones, and files (their name ngrams, which uploads
+//! queue); other objects, and those whose text or
 //! configuration Rust can't index as PHP does, are declined before the
 //! lease.
 

@@ -23,8 +23,8 @@ use crate::{Error, text};
 const PROJECT_ARCHIVED: &str = "100";
 /// `PhabricatorProjectDescriptionField`'s key.
 const PROJECT_DESCRIPTION: &str = "std:project:internal:description";
-/// `PhabricatorTransactionsFulltextEngineExtension`: the newest comments
-/// it indexes.
+/// `PhabricatorTransactionsFulltextEngineExtension`: how many comments
+/// it indexes (the oldest).
 const COMMENT_LIMIT: i64 = 1000;
 
 /// The object types Rust indexes.
@@ -331,7 +331,8 @@ async fn load_reviewers(database: &Database, phid: &str) -> Result<Vec<String>, 
 }
 
 /// `PhabricatorTransactionsFulltextEngineExtension`: the comments of the
-/// newest thousand transactions which have one, newest first; empty ones
+/// first thousand transactions which have one, oldest first (`-id`, the
+/// reverse of the default newest first, is `ORDER BY id ASC`); empty ones
 /// (only white space) left out.
 async fn load_comments(database: &Database, object: &Object) -> Result<Vec<String>, Error> {
     let Some(comment_table) = object.kind.comment_table() else {
@@ -345,7 +346,7 @@ async fn load_comments(database: &Database, object: &Object) -> Result<Vec<Strin
     let sql = format!(
         "SELECT x.id, x.commentPHID FROM {transactions} x \
          JOIN {comments} c ON x.phid = c.transactionPHID \
-         WHERE x.objectPHID = ? GROUP BY x.id ORDER BY x.id DESC LIMIT {COMMENT_LIMIT}"
+         WHERE x.objectPHID = ? GROUP BY x.id ORDER BY x.id ASC LIMIT {COMMENT_LIMIT}"
     );
     let rows = sqlx::query(&sql)
         .bind(&object.phid)

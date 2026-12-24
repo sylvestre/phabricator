@@ -313,11 +313,15 @@ pub(crate) async fn drop_hidden_by_space<S: WebState>(
 /// `GET /spaces/`.
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return super::search_lists::spaces(
             state.as_ref(),
@@ -341,12 +345,16 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /spaces/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return super::search_lists::spaces(
             state.as_ref(),

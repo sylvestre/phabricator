@@ -40,7 +40,7 @@ const QUERIES: [(&str, &str); 4] = [
 /// query, unless the viewer saved or reordered queries.
 pub(crate) async fn default_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -68,19 +68,19 @@ pub(crate) async fn default_query<S: WebState>(
 /// `GET /conduit/log/view/<view>/`.
 pub(crate) async fn view<S: WebState>(
     state: State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(_view): Path<String>,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    default_query(state, viewer, style, headers, uri).await
+    default_query(state, crate::viewer::UsersOnly(viewer), style, headers, uri).await
 }
 
 /// `GET /conduit/log/query/<key>/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,

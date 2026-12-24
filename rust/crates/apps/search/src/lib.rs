@@ -1,7 +1,8 @@
 //! Search indexing (`PhabricatorSearchWorker`): the Ferret fulltext index
 //! (`PhabricatorFerretFulltextEngineExtension`) of Differential revisions,
 //! users and projects, their `search_indexversion` rows, the datasource
-//! tokens of projects and their materialized members.
+//! tokens of projects and their materialized members, and the name ngrams
+//! of files ([`files`]).
 //!
 //! [`inspect`] reads what a task needs and builds every row without
 //! writing, so what Rust can't build as PHP does is [`Error::Unsupported`]
@@ -11,6 +12,7 @@
 
 pub mod compiler;
 pub mod ferret;
+pub mod files;
 pub mod fulltext;
 pub mod index;
 pub mod object;
@@ -66,6 +68,15 @@ pub enum Outcome {
 /// Reads and builds what [`run`] would write for this task, without the
 /// lock.
 pub async fn inspect(database: &Database, config: &Config, data: &Value) -> Result<(), Error> {
+    if is_file_task(data) {
+        let (phid, force, _) = index::parse_data(data)?;
+        if let Some(file) = files::load(database, &phid).await?
+            && file_needs_index(database, &file, force).await?
+        {
+            files::ngrams(&file)?;
+        }
+        return Ok(());
+    }
     let task = index::parse_task(data)?;
     let Some(object) = index::load_object(database, config, &task).await? else {
         return Ok(());
@@ -84,9 +95,12 @@ pub async fn run(
     data: &Value,
     now: i64,
 ) -> Result<Outcome, Error> {
+    if is_file_task(data) {
+        return run_file(database, data, now).await;
+    }
     let task = index::parse_task(data)?;
     let Some(object) = index::load_object(database, config, &task).await? else {
-        return Ok(missing(&task));
+        return Ok(missing(&task.phid, task.strict));
     };
     let indexing = index::plan(database, config, &task, &object).await?;
     if !indexing.fulltext && !indexing.members {
@@ -104,11 +118,80 @@ pub async fn run(
 }
 
 /// The object doesn't load: an error only in strict mode.
-fn missing(task: &index::Task) -> Outcome {
-    if task.strict {
+fn missing(phid: &str, strict: bool) -> Outcome {
+    if strict {
         Outcome::Failed(format!(
-            "Unable to load object \"{}\" to rebuild indexes.",
-            task.phid
+            "Unable to load object \"{phid}\" to rebuild indexes."
+        ))
+    } else {
+        Outcome::Done
+    }
+}
+
+/// Whether a task indexes a file.
+fn is_file_task(data: &Value) -> bool {
+    index::document_phid(data)
+        .is_some_and(|phid| phab_core::phid::phid_type_of(phid).as_str() == "FILE")
+}
+
+/// `shouldIndexObject()` of a file: whether its `ngrams` version changed
+/// (or the task forces it).
+async fn file_needs_index(
+    database: &Database,
+    file: &files::File,
+    force: bool,
+) -> Result<bool, Error> {
+    if force {
+        return Ok(true);
+    }
+    let version = files::version(file);
+    let current = index::load_versions(database, &file.phid, &[files::NGRAMS]).await?;
+    Ok(!current
+        .iter()
+        .any(|(key, stored)| key == files::NGRAMS && *stored == version))
+}
+
+/// `doWork()` for a file: its name's ngrams, then the version computed
+/// before the lock.
+async fn run_file(database: &Database, data: &Value, now: i64) -> Result<Outcome, Error> {
+    let (phid, force, strict) = index::parse_data(data)?;
+    let Some(file) = files::load(database, &phid).await? else {
+        return Ok(missing(&phid, strict));
+    };
+    if !file_needs_index(database, &file, force).await? {
+        return Ok(Outcome::Done);
+    }
+    let version = files::version(&file);
+    let Some(lock) = index::Lock::acquire(database, &phid).await? else {
+        return Ok(Outcome::Yield(index::LOCKED_YIELD));
+    };
+    let written = async {
+        let Some(file) = files::load(database, &phid).await? else {
+            return Ok(Some(missing(&phid, strict)));
+        };
+        let ngrams = files::ngrams(&file)?;
+        files::write(database, file.id, &ngrams).await?;
+        index::save_versions(database, &file.phid, &[(files::NGRAMS, version)], now).await?;
+        Ok::<_, Error>(None)
+    }
+    .await;
+    if let Err(error) = lock.release().await {
+        tracing::warn!(%error, phid, "releasing the index lock failed");
+    }
+    match written {
+        Ok(Some(outcome)) => Ok(outcome),
+        Ok(None) => Ok(Outcome::Done),
+        Err(error @ Error::Unsupported(_)) => Err(error),
+        Err(Error::Db(error)) => Ok(db_failure(&phid, strict, &error)),
+    }
+}
+
+/// A failed write under the lock: silent, unless the task is strict.
+fn db_failure(phid: &str, strict: bool, error: &DbError) -> Outcome {
+    tracing::warn!(%error, phid, "indexing failed");
+    if strict {
+        Outcome::Failed(format!(
+            "Failed to update search index for document \"{phid}\": {error}"
         ))
     } else {
         Outcome::Done
@@ -126,7 +209,7 @@ async fn run_locked(
 ) -> Result<Outcome, Error> {
     let written = async {
         let Some(object) = index::load_object(database, config, task).await? else {
-            return Ok(Some(missing(task)));
+            return Ok(Some(missing(&task.phid, task.strict)));
         };
         let prepared = index::prepare(database, config, indexing, object).await?;
         index::write(database, indexing, &prepared, now).await?;
@@ -137,16 +220,6 @@ async fn run_locked(
         Ok(Some(outcome)) => Ok(outcome),
         Ok(None) => Ok(Outcome::Done),
         Err(error @ Error::Unsupported(_)) => Err(error),
-        Err(Error::Db(error)) => {
-            tracing::warn!(%error, phid = task.phid, "indexing failed");
-            if task.strict {
-                Ok(Outcome::Failed(format!(
-                    "Failed to update search index for document \"{}\": {error}",
-                    task.phid
-                )))
-            } else {
-                Ok(Outcome::Done)
-            }
-        }
+        Err(Error::Db(error)) => Ok(db_failure(&task.phid, task.strict, &error)),
     }
 }

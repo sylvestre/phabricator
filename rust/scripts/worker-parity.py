@@ -31,7 +31,8 @@ are read). `--search N` adds PhabricatorSearchWorker scenarios for each of
 the N newest revisions, users and projects: as queued (an index which is
 current is left as it is), forced (`parameters.force`, which updates the
 stored rows) and from scratch (the object's Ferret rows and index versions
-deleted first, so they are inserted).
+deleted first, so they are inserted), and the same for the N newest files
+(their name ngrams), renamed files, a thumbnail and missing files.
 
 `--harbormaster` adds `HarbormasterBuildWorker` and
 `HarbormasterTargetWorker` scenarios on builds 1 and 2 and buildables B1
@@ -824,6 +825,46 @@ def search_scenarios(count):
                     "data": {"documentPHID": phid, "parameters": parameters,
                              "strict": False},
                     "priority": 3500, "objectPHID": phid, "setup": setup})
+    return scenarios + file_search_scenarios(count)
+
+
+def file_search_scenarios(count):
+    """Indexing tasks of files (`saveAndIndex()`: the name's ngrams), for
+    the N newest files as queued, forced and from scratch, renamed (words,
+    numbers, tabs, capitals, an empty and a non-ASCII name), a thumbnail,
+    and files which don't exist (strict and not)."""
+    ngrams = "phabricator_file.file_filename_ngrams"
+    rows = query(f"SELECT id, phid FROM phabricator_file.file ORDER BY id DESC "
+                 f"LIMIT {int(count)}")
+    thumbnail = query("SELECT f.id, f.phid FROM phabricator_file.file f JOIN "
+                      "phabricator_file.file_transformedfile t ON t.transformedPHID = f.phid "
+                      "ORDER BY f.id LIMIT 1")
+    scenarios = []
+
+    def task(name, phid, parameters, setup, strict=False):
+        scenarios.append({
+            "name": name, "class": SEARCH_WORKER,
+            "data": {"documentPHID": phid, "parameters": parameters, "strict": strict},
+            "priority": 3500, "objectPHID": phid, "setup": setup})
+
+    for file_id, phid in rows + thumbnail:
+        scratch = [f"DELETE FROM {ngrams} WHERE objectID = {int(file_id)}",
+                   "DELETE FROM phabricator_search.search_indexversion "
+                   f"WHERE objectPHID = {quote(phid)}"]
+        task(f"index {phid} as queued", phid, [], [])
+        task(f"index {phid} forced", phid, {"force": True}, [])
+        task(f"index {phid} from scratch", phid, [], scratch)
+    if rows:
+        file_id, phid = rows[0]
+        for name in ("Screen Shot 2026-12-01 at 10.15.42.png", "123 456 7.8.txt",
+                     "\ttabs\tand  spaces .diff", "UPPER-case.PNG", "", "a",
+                     "D1234.diff 9 10 5a", "r\u00e9sum\u00e9.pdf"):
+            task(f"index {phid} renamed to {name!r}", phid, [],
+                 ["UPDATE phabricator_file.file SET name = "
+                  f"{quote(name)} WHERE id = {int(file_id)}"])
+    task("index a file which doesn't exist", "PHID-FILE-paritynonexistent0", [], [])
+    task("index a file which doesn't exist (strict)", "PHID-FILE-paritynonexistent0",
+         [], [], strict=True)
     return scenarios
 
 

@@ -9565,10 +9565,15 @@ async fn method_and_application_pages_render_in_both_styles() {
     let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
 
-    // The call log: an empty one goes to PHP, then alice's calls of an
-    // unstable and a frozen method.
-    let response = get(&test_db, "/conduit/log/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "an empty call log");
+    // The call log: an empty one (the table's "No data available.", as
+    // the log has no new user view), then alice's calls of an unstable and
+    // a frozen method.
+    assert_page_contains(
+        &test_db,
+        "/conduit/log/",
+        &[r#"<tr class="no-data"><td colspan="6">No data available.</td></tr>"#],
+    )
+    .await;
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_conduit`.conduit_methodcalllog \

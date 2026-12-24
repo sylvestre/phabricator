@@ -11,7 +11,10 @@
 //! `mb_list_encodings()` of PHP's image ([`ENCODINGS`], to update with
 //! PHP's mbstring). Posts with an invalid CSRF token (PHP's error page),
 //! values PHP's `getStr()` would rewrite (arrays, carriage returns) and a
-//! configured `pygments.dropdown-choices` go to PHP.
+//! configured `pygments.dropdown-choices` go to PHP. PHP serves them
+//! without login (`shouldRequireLogin()`): logged-out visitors of public
+//! installs (the choosers of public Diffusion files) get the same answers,
+//! their CSRF token being their anonymous session's.
 
 use std::sync::Arc;
 
@@ -262,7 +265,9 @@ async fn chooser_dialog<S: WebState>(
 ) -> Result<Response, PageError> {
     let is_workflow = workflow::is_workflow(request);
     if !is_workflow && Style::from_headers(request.headers()) != Style::Phabricator {
-        // The same chooser in a modern dialog, posting the same form.
+        // The same chooser in a modern dialog, posting the same form (for
+        // users only).
+        viewer.require_logged_in()?;
         let chooser = chooser(state, key, request)?;
         let mut options = vec![(String::new(), "(Use Default)".to_owned())];
         options.extend(
@@ -419,7 +424,7 @@ fn request_for(
 /// `/services/encoding/`.
 pub(crate) async fn encoding<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -440,7 +445,7 @@ pub(crate) async fn encoding<S: WebState>(
 /// `/services/highlight/`.
 pub(crate) async fn highlight<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -461,7 +466,7 @@ pub(crate) async fn highlight<S: WebState>(
 /// `/services/viewas/`.
 pub(crate) async fn view_as<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

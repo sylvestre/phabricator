@@ -294,7 +294,7 @@ pub(crate) async fn render<S: WebState>(
         ],
         crumbs_border: true,
         nav: None,
-        application_menu: APPLICATION_ENGINE.navigation(None),
+        application_menu: APPLICATION_ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;

@@ -1623,6 +1623,43 @@ DASHBOARD_PAGES = [
 ] + [f"/dashboard/panel/render/{id}/" for id in range(1, 83)]
 
 
+# `wip/system-tail`: object names and the header's search box's jumps to
+# files, Herald rules, buildables and panels (and the monograms of types
+# Mozilla's install lacks, which name nothing), the empty call log of a
+# viewer who made no calls (`--viewer-pages system-tail` as emilio too),
+# as alice and admin.
+SYSTEM_TAIL_PAGES = [f"/object/{name}/" for name in (
+    "F1", "F5", "F42", "F0005", "F99999", "H1", "H3", "H012", "h9", "B1", "B2", "b1", "W1",
+    "R1", "R2", "rVCT", "rFAB", "T1", "P1", "D1", "D9113", "@alice", "%23secure-revision")] + [
+    "/search/?query=" + query for query in (
+        "F1", "F5", "H3", "H1", "B1", "W1", "R2", "rVCT", "u%20alice", "u%20nobody",
+        "p%20secure-revision", "U", "P")] + [
+    "/conduit/log/", "/conduit/log/query/all/", "/conduit/log/query/viewer/"]
+REALDATA_PAGES += [page for page in SYSTEM_TAIL_PAGES if page not in REALDATA_PAGES]
+# The administration and infrastructure pages of a public install for a
+# logged-out visitor (`wip/system-tail`): robots.txt and the favicon
+# (every crawler asks them), the read-only explanations, object names, the
+# application, Conduit method, help and typeahead help pages, spaces, the
+# search box's jumps and the builtin fulltext queries, and the login page of
+# the pages PHP shows only to users (daemons, the call log, mail,
+# application policies, space forms).
+SYSTEM_TAIL_VISITOR_PAGES = [
+    "/robots.txt", "/favicon.ico"] + [
+    f"/readonly/{reason}/" for reason in ("config", "unreachable", "severed", "nonsense")] + [
+    f"/object/{name}/" for name in ("D9113", "D1", "F1", "F5", "H3", "B1", "R2", "rVCT", "T1",
+                                     "@alice", "%23secure-revision")] + [
+    f"/applications/view/Phabricator{application}Application/" for application in (
+        "Differential", "Herald", "Diffusion", "Conduit", "Calendar", "Files")] + [
+    f"/conduit/method/{method}/" for method in (
+        "conduit.ping", "differential.query", "user.whoami", "flag.edit",
+        "differential.revision.search")] + HELP_PAGES[:2] + TYPEAHEAD_HELP_PAGES + [
+    "/help/keyboardshortcut/?keys=%5B%5D", "/spaces/", "/spaces/query/all/",
+    "/search/?query=D9113", "/search/?query=u%20alice", "/search/?query=F1",
+    "/search/query/all/", "/search/query/open/",
+    "/daemon/", "/daemon/log/", "/daemon/task/4631/", "/conduit/log/", "/mail/",
+    "/applications/edit/PhabricatorDifferentialApplication/", "/spaces/create/"]
+VISITOR_PAGES += [page for page in SYSTEM_TAIL_VISITOR_PAGES if page not in VISITOR_PAGES]
+
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
@@ -1715,6 +1752,11 @@ VIEWER_PAGES = {
     "projects-tail": PROJECTS_TAIL_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
+    # Not a viewer: the pages of `wip/system-tail`, as alice, admin and
+    # emilio (an empty call log).
+    "system-tail": SYSTEM_TAIL_PAGES,
+    # The pages of `wip/system-tail` for a logged-out visitor.
+    "system-tail-anonymous": SYSTEM_TAIL_VISITOR_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,
@@ -1872,7 +1914,8 @@ def listed_pages(args):
     NORMALIZE_FILES = NORMALIZE_FILES or (
         args[:1] == ["--viewer-pages"] and args[1:2] and args[1] in NEW_FILE_LISTS)
     pages = PHABRICATOR_PAGES
-    if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"]):
+    if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"],
+                                                      ["system-tail-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]

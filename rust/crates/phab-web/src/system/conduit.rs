@@ -224,12 +224,16 @@ async fn render_list<S: WebState>(
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn method<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(name): Path<String>,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     // The modern page has no form for a query string to fill: it ignores
     // it.

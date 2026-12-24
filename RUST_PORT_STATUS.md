@@ -8647,3 +8647,47 @@ rust/FALLBACK_AUDIT.md has the tables.
   102 / 52 / 0 (the 22 new pages PHP's for visitors: the login link of a URI with `;` and
   comparisons, as before); every DIFFERENT is D9115's. Workspace tests with MySQL 2206
   passed / 0 failed of 2206 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (System, other applications and workers)
+
+Branch `wip/system-tail`, from `rust-port` ec81c2dcd0: the remaining fallbacks of "System and
+other apps" and "Workers" in the audit, ranked by what real use asks (`fallback-sweep.py
+--system`).
+
+- **Census** (`fallback-sweep.py --system`): applications, Conduit's method pages, lists and call
+  log, help, keyboard shortcuts, typeahead help, daemons, mail, spaces, read-only reasons,
+  `/object/` names, robots.txt and the favicon, the header's search box (`GET` and posts, every
+  monogram and prefix), the services' choosers and Conduit's core calls, for alice, admin, emilio
+  and valentin, then visitors of a public install (anonymous session, no cookie). Users: 724
+  requests of 9,505 fell back (harness error aside), 564 of 9,523 after; visitors: 1,050 of
+  4,688 before, 452 of 4,770 after. The dump has no data for the small applications (spaces,
+  calendar, Almanac, bulk jobs, invites); its queue only held file indexing tasks.
+- **Ported**: visitors of public installs on every public system page (robots.txt and the favicon
+  with PHP's anonymous cookie, read-only reasons, `/object/`, application, Conduit method, help,
+  keyboard shortcut and typeahead help pages, spaces, the services' choosers, the search box's
+  jumps and saved fulltext queries), PHP's login page for the users-only ones (daemons, tasks,
+  call log, policy panels, space forms); jumps to files, Herald rules, buildables and panels
+  through each application's visibility, monograms of missing applications as fulltext searches;
+  the empty call log; `PhabricatorSearchWorker` for files in `phab-worker` (name ngrams and the
+  `ngrams` index version).
+- **Bug fixed**: revisions' fulltext corpus took the newest thousand comments, newest first;
+  PHP's `-id` is the first thousand, oldest first (forced reindexing rewrote every commented
+  revision differently).
+- **Left to PHP**: Conduit method pages with documentation pages, typeahead help of 34 datasources,
+  fulltext searches from `GET /search/?query=`, the search page and advanced form, commit-name
+  jumps, daemon status writes, configuration panels and policy edits, mail to lists, spaces,
+  events and bulk jobs, private installs' visitors, and the worker classes nothing queues on
+  Mozilla's install (invites, calendar imports, `bin/search index`, bulk jobs, feed HTTP hooks).
+- New: `parity/web-writes/system-tail-alice.json` (35), `parity/web-writes-public/
+  system-tail-anonymous.json` (31), `worker-parity.py --search N` covers files, page-compare
+  lists `system-tail` and `system-tail-anonymous` (and in `realdata`, `realdata-anonymous`).
+- **Checks** (release build of 15b45b6ba1): full `parity-all.sh` on two fresh copies (fab67,
+  fab68): writes 1405 / 24 / 0 (1429), web-writes 2320 / 68 / 0 (2388: system-tail-alice 35 / 0 /
+  0), verdicts == scenarios; `system-tail-anonymous.json` 31 / 0 / 0 on a public copy. page-compare on a fresh fab69: alice
+  861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata`
+  453 / 34 / 4 (39 system pages added: their redirects count as PHP's, checked equal by the
+  web-write corpora; `/feed/query/projects/` goes to PHP once the Herald seed's stories are in
+  alice's projects' feed), `system-tail` as admin 7 / 32 / 0 and emilio 12 / 27 / 0; on a fresh
+  public fab65 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
+  D9115's. `worker-parity.py --search 5`: 72 same, 1 left to PHP. Workspace tests with MySQL
+  2206 passed / 0 failed (2206 announced), nginx routing ok, fmt and clippy clean.

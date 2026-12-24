@@ -716,8 +716,9 @@ async fn small_system_pages(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Mozilla's install has no application naming `T5`: PHP's 404.
     let response = get(test_db, "/object/T5/", ALICE).await;
-    assert_eq!(fallback_reason(&response), "objects of other names");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(test_db, "/object/@alice/?__ajax__=1", ALICE).await;
     assert_eq!(fallback_reason(&response), "a query string");
 

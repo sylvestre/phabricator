@@ -23,7 +23,6 @@ use super::object::APPLICATION;
 use crate::error::PageError;
 use crate::php_headers::{self, Options};
 use crate::state::WebState;
-use crate::viewer::WebUser;
 
 /// Which of PHP's sites serves a host (`AphrontSite::newSiteForRequest()`,
 /// the platform first).
@@ -77,15 +76,19 @@ fn robots_rules(site: Site) -> &'static str {
 }
 
 /// `GET /robots.txt`: an `AphrontPlainTextResponse`, cached for two hours
-/// by anyone.
+/// by anyone. The controllers don't require a login: on the platform, a
+/// logged-out visitor of a public install is served with the anonymous
+/// session PHP gives them (its cookie set); on the file domain, where PHP
+/// sets no cookie, the viewer isn't read.
 pub(crate) async fn robots<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    viewer: Result<crate::viewer::PublicViewer, PageError>,
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let site = site(state.config(), &headers).ok_or(PageError::Fallback("another site"))?;
     if site == Site::Platform {
+        let crate::viewer::PublicViewer(viewer) = viewer?;
         viewer.require_application(state, APPLICATION).await?;
     }
     let mut response = Response::new(axum::body::Body::empty());
@@ -178,10 +181,12 @@ fn favicon_key(config: &Config) -> Option<String> {
     ))
 }
 
-/// `GET /favicon.ico`: the external redirect to the favicon file.
+/// `GET /favicon.ico`: the external redirect to the favicon file, for
+/// users and the logged-out visitors of a public install (the controller
+/// doesn't require a login).
 pub(crate) async fn favicon<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();

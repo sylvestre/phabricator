@@ -145,7 +145,7 @@ async fn load<S: WebState>(
 /// `Aphront404Response`, as do panels the application doesn't have.
 pub(crate) async fn panel<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(params): Path<Vec<(String, String)>>,
 ) -> Result<Response, PageError> {
     let value = |key: &str| {
@@ -389,7 +389,7 @@ fn group_name(kind: &str) -> &'static str {
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     method: Method,
     headers: HeaderMap,

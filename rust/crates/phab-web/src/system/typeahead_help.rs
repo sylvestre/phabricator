@@ -135,12 +135,16 @@ fn document(functions: &[Function]) -> String {
 /// `GET /typeahead/help/<class>/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(class): Path<String>,
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, HeaderMap),
 ) -> Result<Response, PageError> {
+    // A logged-out visitor: the Phabricator style only.
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let has_parameters = form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())

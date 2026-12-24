@@ -27,12 +27,16 @@ pub(crate) const APPLICATION: &str = "PhabricatorHelpApplication";
 /// `GET /help/documentation/<class>/`.
 pub(crate) async fn documentation<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: crate::style::Style,
     Path(class): Path<String>,
     (uri, headers): (Uri, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {
     use axum::response::IntoResponse as _;
+    // A logged-out visitor: the Phabricator style only.
+    if style != crate::style::Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     no_query(&uri)?;
     let state = state.as_ref();
@@ -291,12 +295,16 @@ fn shortcut_dialog(shortcuts: Vec<Shortcut>) -> Dialog {
 /// style shows the shortcuts as tables.
 pub(crate) async fn keyboard_shortcuts<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: crate::style::Style,
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
     use axum::response::IntoResponse as _;
+    // A logged-out visitor: the Phabricator style only.
+    if style != crate::style::Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);
