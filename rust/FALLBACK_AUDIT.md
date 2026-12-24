@@ -663,22 +663,23 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | visibility / policies | 2 | viewers who can't use files or flags (1); revisions of a user the viewer mostly can't see (1) |
 | saved queries | 2 | saved search queries (1); saved query parameters not ported (1) |
 
-### Dashboards and menus (227 sites)
+### Dashboards and menus (231 sites)
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|
-| other | 83 | icons not in the icon set (4); configured panel forms (4); configured quick-create forms (3); items of other menus (2); the results of query panels (2); query panels with a limit (2) |
-| malformed input | 36 | an unusual tab panel (3); query panels with unusual properties (3); posts which aren't edit form posts (2); tabs which aren't maps (2); nested dashboard panels (2); an unusual text panel (2) |
-| not ported | 26 | a dashboard transaction not ported (4); file storage Rust can't describe (3); tokens Rust can't describe (3); applications not ported (2); a panel transaction not ported (2); search engines Rust doesn't know (2) |
-| visibility / policies | 18 | panels the viewer can't see (2); contexts the viewer can't edit (2); objects the viewer can't see (2); policies Rust doesn't set (2); projects in spaces (1); tokens of applications the viewer can't see (1) |
-| Ajax / workflow | 16 | a workflow request (5); the dialog choosing a panel (3); workflow posts with Rust's own input (2); add dialogs without a panel (2); Quicksand requests (1); the rename dialog (1) |
+| other | 84 | configured quick-create forms (4); icons not in the icon set (4); configured panel forms (4); the results of query panels (3); configured dashboard forms (2); dashboards with tags (2) |
+| malformed input | 37 | an unusual tab panel (3); query panels with unusual properties (3); nested dashboard panels (2); an unusual text panel (2); tabs which aren't maps (2); posts which aren't edit form posts (2) |
+| not ported | 28 | a dashboard transaction not ported (4); file storage Rust can't describe (3); tokens Rust can't describe (3); search engines Rust doesn't know (2); objects which don't load (2); a panel transaction not ported (2) |
+| visibility / policies | 19 | objects the viewer can't see (2); panels the viewer can't see (2); policies Rust doesn't set (2); contexts the viewer can't edit (2); query panels of applications the viewer can't use (1); panels the viewer can't edit (1) |
+| Ajax / workflow | 16 | a workflow request (5); the dialog choosing a panel (3); workflow posts with Rust's own input (2); add dialogs without a panel (2); the rename dialog (1); an Ajax request without its parents (1) |
+| saved queries | 10 | the results of saved queries (3); named queries saved twice (2); saved search queries (2); a saved search query (2); named queries with numeric names (1) |
 | forwarded | 9 | <reason> (8); <what> (1) |
 | query strings | 9 | edit forms with parameters (5); a query string (4) |
-| saved queries | 9 | named queries saved twice (2); saved search queries (2); a saved search query (2); the results of saved queries (2); named queries with numeric names (1) |
 | install config | 7 | writes on a read-only install (5); a Celerity map Rust can't read (1); resources missing from the Celerity map (1) |
 | PHP refuses | 7 | edits PHP refuses (4); tag changes PHP refuses (3) |
-| pagers | 4 | more than a page of repositories (1); more than a page of dashboards (1); more than a page of panels (1); more than a page of portals (1) |
 | csrf | 3 | invalid CSRF tokens (2); Quicksand requests with an invalid CSRF token (1) |
+| pagers | 1 | more than a page of portals (1) |
+| pager edges | 1 | lists of more than ten pages (1) |
 
 ### Search, flags, subscriptions, policies (199 sites)
 
