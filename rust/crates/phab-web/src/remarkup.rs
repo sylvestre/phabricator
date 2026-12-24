@@ -884,6 +884,38 @@ pub(crate) fn number_marks(resources: &mut crate::phui::Resources, output: &mut 
     number_all_marks(resources, std::slice::from_mut(output), None);
 }
 
+/// The object marks of an output (`object<n>:`), in order: hovercards of
+/// object tags and image embeds' lightbox metadata.
+fn number_object_marks(resources: &mut crate::phui::Resources, output: &mut String) {
+    let object_marks = format!("\x02{}", phab_remarkup::storage::OBJECT_MARK);
+    let mut count = 0;
+    while output.contains(&object_marks) {
+        count += 1;
+        let prefix = format!("{object_marks}{count}:");
+        let Some(start) = output.find(&prefix) else {
+            break;
+        };
+        let after = start + prefix.len();
+        let Some(end) = output[after..].find('\x02') else {
+            break;
+        };
+        let target = output[after..after + end].to_owned();
+        let id = if let Some(lightbox) = target.strip_prefix("lightbox:") {
+            // `renderImageFile()`: its resource, then the link's
+            // metadata.
+            resources.require("phui-lightbox-css");
+            resources.add_metadata(lightbox_metadata(lightbox))
+        } else {
+            resources.require("phui-tag-view-css");
+            resources.init_behavior("phui-hovercards");
+            resources.add_metadata(serde_json::json!({
+                "hovercardSpec": { "objectPHID": target },
+            }))
+        };
+        output.replace_range(start..=after + end, &id);
+    }
+}
+
 /// Numbers the metadata marks of the outputs of [`render_phui()`] in the
 /// order PHP renders their views: the views block rules render as they
 /// mark up their block (`early` marks), text by text, then the views
@@ -923,33 +955,7 @@ pub(crate) fn number_all_marks(
         }
         // The object tags `didMarkupText()` rendered, before `restore()`
         // renders the mentions' (`PHUITagView` without a context object).
-        let object_marks = format!("\x02{}", phab_remarkup::storage::OBJECT_MARK);
-        let mut count = 0;
-        while output.contains(&object_marks) {
-            count += 1;
-            let prefix = format!("{object_marks}{count}:");
-            let Some(start) = output.find(&prefix) else {
-                break;
-            };
-            let after = start + prefix.len();
-            let Some(end) = output[after..].find('\x02') else {
-                break;
-            };
-            let target = output[after..after + end].to_owned();
-            let id = if let Some(lightbox) = target.strip_prefix("lightbox:") {
-                // `renderImageFile()`: its resource, then the link's
-                // metadata.
-                resources.require("phui-lightbox-css");
-                resources.add_metadata(lightbox_metadata(lightbox))
-            } else {
-                resources.require("phui-tag-view-css");
-                resources.init_behavior("phui-hovercards");
-                resources.add_metadata(serde_json::json!({
-                    "hovercardSpec": { "objectPHID": target },
-                }))
-            };
-            output.replace_range(start..=after + end, &id);
-        }
+        number_object_marks(resources, output);
         let mut marks: Vec<(usize, String, String)> = Vec::new();
         let mut rest = output.as_str();
         while let Some(start) = rest.find('\x02') {

@@ -1,5 +1,6 @@
 //! The Phabricator rules, with objects resolved by hand.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use phab_remarkup::objects::{HandleTag, Preview};
@@ -658,7 +659,12 @@ fn phui_tags_render_lightboxable_images() {
     let prepared = engine.prepare(b"{F7}", Mode::Html);
     let output = engine.finish(prepared, resolved()).output;
     let output = String::from_utf8(output.into_bytes()).unwrap();
-    let hex = |value: &str| -> String { value.bytes().map(|byte| format!("{byte:02x}")).collect() };
+    let hex = |value: &str| -> String {
+        value.bytes().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+    };
     let meta = format!(
         "\x02object1:lightbox:{}.{}.{}.{}.{}\x02",
         hex("PHID-FILE-7"),

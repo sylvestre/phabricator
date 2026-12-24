@@ -1,6 +1,8 @@
 //! How `PhabricatorEmbedFileRemarkupRule` embeds files (`{F123}`): images,
 //! videos and sounds in place, other files as links.
 
+use std::fmt::Write as _;
+
 use indexmap::IndexMap;
 
 use crate::markup::{self, Content, Markup};
@@ -171,41 +173,7 @@ fn render_image(
         ],
         Content::None,
     );
-    let link = match lightbox {
-        Some(mark) => {
-            let hex = |value: &[u8]| -> String {
-                value.iter().map(|byte| format!("{byte:02x}")).collect()
-            };
-            let meta = format!(
-                "{marker}{mark}lightbox:{}.{}.{}.{}.{}{marker}",
-                hex(handle.phid.as_bytes()),
-                hex(&file.best_uri),
-                hex(&file.download_uri),
-                hex(&alt),
-                hex(&handle.name),
-                marker = char::from(crate::storage::META_MARK)
-            );
-            markup::tag(
-                "a",
-                &[
-                    ("href", Some(&file.best_uri)),
-                    ("class", Some(class)),
-                    ("data-sigil", Some(b"lightboxable")),
-                    ("data-meta", Some(meta.as_bytes())),
-                ],
-                Content::One(&image),
-            )
-        }
-        None => markup::tag(
-            "a",
-            &[
-                ("href", Some(&file.best_uri)),
-                ("class", Some(class)),
-                ("target", Some(b"_blank")),
-            ],
-            Content::One(&image),
-        ),
-    };
+    let link = image_link(file, handle, class, &alt, &image, lightbox);
     let layout_name: &[u8] = match layout {
         b"right" | b"center" | b"inline" | b"left" => layout,
         _ => b"left",
@@ -262,6 +230,56 @@ fn render_media(
         ],
         Content::One(&source),
     )
+}
+
+/// The link around an embedded image: a `lightboxable` link whose
+/// metadata is the mark (as PHP's pages), or a link opening the file.
+fn image_link(
+    file: &FileObject,
+    handle: &ObjectHandle,
+    class: &[u8],
+    alt: &[u8],
+    image: &Markup,
+    lightbox: Option<&str>,
+) -> Markup {
+    match lightbox {
+        Some(mark) => {
+            let hex = |value: &[u8]| -> String {
+                value.iter().fold(String::new(), |mut hex, byte| {
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                })
+            };
+            let meta = format!(
+                "{marker}{mark}lightbox:{}.{}.{}.{}.{}{marker}",
+                hex(handle.phid.as_bytes()),
+                hex(&file.best_uri),
+                hex(&file.download_uri),
+                hex(alt),
+                hex(&handle.name),
+                marker = char::from(crate::storage::META_MARK)
+            );
+            markup::tag(
+                "a",
+                &[
+                    ("href", Some(&file.best_uri)),
+                    ("class", Some(class)),
+                    ("data-sigil", Some(b"lightboxable")),
+                    ("data-meta", Some(meta.as_bytes())),
+                ],
+                Content::One(image),
+            )
+        }
+        None => markup::tag(
+            "a",
+            &[
+                ("href", Some(&file.best_uri)),
+                ("class", Some(class)),
+                ("target", Some(b"_blank")),
+            ],
+            Content::One(image),
+        ),
+    }
 }
 
 /// `PhabricatorFileLinkView`: the file's monogram and name, its size, and

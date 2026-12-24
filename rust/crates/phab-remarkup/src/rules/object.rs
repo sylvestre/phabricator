@@ -203,7 +203,7 @@ impl ObjectRule {
         if let (true, Style::Project, Some(tag)) =
             (cx.config().phui_tags, self.style, handle.tag.as_ref())
         {
-            return shade_tag(handle, &handle.uri, &handle.link_name().to_vec(), tag);
+            return shade_tag(handle, &handle.uri, handle.link_name(), tag);
         }
         match self.style {
             Style::Object => object_tag(&text, &href, handle),
