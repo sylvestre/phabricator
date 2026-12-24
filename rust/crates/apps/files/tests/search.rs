@@ -195,11 +195,19 @@ async fn filters_and_pages() {
         ids(&context, json!({"limit": 2, "after": "4"})).await,
         [2, 1]
     );
-    // Files attached to other objects, and name searches, go to PHP.
+    // A file its policy shows is kept whatever it is attached to; hidden
+    // files attached to other objects, and name searches, go to PHP.
     test_db
         .execute(
             "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attachmentMode, \
                dateCreated, dateModified) VALUES ('PHID-TASK-1', 'PHID-FILE-6', 'attach', 1, 1)",
+        )
+        .await;
+    assert_eq!(ids(&context, json!({"limit": 1})).await, [6]);
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attachmentMode, \
+               dateCreated, dateModified) VALUES ('PHID-TASK-1', 'PHID-FILE-3', 'attach', 1, 1)",
         )
         .await;
     for params in [json!({}), json!({"constraints": {"name": "mine"}})] {
@@ -270,10 +278,16 @@ async fn describes_one_file() {
     };
     assert_eq!(envelope.error_code.as_deref(), Some("ERR-NOT-FOUND"));
     // PHP raises a policy exception for the hidden revision's file.
-    assert!(matches!(
-        call(info(json!({"phid": "PHID-FILE-3"}))).await,
-        Response::Fallback(_)
-    ));
+    let Response::Envelope(envelope) = call(info(json!({"phid": "PHID-FILE-3"}))).await else {
+        panic!("expected a policy exception");
+    };
+    assert_eq!(envelope.error_code.as_deref(), Some("ERR-CONDUIT-CORE"));
+    assert!(
+        envelope.error_info.as_deref().is_some_and(
+            |info| info.starts_with("[You Shall Not Pass: Restricted File] (Can View)")
+        ),
+        "{envelope:?}"
+    );
 
     test_db.drop_databases().await;
 }

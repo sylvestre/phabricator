@@ -313,7 +313,9 @@ async fn file_data(test_db: &TestDatabase) {
         "{text}"
     );
     assert!(
-        text.contains(r"Download file \u003cstrong\u003enotes \u0026quot;v1\u0026quot;.txt\u003c\/strong\u003e (24 B)?"),
+        text.contains(
+            r"Download file \u003cstrong\u003enotes &quot;v1&quot;.txt\u003c\/strong\u003e (24 B)?"
+        ),
         "{text}"
     );
     assert!(!text.contains("__csrf__"), "{text}");

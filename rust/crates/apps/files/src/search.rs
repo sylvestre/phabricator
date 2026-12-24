@@ -374,7 +374,29 @@ pub async fn visible_files_with(
         }
         kept.push(file);
     }
-    let attachments = crate::attached_objects(database, &kept).await?;
+    // Only the files their policy (or their original) doesn't show need
+    // their attachments: a file the viewer sees anyway is kept whatever it
+    // is attached to, so attachments to objects this crate can't check
+    // don't send it to PHP.
+    let by_policy: HashSet<Phid> = crate::visible(
+        database,
+        &request.context.config,
+        &request.viewer,
+        kept.clone(),
+        &thumbnails,
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?
+    .into_iter()
+    .map(|file| file.phid)
+    .collect();
+    let hidden: Vec<File> = kept
+        .iter()
+        .filter(|file| !by_policy.contains(&file.phid))
+        .cloned()
+        .collect();
+    let attachments = crate::attached_objects(database, &hidden).await?;
     let mut objects: Vec<Phid> = attachments.values().flatten().cloned().collect();
     objects.sort();
     objects.dedup();
