@@ -11608,7 +11608,9 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         "{page}"
     );
     // The history of a comment on a revision the visitor can't see: the
-    // login page (Rust login on); on one they see, PHP's.
+    // login page (Rust login on); on one they see, the history as for
+    // users (this fixture's comment has a content source Rust leaves to
+    // PHP).
     let response = get_logged_out_with(
         &test_db,
         "/transactions/history/PHID-XACT-DREV-hidden01/",
@@ -11627,9 +11629,9 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         None,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "logged out");
-    // The modern style, workflows and the 404s of pages Rust hasn't
-    // checked for visitors stay PHP's.
+    assert_eq!(fallback_reason(&response), "unusual content sources");
+    // The modern style and the 404s of pages Rust hasn't checked for
+    // visitors stay PHP's.
     for (path, cookie) in [
         (
             "/differential/changeset/?ref=999",
@@ -11638,8 +11640,8 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         ("/herald/", Some("phab_style=modern")),
         ("/project/manage/999/", None),
         (
-            "/transactions/history/PHID-XACT-DREV-comment02/?__wflow__=1",
-            None,
+            "/transactions/history/PHID-XACT-DREV-comment02/",
+            Some("phab_style=modern"),
         ),
     ] {
         let response = get_logged_out(&test_db, path, cookie).await;
