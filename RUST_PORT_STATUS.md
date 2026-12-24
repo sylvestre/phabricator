@@ -8336,3 +8336,36 @@ family of Herald's fallbacks.
   D9115's. Workspace tests with MySQL 2188 passed / 1 failed of 2189 announced: the build worker's
   test of revision publishing left to PHP used a build plan rule, which Rust now runs; it uses
   "Add comment" now and passes. nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Harbormaster's tail: build, buildable and plan histories)
+
+Branch `wip/harbormaster-tail`, from `rust-port` 63b56166af: Harbormaster's remaining fallbacks.
+
+- **Census**: the dump's Harbormaster rows are the development seeds (1 plan, 2 HTTP steps, B1 and
+  B2, 2 builds, 4 targets, 2 logs, 2 artifacts; no build or buildable transaction), so the ranking
+  came from the code and a new `fallback-sweep.py` family (`harbormaster()`: lists, plans and
+  behavior dialogs, steps, builds and commands, buildables, unit results, logs). What production
+  hits: build pages once a build was restarted (every `harbormaster.sendmessage` writes a build
+  transaction through the worker), buildable pages once restarted from the buildable, plan pages
+  after a status, behavior or policy change, steps other than HTTP requests, targets of deleted
+  steps, restricted plans. Sites 195 → 197 (broad guards replaced by narrow ones).
+- **Ported** (`phab-web/src/harbormaster/phabricator.rs`, `timeline_ajax.rs`,
+  `apps/harbormaster/src/web.rs`): build timelines (`message/restart|abort|pause|resume`) and
+  buildable timelines (`harbormaster:buildable:command`) with "Show Older Changes"; plan titles for
+  status, behaviors (PHP's names) and view/edit policies; step pages of the other implementations
+  (no setting rendered); targets of deleted or invisible steps with PHP's form error; plans the
+  viewer can't see, and their steps: PHP's "Restricted Build Plan" exception on the plan, edit,
+  behavior, disable, run, step add/new/view/edit/delete pages; headers of admin-only plans.
+- **Left to PHP**: comments in Harbormaster timelines, application-authored commands, build plan
+  policies, tags and subscribers over Conduit, the create form for non-creators, behavior dialogs
+  and log renderings asked as pages, log views with a line range; HTTP steps are never run by Rust.
+- New: `scripts/seed-harbormaster-tail.py` (through PHP), page-compare's `harbormaster-tail` list
+  (33 pages), `parity/ajax/harbormaster-show-older.json` (7 requests).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab71,
+  fab72): writes 1225 / 9 / 0 (1234), web-writes 2102 / 57 / 0 (2159), verdicts == scenarios.
+  page-compare on fresh fab73: alice 855 / 5 / 4, admin 916 / 12 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` realdata 432 / 0 / 4, then after `seed-harbormaster-tail.py`
+  harbormaster-tail 32 / 1 / 0 as admin (plan 2's behavior dialog asked as a page) and 33 / 0 / 0
+  as alice, `harbormaster-show-older.json` 5 / 2 / 0; on fab74 after `seed-public-install.sh`:
+  anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5. Every DIFFERENT is D9115's. Workspace
+  tests with MySQL 2191 passed / 0 failed of 2191 announced, nginx routing ok, fmt and clippy clean.
