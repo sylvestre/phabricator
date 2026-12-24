@@ -4,5 +4,12 @@
   {"name": "raw files (visitor): the old side, with an anonymous session", "path": "/differential/changeset/?view=old&ref=91139", "method": "GET", "cookies": "phsid=A%2Fparityloginanon00000000000000000000000"},
   {"name": "raw files (visitor): a changeset of a revision visitors can't see (D1)", "path": "/differential/changeset/?view=new&ref=1", "method": "GET", "cookies": ""},
   {"name": "raw files (visitor): the raw diff of a public repository's commit", "path": "/diffusion/2/commit/81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4/?diff=1", "method": "GET", "cookies": ""},
-  {"name": "raw files (visitor): the raw diff of a commit of a repository visitors can't see", "path": "/diffusion/3/commit/81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4/?diff=1", "method": "GET", "cookies": ""}
+  {"name": "raw files (visitor): the raw diff of a commit of a repository visitors can't see", "path": "/diffusion/3/commit/81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4/?diff=1", "method": "GET", "cookies": ""},
+  {"name": "raw diffs (visitor): Download Raw Diff of a public revision", "path": "/D9113?download=true", "method": "GET", "cookies": ""},
+  {"name": "raw diffs (visitor): an older diff of a public revision", "path": "/D9112?id=9114&download=true", "method": "GET", "cookies": ""},
+  {"name": "raw diffs (visitor): with an anonymous session", "path": "/D9117?download=true", "method": "GET", "cookies": "phsid=A%2Fparityloginanon00000000000000000000000"},
+  {"name": "raw diffs (visitor): in the modern style", "path": "/D9117?download=true", "method": "GET", "cookies": "phab_ui=rust"},
+  {"name": "raw diffs (visitor): a revision visitors can't see (D1)", "path": "/D1?download=true", "method": "GET", "cookies": ""},
+  {"name": "raw diffs (visitor): a revision of a Git repository", "path": "/D54?download=true", "method": "GET", "cookies": ""},
+  {"name": "raw diffs (visitor): a comparison (PHP)", "path": "/D9112?vs=9114&id=9115&download=true", "method": "GET", "cookies": ""}
 ]

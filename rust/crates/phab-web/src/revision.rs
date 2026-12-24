@@ -1218,8 +1218,11 @@ pub(crate) async fn show<S: WebState>(
     if filter_new && versus.is_some() {
         notice = Some(NEW_CHANGES_SHOWN);
     }
+    // "Download Raw Diff" stores the file whoever asks, logged-out
+    // visitors of a public install included (tools fetch patches without
+    // logging in): the file is nobody's and only the attachment to the
+    // revision shows it, as PHP's.
     if params.download {
-        viewer.require_logged_in()?;
         let target = target.ok_or(PageError::Fallback("revisions without diffs"))?;
         return crate::raw_diff::download(
             state.as_ref(),
