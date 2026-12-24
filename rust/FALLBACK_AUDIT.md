@@ -765,7 +765,7 @@ Ported:
 Evidence:
 
 - `parity/writes/conduit-edit-errors.json` (as admin): 130 malformed calls over 13 `*.edit` methods: 130 same.
-- `parity/web-writes/transactions-tail-alice.json`: 22 scenarios (emptied and removed comments: dialogs, pages, posts, the quote): 20 same, 2 left to PHP (an emptied comment's history, whose timeline row stays PHP's).
+- `parity/web-writes/transactions-tail-alice.json`: 22 scenarios (emptied and removed comments: dialogs, pages, posts, the quote, an emptied comment's history): 22 same.
 - `parity/web-writes-public/transactions-tail-anonymous.json`: 16 visitor scenarios (raw pages and dialogs with and without an anonymous session, a comment on a revision visitors can't see, an edited comment's history, a summary edit's details, Herald rule details, an application policy's rules, the login page of quote, edit and remove): 16 same.
 - `parity/ajax/harbormaster-show-older.json` as alice after `seed-harbormaster-tail.py`: 5 same, 2 left to PHP (unchanged).
 

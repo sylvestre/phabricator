@@ -8464,3 +8464,42 @@ page by page, as alice, admin, emilio and valentin); rust/FALLBACK_AUDIT.md has 
   `bins/phab-server/src/main.rs`, `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
   `scripts/worker-parity.py` (the copy's Rust container).
 - Checks (release build of 43a05f52fa): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1259 / 13 / 0 (1272: the 38 scenarios of `feed-text` and `feed-text-alice`, 34 same and 4 left to PHP), web-writes 2105 / 57 / 0 (2162: the 3 of `notification-panel-alice`), verdicts == scenarios. page-compare on a fresh fab73: alice 855 / 5 / 4, admin 917 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 447 / 0 / 4 (15 more pages, all same); on fab74 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2195 passed / 0 failed of 2195 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Transactions, edit engines and Conduit core)
+Branch `wip/transactions-tail`, from `rust-port` 37fda6c83a. Census with `fallback-sweep.py
+--transactions` (every transaction link of the census's pages as page and workflow request, the
+edit engine pages three levels deep, the Conduit core in every encoding and the error paths of
+seven `*.edit` methods, as alice, admin, mak and sthompson, and as a visitor of a public
+install); rust/FALLBACK_AUDIT.md has the tables.
+
+- **Emptied and removed comments**: an emptied comment's raw, edit and remove dialogs and pages
+  as PHP (empty text), its quote PHP's 404; a removed comment PHP's `400 Bad Request` on every
+  dialog, page and post, the history's included.
+- **Malformed transaction lists of every `*.edit` method**: `getRawConduitTransactions()`'s
+  exceptions (missing or not a list, items which aren't dictionaries or lack `type` or
+  `value`), before the object loads.
+- **Visitors of a public install**: raw comments, change details, comment histories and custom
+  policy rules as pages and dialogs; the login page for the quote, edit and remove pages.
+- **Harbormaster's "Show Older"** (builds, buildables, plans, steps) routed to Rust.
+- **Census**: users 503 → 409 of 2,466 requests left to PHP (what's left: the edit engine form
+  lists and form pages, Conduit's console and human output, `*.edit` refusals about the
+  object); visitors 500 → 214 of 502 (their quote posts and the edit engine pages).
+- **Parity**: `parity/writes/conduit-edit-errors.json` (130 same),
+  `parity/web-writes/transactions-tail-alice.json` (22 same),
+  `parity/web-writes-public/transactions-tail-anonymous.json` (16 same, run on the public
+  copy); page-compare's `realdata` and `realdata-anonymous` lists gained the transaction pages.
+- Shared files touched: `phab-conduit/src/edit.rs`, `apps/differential/src/edit.rs`,
+  `nginx/rust-web.conf`, `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `scripts/test-nginx-routing.sh`.
+- Checks (release build of the branch): `parity-all.sh` on two fresh copies (fab65, fab66):
+  both copies' MySQL shut down cleanly near the end of the run (cause not seen; memory was
+  short on cebu), leaving 40 small corpora without verdicts; they were rerun on two fresh
+  copies (fab67, fab68: writes 51 / 1 / 0, web-writes 104 / 7 / 0). Combined: writes
+  1389 / 13 / 0 (1402: the 130 of `conduit-edit-errors`), web-writes 2236 / 66 / 0 (2302: the
+  22 of `transactions-tail-alice`), verdicts == scenarios. page-compare on a fresh fab67:
+  alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py`
+  realdata 448 / 0 / 4 (one more page); on fab68 after `seed-public-install.sh`: anonymous
+  61 / 0 / 0, realdata-anonymous 739 / 0 / 5 (19 more pages, all same), the visitors' web
+  corpora 6 / 0, 7 / 2, 0 / 21 (as before) and 16 / 0; every DIFFERENT is D9115's. Workspace
+  tests with MySQL 2198 passed / 0 failed of 2198 announced, nginx routing ok, fmt and clippy
+  clean.
