@@ -422,8 +422,13 @@ fn plan(
             // `getPHIDList()`: the old list, the actor added last or
             // removed.
             let old = followers.subscribers.clone();
-            let mut new: Vec<String> = old.iter().filter(|phid| *phid != actor).cloned().collect();
-            if subscribe {
+            // A subscriber who subscribes again keeps their place.
+            let mut new: Vec<String> = old
+                .iter()
+                .filter(|phid| subscribe || *phid != actor)
+                .cloned()
+                .collect();
+            if subscribe && !new.iter().any(|phid| phid == actor) {
                 new.push(actor.to_owned());
             }
             if new == old {

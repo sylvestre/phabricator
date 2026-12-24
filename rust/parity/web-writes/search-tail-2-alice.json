@@ -543,5 +543,35 @@
    "__wflow__": "true",
    "__metablock__": "1"
   }
+ },
+ {
+  "name": "web: alice subscribes to F54 again, admin subscribed after her (left to PHP)",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)",
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 2, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 2, 0)"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to H1 again, admin subscribed after her (left to PHP)",
+  "path": "/subscriptions/add/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-qfiuh4wcceqot7c3zeoq', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', 1, 0)",
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-qfiuh4wcceqot7c3zeoq', 21, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 2, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 22, 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', 2, 0)"
+  ]
  }
 ]
