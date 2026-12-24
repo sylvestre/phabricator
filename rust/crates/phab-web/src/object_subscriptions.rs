@@ -7,7 +7,9 @@
 //! through theirs ([`crate::web_edit::subscription`], [`crate::mute`]).
 //!
 //! The object is the one `PhabricatorObjectQuery` loads for the viewer.
-//! Left to PHP (`421`, before writing): objects the viewer can't see or
+//! Muting a file posts what PHP's file editor refuses (an exception): its
+//! dialog is Rust's, its post PHP's. Left to PHP (`421`, before writing):
+//! objects the viewer can't see or
 //! whose application they can't use (PHP's policy exception or its "Bad
 //! Object" dialog), deleted files, object rules, subscriptions and mutes
 //! without effect and what the editors leave to PHP. Objects which don't
@@ -160,7 +162,8 @@ pub(crate) async fn apply<S: WebState>(
     }
     let change = match edit {
         Edit::Subscribe(subscribe) => FileChange::Subscribe(subscribe),
-        Edit::Mute(mute) => FileChange::Mute(mute),
+        // `PhabricatorFileEditor` has no `core:edge`: PHP throws.
+        Edit::Mute(_) => return Err(PageError::Fallback("muting files, which PHP fails")),
     };
     let database = state.database();
     let plan = file_editor::plan(

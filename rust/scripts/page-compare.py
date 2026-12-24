@@ -1585,6 +1585,24 @@ PEOPLE_TAIL_PAGES = [
     "/people/editprofile/83/", "/people/query/advanced/", "/people/?query=alice",
     "/people/?query=bob&isDisabled=false", "/people/manage/4/", "/people/manage/1/",
 ]
+# `wip/search-tail-2`: the mute dialogs of a file and of Herald rules
+# (global, alice's, one which doesn't exist), the flag dialogs of a file,
+# Herald rules, a commit, a build plan and a build log, as pages, and the
+# pages whose curtains link them: `--viewer-pages search-tail-2 <phsid>`,
+# as alice and admin.
+SEARCH_TAIL_2_PAGES = [
+    "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+    "/subscriptions/mute/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+    "/subscriptions/mute/PHID-HRUL-minealice000019/",
+    "/subscriptions/mute/PHID-HRUL-doesnotexist/",
+    "/flag/edit/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+    "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+    "/flag/edit/PHID-HRUL-minedave0000018/",
+    "/flag/edit/PHID-CMIT-3eggks6trcbkxwbswzns/",
+    "/flag/edit/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+    "/flag/edit/PHID-FILE-fpussfnnrzknyahikh2r/",
+    "/F54", "/H1", "/H19",
+]
 HARBORMASTER_TAIL_PAGES = [
     "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
     "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
@@ -1752,6 +1770,8 @@ VIEWER_PAGES = {
     "projects-tail": PROJECTS_TAIL_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
+    # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.
+    "search-tail-2": SEARCH_TAIL_2_PAGES,
     # Not a viewer: the pages of `wip/system-tail`, as alice, admin and
     # emilio (an empty call log).
     "system-tail": SYSTEM_TAIL_PAGES,

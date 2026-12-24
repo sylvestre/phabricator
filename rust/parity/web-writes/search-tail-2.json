@@ -1,0 +1,96 @@
+[
+ {
+  "name": "web: admin subscribes to F54",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: admin subscribes to a build log",
+  "path": "/subscriptions/add/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: admin subscribes to H1, which he wrote",
+  "path": "/subscriptions/add/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: admin subscribes to Dave's personal rule",
+  "path": "/subscriptions/add/PHID-HRUL-minedave0000018/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: admin mutes H1",
+  "path": "/subscriptions/mute/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: admin mutes F54 (PHP fails: left to PHP)",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: admin flags H1",
+  "path": "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "0",
+   "note": ""
+  }
+ },
+ {
+  "name": "web: admin flags a build log",
+  "path": "/flag/edit/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "5",
+   "note": "logs"
+  }
+ },
+ {
+  "name": "web: admin opens the custom policy dialog of a secure project",
+  "path": "/policy/edit/object/PHID-PROJ-3kt2nmhl44vlb2qkxazd/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "capability": "view"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ }
+]
