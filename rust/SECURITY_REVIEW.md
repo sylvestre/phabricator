@@ -1154,3 +1154,16 @@ Relecture indépendante de `git diff 0f98da75e7...a52f51b95a -- rust/crates rust
 - **Disponibilité de `user.search`** : calculée pour les seuls utilisateurs visibles, mêmes champs que PHP ; Rust ne reconstruit le cache que pour des utilisateurs sans aucune invitation de calendrier (sinon PHP), par un UPDATE paramétré des deux colonnes du cache, jamais en lecture seule. Faible, même fenêtre que PHP : l'absence d'invitation et l'écriture ne sont pas atomiques (une invitation créée entre les deux laisserait « disponible » jusqu'à 72 h), comme la reconstruction de PHP.
 - **Page CSRF des réglages** : levée avant toute écriture ; les POST `__hisec__`/`__ajax__`/`__wflow__` vont désormais à PHP (plus strict).
 - SQL : uniquement des paramètres liés.
+
+## Ajouts du 24 décembre, fin du rendu partagé et du remarkup (`wip/shared-tail`)
+
+Fichiers : `rust/crates/phab-remarkup/src/{objects,storage}.rs`, `rust/crates/phab-remarkup/src/rules/{file,icon,object,self_link}.rs`, `rust/crates/phab-web/src/remarkup.rs`, `rust/crates/apps/remarkup/src/lib.rs` ; nginx inchangé ; corpus `parity/writes/remarkup-process{,-alice}.json`, `parity/ajax/remarkup-previews.json`.
+
+- **Échappement** : rien de nouveau n'est écrit hors du moteur existant ; les balises de projet, de révision, de règle Herald, de dépôt et de commit, et les images, passent par `markup::tag` (attributs et texte échappés comme `phutil_tag`). Les métadonnées d'une image (PHID, URI, texte alternatif, monogramme) traversent la sortie encodées en hexadécimal dans une marque `\x02…\x02`, puis vont dans le JSON de `javelin_metadata` via `serde_json` : aucun texte utilisateur n'atteint l'attribut `data-meta`, qui ne reçoit que l'identifiant numéroté. Le texte qui contient déjà `\x02` est refusé en amont comme avant.
+- **`remarkup.process`** : rendu avec le lecteur de la requête (jeton Conduit), par le même chemin que les pages (`render_conduit`) ; aucun cache n'est lu ni écrit (comme PHP). Les surligneurs configurés (`syntax-highlighter.engine`, pygments) et ce que les pages ne résolvent pas vont à PHP.
+- **Objets cachés** : projets, révisions, règles Herald, dépôts, commits et fichiers sont chargés puis filtrés par les politiques existantes avant le rendu ; ce que le lecteur ne voit pas reste du texte, comme PHP (`#secure-revision`, D51 pour alice : même rendu que PHP, vérifié). Un fichier non visible par sa propre politique peut l'être pour PHP par son objet d'attache : la décision va à PHP (renvoi entier), jamais de lien ni de nom affiché. Les commits inaccessibles (réécrits) vont à PHP.
+- **Hashtags** : un `#tag` n'est rendu que si sa normalisation par PHP est la simple mise en minuscules (ASCII, `-`, `.`, `_`) ; sinon PHP (pas de résolution approximative d'un autre projet).
+- **Liens et images externes** : inchangés ; `{img …}` (proxy d'images de PHP) et les liens vers des utilisateurs (`remarkup-handle`) restent à PHP ; les images de fichiers ouvrent la visionneuse (`lightboxable`) au lieu d'un `target="_blank"`, comme PHP ; les URI viennent de `best_uri`/`download_uri` du fichier (domaine des fichiers de la configuration).
+- **Visiteurs non connectés** : même code, avec le lecteur public ; les politiques décident comme pour les autres pages.
+
+Pas de question ouverte.
