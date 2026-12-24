@@ -52,12 +52,29 @@ where
     F: Future<Output = Result<Vec<T>, phab_db::DbError>>,
     L: Fn(Option<i64>, usize) -> F,
 {
+    visible_page_of(state, viewer, (after, id), PAGE_SIZE, load).await
+}
+
+/// [`visible_page()`] with pages of `size` rows (a query panel's limit).
+pub(super) async fn visible_page_of<S, T, F, L>(
+    state: &S,
+    viewer: &Viewer,
+    (after, id): (Option<i64>, fn(&T) -> i64),
+    size: usize,
+    load: L,
+) -> Result<(Vec<T>, Option<i64>), PageError>
+where
+    S: WebState,
+    T: Policied,
+    F: Future<Output = Result<Vec<T>, phab_db::DbError>>,
+    L: Fn(Option<i64>, usize) -> F,
+{
     let mut shown: Vec<T> = Vec::new();
     let mut before = after;
     let mut loaded = 0;
     loop {
-        let rows = load(before, PAGE_SIZE + 1).await?;
-        let exhausted = rows.len() <= PAGE_SIZE;
+        let rows = load(before, size + 1).await?;
+        let exhausted = rows.len() <= size;
         loaded += rows.len();
         let last = rows.last().map(id);
         let visible = storage::visible(state.database(), state.config(), viewer, rows, state.now())
@@ -65,16 +82,16 @@ where
             .map_err(internal)?;
         shown.extend(visible);
         before = last;
-        if shown.len() > PAGE_SIZE || exhausted {
+        if shown.len() > size || exhausted {
             break;
         }
-        if loaded >= PAGE_SIZE * 10 {
+        if loaded >= size * 10 {
             // PHP's query overheats.
             return Err(PageError::Fallback("lists the viewer mostly can't see"));
         }
     }
-    let next = (shown.len() > PAGE_SIZE).then(|| id(&shown[PAGE_SIZE - 1]));
-    shown.truncate(PAGE_SIZE);
+    let next = (shown.len() > size).then(|| id(&shown[size - 1]));
+    shown.truncate(size);
     Ok((shown, next))
 }
 

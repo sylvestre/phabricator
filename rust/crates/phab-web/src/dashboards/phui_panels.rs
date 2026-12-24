@@ -548,6 +548,12 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             "HarbormasterBuildableSearchEngine"
             | "HarbormasterBuildSearchEngine"
             | "HarbormasterBuildPlanSearchEngine" => "PhabricatorHarbormasterApplication",
+            "HeraldRuleSearchEngine" | "HeraldWebhookSearchEngine" => {
+                "PhabricatorHeraldApplication"
+            }
+            "PhabricatorNotificationSearchEngine" => "PhabricatorNotificationsApplication",
+            "DiffusionRepositoryIdentitySearchEngine" => "PhabricatorDiffusionApplication",
+            "PhabricatorDashboardPortalSearchEngine" => "PhabricatorDashboardApplication",
             _ => return Err(PageError::Fallback("the results of query panels")),
         };
         if !crate::harbormaster::can_use(state, viewer, application).await? {
@@ -645,6 +651,63 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                     items,
                     "No build plans found.",
                     more(ids.next.is_some()),
+                ));
+            }
+            // Logged-out visitors' panels of these engines are PHP's.
+            _ if viewer.is_anonymous() => {
+                return Err(PageError::Fallback("logged out"));
+            }
+            "HeraldRuleSearchEngine" => {
+                let (items, has_more) =
+                    crate::herald::panel_results(state, viewer, resources, &key, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No rules found.",
+                    more(has_more),
+                ));
+            }
+            "HeraldWebhookSearchEngine" if matches!(key.as_str(), "active" | "all") => {
+                let (items, has_more) = crate::herald::webhook_items(
+                    state,
+                    viewer,
+                    &key,
+                    limit.unwrap_or(crate::search_form::PAGE_SIZE),
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No webhooks found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorNotificationSearchEngine" => {
+                let (list, has_more) = crate::notification_search::panel_results(
+                    state, viewer, resources, &key, limit,
+                )
+                .await?;
+                let tail = more(has_more);
+                return Ok(Box::new(move |resources: &mut Resources| {
+                    let mut html = crate::notification_search::notification_box(resources, &list);
+                    html.push_str(&more_list(resources, tail.as_deref()));
+                    html
+                }));
+            }
+            "DiffusionRepositoryIdentitySearchEngine" if key == "all" => {
+                let (items, has_more) =
+                    crate::diffusion::identity_search::panel_results(state, viewer, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No Identities found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorDashboardPortalSearchEngine" if key == "all" => {
+                let (items, has_more) =
+                    super::phabricator::portal_panel_results(state, viewer, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No portals found.",
+                    more(has_more),
                 ));
             }
             _ => return Err(PageError::Fallback("the results of query panels")),

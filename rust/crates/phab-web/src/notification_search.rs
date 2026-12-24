@@ -233,3 +233,83 @@ async fn cursor_names_no_notification<S: WebState>(
         .map_err(phab_db::DbError::from)?
         .is_none())
 }
+
+/// The results of a query panel of `PhabricatorNotificationSearchEngine`
+/// (a builtin query `key`, for a logged-in viewer): the first page of the
+/// panel's limit of the viewer's notifications as the builder draws them,
+/// for [`notification_box()`] (the panel drops `renderResultList()`'s
+/// "Mark All Read" action), and whether there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    key: &str,
+    limit: Option<usize>,
+) -> Result<(String, bool), PageError> {
+    let key = ENGINE
+        .builtin(Some(key))
+        .ok_or(PageError::Fallback("the results of saved queries"))?
+        .0;
+    let unread = key == "unread";
+    let (shown, loaded, ((next, _), _)) =
+        notification_panel::load_paged(state, viewer, unread, (None, limit.unwrap_or(PAGE_SIZE)))
+            .await?;
+    // `loadAllFromRows()`: the comments of every loaded story.
+    let texts: Vec<&str> = loaded
+        .iter()
+        .flat_map(|story| {
+            story
+                .comments
+                .iter()
+                .map(|text| crate::feed_builder::summarize(text))
+        })
+        .collect();
+    let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
+    let notifications = shown
+        .iter()
+        .map(|(story, unread)| notification_panel::notification(story, *unread))
+        .collect::<Result<Vec<_>, _>>()?;
+    let handles = notification_panel::load_handles(state, viewer, &notifications).await?;
+    let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+    let time = notification_panel::time_format(state, viewer).await?;
+    crate::remarkup::number_all_marks(resources, &mut markup, None);
+    let context = Context {
+        handles: &handles,
+        zone: &zone,
+        time,
+        now: state.now(),
+    };
+    let mut rendered = String::new();
+    for item in &notifications {
+        rendered.push_str(&notification_panel::render_notification(
+            resources, item, &context,
+        )?);
+    }
+    if shown.is_empty() {
+        rendered = div(
+            "phabricator-notification no-notifications",
+            if unread {
+                "You have no unread notifications."
+            } else {
+                "You have no notifications."
+            },
+        );
+    }
+    Ok((rendered, next.is_some()))
+}
+
+/// The box of `renderResultList()` around the builder's view
+/// (`PHUIBoxView`), which requires its CSS as it renders.
+pub(crate) fn notification_box(resources: &mut Resources, rendered: &str) -> String {
+    resources.require("phui-box-css");
+    TagView {
+        classes: vec!["phabricator-notification-list".to_owned()],
+        ..TagView::default()
+    }
+    .render(
+        resources,
+        "div",
+        Attrs::new().with("class", "phui-box pm"),
+        Some(rendered),
+    )
+}

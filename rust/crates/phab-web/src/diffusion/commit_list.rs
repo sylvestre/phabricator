@@ -1235,7 +1235,18 @@ pub(crate) async fn panel_results<S: WebState>(
         "authored" => (ListQuery::Authored(me), PAGE_SIZE),
         "audited" => (ListQuery::Audited(me), PAGE_SIZE),
         "all" => (ListQuery::All, PAGE_SIZE),
-        _ => return Err(PageError::Fallback("the results of saved queries")),
+        // `PhabricatorSavedQueryQuery`: a query PHP doesn't find is the
+        // panel's exception.
+        _ => {
+            let saved =
+                match crate::search_form::SavedQuery::load_any(state, ENGINE.class, key).await {
+                    Err(PageError::NotFound) => {
+                        return Err(PageError::Fallback("query panels of unknown queries"));
+                    }
+                    other => other?,
+                };
+            (ListQuery::Saved(saved_filters(&saved, viewer)?), PAGE_SIZE)
+        }
     };
     let scope = Scope::new(state, viewer);
     let sliced = commit_search::list_paged(

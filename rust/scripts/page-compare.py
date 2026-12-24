@@ -1618,6 +1618,11 @@ DASHBOARD_PAGES = [
     "/project/2/item/configure/global/", "/project/3/item/configure/global/",
     "/home/menu/view/21/", "/home/menu/view/22/", "/home/menu/view/23/",
     "/project/2/item/view/24/", "/project/2/item/view/25/",
+    # `wip/dashboards-tail-2`: the builtin home page item of the dump's
+    # home menu, and the edit forms of its items of applications Mozilla's
+    # install lacks (Diviner, Pholio).
+    "/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/",
+    "/favorites/menu/edit/25/",
 ] + [f"/dashboard/view/{id}/" for id in range(1, 17)] + [
     f"/W{id}" for id in range(1, 83)
 ] + [f"/dashboard/panel/render/{id}/" for id in range(1, 83)]
