@@ -689,6 +689,8 @@ After (same copy and requests, plus the 12 `feed.for_email` pages):
 
 Without the `feed.for_email` pages, which the copy's configuration sends to PHP: 339 requests left to PHP → 29.
 
+Checks (release build of 43a05f52fa): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1259 / 13 / 0 (1272: the 38 scenarios of `feed-text` and `feed-text-alice`, 34 same and 4 left to PHP), web-writes 2105 / 57 / 0 (2162: the 3 of `notification-panel-alice`), verdicts == scenarios. page-compare on a fresh fab73: alice 855 / 5 / 4, admin 917 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 447 / 0 / 4 (15 more pages, all same); on fab74 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2195 passed / 0 failed of 2195 announced, nginx routing ok, fmt and clippy clean.
+
 Sites in `fallback-sites.py` for the area: 154 → 165. The text view and the worker's new paths each keep their own refusals (an object policy, a handle `phab-web` doesn't render, a call without a user, comments on commits), where the old code had one site for all of them.
 
 What stays PHP's, and why:
