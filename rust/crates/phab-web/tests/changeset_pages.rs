@@ -289,8 +289,22 @@ async fn revisions_show_one_of_their_diffs() {
     assert_eq!(fallback_reason(&response), "comparisons between diffs");
     let page = text(get(&test_db, "/D1?vs=8").await).await;
     assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
-    let response = get(&test_db, "/D1?id=x").await;
+    let response = get(&test_db, "/D1?id=1x").await;
     assert_eq!(fallback_reason(&response), "unusual diff IDs");
+    // The history form's Base radio, which has no value: `(int) "on"`.
+    // The pages differ only by their CSRF tokens (salted on each page)
+    // and the request URI the menu's link keeps.
+    let without_tokens = |page: String| {
+        page.replace("%2FD1%3Fvs%3Don%26id%3D9", "%2FD1%3Fid%3D9")
+            .split("B@")
+            .map(|part| part.trim_start_matches(|c: char| c.is_ascii_alphanumeric()))
+            .collect::<Vec<_>>()
+            .join("B@")
+    };
+    let page = text(get(&test_db, "/D1?vs=on&id=9").await).await;
+    let plain = text(get(&test_db, "/D1?id=9").await).await;
+    assert!(page.contains("<h2>Diff 9</h2>"), "{page}");
+    assert_eq!(without_tokens(page), without_tokens(plain));
     test_db.drop_databases().await;
 }
 

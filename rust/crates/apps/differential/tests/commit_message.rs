@@ -363,9 +363,24 @@ async fn renders_commit_messages() {
         }
         other @ Response::Fallback(_) => panic!("expected an error, got {other:?}"),
     }
-    for params in [
-        // The viewer can't see it.
+    // The viewer can't see it: PHP's policy exception.
+    let response = call(
+        &context,
+        "differential.getcommitmessage",
+        ALICE,
         json!({"revision_id": 4}),
+    )
+    .await;
+    assert!(
+        matches!(
+            &response,
+            Response::Envelope(Envelope { error_code: Some(code), error_info: Some(info), .. })
+                if code == "ERR-CONDUIT-CORE"
+                    && info.starts_with("[You Shall Not Pass: Restricted Differential Revision] (Can View)")
+        ),
+        "{response:?}"
+    );
+    for params in [
         // A new revision.
         json!({}),
         json!({"revision_id": 0, "edit": "create"}),

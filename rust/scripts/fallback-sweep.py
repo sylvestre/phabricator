@@ -104,6 +104,19 @@ the results of the queries it saves), the encoding, highlighting and
 document engine choosers, and Conduit's core calls; requests nginx doesn't
 route to the service are marked `(not routed)`.
 
+`--differential` asks instead what Differential's users and clients ask
+(`differential_pages()`, `differential_conduit_calls()`,
+`differential_writes()`): the census's Differential pages, the history
+form's "Show Diff", the edit and update forms, close details, the lists
+with the parameters of their search form and of people's links,
+standalone changesets with their options; the `differential.*` reads of
+moz-phab, Lando and the bots on every revision, as JSON and as form
+fields; then, as a reviewer and as the author of each real revision, the
+writes they make (`differential.revision.edit` actions and fields,
+`createcomment`, `setdiffproperty`, `createrawdiff` and `creatediff` with
+the update that follows): a copy only (`--no-writes` leaves them out).
+The Ajax of the revision pages is `--ajax`'s.
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -2608,6 +2621,304 @@ def ask_diffusion(viewers, minted, jobs, conduit=True):
     return rows
 
 
+# The Differential pages the census's own kinds hold (`pages()`).
+DIFFERENTIAL_KINDS = (
+    "revision", "revision ?id=", "revision ?vs=", "revision new", "revision inlines, paths",
+    "diff", "changeset", "changeset comparison", "revision download", "revision ?vs= pairs",
+    "diff changesets", "changeset raw file")
+
+
+def differential_pages():
+    """The Differential pages of the census (`pages()`'s Differential
+    kinds) and what else users reach: the history form's "Show Diff"
+    (`?vs=on&id=`: the Base radio has no value), the edit and update
+    forms, the close details of commits, the lists with the parameters
+    their search form, people's links and dashboards send, standalone
+    changesets with their options; `(kind, url)`."""
+    kinds = pages()
+    listed = [(kind, url) for kind in DIFFERENTIAL_KINDS for url in kinds.get(kind, [])]
+    revisions = query(
+        "SELECT r.id, r.phid, r.authorPHID, IFNULL(r.repositoryPHID, ''), "
+        "GROUP_CONCAT(d.id ORDER BY d.id) "
+        "FROM phabricator_differential.differential_revision r "
+        "LEFT JOIN phabricator_differential.differential_diff d ON d.revisionID = r.id "
+        "GROUP BY r.id ORDER BY r.id")
+    for rev, phid, author, repository, diffs in revisions:
+        diffs = [d for d in (diffs or "").split(",") if d and d != "NULL"]
+        listed += [("revision form", f"/differential/revision/{page}/{rev}/")
+                   for page in ("edit", "update")]
+        listed += [("revision parameters", f"/D{rev}?{params}") for params in (
+            "large=true", "whitespace=ignore-all", "whitespace=show-all")]
+        if diffs:
+            listed += [("revision ?vs=on", f"/D{rev}?vs=on&id={d}#toc") for d in diffs[-2:]]
+            if len(diffs) > 1:
+                listed.append(("revision ?vs= form", f"/D{rev}?vs={diffs[0]}&id={diffs[-1]}#toc"))
+    listed += [("close details", f"/differential/revision/closedetails/{x}/") for (x,) in query(
+        "SELECT phid FROM phabricator_differential.differential_transaction "
+        "WHERE transactionType IN ('differential.revision.close', 'differential:action') "
+        "ORDER BY id DESC LIMIT 200")]
+    listed += [("changeset options", f"/differential/changeset/?ref={c}&{params}")
+               for (c,) in query(
+                   "SELECT MAX(c.id) FROM phabricator_differential.differential_changeset c "
+                   "JOIN phabricator_differential.differential_diff d ON d.id = c.diffID "
+                   "WHERE d.revisionID IS NOT NULL GROUP BY d.revisionID ORDER BY 1")
+               for params in ("whitespace=ignore-all", "renderer=1up", "large=true",
+                              "highlight=python", "encoding=ISO-8859-1")]
+    listed += [("lists", url) for url in (
+        "/differential/", "/differential/query/active/", "/differential/query/authored/",
+        "/differential/query/all/", "/differential/query/advanced/",
+        "/differential/diff/create/", "/differential/revision/edit/",
+        "/differential/?order=updated", "/differential/?order=created",
+        "/differential/?statuses%5B0%5D=needs-review", "/differential/?statuses=accepted",
+        "/differential/?statuses%5B0%5D=open()&bucket=none",
+        "/differential/?query=fix", "/differential/?createdStart=2020-01-01",
+        "/differential/query/all/?order=updated", "/differential/?limit=10")]
+    users = query("SELECT u.userName, u.phid FROM phabricator_user.user u "
+                  "WHERE u.phid IN (SELECT authorPHID FROM phabricator_differential."
+                  "differential_revision) ORDER BY u.id LIMIT 30")
+    for name, phid in users:
+        listed += [("lists by user", url) for url in (
+            f"/differential/?authors={name}", f"/differential/?reviewers={name}",
+            f"/differential/?authorPHIDs%5B0%5D={phid}",
+            f"/differential/?reviewerPHIDs%5B0%5D={phid}&statuses%5B0%5D=needs-review",
+            f"/differential/?responsiblePHIDs={phid}",
+            f"/differential/?subscribers={name}")]
+    for slug, in query(
+            "SELECT s.slug FROM phabricator_project.project_slug s JOIN "
+            "phabricator_project.project p ON p.phid = s.projectPHID ORDER BY p.id LIMIT 12"):
+        listed.append(("lists by project", f"/differential/?projects={slug}"))
+    for (rphid,) in query("SELECT phid FROM phabricator_repository.repository ORDER BY id"):
+        listed.append(("lists by repository", f"/differential/?repositoryPHIDs%5B0%5D={rphid}"))
+    return list(dict.fromkeys(listed))
+
+
+def differential_conduit_calls():
+    """The `differential.*` read calls of moz-phab, Lando and the bots on
+    each revision of the copy, with their parameters, `(kind, method,
+    params)`: `revision.search` by ID (moz-phab, the `reviewers`
+    attachment), by PHID with every attachment (Lando), by author and by
+    reviewer with statuses; `diff.search` by PHID, ID and revision
+    (moz-phab's newest diffs, the `commits` attachment); the raw diffs of
+    `patch` and Lando; `querydiffs`, `query`, `getcommitpaths`,
+    `getcommitmessage`, the stack's `edge.search`, `transaction.search`,
+    `changeset.search` and the legacy readers."""
+    revisions = query(
+        "SELECT r.id, r.phid, r.authorPHID, GROUP_CONCAT(d.id ORDER BY d.id), "
+        "GROUP_CONCAT(d.phid ORDER BY d.id) "
+        "FROM phabricator_differential.differential_revision r "
+        "JOIN phabricator_differential.differential_diff d ON d.revisionID = r.id "
+        "GROUP BY r.id ORDER BY r.id")
+    calls = []
+    search, diffs_search = "differential.revision.search", "differential.diff.search"
+    every = {"reviewers": True, "subscribers": True, "projects": True}
+    calls += [("revision.search", search, {}),
+              ("revision.search active", search, {"queryKey": "active"}),
+              ("revision.search all limit", search, {"queryKey": "all", "limit": 20,
+                                                      "order": "updated"}),
+              ("revision.search attachments", search, {"attachments": every, "limit": 50}),
+              ("diff.search", diffs_search, {"limit": 20})]
+    authors = sorted({author for _, _, author, _, _ in revisions})
+    for author in authors[:40]:
+        calls += [("revision.search author", search,
+                   {"constraints": {"authorPHIDs": [author]}, "attachments": {"reviewers": True},
+                    "order": "updated"}),
+                  ("revision.search author statuses", search,
+                   {"constraints": {"authorPHIDs": [author],
+                                    "statuses": ["needs-review", "accepted"]},
+                    "attachments": {"reviewers": True}, "order": "updated"}),
+                  ("revision.search reviewer", search,
+                   {"constraints": {"reviewerPHIDs": [author], "statuses": ["needs-review"]},
+                    "attachments": {"reviewers": True}, "limit": 100}),
+                  ("revision.search responsible", search,
+                   {"constraints": {"responsiblePHIDs": [author]}})]
+    for rev, phid, author, ids, phids in revisions:
+        ids, phids = ids.split(","), phids.split(",")
+        calls += [
+            ("revision.search id", search, {"constraints": {"ids": [int(rev)]},
+                                            "attachments": {"reviewers": True}}),
+            ("revision.search phid", search, {"constraints": {"phids": [phid]},
+                                              "attachments": every}),
+            ("diff.search phid", diffs_search, {"constraints": {"phids": [phids[-1]]},
+                                                "attachments": {"commits": True}}),
+            ("diff.search ids", diffs_search, {"constraints": {"ids": [int(i) for i in ids]},
+                                               "attachments": {"commits": True}}),
+            ("diff.search revision", diffs_search,
+             {"constraints": {"revisionPHIDs": [phid]}, "attachments": {"commits": True},
+              "order": "newest", "limit": 100}),
+            ("querydiffs ids", "differential.querydiffs", {"ids": [int(i) for i in ids]}),
+            ("querydiffs revision", "differential.querydiffs", {"revisionIDs": [int(rev)]}),
+            ("query ids", "differential.query", {"ids": [int(rev)]}),
+            ("query phids", "differential.query", {"phids": [phid]}),
+            ("getcommitpaths", "differential.getcommitpaths", {"revision_id": int(rev)}),
+            ("getcommitmessage", "differential.getcommitmessage", {"revision_id": int(rev)}),
+            ("getcommitmessage edit", "differential.getcommitmessage",
+             {"revision_id": int(rev), "edit": "edit"}),
+            ("edge.search stack", "edge.search",
+             {"sourcePHIDs": [phid], "types": ["revision.parent", "revision.child"],
+              "limit": 10000}),
+            ("transaction.search", "transaction.search", {"objectIdentifier": phid}),
+            ("changeset.search", "differential.changeset.search",
+             {"constraints": {"diffPHIDs": [phids[-1]]}}),
+            ("getrevision", "differential.getrevision", {"revision_id": int(rev)}),
+            ("getalldiffs", "differential.getalldiffs", {"revision_ids": [int(rev)]}),
+            ("getrevisioncomments", "differential.getrevisioncomments", {"ids": [int(rev)]}),
+            ("getdiff", "differential.getdiff", {"diff_id": int(ids[-1])}),
+        ]
+        calls += [("getrawdiff", "differential.getrawdiff", {"diffID": int(i)}) for i in ids]
+    return calls
+
+
+def differential_writes(rows, jobs):
+    """`differential.*` writes as moz-phab, Lando and reviewers make them
+    on every real revision (a copy only): as a reviewer (a comment,
+    `createcomment`, accept, request changes, reviewers added as blocking,
+    tags and subscribers), then as the author (a comment, a Bugzilla bug
+    ID, the title and summary, a request for review, planning changes,
+    abandon and reclaim, `local:commits` on the active diff, a raw diff of
+    the active diff uploaded and set on the revision, `creatediff` of its
+    changes as moz-phab sends them). Appends `(viewer, kind, url, status,
+    reason)` to `rows`."""
+    import concurrent.futures
+    revisions = query(
+        "SELECT r.id, r.phid, ua.userName, d.id, IFNULL(r.repositoryPHID, ''), "
+        "(SELECT u.userName FROM phabricator_differential.differential_reviewer v "
+        "JOIN phabricator_user.user u ON u.phid = v.reviewerPHID "
+        "WHERE v.revisionPHID = r.phid AND v.reviewerPHID != r.authorPHID ORDER BY v.id LIMIT 1) "
+        "FROM phabricator_differential.differential_revision r "
+        "JOIN phabricator_user.user ua ON ua.phid = r.authorPHID "
+        "JOIN phabricator_differential.differential_diff d ON d.phid = r.activeDiffPHID "
+        "ORDER BY r.id")
+    names = sorted({name for row in revisions for name in (row[2], row[5])
+                    if name and name != "NULL"} | {"alice", "bob"})
+    keys = api_tokens(names)
+    bob = query("SELECT phid FROM phabricator_user.user WHERE userName = 'bob'")[0][0]
+    project = query("SELECT phid FROM phabricator_project.project ORDER BY id LIMIT 1")[0][0]
+
+    def one(revision):
+        rev, phid, author, diff, repository, reviewer = revision
+        reviewer = reviewer if reviewer and reviewer != "NULL" else (
+            "alice" if author != "alice" else "bob")
+        done = []
+
+        def call(user, kind, method, params):
+            status, reason, result = conduit_rust(method, params, keys[user])
+            done.append((user, f"conduit write {kind}", f"{method} D{rev}", status, reason))
+            return result
+
+        def edit(user, kind, *transactions, identifier=None):
+            return call(user, kind, "differential.revision.edit", {
+                "objectIdentifier": identifier or str(rev),
+                "transactions": [{"type": t, "value": v} for t, v in transactions]})
+
+        edit(reviewer, "comment", ("comment", "Looks good, one nit."))
+        call(reviewer, "createcomment", "differential.createcomment",
+             {"revision_id": int(rev), "message": "Thanks.", "action": "comment"})
+        edit(reviewer, "accept", ("accept", True))
+        edit(reviewer, "reject with a comment", ("reject", True), ("comment", "Please fix."))
+        edit(reviewer, "reviewers.add blocking", ("reviewers.add", [f"blocking({bob})"]))
+        edit(reviewer, "projects.add", ("projects.add", [project]))
+        edit(reviewer, "subscribers.add", ("subscribers.add", [bob]))
+        edit(author, "author comment", ("comment", "Updated."))
+        edit(author, "bugzilla.bug-id", ("bugzilla.bug-id", "1002"))
+        edit(author, "title and summary", ("title", "Bug 1002 - A new title"),
+             ("summary", "A new summary."))
+        edit(author, "request-review", ("request-review", True))
+        edit(author, "plan-changes", ("plan-changes", True))
+        edit(author, "abandon by PHID", ("abandon", True), identifier=phid)
+        edit(author, "reclaim", ("reclaim", True))
+        edit(reviewer, "comment by PHID", ("comment", "Landed."), identifier=phid)
+        edit(reviewer, "comment by monogram", ("comment", "Ping."), identifier=f"D{rev}")
+        commit = "%040x" % (int(rev) * 7919)
+        call(author, "setdiffproperty local:commits", "differential.setdiffproperty", {
+            "diff_id": int(diff), "name": "local:commits", "data": json.dumps({commit: {
+                "author": "Alice", "authorEmail": "alice@example.com", "time": 1700000000,
+                "summary": "Bug 1002 - A change", "message": "Bug 1002 - A change\n\nr?bob",
+                "commit": commit, "parents": ["%040x" % 1], "tree": "%040x" % 2}})})
+        raw = call(author, "getrawdiff", "differential.getrawdiff", {"diffID": int(diff)})
+        if isinstance(raw, str) and raw and repository and repository != "NULL":
+            created = call(author, "createrawdiff", "differential.createrawdiff",
+                           {"diff": raw, "repositoryPHID": repository})
+            if isinstance(created, dict) and created.get("phid"):
+                edit(author, "update with the raw diff", ("update", created["phid"]),
+                     ("title", "Bug 1002 - A change"))
+        changes = call(author, "querydiffs", "differential.querydiffs", {"ids": [int(diff)]})
+        source = (changes or {}).get(diff) if isinstance(changes, dict) else None
+        if isinstance(source, dict) and source.get("changes"):
+            # moz-phab sends integers and booleans where `querydiffs`
+            # answers strings.
+            def typed(change):
+                change = {k: v for k, v in change.items() if k != "id"}
+                for name in ("type", "fileType", "addLines", "delLines"):
+                    change[name] = int(change.get(name) or 0)
+                change["metadata"] = change.get("metadata") or {}
+                change["hunks"] = [
+                    {**hunk, **{name: int(hunk.get(name) or 0) for name in (
+                        "oldOffset", "newOffset", "oldLength", "newLength", "addLines",
+                        "delLines")},
+                     "isMissingOldNewline": bool(hunk.get("isMissingOldNewline")),
+                     "isMissingNewNewline": bool(hunk.get("isMissingNewNewline"))}
+                    for hunk in change.get("hunks") or []]
+                return change
+            params = {
+                "changes": [typed(change) for change in source["changes"]],
+                "sourceMachine": "moz-phab",
+                "sourceControlSystem": source.get("sourceControlSystem") or "git",
+                "sourceControlPath": "/",
+                "sourceControlBaseRevision": source.get("sourceControlBaseRevision") or "",
+                "creationMethod": "moz-phab-git", "lintStatus": "none", "unitStatus": "none",
+                "branch": "HEAD", "sourcePath": "/tmp/repo"}
+            if repository and repository != "NULL":
+                params["repositoryPHID"] = repository
+            created = call(author, "creatediff", "differential.creatediff", params)
+            if isinstance(created, dict) and created.get("phid"):
+                edit(author, "update with the diff", ("update", created["phid"]))
+        return done
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for done in pool.map(one, revisions):
+            rows += done
+
+
+def ask_differential(viewers, minted, jobs, writes=True):
+    """`--differential`: asks every viewer's Differential pages
+    (`differential_pages()`), the `differential.*` Conduit reads of the
+    clients (`differential_conduit_calls()`, as JSON and as form fields)
+    as each user, then their writes on the real revisions
+    (`differential_writes()`, a copy only). Returns `(viewer, kind, url,
+    status, reason)` rows."""
+    patterns = nginx_locations()
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    keys = api_tokens(users)
+    listed = differential_pages()
+    print(f"{len(listed)} Differential pages", file=sys.stderr)
+    asked, shown = [], []
+    for viewer in viewers:
+        for kind, url in listed:
+            asked.append((url.split("#")[0], minted[viewer]))
+            shown.append((viewer, kind, url))
+    calls = differential_conduit_calls()
+    for viewer in users:
+        for kind, method, params in calls:
+            for encoding in ("json", "form"):
+                asked.append((f"/api/{method}", None,
+                              conduit_body(encoding, params, keys[viewer]), None))
+                shown.append((viewer, f"conduit {kind} {encoding}", f"{method} {encoding} "
+                              + json.dumps(params, separators=(",", ":"))))
+    print(f"{len(asked)} requests in all", file=sys.stderr)
+    answers = ask_rust(asked, jobs)
+    rows = []
+    for (viewer, kind, url), (status, reason) in zip(shown, answers):
+        path = "/api/" + url.split(" ")[0] if kind.startswith("conduit ") else url
+        if not routed(path.split("?")[0].split("#")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        rows.append((viewer, kind, url, status, reason))
+    if writes and users:
+        if DB == "phabricator-phabdb-1":
+            raise SystemExit("--differential writes only run on a parity copy")
+        differential_writes(rows, jobs)
+    return rows
+
+
 def csrf_token(phsid):
     """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
     done = subprocess.run(
@@ -3377,6 +3688,12 @@ def main():
                         help="Diffusion's pages, the links PHP's pages show, their Ajax and "
                         "the diffusion.* Conduit calls instead (file and diff calls store "
                         "temporary files: a copy only)")
+    parser.add_argument("--differential", action="store_true",
+                        help="Differential's pages, lists and forms, the clients' "
+                        "differential.* Conduit reads, then their writes on every real revision "
+                        "instead (writes: a copy only)")
+    parser.add_argument("--no-writes", action="store_true",
+                        help="with --differential, leave the writes out")
     parser.add_argument("--unread", type=int, metavar="N",
                         help="first mark each viewer's N newest notifications unread")
     parser.add_argument("--files", action="store_true",
@@ -3463,6 +3780,11 @@ def main():
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)
         results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.differential:
+        results = ask_differential(viewers, minted, args.jobs, not args.no_writes)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.transactions:
         weighted = ask_transactions(viewers, minted, args.jobs)

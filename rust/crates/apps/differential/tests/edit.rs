@@ -297,15 +297,21 @@ async fn leaves_the_rest_to_php() {
         let response = edit(&context, params).await;
         assert!(core_error(&response, info), "{identifier}: {response:?}");
     }
-    // A hidden revision by ID: a policy exception.
-    assert!(matches!(
-        edit(
-            &context,
-            json!({"objectIdentifier": 2, "transactions": [{"type": "comment", "value": "Hi"}]})
-        )
-        .await,
-        Response::Fallback(_)
-    ));
+    // A hidden revision by ID: PHP's policy exception.
+    let response = edit(
+        &context,
+        json!({"objectIdentifier": 2, "transactions": [{"type": "comment", "value": "Hi"}]}),
+    )
+    .await;
+    assert!(
+        matches!(
+            &response,
+            Response::Envelope(Envelope { error_code: Some(code), error_info: Some(info), .. })
+                if code == "ERR-CONDUIT-CORE"
+                    && info.starts_with("[You Shall Not Pass: Restricted Differential Revision] (Can View)")
+        ),
+        "{response:?}"
+    );
     // A new revision needs a test plan, a title and a diff.
     assert!(refused(
         &edit(

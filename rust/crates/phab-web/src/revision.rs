@@ -984,7 +984,11 @@ pub(crate) struct ViewParams {
 /// `getInt()` of a parameter: `(int)` of plain integers; other values PHP
 /// would cast in ways not worth reproducing are left to it.
 fn int_param(value: &str) -> Result<i64, PageError> {
-    if value.is_empty() {
+    // `(int)` of a string which doesn't start like a number (whitespace, a
+    // sign, a digit or a point) is 0: the history form's Base radio has no
+    // value, so browsers send `vs=on`.
+    let numeric_start = |byte: u8| byte.is_ascii_digit() || b" \t\n\r\x0b\x0c+-.".contains(&byte);
+    if value.bytes().next().is_none_or(|byte| !numeric_start(byte)) {
         return Ok(0);
     }
     let digits = value.strip_prefix('-').unwrap_or(value);
@@ -1214,8 +1218,11 @@ pub(crate) async fn show<S: WebState>(
     if filter_new && versus.is_some() {
         notice = Some(NEW_CHANGES_SHOWN);
     }
+    // "Download Raw Diff" stores the file whoever asks, logged-out
+    // visitors of a public install included (tools fetch patches without
+    // logging in): the file is nobody's and only the attachment to the
+    // revision shows it, as PHP's.
     if params.download {
-        viewer.require_logged_in()?;
         let target = target.ok_or(PageError::Fallback("revisions without diffs"))?;
         return crate::raw_diff::download(
             state.as_ref(),
@@ -1412,6 +1419,14 @@ mod tests {
         );
         assert_eq!(ViewParams::parse(None).unwrap(), ViewParams::default());
         assert!(ViewParams::parse(Some("id=1x")).is_err());
+        assert_eq!(
+            ViewParams::parse(Some("vs=on&id=3")).unwrap(),
+            ViewParams {
+                id: Some(3),
+                vs: Some(0),
+                download: false
+            }
+        );
         assert!(ViewParams::parse(Some("id[]=1")).is_err());
     }
 }

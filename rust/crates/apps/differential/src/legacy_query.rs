@@ -706,7 +706,7 @@ async fn execute_one(request: &ApiRequest<'_>, id: i64) -> Result<Revision, Meth
         .await?
         .is_some()
     {
-        return Err(MethodError::Unsupported("a revision the viewer can't see"));
+        return Err(crate::search::view_exception(request, id).await?);
     }
     Err(bad_revision())
 }

@@ -321,14 +321,22 @@ async fn lists_commit_paths() {
         panic!("expected an error");
     };
     assert_eq!(envelope.error_code.as_deref(), Some("ERR_NOT_FOUND"));
-    // PHP raises a policy exception for the hidden revision, and fails on
-    // a revision without a diff.
-    for id in [2, 4] {
-        assert!(matches!(
-            paths(json!({"revision_id": id})).await,
-            Response::Fallback(_)
-        ));
-    }
+    // PHP raises a policy exception for the hidden revision (Rust too),
+    // and fails on a revision without a diff (left to PHP).
+    let response = paths(json!({"revision_id": 2})).await;
+    assert!(
+        matches!(
+            &response,
+            Response::Envelope(Envelope { error_code: Some(code), error_info: Some(info), .. })
+                if code == "ERR-CONDUIT-CORE"
+                    && info.starts_with("[You Shall Not Pass: Restricted Differential Revision] (Can View)")
+        ),
+        "{response:?}"
+    );
+    assert!(matches!(
+        paths(json!({"revision_id": 4})).await,
+        Response::Fallback(_)
+    ));
 
     test_db.drop_databases().await;
 }

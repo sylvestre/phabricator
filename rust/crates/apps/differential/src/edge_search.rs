@@ -30,15 +30,33 @@ const DATE: Column = Column::new("dateCreated");
 const SEQUENCE: Column = Column::new("seq");
 
 /// `ConduitAPIMethod::newPager()`: the limit, 100 by default, between 1
-/// and 1000.
-pub(crate) fn limit(value: Option<&Value>) -> Result<usize, MethodError> {
+/// and 1000, with the value the cursor echoes. A string of digits, as
+/// form-encoded calls (Lando's, the bots') send it, compares as its number
+/// in `min()` and `max()`, which return it as given when it is above 1 and
+/// at most 1000 (PHP 8.4's `min()` returns its last argument when they are
+/// equal, `max()` its first).
+pub(crate) fn limit(value: Option<&Value>) -> Result<(usize, Value), MethodError> {
+    let bounded = |limit: i64| {
+        let size = usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)?;
+        Ok((size, json!(size)))
+    };
     match value {
-        None | Some(Value::Null) => Ok(100),
-        Some(Value::Number(number)) if !number.is_f64() => {
-            let limit = number
+        None | Some(Value::Null) => bounded(100),
+        Some(Value::Number(number)) if !number.is_f64() => bounded(
+            number
                 .as_i64()
-                .ok_or(MethodError::Unsupported("a huge limit"))?;
-            usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)
+                .ok_or(MethodError::Unsupported("a huge limit"))?,
+        ),
+        Some(Value::String(text))
+            if !text.is_empty() && text.len() <= 18 && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            let number: i64 = text.parse().map_err(MethodError::internal)?;
+            if number > 1 && number <= 1000 {
+                let size = usize::try_from(number).map_err(MethodError::internal)?;
+                Ok((size, Value::String(text.clone())))
+            } else {
+                bounded(number)
+            }
         }
         Some(_) => Err(MethodError::Unsupported("an unusual limit")),
     }
@@ -286,7 +304,7 @@ impl Method for EdgeSearch {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            let page_size = limit(request.value("limit"))?;
+            let (page_size, shown) = limit(request.value("limit"))?;
             let before = cursor_text(request.value("before"))?;
             let after = cursor_text(request.value("after"))?;
             let names = strings(request.value("sourcePHIDs"))?;
@@ -323,7 +341,7 @@ impl Method for EdgeSearch {
             let found = query.load(&request.context.database).await?;
             let pager = pager::Paging {
                 size: pager::PageSize {
-                    shown: json!(page_size),
+                    shown: shown.clone(),
                     value: page_size,
                 },
                 after: after.map(|text| pager::Cursor {
@@ -351,7 +369,7 @@ impl Method for EdgeSearch {
             Ok(json!({
                 "data": data,
                 "cursor": {
-                    "limit": page_size,
+                    "limit": shown,
                     "after": page.next.as_ref().map(EdgeRow::cursor),
                     "before": page.previous.as_ref().map(EdgeRow::cursor),
                 },
@@ -366,9 +384,21 @@ mod tests {
 
     #[test]
     fn limits_and_cursors() {
-        assert_eq!(limit(None), Ok(100));
-        assert_eq!(limit(Some(&json!(0))), Ok(1));
-        assert_eq!(limit(Some(&json!(5000))), Ok(1000));
+        assert_eq!(limit(None), Ok((100, json!(100))));
+        assert_eq!(limit(Some(&json!(0))), Ok((1, json!(1))));
+        assert_eq!(limit(Some(&json!(5000))), Ok((1000, json!(1000))));
+        // Form-encoded limits: `min(1000, "10000")` is 1000, `max(1, "50")`
+        // is "50", `max(1, "1")` is 1.
+        assert_eq!(limit(Some(&json!("10000"))), Ok((1000, json!(1000))));
+        assert_eq!(limit(Some(&json!("050"))), Ok((50, json!("050"))));
+        assert_eq!(limit(Some(&json!("1"))), Ok((1, json!(1))));
+        assert_eq!(limit(Some(&json!("0"))), Ok((1, json!(1))));
+        assert_eq!(limit(Some(&json!("1000"))), Ok((1000, json!("1000"))));
+        assert_eq!(limit(Some(&json!(1000))), Ok((1000, json!(1000))));
+        assert_eq!(
+            limit(Some(&json!("5x"))),
+            Err(MethodError::Unsupported("an unusual limit"))
+        );
         assert_eq!(parse_cursor("12_3"), Ok((12, 3)));
         assert_eq!(
             parse_cursor("12"),

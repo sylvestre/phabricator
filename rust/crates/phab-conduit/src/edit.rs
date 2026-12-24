@@ -150,7 +150,7 @@ pub fn names_no_object(text: &str) -> bool {
 /// Whether `phid_get_type()` finds a type in `text` (`/^PHID-([^-]{4})-/`):
 /// `newObjectFromIdentifier()` loads such identifiers as PHIDs, and the
 /// others as monograms.
-fn has_phid_type(text: &str) -> bool {
+pub fn has_phid_type(text: &str) -> bool {
     text.strip_prefix("PHID-")
         .map(str::as_bytes)
         .is_some_and(|rest| rest.len() > 4 && rest[4] == b'-' && !rest[..4].contains(&b'-'))

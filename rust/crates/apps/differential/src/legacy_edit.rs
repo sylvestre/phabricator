@@ -69,8 +69,9 @@ fn object_id(value: Option<&Value>) -> Result<i64, MethodError> {
 
 /// `DifferentialRevisionQuery::withIDs(array($id))->executeOne()`, with
 /// `requireCapabilities()` of `CAN_EDIT` when `edit`: the revision, `None`
-/// when it doesn't exist. Hidden revisions raise a policy exception,
-/// which is left to PHP.
+/// when it doesn't exist. Hidden revisions raise PHP's policy exception
+/// (`search::view_exception()`); those the viewer can't edit are left to
+/// PHP.
 async fn load_revision(
     request: &ApiRequest<'_>,
     id: i64,
@@ -95,9 +96,7 @@ async fn load_revision(
     .await
     .map_err(MethodError::internal)?;
     if visible.is_empty() {
-        return Err(MethodError::Unsupported(
-            "revisions the viewer can't see, a policy exception",
-        ));
+        return Err(crate::search::view_exception(request, id).await?);
     }
     if edit
         && !storage::can_edit(database, config, &request.viewer, &revision, request.now)

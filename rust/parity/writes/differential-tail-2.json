@@ -1,0 +1,113 @@
+[
+ {
+  "name": "by PHID: a comment on a real revision (Lando)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-7zuvkt335aylezz7rsva",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Landed."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: abandon another user's revision (PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-th5eqmhregpkip6pw5cq",
+   "transactions": [
+    {
+     "type": "abandon",
+     "value": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: accept and comment",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-7zuvkt335aylezz7rsva",
+   "transactions": [
+    {
+     "type": "accept",
+     "value": true
+    },
+    {
+     "type": "comment",
+     "value": "Looks good."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by PHID: a custom policy hides the revision (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-paritysecure00",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by ID: a custom policy hides the revision (policy exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "51",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "by monogram: a custom policy hides the revision",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "D51",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "Hello."
+    }
+   ]
+  }
+ },
+ {
+  "name": "getcommitmessage: a custom policy hides the revision (policy exception)",
+  "method": "differential.getcommitmessage",
+  "params": {
+   "revision_id": 51
+  }
+ },
+ {
+  "name": "getcommitpaths: a custom policy hides the revision (policy exception)",
+  "method": "differential.getcommitpaths",
+  "params": {
+   "revision_id": 51
+  }
+ },
+ {
+  "name": "getrevision: a custom policy hides the revision (policy exception)",
+  "method": "differential.getrevision",
+  "params": {
+   "revision_id": 51
+  }
+ },
+ {
+  "name": "createcomment: a custom policy hides the revision (policy exception)",
+  "method": "differential.createcomment",
+  "params": {
+   "revision_id": 51,
+   "message": "Hi."
+  }
+ }
+]

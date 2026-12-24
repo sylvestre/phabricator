@@ -1029,6 +1029,16 @@ fn diff_parameters(query: Option<&str>) -> Result<Option<String>, PageError> {
             seen.push(key);
             continue;
         }
+        // The history form's Base radio has no value: browsers send
+        // `vs=on`, which `getInt()` reads as 0 (no comparison).
+        if key == "vs"
+            && !seen.contains(&key)
+            && !value.is_empty()
+            && value.bytes().all(|byte| byte.is_ascii_alphabetic())
+        {
+            seen.push(key);
+            continue;
+        }
         if !matches!(key, "id" | "vs")
             || seen.contains(&key)
             || value.is_empty()
@@ -3028,9 +3038,16 @@ mod tests {
             Some(Some("34".to_owned()))
         );
         assert_eq!(diff_parameters(Some("vs=12")).ok(), Some(None));
+        // The history form's Base radio.
+        assert_eq!(
+            diff_parameters(Some("vs=on&id=34")).ok(),
+            Some(Some("34".to_owned()))
+        );
         for query in [
             "id=012",
             "vs=1&vs=2",
+            "vs=on&vs=1",
+            "vs=o%6E",
             "id=",
             "large=a&large=b",
             "id=1&",
