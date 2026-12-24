@@ -215,6 +215,7 @@ check "subscriber typeaheads go to Rust with the opt-in" "rust" -X POST -d '__aj
 check "user function typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorPeopleUserFunctionDatasource/"
 check "user or project typeaheads go to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorProjectOrUserDatasource/"
 check "the header search's typeahead goes to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorSearchDatasource/"
+check "remarkup's emoji typeahead goes to Rust with the opt-in" "rust" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorEmojiDatasource/"
 check "other typeaheads go to PHP" "php /typeahead/class/PhabricatorApplicationDatasource/ __ajax__=1" -X POST -d '__ajax__=1' -b "$optin" "$site/typeahead/class/PhabricatorApplicationDatasource/"
 check "change details go to Rust with the opt-in" "rust /transactions/detail/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/detail/PHID-XACT-DREV-abc/"
 check "raw comments go to Rust with the opt-in" "rust /transactions/raw/PHID-XACT-DREV-abc/" -b "$optin" "$site/transactions/raw/PHID-XACT-DREV-abc/"

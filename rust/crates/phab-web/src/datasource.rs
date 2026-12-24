@@ -12,7 +12,8 @@
 //! and subscribers with the results of the `viewer()` and `members()`
 //! functions (`PhabricatorPeopleUserFunctionDatasource`,
 //! `PhabricatorMetaMTAMailableFunctionDatasource`,
-//! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`). The composite datasources'
+//! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`),
+//! and remarkup's emoji (`PhabricatorEmojiDatasource`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. PHP keeps (421): other datasources, the browse dialog and
@@ -57,6 +58,7 @@ const PEOPLE_FUNCTIONS: &str = "PhabricatorPeopleUserFunctionDatasource";
 const MAILABLE_FUNCTIONS: &str = "PhabricatorMetaMTAMailableFunctionDatasource";
 const MEMBERS: &str = "PhabricatorProjectMembersDatasource";
 const VIEWER: &str = "PhabricatorViewerDatasource";
+const EMOJI: &str = "PhabricatorEmojiDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
@@ -120,6 +122,9 @@ enum Source {
     Monogram,
     /// `PhabricatorViewerDatasource`: `viewer()`.
     Viewer,
+    /// `PhabricatorEmojiDatasource`: the emoji of `resources/emoji/manifest.json`
+    /// (copied as `catalog/emoji.json`), for remarkup's autocomplete.
+    Emoji,
     Projects {
         /// The `policy` parameter: no milestones.
         for_policy: bool,
@@ -142,7 +147,7 @@ impl Source {
             Self::People { .. } | Self::Viewer => Some("PhabricatorPeopleApplication"),
             Self::Repositories | Self::Symbols => Some("PhabricatorDiffusionApplication"),
             Self::Applications => Some("PhabricatorApplicationsApplication"),
-            Self::Monogram => None,
+            Self::Monogram | Self::Emoji => None,
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
             Self::Composite { application, .. } => *application,
         }
@@ -231,6 +236,7 @@ impl Source {
             },
             MEMBERS => Self::members(),
             VIEWER => Self::Viewer,
+            EMOJI => Self::Emoji,
             PROJECT_OR_USER => Self::Composite {
                 transform: Transform::None,
                 application: None,
@@ -264,6 +270,9 @@ struct Item {
     phase: Option<Phase>,
     /// `setUnique()`: special parameter functions, sorted first.
     unique: bool,
+    /// The PHID is an integer: PHP's array keys turn the emoji short names
+    /// which are decimal integers (`100`, `-1`) into integers.
+    integer_phid: bool,
 }
 
 impl Item {
@@ -283,7 +292,10 @@ impl Item {
         let mut data = vec![
             json!(self.name),
             text(&self.uri),
-            json!(self.phid),
+            match self.phid.parse::<i64>() {
+                Ok(number) if self.integer_phid => json!(number),
+                _ => json!(self.phid),
+            },
             text(&self.priority_string),
             text(&self.display_name),
             self.display_type.clone().unwrap_or(Value::Null),
@@ -404,6 +416,7 @@ impl<S: WebState> Run<'_, S> {
                 Source::Applications => self.applications_source().await,
                 Source::Monogram => self.monogram().await,
                 Source::Viewer => Ok(self.viewer_function()),
+                Source::Emoji => Ok(self.filter_against_tokens(emoji())),
                 Source::Projects {
                     for_policy,
                     for_autocomplete,
@@ -1198,6 +1211,41 @@ fn user_item(user: &User) -> Result<Item, PageError> {
     })
 }
 
+/// `PhabricatorEmojiDatasource::buildResults()`: each emoji of the
+/// manifest, in its order, named by its short name with spaces.
+fn emoji() -> Vec<Item> {
+    static MANIFEST: std::sync::OnceLock<serde_json::Map<String, Value>> =
+        std::sync::OnceLock::new();
+    let manifest = MANIFEST.get_or_init(|| {
+        serde_json::from_str(include_str!("../catalog/emoji.json")).unwrap_or_default()
+    });
+    manifest
+        .iter()
+        .filter_map(|(shortname, emoji)| {
+            let emoji = emoji.as_str()?;
+            Some(Item {
+                name: shortname.replace('_', " "),
+                phid: shortname.clone(),
+                display_name: Some(format!("{emoji} {shortname}")),
+                autocomplete: Some(emoji.to_owned()),
+                integer_phid: is_php_integer_key(shortname),
+                ..Item::default()
+            })
+        })
+        .collect()
+}
+
+/// Whether PHP stores `key` as an integer array key: a decimal integer
+/// without leading zeros (or `+`), within `PHP_INT_MAX`.
+fn is_php_integer_key(key: &str) -> bool {
+    let digits = key.strip_prefix('-').unwrap_or(key);
+    let canonical = !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && key != "-0";
+    canonical && key.parse::<i64>().is_ok()
+}
+
 /// `didLoadResults()` of a datasource.
 fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
     let Source::Composite { transform, .. } = source else {
@@ -1405,6 +1453,22 @@ mod tests {
         // `İ` lowercases to two characters, `Σ` with its context.
         assert!(check_case("İstanbul").is_err());
         assert!(check_case("ΣΟΦΙΑ").is_err());
+    }
+
+    #[test]
+    fn integer_short_names_are_integer_keys_like_php() {
+        assert!(is_php_integer_key("100"));
+        assert!(is_php_integer_key("-1"));
+        assert!(is_php_integer_key("0"));
+        assert!(!is_php_integer_key("+1"));
+        assert!(!is_php_integer_key("-0"));
+        assert!(!is_php_integer_key("007"));
+        assert!(!is_php_integer_key("8ball"));
+        assert!(!is_php_integer_key("99999999999999999999"));
+        let hundred = emoji().into_iter().find(|item| item.phid == "100").unwrap();
+        assert_eq!(hundred.wire_format()[2], json!(100));
+        let ball = emoji().into_iter().find(|item| item.phid == "8ball").unwrap();
+        assert_eq!(ball.wire_format()[2], json!("8ball"));
     }
 
     #[test]
