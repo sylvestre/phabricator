@@ -20,16 +20,18 @@ What it does, as admin, in PHP:
 - step 2 deleted (the targets of builds 1 and 2 which ran it now name a
   step deleted since);
 - the builds of B1 restarted from the buildable (a buildable transaction,
-  then the build's), build 2 restarted, paused, resumed and aborted
-  through `harbormaster.sendmessage`, each command applied by PHP's build
-  worker on the copy's daemon;
+  then the build's), build 2 restarted through `harbormaster.sendmessage`,
+  each command applied by PHP's build worker on the copy's daemon;
 - then build 1 gets 110 more copies of its restart transaction (later
   dates), so its timeline is longer than a page.
 
 Run it once, on a fresh copy, after the other comparisons (realdata
 included): it changes plan 1, builds 1 and 2 and B1, which other lists
 show. The copy's taskmaster runs the queued tasks; the script waits for
-them.
+them. Build 2's run fails at once (its step's host doesn't resolve), so
+PHP refuses to pause, resume or abort it: those transactions are copies of
+its restart's row, with their types. The older pages of the timelines are
+`parity/ajax/harbormaster-show-older.json` (`ajax-compare.py`, as admin).
 """
 
 import json
