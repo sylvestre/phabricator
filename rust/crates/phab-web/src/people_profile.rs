@@ -1028,3 +1028,109 @@ pub(crate) async fn revisions<S: WebState>(
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }
+
+/// `GET /people/editprofile/<id>/` in the Phabricator style
+/// (`PhabricatorPeopleProfileEditController`), for a viewer who may edit
+/// the user: the form of the custom fields (Real Name, Title, Icon,
+/// Blurb), with the profile menu's "Manage" item selected. The caller
+/// checks the policy and leaves a read-only Real Name to PHP.
+pub(crate) async fn edit_profile_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    user: phab_auth::User,
+) -> Result<Response, PageError> {
+    use crate::phui::form::Control;
+
+    let config = state.config();
+    let frame = ProfileFrame::load(state, viewer, user).await?;
+    let user = &frame.user;
+    let profile = &frame.user_profile;
+    let chunk_threshold = phab_app_files::storage::Engines::from_config(config)
+        .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?
+        .chunk_threshold();
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    // `newNavigation()`: the picture item.
+    resources.require("people-picture-menu-item-css");
+    let id = user.id;
+    let done = format!("/people/manage/{id}/");
+    let display = profile
+        .icon_class()
+        .zip(profile::icon_name(&profile.icon))
+        .map(|(icon, name)| (icon.to_owned(), name.to_owned()));
+    let controls = vec![
+        Control::Text {
+            label: "Real Name".to_owned(),
+            name: "user:realname".to_owned(),
+            value: Some(user.real_name.clone()),
+            placeholder: None,
+        },
+        Control::Text {
+            label: "Title".to_owned(),
+            name: "user:title".to_owned(),
+            value: Some(profile.title.clone()),
+            placeholder: None,
+        },
+        Control::IconSet {
+            label: "Icon".to_owned(),
+            name: "user:icon".to_owned(),
+            value: profile.icon.clone(),
+            display,
+            select_uri: "/file/iconset/people/select/".to_owned(),
+            button_text: "Choose Icon...".to_owned(),
+        },
+        Control::Remarkup {
+            label: "Blurb".to_owned(),
+            name: "user:blurb".to_owned(),
+            value: profile.blurb.clone(),
+            required: false,
+            chunk_threshold,
+        },
+        Control::SubmitCancel {
+            value: "Save Profile".to_owned(),
+            cancel_uri: done,
+        },
+    ];
+    // The note, then the form's box: `PHUITwoColumnView` renders its
+    // footer after its header.
+    let note = config.allow_public().then(|| {
+        info_view(
+            &mut resources,
+            "warning",
+            None,
+            "Information on user profiles on this install is publicly visible.",
+        )
+    });
+    let mut form_box = ObjectBox::new();
+    form_box.header = Some(Header::new("Profile"));
+    form_box.background = Some("phui-box-blue-property".to_owned());
+    let user_name = viewer.user.user_name.clone();
+    let csrf = viewer.csrf_token.clone();
+    form_box.children = Box::new(move |resources: &mut Resources| {
+        crate::phui::form::form_view_with(resources, &csrf, &user_name, None, &[], &controls)
+    });
+    let form_box = form_box.render(&mut resources);
+    let full_name = if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
+    };
+    let header = Header {
+        icon: Some("fa-pencil".to_owned()),
+        ..Header::new(format!("Edit Profile: {full_name}"))
+    }
+    .render(&mut resources);
+    let body = crate::phui::views::two_column_footer(
+        &mut resources,
+        &header,
+        &format!("{}{form_box}", note.unwrap_or_default()),
+    );
+    let page = frame.page(
+        "Edit Profile".to_owned(),
+        ("Manage", Some("Edit Profile")),
+        crate::people_search::navigation_for(viewer),
+    );
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}

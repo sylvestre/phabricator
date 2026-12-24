@@ -1554,6 +1554,14 @@ PROJECTS_TAIL_PAGES = [
     "/project/edit/6/", "/project/members/7/", "/project/query/advanced/", "/project/",
     "/project/query/all/",
 ]
+# `wip/people-tail`: the profile form of alice (4), admin (1), emilio
+# (87) and valentin (83), the advanced people search, people searches
+# with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
+PEOPLE_TAIL_PAGES = [
+    "/people/editprofile/4/", "/people/editprofile/1/", "/people/editprofile/87/",
+    "/people/editprofile/83/", "/people/query/advanced/", "/people/?query=alice",
+    "/people/?query=bob&isDisabled=false", "/people/manage/4/", "/people/manage/1/",
+]
 HARBORMASTER_TAIL_PAGES = [
     "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
     "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
@@ -1682,6 +1690,8 @@ VIEWER_PAGES = {
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,
+    # Not a viewer: profile forms and people searches, as anyone.
+    "people-tail": PEOPLE_TAIL_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

@@ -473,6 +473,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
+    if key == Some("advanced") {
+        return render_advanced(state, viewer, headers, query).await;
+    }
     if let Some(saved) = key
         .filter(|key| !matches!(*key, "advanced" | "edit") && engine.builtin(Some(key)).is_none())
     {
@@ -533,6 +536,16 @@ async fn save_from_get<S: WebState>(
     query: Option<&str>,
 ) -> Result<String, PageError> {
     let request = crate::search_form::RequestQuery::parse(query)?;
+    save_from_request(state, viewer, &request).await
+}
+
+/// `buildSavedQueryFromRequest()` then `saveQuery()` of the fields
+/// `request` gives (a `GET`'s query string or a form's post).
+async fn save_from_request<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &crate::search_form::RequestQuery,
+) -> Result<String, PageError> {
     let mut parameters = Map::new();
     parameters.insert(
         "usernames".to_owned(),
@@ -604,8 +617,7 @@ fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Va
     known.extend(["createdStart", "createdEnd"]);
     known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
     saved.only(&known)?;
-    if !saved.text("query")?.is_empty()
-        || !saved.list("ids")?.is_empty()
+    if !saved.list("ids")?.is_empty()
         || !saved.list("phids")?.is_empty()
         || !saved.text("createdStart")?.is_empty()
         || !saved.text("createdEnd")?.is_empty()
@@ -616,6 +628,12 @@ fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Va
     let usernames = saved.list("usernames")?;
     if !usernames.is_empty() {
         constraints.insert("usernames".to_owned(), json!(usernames));
+    }
+    // The fulltext query of `PhabricatorFerretSearchEngineExtension`,
+    // which `user.search` runs as the engine does.
+    let fulltext = saved.text("query")?;
+    if !fulltext.is_empty() {
+        constraints.insert("query".to_owned(), json!(fulltext));
     }
     let name_like = saved.text("nameLike")?;
     if !name_like.is_empty() {
@@ -780,4 +798,116 @@ fn crumb_actions(is_admin: bool) -> Vec<CrumbAction> {
     } else {
         Vec::new()
     }
+}
+
+/// `/people/query/advanced/[?query=<key>]`: the form alone, of the saved
+/// query `key`, or of the empty query PHP builds from the request and
+/// saves (`saveQuery()`, a GET write); no results, no "Save Query". The
+/// forms of builtin and named queries (titled with their names, the box
+/// with "Edit Query") are PHP's.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let is_admin = viewer.user.is_admin;
+    let engine = engine(is_admin);
+    let edited = crate::search_form::edited_key(query)?;
+    let key = match edited {
+        Some(key) if engine.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => {
+            if engine
+                .check_saved(state, viewer, Some(&key))
+                .await?
+                .is_some()
+            {
+                return Err(PageError::Fallback("the advanced search of a named query"));
+            }
+            key
+        }
+        None => {
+            engine.check_saved(state, viewer, None).await?;
+            save_from_get(state, viewer, None).await?
+        }
+    };
+    let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, &key).await?;
+    // What Rust shows like PHP.
+    saved_params(&saved)?;
+    let mut controls = saved_controls(&saved, is_admin)?;
+    // `$run_query` is false: the form's button is "Search" alone.
+    if let Some(last) = controls.last_mut() {
+        *last = Control::Submit {
+            value: "Search".to_owned(),
+        };
+    }
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        result_actions: Vec::new(),
+        key: "advanced",
+        title: "Advanced Search",
+        controls,
+        crumb_actions: crumb_actions(is_admin),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        "/people/query/advanced/",
+        engine,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            advanced: true,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+/// A form post of the search form to `/people/` or `/people/query/<key>/`
+/// (`processSearchRequest()`'s `isFormPost()`): PHP builds the query from
+/// the post, saves it and redirects to its results. Posts which aren't
+/// form posts, and queries Rust doesn't run, are PHP's.
+pub(crate) async fn post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: crate::login::request::LoginRequest,
+    body: &[u8],
+) -> Result<Response, PageError> {
+    if !request.exists("__form__") {
+        return Err(PageError::Fallback("requests which aren't form posts"));
+    }
+    if request.uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    let is_admin = viewer.user.is_admin;
+    crate::web_edit::check_form_post_in(state, viewer, &request, || {
+        let controller = crate::error_pages::Controller::new(&PEOPLE_DIALOG, "/people/");
+        match crumb_actions(is_admin).into_iter().next() {
+            Some(action) => controller.with_action(action),
+            None => controller,
+        }
+    })?;
+    let body = std::str::from_utf8(body)
+        .map_err(|_| PageError::Fallback("parameters which aren't UTF-8"))?;
+    // The form's own inputs aren't search fields.
+    let fields: String = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(
+            form_urlencoded::parse(body.as_bytes())
+                .filter(|(key, _)| !matches!(key.as_ref(), "__csrf__" | "__form__")),
+        )
+        .finish();
+    let form = crate::search_form::RequestQuery::parse(Some(&fields))?;
+    let key = save_from_request(state, viewer, &form).await?;
+    Ok(request.redirect(state.config(), &format!("/people/query/{key}/#R")))
 }

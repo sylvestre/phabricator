@@ -159,6 +159,20 @@ async fn people_list<S: WebState>(
     }))
 }
 
+/// `POST /people/` and `POST /people/query/<key>/`: the search form's
+/// post, which saves its query ([`crate::people_search::post()`]).
+pub(crate) async fn post<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    method: axum::http::Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: axum::body::Bytes,
+) -> Result<Response, PageError> {
+    require_browse(state.as_ref(), &viewer).await?;
+    let request = crate::login::request::LoginRequest::new(method, uri, headers, &body);
+    crate::people_search::post(state.as_ref(), &viewer, request, &body).await
+}
+
 /// `GET /people/`: the default query, Active, unless the viewer saved or
 /// reordered queries.
 pub(crate) async fn list<S: WebState>(
@@ -406,7 +420,7 @@ pub(crate) async fn query<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     require_browse(state.as_ref(), &viewer).await?;
-    if style == Style::Phabricator && key != "advanced" {
+    if style == Style::Phabricator {
         return crate::people_search::render(
             state.as_ref(),
             &viewer,

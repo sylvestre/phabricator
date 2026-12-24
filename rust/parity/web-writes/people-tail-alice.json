@@ -1,0 +1,325 @@
+[
+ {
+  "name": "web: alice starts her weeks on Monday",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": "1"
+  }
+ },
+ {
+  "name": "web: alice uses a 24-hour clock and ISO dates",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "Y-m-d",
+   "time-format": "H:i",
+   "week-start-day": ""
+  }
+ },
+ {
+  "name": "web: alice picks a time zone",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "Europe/Paris",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": ""
+  }
+ },
+ {
+  "name": "web: alice picks a time zone PHP doesn't know (left to PHP)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "Mars/Olympus",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": ""
+  }
+ },
+ {
+  "name": "web: alice saves Date and Time unchanged",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "editEngine": "true",
+   "timezone": "",
+   "date-format": "",
+   "time-format": "",
+   "week-start-day": ""
+  }
+ },
+ {
+  "name": "web: alice picks her pronoun",
+  "path": "/settings/user/alice/page/language/",
+  "fields": {
+   "editEngine": "true",
+   "translation": "",
+   "pronoun": "f"
+  }
+ },
+ {
+  "name": "web: alice picks a pronoun PHP doesn't offer (left to PHP)",
+  "path": "/settings/user/alice/page/language/",
+  "fields": {
+   "editEngine": "true",
+   "translation": "",
+   "pronoun": "she"
+  }
+ },
+ {
+  "name": "web: alice shows diffs unified",
+  "path": "/settings/user/alice/page/diff/",
+  "fields": {
+   "editEngine": "true",
+   "diff-unified": "unified",
+   "diff-ghosts": ""
+  }
+ },
+ {
+  "name": "web: alice hides older inline comments",
+  "path": "/settings/user/alice/page/diff/",
+  "fields": {
+   "editEngine": "true",
+   "diff-unified": "",
+   "diff-ghosts": "disabled"
+  }
+ },
+ {
+  "name": "web: alice's titles in plain text, a monospaced font",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "text",
+   "monospaced": "12px \"Courier New\"",
+   "monospaced-textareas": "enabled"
+  }
+ },
+ {
+  "name": "web: alice's accessible colors",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "redgreen",
+   "titles": "",
+   "monospaced": "",
+   "monospaced-textareas": ""
+  }
+ },
+ {
+  "name": "web: alice's font with a semicolon (left to PHP)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "",
+   "monospaced": "12px x; color: red",
+   "monospaced-textareas": ""
+  }
+ },
+ {
+  "name": "web: alice stops mail about her own actions",
+  "path": "/settings/user/alice/page/emaildelivery/",
+  "fields": {
+   "editEngine": "true",
+   "no-mail": "",
+   "self-mail": "1"
+  }
+ },
+ {
+  "name": "web: alice picks Mozilla's notifications",
+  "path": "/settings/user/alice/page/emaildelivery/",
+  "fields": {
+   "editEngine": "true",
+   "no-mail": "2",
+   "self-mail": ""
+  }
+ },
+ {
+  "name": "web: alice's settings with a bad CSRF token (PHP's error)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "text",
+   "monospaced": "",
+   "monospaced-textareas": "",
+   "__csrf__": "B@notatoken"
+  }
+ },
+ {
+  "name": "web: alice saves her profile unchanged",
+  "path": "/people/editprofile/4/",
+  "fields": {
+   "user:realname": "Alice",
+   "user:title": "",
+   "user:icon": "person",
+   "user:blurb": ""
+  },
+  "sql": [
+   "DELETE FROM phabricator_user.user_profile WHERE userPHID = '{@alice}'",
+   "UPDATE phabricator_user.user SET realName = 'Alice' WHERE userName = 'alice'"
+  ]
+ },
+ {
+  "name": "web: alice sets her title, icon and blurb from a browser (CRLF)",
+  "path": "/people/editprofile/4/",
+  "fields": {
+   "user:realname": "Alice",
+   "user:title": "Release Manager",
+   "user:icon": "engineering",
+   "user:blurb": "I review **build** changes.\r\n\r\nSee D1."
+  },
+  "sql": [
+   "DELETE FROM phabricator_user.user_profile WHERE userPHID = '{@alice}'",
+   "UPDATE phabricator_user.user SET realName = 'Alice' WHERE userName = 'alice'"
+  ]
+ },
+ {
+  "name": "web: alice searches people by username (saved query)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "alice, bob",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "web: alice searches people from the list's form",
+  "path": "/people/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "al",
+   "isAdmin": "",
+   "isDisabled": "false",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "oldest"
+  }
+ },
+ {
+  "name": "web: alice searches people from a builtin query's form",
+  "path": "/people/query/all/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "true",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "web: alice's fulltext people search",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "alice",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "web: alice posts Has MFA, which only administrators have",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest",
+   "mfa": "true"
+  }
+ },
+ {
+  "name": "web: alice searches people who joined after a date (left to PHP)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "2020-01-01",
+   "createdEnd": "",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "web: a people search without __form__ (left to PHP)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "alice",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "web: a people search with a bad CSRF token (PHP's error)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "alice",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest",
+   "__csrf__": "B@notatoken"
+  }
+ }
+]

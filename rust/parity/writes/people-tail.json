@@ -1,0 +1,195 @@
+[
+ {
+  "name": "user.search availability (moz-phab's reviewers): fresh caches",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":null,\\\"eventPHID\\\":null,\\\"availability\\\":null}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":null,\\\"eventPHID\\\":null,\\\"availability\\\":null}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":null,\\\"eventPHID\\\":null,\\\"availability\\\":null}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: alice away until an event ends",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":1999999000,\\\"eventPHID\\\":\\\"PHID-CEVT-aaaaaaaaaaaaaaaaaaaa\\\",\\\"availability\\\":\\\"away\\\"}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: a cache without its availability (busy)",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":1999999000,\\\"eventPHID\\\":\\\"PHID-CEVT-aaaaaaaaaaaaaaaaaaaa\\\"}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: an empty cache",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '[]', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: stale caches, rebuilt without events",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":1,\\\"eventPHID\\\":null,\\\"availability\\\":\\\"away\\\"}', availabilityCacheTTL = 1 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":1,\\\"eventPHID\\\":null,\\\"availability\\\":\\\"away\\\"}', availabilityCacheTTL = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET availabilityCache = NULL, availabilityCacheTTL = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: a cache PHP can't read, rebuilt",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = 'not json', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability and external accounts",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "usernames": [
+     "alice",
+     "bob"
+    ]
+   },
+   "attachments": {
+    "availability": true,
+    "external-accounts": true
+   }
+  },
+  "result": true
+ },
+ {
+  "name": "user.search availability of every user (a page)",
+  "method": "user.search",
+  "params": {
+   "attachments": {
+    "availability": true
+   },
+   "limit": 20
+  },
+  "result": true
+ },
+ {
+  "name": "user.search availability: a stale cache and a calendar invitation (left to PHP)",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = NULL, availabilityCacheTTL = 0 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "INSERT INTO phabricator_calendar.calendar_eventinvitee (eventPHID, inviteePHID, inviterPHID, status, dateCreated, dateModified, availability) VALUES ('PHID-CEVT-aaaaaaaaaaaaaaaaaaaa', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'attending', 1700000000, 1700000000, 'default')"
+  ],
+  "result": true
+ },
+ {
+  "name": "user.search availability: a cache whose until is a string (left to PHP)",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "phids": [
+     "PHID-USER-smtgbo5evsea6efnaz7m",
+     "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "PHID-USER-qtho2qargwhzuh5wzjaj"
+    ]
+   },
+   "attachments": {
+    "availability": true
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET availabilityCache = '{\\\"until\\\":\\\"1999999000\\\",\\\"eventPHID\\\":null,\\\"availability\\\":\\\"busy\\\"}', availabilityCacheTTL = 1999999999 WHERE phid = 'PHID-USER-smtgbo5evsea6efnaz7m'"
+  ],
+  "result": true
+ }
+]

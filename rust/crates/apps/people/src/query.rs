@@ -142,6 +142,129 @@ async fn user_phids(
         .map_err(Into::into)
 }
 
+/// The `availability` attachment of `user.search`
+/// (`PhabricatorPeopleAvailabilitySearchEngineAttachment`) of `users`:
+/// from each valid availability cache (`getAvailabilityCache()`), or, for
+/// users without a calendar invitation, what `rebuildAvailabilityCache()`
+/// computes, available; users whose cache must be rebuilt from calendar
+/// events are left to PHP. The rebuilt caches are written as
+/// `writeAvailabilityCache()` writes them (not on read-only installs).
+pub(crate) async fn availability(
+    database: &Database,
+    users: &[Phid],
+    (now, read_only): (i64, bool),
+) -> Result<std::collections::HashMap<Phid, Value>, MethodError> {
+    let mut found = std::collections::HashMap::new();
+    if users.is_empty() {
+        return Ok(found);
+    }
+    let sql = format!(
+        "SELECT phid, availabilityCache, availabilityCacheTTL FROM {} WHERE phid IN ({})",
+        database.table("user", "user"),
+        phab_db::placeholders(users.len())
+    );
+    let mut rebuild = Vec::new();
+    for row in phab_db::bind_all(phab_db::sqlx::query(&sql), users.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await?
+    {
+        let phid = Phid::new(rows::text(&row, "phid")?);
+        let ttl = rows::opt_int(&row, "availabilityCacheTTL")?;
+        // `phutil_json_decode()` accepts what decodes to a PHP array.
+        let cache = rows::opt_text(&row, "availabilityCache")?
+            .and_then(|cache| serde_json::from_str::<Value>(&cache).ok())
+            .filter(|cache| cache.is_object() || cache.is_array());
+        match cache.filter(|_| ttl.is_some_and(|ttl| ttl > now)) {
+            Some(cache) => {
+                let attachment = availability_attachment(&cache)
+                    .ok_or(MethodError::Unsupported("an unusual availability cache"))?;
+                found.insert(phid, attachment);
+            }
+            None => rebuild.push(phid),
+        }
+    }
+    if !rebuild.is_empty() {
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE inviteePHID IN ({}) LIMIT 1",
+            database.table("calendar", "calendar_eventinvitee"),
+            phab_db::placeholders(rebuild.len())
+        );
+        if phab_db::bind_all(phab_db::sqlx::query(&sql), rebuild.iter().map(Phid::as_str))
+            .fetch_optional(database.pool())
+            .await?
+            .is_some()
+        {
+            return Err(MethodError::Unsupported(
+                "availability from calendar events",
+            ));
+        }
+        // Without events, the cache says nothing of the user, until the
+        // end of the range PHP looks at (72 hours).
+        let empty = json!({"until": null, "eventPHID": null, "availability": null});
+        if !read_only {
+            let sql = format!(
+                "UPDATE {} SET availabilityCache = ?, availabilityCacheTTL = ? WHERE phid IN ({})",
+                database.table("user", "user"),
+                phab_db::placeholders(rebuild.len())
+            );
+            phab_db::bind_all(
+                phab_db::sqlx::query(&sql)
+                    .bind(r#"{"until":null,"eventPHID":null,"availability":null}"#)
+                    .bind(now + 72 * 3600),
+                rebuild.iter().map(Phid::as_str),
+            )
+            .execute(database.pool())
+            .await?;
+        }
+        let attachment = availability_attachment(&empty).unwrap_or_default();
+        for phid in rebuild {
+            found.insert(phid, attachment.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// `getAttachmentForObject()` of an availability (`getAwayUntil()`,
+/// `getDisplayAvailability()`, `getAvailabilityEventPHID()`); `None` for
+/// values of unusual types, which PHP casts.
+fn availability_attachment(availability: &Value) -> Option<Value> {
+    // A list is a PHP array without these keys: only an empty one is read
+    // here.
+    if availability.as_array().is_some_and(|list| !list.is_empty()) {
+        return None;
+    }
+    let map = availability.as_object().filter(|map| !map.is_empty());
+    let until = match map.and_then(|map| map.get("until")) {
+        Some(until) if php::is_truthy(until) => Some(until.as_i64()?),
+        _ => None,
+    };
+    // `idx($availability, 'availability', 'busy')`: a null value is null.
+    let value = match map.map(|map| map.get("availability")) {
+        None | Some(Some(Value::Null)) => "available",
+        Some(None) => "busy",
+        Some(Some(Value::String(value))) => value.as_str(),
+        Some(Some(_)) => return None,
+    };
+    let (name, color) = match value {
+        "available" => ("Available", "green"),
+        "busy" => ("Busy", "orange"),
+        "away" => ("Away", "red"),
+        other => (other, "indigo"),
+    };
+    let event = match map.and_then(|map| map.get("eventPHID")) {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(phid)) => json!(phid),
+        Some(_) => return None,
+    };
+    Some(json!({
+        "value": value,
+        "until": until,
+        "name": name,
+        "color": color,
+        "eventPHID": event,
+    }))
+}
+
 /// `getAwayUntil()`: when the user is back, from a valid availability
 /// cache, or `None` for available users; users whose cache must be
 /// rebuilt from calendar events are left to PHP.
@@ -269,5 +392,40 @@ mod tests {
         assert_eq!(count(Some(&json!(0)), 100), Ok(0));
         assert_eq!(count(Some(&json!("5")), 100), Ok(5));
         assert!(count(Some(&json!(-1)), 100).is_err());
+    }
+
+    #[test]
+    fn availability_attachments_read_caches_as_php() {
+        let available = json!({"value": "available", "until": null, "name": "Available",
+            "color": "green", "eventPHID": null});
+        assert_eq!(
+            availability_attachment(
+                &json!({"until": null, "eventPHID": null, "availability": null})
+            ),
+            Some(available.clone())
+        );
+        assert_eq!(availability_attachment(&json!([])), Some(available.clone()));
+        assert_eq!(availability_attachment(&json!({})), Some(available));
+        assert_eq!(
+            availability_attachment(&json!({"until": 20, "eventPHID": "PHID-CEVT-x"})),
+            Some(
+                json!({"value": "busy", "until": 20, "name": "Busy", "color": "orange",
+                "eventPHID": "PHID-CEVT-x"})
+            )
+        );
+        assert_eq!(
+            availability_attachment(&json!({"until": 20, "availability": "away"}))
+                .map(|value| value["color"].clone()),
+            Some(json!("red"))
+        );
+        assert_eq!(
+            availability_attachment(&json!({"until": 0, "availability": "dancing"})),
+            Some(
+                json!({"value": "dancing", "until": null, "name": "dancing", "color": "indigo",
+                "eventPHID": null})
+            )
+        );
+        assert_eq!(availability_attachment(&json!({"until": "20"})), None);
+        assert_eq!(availability_attachment(&json!([1])), None);
     }
 }
