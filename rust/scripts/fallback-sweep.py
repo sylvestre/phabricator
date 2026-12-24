@@ -1168,7 +1168,7 @@ def people_requests(viewers):
         ("change", "email delivery", "/settings/user/{viewer}/page/emaildelivery/",
          {"self-mail": "1"}),
         ("change", "language pronoun", "/settings/user/{viewer}/page/language/",
-         {"pronoun": "female"}),
+         {"pronoun": "f"}),
         ("change", "editor", "/settings/user/{viewer}/page/editor/",
          {"editor": "vscode://file/%f:%l"}),
         ("form", "profile unchanged", "/people/editprofile/{id}/", None),

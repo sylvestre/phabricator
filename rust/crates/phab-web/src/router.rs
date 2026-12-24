@@ -83,10 +83,13 @@ fn people_and_activity<S: WebState>() -> Router<Arc<S>> {
             "/people/logs/{id}/",
             crate::system::read_only(people_logs::view::<S>),
         )
-        .route("/people/", routing::get(people_lists::list::<S>))
+        .route(
+            "/people/",
+            routing::get(people_lists::list::<S>).post(people_lists::post::<S>),
+        )
         .route(
             "/people/query/{key}/",
-            routing::get(people_lists::query::<S>),
+            routing::get(people_lists::query::<S>).post(people_lists::post::<S>),
         )
         .route(
             "/people/manage/{id}/",

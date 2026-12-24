@@ -1416,6 +1416,15 @@ pub(crate) async fn edit_profile<S: WebState>(
     let real_name_editable = config
         .value("account.editable")
         .is_none_or(phab_core::php::is_truthy);
+    if method != Method::POST && Style::from_headers(&headers) == Style::Phabricator {
+        if !real_name_editable {
+            // PHP disables the Real Name's control.
+            return Err(PageError::Fallback("a real name the user can't edit"));
+        }
+        // The controller reads no parameter.
+        crate::phui::page::ignored_parameters(uri.query(), "a query string")?;
+        return crate::people_profile::edit_profile_form(state, &viewer, &headers, user).await;
+    }
     if method == Method::POST {
         let request = LoginRequest::new(method, uri.clone(), headers, &body);
         // `isFormPost()`: PHP shows the form after other posts.
@@ -1443,7 +1452,8 @@ pub(crate) async fn edit_profile<S: WebState>(
                     }
                     return Err(PageError::Fallback("profile posts without every field"));
                 };
-                fields.push((key, value.to_owned()));
+                // `getStr()` normalizes a browser's line breaks.
+                fields.push((key, value.replace("\r\n", "\n").replace('\r', "\n")));
             }
             let edited = load_user(state, id).await?;
             // The custom fields raise no validation error.

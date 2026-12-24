@@ -486,9 +486,6 @@ impl Method for UserSearch {
             }
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            if requested.contains(&"availability") {
-                return Err(MethodError::Unsupported("the availability attachment"));
-            }
             let order = IdOrder::resolve(request, &saved, &ORDERS, filters.query.is_some())?;
             let paging = Paging::for_search(
                 request.value("limit"),
@@ -519,6 +516,17 @@ impl Method for UserSearch {
             } else {
                 HashMap::new()
             };
+            let availability = if requested.contains(&"availability") {
+                let phids: Vec<Phid> = page.items.iter().map(|user| user.phid.clone()).collect();
+                crate::query::availability(
+                    database,
+                    &phids,
+                    (request.now, request.context.config.is_read_only()),
+                )
+                .await?
+            } else {
+                HashMap::new()
+            };
             let verification_required = request
                 .context
                 .config
@@ -529,6 +537,12 @@ impl Method for UserSearch {
                 .map(|user| {
                     let mut attachments = serde_json::Map::new();
                     for key in &requested {
+                        if *key == "availability" {
+                            attachments.insert(
+                                (*key).to_owned(),
+                                availability.get(&user.phid).cloned().unwrap_or_default(),
+                            );
+                        }
                         if *key == "external-accounts" {
                             attachments.insert(
                                 (*key).to_owned(),

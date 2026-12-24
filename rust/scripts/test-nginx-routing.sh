@@ -280,6 +280,8 @@ check "the first settings panel goes to Rust" "rust /settings/user/alice/" -b "$
 check "settings saves go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/settings/user/alice/page/emailpreferences/"
 check "settings saves PHP refuses are replayed with their body" "php /settings/user/alice/page/datetime/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/settings/user/alice/page/datetime/"
 check "settings panels not ported go to PHP" "php /settings/user/alice/page/ssh/ " -b "$optin" "$site/settings/user/alice/page/ssh/"
+check "people searches go to Rust" "rust" -X POST -d '__form__=1' -b "$optin" "$site/people/query/advanced/"
+check "people searches Rust leaves are replayed with their body" "php /people/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/people/"
 check "global settings go to PHP" "php /settings/builtin/global/ " -b "$optin" "$site/settings/builtin/global/"
 check "the external editor panel goes to Rust" "rust /settings/user/alice/page/editor/" -b "$optin" "$site/settings/user/alice/page/editor/"
 check "the temporary tokens panel goes to Rust" "rust /settings/user/alice/page/tokens/" -b "$optin" "$site/settings/user/alice/page/tokens/"
