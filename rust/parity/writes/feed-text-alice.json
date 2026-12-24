@@ -1,0 +1,21 @@
+[
+  {"name": "feed.query_id as text, the first 100 stories", "method": "feed.query_id", "params": {"view": "text", "limit": 100}},
+  {"name": "feed.query_id as text after story 100", "method": "feed.query_id", "params": {"view": "text", "limit": 100, "after": 100}},
+  {"name": "feed.query_id as text after story 200", "method": "feed.query_id", "params": {"view": "text", "limit": 100, "after": 200}},
+  {"name": "feed.query_id as text after story 300", "method": "feed.query_id", "params": {"view": "text", "limit": 100, "after": 300}},
+  {"name": "feed.query_id as text after story 400", "method": "feed.query_id", "params": {"view": "text", "limit": 100, "after": 400}},
+  {"name": "feed.query_id as text after story 500", "method": "feed.query_id", "params": {"view": "text", "limit": 100, "after": 500}},
+  {"name": "feed.query_id as text, the first page", "method": "feed.query_id", "params": {"view": "text"}},
+  {"name": "feed.query_id as text before story 300", "method": "feed.query_id", "params": {"view": "text", "limit": 7, "before": 300}},
+  {"name": "feed.query_id as text: application policies (custom, project and user policies)", "method": "feed.query_id", "params": {"view": "text", "limit": 12, "after": 1}},
+  {"name": "feed.query_id as text: failed Harbormaster builds (buildables, the application)", "method": "feed.query_id", "params": {"view": "text", "limit": 5, "after": 52}},
+  {"name": "feed.query as text, newest first", "method": "feed.query", "params": {"view": "text"}},
+  {"name": "feed.query as text, a page after a story", "method": "feed.query", "params": {"view": "text", "limit": 50, "after": "7714659604704820973"}},
+  {"name": "feed.query as text about alice", "method": "feed.query", "params": {"view": "text", "filterPHIDs": ["PHID-USER-smtgbo5evsea6efnaz7m"]}},
+  {"name": "feed.query as text about emilio", "method": "feed.query", "params": {"view": "text", "filterPHIDs": ["PHID-USER-fif5kbialmk5jf3cg56r"]}},
+  {"name": "feed.query as text about a project (secure-revision)", "method": "feed.query", "params": {"view": "text", "filterPHIDs": ["PHID-PROJ-ny4vv46ou3q6czrebiig"]}},
+  {"name": "feed.query as text about D52 (its failed builds)", "method": "feed.query", "params": {"view": "text", "filterPHIDs": ["PHID-DREV-orbemvi5xp6tosip2pss"]}},
+  {"name": "feed.query as text about D9115", "method": "feed.query", "params": {"view": "text", "filterPHIDs": ["PHID-DREV-uh7zcok3bair7nfd2tgc"]}},
+  {"name": "feed.query as HTML (left to PHP)", "method": "feed.query", "params": {"view": "html", "limit": 3}},
+  {"name": "feed.query_id as an HTML summary (left to PHP)", "method": "feed.query_id", "params": {"view": "html-summary", "limit": 3}}
+]
