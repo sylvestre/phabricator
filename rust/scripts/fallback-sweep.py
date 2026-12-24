@@ -64,6 +64,18 @@ each user and project, paged) with a token minted for the viewer, then
 (and clears their cached counts), as a user's menu is between visits:
 the copy's dump has every notification read.
 
+`--people` asks instead what users and bots do with people and settings
+(`people_requests()`): the people lists and searches, every profile and
+its pages, the administrators' dialogs, every settings panel of the
+viewer's own settings and of other users', the global defaults; the people
+datasources and the settings Ajax; `user.search`, `user.query`,
+`user.whoami`, `user.find` and `bugzilla.account.search` as moz-phab,
+Lando, BMO and the bots call them; then every preference panel posted
+unchanged, then with a value changed and back, Email Preferences, the
+profile form and a saved people search (writes: a copy only). Requests
+nginx sends to PHP (`rust/nginx/`'s locations don't match them) count as
+"(nginx sends it to PHP)".
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -79,6 +91,7 @@ viewer; `--tsv` writes every request (viewer, URL, status, reason).
 import argparse
 import collections
 import html
+import html.parser
 import json
 import os
 import random
@@ -922,6 +935,354 @@ def ask_projects(viewers, minted, jobs):
     return results
 
 
+# The panels of `/settings/` a user has (`PhabricatorSettingsPanel`s), and
+# those of the edit engine whose forms post their settings.
+SETTINGS_PANELS = [
+    "datetime", "language", "diff", "display", "editor", "external", "multifactor",
+    "password", "ssh", "vcspassword", "email", "emaildelivery", "emailformat",
+    "emailpreferences", "activity", "apitokens", "sessions", "tokens", "search",
+    "notifications", "conpherence", "bogus"]
+FORM_PANELS = ["datetime", "language", "diff", "display", "editor", "emaildelivery",
+               "emailformat", "search"]
+PEOPLE_DATASOURCES = [
+    "PhabricatorPeopleDatasource", "PhabricatorPeopleUserFunctionDatasource",
+    "PhabricatorPeopleAnyOwnerDatasource", "PhabricatorPeopleNoOwnerDatasource",
+    "PhabricatorPeopleOwnerDatasource", "PhabricatorViewerDatasource"]
+
+
+class FormFields(html.parser.HTMLParser):
+    """The fields a browser posts from the form whose action is `action`:
+    hidden and text inputs, checked boxes and radios, each select's
+    selected option (or its first), textareas."""
+
+    def __init__(self, action):
+        super().__init__(convert_charrefs=True)
+        self.action, self.inside, self.fields = action, False, []
+        self.select, self.first, self.chosen, self.area = None, None, None, None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            # A form without an action posts to its page.
+            self.inside = (attrs.get("action") or self.action).split("?")[0] == self.action
+        if not self.inside:
+            return
+        name = attrs.get("name")
+        if tag == "input" and name:
+            kind = (attrs.get("type") or "text").lower()
+            if kind in ("checkbox", "radio") and "checked" not in attrs:
+                return
+            if kind in ("submit", "button", "image", "file"):
+                return
+            self.fields.append((name, attrs.get("value") or ""))
+        elif tag == "select" and name:
+            self.select, self.first, self.chosen = name, None, None
+        elif tag == "option" and self.select:
+            value = attrs.get("value", "")
+            if self.first is None:
+                self.first = value
+            if "selected" in attrs:
+                self.chosen = value
+        elif tag == "textarea" and name:
+            self.area = [name, ""]
+
+    def handle_data(self, data):
+        if self.area is not None:
+            self.area[1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.inside = False
+        elif tag == "select" and self.select:
+            chosen = self.chosen if self.chosen is not None else self.first
+            if chosen is not None:
+                self.fields.append((self.select, chosen))
+            self.select = None
+        elif tag == "textarea" and self.area is not None:
+            # A browser posts a textarea's lines with CRLF.
+            self.fields.append((self.area[0], self.area[1].lstrip("\n").replace("\n", "\r\n")))
+            self.area = None
+
+
+def form_fields(path, phsid):
+    """The fields of the form of Rust's page `path` (else PHP's) posting to
+    `path`, as the viewer `phsid` sees it, without its CSRF token."""
+    for skip in ("", "1"):
+        done = subprocess.run(
+            ["docker", "exec", NGINX, "curl", "-s", "--max-time", "120", "-H",
+             f"Host: {HOST}", "-b", f"phsid={phsid}", RUST_URL + path]
+            if not skip else
+            ["curl", "-s", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1", "-b", f"phsid={phsid}",
+             STACK + path],
+            capture_output=True, text=True, errors="replace", check=False)
+        parser = FormFields(path)
+        parser.feed(done.stdout)
+        fields = [(k, v) for k, v in parser.fields if k != "__csrf__"]
+        if fields:
+            return fields
+    return []
+
+
+def people_requests(viewers):
+    """What users and bots do with people and settings, as `(phase, kind,
+    path, data)` (`data` as in `project_requests()`; for phase `conduit`,
+    `path` is the method and `data` its parameters). Phase `read`: the
+    people lists and searches, every profile and its pages, the
+    administrators' dialogs, every settings panel of the viewer's own
+    settings and of other users', the global defaults and the settings
+    list; phase `ajax`: the people datasources and their browse dialogs,
+    the settings Ajax (`adjust`, `timezone`, `issue`); phase `conduit`:
+    `user.search`, `user.query`, `user.whoami`, `user.find` and
+    `bugzilla.account.search` as moz-phab, Lando, BMO and the bots call
+    them; phase `write`: every preference panel posted unchanged, then
+    with a value changed and back, Email Preferences, the profile form
+    unchanged, a saved people search (`{viewer}` in a path is the
+    viewer's name, `{id}` their ID)."""
+    requests = []
+    users = query("SELECT id, userName, phid, isSystemAgent, isMailingList, isDisabled, "
+                  "isApproved FROM phabricator_user.user ORDER BY id")
+    read = [("people list", url) for url in (
+        "/people/", "/people/query/all/", "/people/query/active/", "/people/query/approval/",
+        "/people/query/advanced/", "/people/?username=alice", "/people/?nameLike=al",
+        "/people/?isAdmin=1", "/people/?isDisabled=1", "/people/?isBot=1",
+        "/people/?isMailingList=1", "/people/?needsApproval=1", "/people/?query=alice",
+        "/people/query/all/?order=username", "/people/query/all/?order=oldest",
+        "/people/query/all/?order=relevance", "/people/?usernames=alice,bob",
+        "/people/?createdStart=2020-01-01", "/people/invite/", "/people/logs/",
+        "/people/logs/query/all/", "/people/logs/query/advanced/")]
+    read += [("settings list", url) for url in (
+        "/settings/", "/settings/query/all/", "/settings/query/advanced/",
+        "/settings/builtin/global/", "/settings/builtin/global/page/datetime/",
+        "/settings/builtin/global/page/display/")]
+    for uid, name, phid, bot, mlist, disabled, approved in users:
+        tags = ("bot " if bot == "1" else "") + ("list " if mlist == "1" else "") \
+            + ("disabled " if disabled == "1" else "") + ("unapproved " if approved == "0" else "")
+        read += [(f"{tags}profile", f"/p/{name}/"),
+                 (f"{tags}profile pages", f"/people/revisions/{uid}/"),
+                 (f"{tags}profile pages", f"/people/commits/{uid}/"),
+                 (f"{tags}profile manage", f"/people/manage/{uid}/"),
+                 (f"{tags}profile edit form", f"/people/editprofile/{uid}/"),
+                 (f"{tags}profile picture form", f"/people/picture/{uid}/"),
+                 (f"{tags}other's settings", f"/settings/user/{name}/"),
+                 (f"{tags}other's settings", f"/settings/user/{name}/page/display/")]
+        for dialog in ("disable", "disapprove", "empower", "rename", "delete", "welcome",
+                       "approve"):
+            read.append((f"{tags}people {dialog} dialog", f"/people/{dialog}/{uid}/"))
+            read.append((f"{tags}people {dialog} dialog workflow",
+                         f"/people/{dialog}/{uid}/", "workflow"))
+    read += [("own settings", "/settings/user/{viewer}/")]
+    for panel in SETTINGS_PANELS:
+        read.append((f"settings panel {panel}", f"/settings/user/{{viewer}}/page/{panel}/"))
+        read.append((f"settings panel redirect", f"/settings/panel/{panel}/"))
+        read.append((f"settings panel {panel} workflow",
+                     f"/settings/user/{{viewer}}/page/{panel}/", "workflow"))
+    requests += [("read", kind, path, rest[0] if rest else None)
+                 for kind, path, *rest in read]
+    names = [u[1] for u in users]
+    prefixes = ["", "a", "al", "ad", "bo", "em", "x"] + [n[:2] for n in names[:8]]
+    ajax = []
+    for source in PEOPLE_DATASOURCES:
+        for prefix in dict.fromkeys(prefixes):
+            fields = {"q": prefix, "raw": prefix, "__ajax__": "true", "__metablock__": "1"}
+            ajax.append((f"typeahead {source}",
+                         f"/typeahead/class/{source}/?" + urllib.parse.urlencode(fields), None))
+        ajax.append((f"typeahead browse {source}", f"/typeahead/browse/{source}/", "workflow"))
+        ajax.append((f"typeahead browse {source}", f"/typeahead/browse/{source}/",
+                     {"q": "a", "format": "html", "ajax": True}))
+    ajax += [
+        ("settings adjust", "/settings/adjust/", {"key": "diff-filetree", "value": "1",
+                                                  "ajax": True}),
+        ("settings adjust", "/settings/adjust/", {"key": "diff-filetree", "value": "0",
+                                                  "ajax": True}),
+        ("settings adjust", "/settings/adjust/", {"key": "resource-unread", "value": "x",
+                                                  "ajax": True}),
+        ("settings adjust", "/settings/adjust/", {"key": "inline-comment-panel", "value": "1",
+                                                  "ajax": True}),
+        ("settings timezone", "/settings/timezone/-60/", "workflow"),
+        ("settings timezone", "/settings/timezone/0/", "workflow"),
+        ("settings timezone", "/settings/timezone/300/", "workflow"),
+        ("settings issue", "/settings/issue/", "workflow"),
+    ]
+    requests += [("ajax", kind, path, data) for kind, path, data in ajax]
+    phids = [u[2] for u in users]
+    enabled = [u for u in users if u[5] == "0" and u[3] == "0" and u[4] == "0"]
+    calls = [
+        ("user.whoami", "user.whoami", {}),
+        ("user.search all", "user.search", {}),
+        ("user.search limit", "user.search", {"limit": 10}),
+        ("user.search usernames", "user.search", {"constraints": {"usernames": names[:5]}}),
+        ("user.search one username", "user.search", {"constraints": {"usernames": names[:1]}}),
+        ("user.search phids", "user.search", {"constraints": {"phids": phids[:10]}}),
+        ("user.search ids", "user.search", {"constraints": {"ids": [int(u[0]) for u in users[:5]]}}),
+        ("user.search nameLike", "user.search", {"constraints": {"nameLike": "al"}}),
+        ("user.search query", "user.search", {"constraints": {"query": "alice"}}),
+        ("user.search isAdmin", "user.search", {"constraints": {"isAdmin": True}}),
+        ("user.search isDisabled", "user.search", {"constraints": {"isDisabled": False}}),
+        ("user.search isBot", "user.search", {"constraints": {"isBot": True}}),
+        ("user.search isMailingList", "user.search", {"constraints": {"isMailingList": False}}),
+        ("user.search needsApproval", "user.search", {"constraints": {"needsApproval": True}}),
+        ("user.search createdStart", "user.search", {"constraints": {"createdStart": 0}}),
+        ("user.search availability", "user.search",
+         {"constraints": {"phids": phids[:5]}, "attachments": {"availability": True}}),
+        ("user.search queryKey active", "user.search", {"queryKey": "active"}),
+        ("user.search queryKey all", "user.search", {"queryKey": "all"}),
+        ("user.search queryKey approval", "user.search", {"queryKey": "approval"}),
+        ("user.search order", "user.search", {"order": "username"}),
+        ("user.search order newest", "user.search", {"order": "newest"}),
+        ("user.search order relevance", "user.search",
+         {"order": "relevance", "constraints": {"query": "al"}}),
+        ("user.search after", "user.search", {"limit": 5, "after": users[5][0]}),
+        ("user.search before", "user.search", {"limit": 5, "before": users[5][0]}),
+        ("user.query", "user.query", {}),
+        ("user.query usernames", "user.query", {"usernames": names[:5]}),
+        ("user.query phids", "user.query", {"phids": phids[:5]}),
+        ("user.query ids", "user.query", {"ids": [int(u[0]) for u in users[:5]]}),
+        ("user.query emails", "user.query", {"emails": ["alice@example.com"]}),
+        ("user.query realnames", "user.query", {"realnames": ["Alice"]}),
+        ("user.query isAdmin", "user.query", {"isAdmin": True}),
+        ("user.query limit offset", "user.query", {"limit": 5, "offset": 5}),
+        ("user.find", "user.find", {"aliases": names[:3]}),
+        ("bugzilla.account.search", "bugzilla.account.search", {"phids": phids[:5]}),
+        ("bugzilla.account.search ids", "bugzilla.account.search", {"ids": ["1", "2"]}),
+        ("user.edit no-op", "user.edit", {"objectIdentifier": "{phid}", "transactions": []}),
+    ]
+    calls += [(f"user.search {u[1]}", "user.search", {"constraints": {"usernames": [u[1]]}})
+              for u in enabled[:10]]
+    requests += [("conduit", kind, method, params) for kind, method, params in calls]
+    dialog = {"__wflow__": "true", "__dialog__": "1", "ajax": True}
+    writes = [("form", f"{panel} unchanged", f"/settings/user/{{viewer}}/page/{panel}/", None)
+              for panel in FORM_PANELS + ["emailpreferences"]]
+    writes += [
+        ("change", "datetime week start", "/settings/user/{viewer}/page/datetime/",
+         {"week-start-day": "1"}),
+        ("change", "datetime 24h", "/settings/user/{viewer}/page/datetime/",
+         {"time-format": "H:i"}),
+        ("change", "display monospaced", "/settings/user/{viewer}/page/display/",
+         {"monospaced": "12px \"Courier\""}),
+        ("change", "display titles", "/settings/user/{viewer}/page/display/",
+         {"titles": "text"}),
+        ("change", "display accessibility", "/settings/user/{viewer}/page/display/",
+         {"resource-postprocessor": "accessibility"}),
+        ("change", "diff unified", "/settings/user/{viewer}/page/diff/",
+         {"diff-unified": "unified"}),
+        ("change", "email delivery", "/settings/user/{viewer}/page/emaildelivery/",
+         {"self-mail": "1"}),
+        ("change", "language pronoun", "/settings/user/{viewer}/page/language/",
+         {"pronoun": "female"}),
+        ("change", "editor", "/settings/user/{viewer}/page/editor/",
+         {"editor": "vscode://file/%f:%l"}),
+        ("form", "profile unchanged", "/people/editprofile/{id}/", None),
+        ("form", "people search", "/people/query/advanced/", None),
+        ("post", "people search saved", "/people/query/advanced/",
+         {"usernames": "alice", "nameLike": "", "order": "newest"}),
+        ("post", "settings adjust workflow", "/settings/adjust/", dict(dialog, key="x")),
+    ]
+    requests += [("write", kind, path, (how, data)) for how, kind, path, data in writes]
+    return requests
+
+
+def nginx_routes():
+    """The `location`s of `rust/nginx/` which send requests to Rust, as
+    predicates on a path: requests nginx sends to PHP never reach Rust."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    tests = []
+    for name in ("rust-web.conf", "rust-routes.conf"):
+        with open(os.path.join(here, "..", "nginx", name)) as conf:
+            for line in conf:
+                found = re.match(r"\s*location\s+(=|~|\^~)\s+(\S+)\s*\{", line)
+                if not found:
+                    continue
+                kind, target = found.groups()
+                if kind == "=":
+                    tests.append(lambda path, target=target: path == target)
+                elif kind == "^~":
+                    tests.append(lambda path, target=target: path.startswith(target))
+                else:
+                    tests.append(lambda path, rx=re.compile(target): rx.search(path) is not None)
+    return lambda path: any(test(path) for test in tests)
+
+
+def ask_people(viewers, minted, jobs):
+    """Asks `people_requests()` of every viewer (Conduit with tokens minted
+    on the copy): reads and Ajax concurrently, writes one at a time per
+    viewer, each change posted back to its first value. Returns
+    `(viewer, kind, url, status, reason)` rows."""
+    listed = people_requests(viewers)
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    keys = api_tokens(users)
+    ids = {}
+    for viewer in users:
+        found = query("SELECT id, phid FROM phabricator_user.user WHERE userName = '%s'"
+                      % viewer.replace("'", ""))
+        ids[viewer] = found[0]
+    results = []
+
+    def fill(text, viewer):
+        uid, phid = ids.get(viewer, ("0", ""))
+        return text.replace("{viewer}", viewer if viewer != "anonymous" else "nobody") \
+            .replace("{id}", uid).replace("{phid}", phid)
+
+    def run(batch, jobs):
+        asks, shown = [], []
+        for viewer, kind, path, data in batch:
+            path = fill(path, viewer)
+            if data is None:
+                asks.append((path, minted[viewer]))
+                shown.append((viewer, kind, path))
+                continue
+            fields = {"__wflow__": "true", "ajax": True} if data == "workflow" else dict(data)
+            ajax = fields.pop("ajax", False)
+            body = {**({"__ajax__": "true", "__metablock__": "1"} if ajax else {}), **fields,
+                    "__csrf__": tokens.get(viewer, "")}
+            asks.append((path, minted[viewer], urllib.parse.urlencode(body),
+                         (tokens.get(viewer) or None) if ajax else None))
+            extra = "&".join(f"{k}={v}" for k, v in fields.items()
+                             if k not in ("__wflow__", "__dialog__"))[:120]
+            shown.append((viewer, kind, f"POST {path} {extra}".rstrip()))
+        answers = ask_rust(asks, jobs)
+        results.extend((viewer, kind, url, status, reason)
+                       for (viewer, kind, url), (status, reason) in zip(shown, answers))
+
+    run([(viewer, kind, path, data) for viewer in viewers
+         for phase, kind, path, data in listed if phase in ("read", "ajax")], jobs)
+    calls = [(viewer, kind, method, params) for viewer in users
+             for phase, kind, method, params in listed if phase == "conduit"]
+    answers = ask_rust(
+        [(f"/api/{method}", None, urllib.parse.urlencode({
+            "params": json_text({**json.loads(fill(json_text(params), viewer)),
+                                 "__conduit__": {"token": keys[viewer]}}),
+            "output": "json", "__conduit__": "1"}), None)
+         for viewer, kind, method, params in calls], jobs)
+    for (viewer, kind, method, params), (status, reason) in zip(calls, answers):
+        results.append((viewer, kind, f"{method} {json_text(params)[:120]}", status, reason))
+    for viewer in users:
+        for phase, kind, path, (how, data) in [r for r in listed if r[0] == "write"]:
+            path = fill(path, viewer)
+            if how == "post":
+                run([(viewer, kind, path, data)], 1)
+                continue
+            fields = form_fields(path, minted[viewer])
+            if not fields:
+                results.append((viewer, kind, f"POST {path}", "000", "(no form)"))
+                continue
+            first = dict(fields)
+            posts = [first] if how == "form" else [{**first, **data}, first]
+            for number, posted in enumerate(posts):
+                run([(viewer, kind + (" back" if number else ""), path, posted)], 1)
+    routed = nginx_routes()
+    for index, (viewer, kind, url, status, reason) in enumerate(results):
+        path = url.split(" ")[1] if url.startswith("POST ") else url.split(" ")[0]
+        if " " not in url.split("?")[0] and url.startswith(("user.", "bugzilla.")):
+            path = url
+        path = path.split(" ")[0]
+        if not path.startswith("/"):
+            path = "/api/" + path
+        if not routed(path.split("?")[0]):
+            results[index] = (viewer, kind, url, status, "(nginx sends it to PHP)")
+    return results
+
+
 def hovercard_query(phid, context=None):
     """The query string of `JX.HovercardList`'s request of one card."""
     import json
@@ -1599,6 +1960,9 @@ def main():
     parser.add_argument("--projects", action="store_true",
                         help="the forms, dialogs, writes and Conduit calls of the copy's "
                         "projects instead (writes on the copy)")
+    parser.add_argument("--people", action="store_true",
+                        help="the people lists, profiles, settings panels, their Ajax, "
+                        "user.* Conduit calls and preference saves instead (writes on the copy)")
     parser.add_argument("--file-ajax", action="store_true",
                         help="also post the Ajax requests of the file pages "
                         "(blame, each engine's document)")
@@ -1652,6 +2016,11 @@ def main():
         for (viewer, kind, path, fields), (status, reason) in zip(posts, posted):
             shown_fields = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
             results.append((viewer, kind, f"POST {path} {shown_fields}", status, reason))
+        urls = sorted({r[2] for r in results})
+    elif args.people:
+        results = ask_people(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.projects:
         results = ask_projects(viewers, minted, args.jobs)
