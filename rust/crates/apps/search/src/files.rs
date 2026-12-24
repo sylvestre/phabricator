@@ -177,7 +177,7 @@ mod tests {
             ngrams(&file(Some("A.png"))).unwrap(),
             [" a.", ".pn", "a.p", "ng ", "png"]
         );
-        assert!(ngrams(&file(None)).unwrap().is_empty());
-        assert!(ngrams(&file(Some(""))).unwrap().is_empty());
+        assert_eq!(ngrams(&file(None)).unwrap(), Vec::<String>::new());
+        assert_eq!(ngrams(&file(Some(""))).unwrap(), Vec::<String>::new());
     }
 }

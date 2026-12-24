@@ -162,8 +162,9 @@ fn is_object_name(query: &str) -> bool {
     match bytes {
         [b'@' | b'#', rest @ ..] => !rest.is_empty(),
         [b'r', rest @ ..] => !rest.is_empty() && rest.iter().all(u8::is_ascii_uppercase),
-        [b'R', b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
-        [b'S' | b's' | b'E' | b'e', b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        [b'R' | b'S' | b's' | b'E' | b'e', b'1'..=b'9', rest @ ..] => {
+            rest.iter().all(u8::is_ascii_digit)
+        }
         [b'B' | b'b' | b'H' | b'h' | b'W' | b'w' | b'F', rest @ ..] => {
             rest.iter().all(u8::is_ascii_digit) && rest.iter().any(|byte| *byte != b'0')
         }

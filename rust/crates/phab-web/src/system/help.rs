@@ -32,11 +32,11 @@ pub(crate) async fn documentation<S: WebState>(
     Path(class): Path<String>,
     (uri, headers): (Uri, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse as _;
     // A logged-out visitor: the Phabricator style only.
     if style != crate::style::Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    use axum::response::IntoResponse as _;
     viewer.require_application(&*state, APPLICATION).await?;
     no_query(&uri)?;
     let state = state.as_ref();
@@ -300,11 +300,11 @@ pub(crate) async fn keyboard_shortcuts<S: WebState>(
     (method, uri, headers): (Method, Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
+    use axum::response::IntoResponse as _;
     // A logged-out visitor: the Phabricator style only.
     if style != crate::style::Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    use axum::response::IntoResponse as _;
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);

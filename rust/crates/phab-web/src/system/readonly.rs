@@ -114,11 +114,11 @@ pub(crate) async fn show<S: WebState>(
     RawQuery(query): RawQuery,
     (uri, headers): (Uri, axum::http::HeaderMap),
 ) -> Result<axum::response::Response, PageError> {
+    use axum::response::IntoResponse as _;
     // A logged-out visitor: the Phabricator style only.
     if style != crate::style::Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    use axum::response::IntoResponse as _;
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     if super::is_workflow(query.as_deref()) {

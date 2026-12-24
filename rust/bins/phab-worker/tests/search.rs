@@ -17,7 +17,14 @@ use phab_worker::{Executed, LeaseOwner, Registry, Worker};
 use serde_json::{Value, json};
 
 const CLASS: &str = "PhabricatorSearchWorker";
-const DATABASES: &[&str] = &["worker", "differential", "user", "project", "search"];
+const DATABASES: &[&str] = &[
+    "worker",
+    "differential",
+    "user",
+    "project",
+    "search",
+    "file",
+];
 const REVISION: &str = "PHID-DREV-one";
 const NOW: i64 = 1_700_000_000;
 
@@ -247,7 +254,8 @@ fn succeeded(executed: &Executed) {
 const REVISION_TABLES: &str = "`{ns}_differential`.differential_revision";
 
 /// `DifferentialRevisionFulltextEngine` then the custom fields (summary,
-/// test plan) and the comments, newest first; empty comments are left out.
+/// test plan) and the comments, oldest first (PHP's `-id`); empty
+/// comments are left out.
 /// Owner: the last reviewer of a revision which needs review, resigned or
 /// not.
 #[tokio::test]
@@ -290,8 +298,8 @@ async fn indexes_a_revision() {
         ("titl", "Fix the crash when loading pages"),
         ("body", "Loading crashed in nsDocLoader::Stop()."),
         ("plan", "Ran the tests."),
-        ("cmnt", "Looks good, landing"),
         ("cmnt", "First comment"),
+        ("cmnt", "Looks good, landing"),
     ]))
     .unwrap();
     assert_eq!(stored_fields(&fixture, prefix).await, field_rows(&corpus));
@@ -661,6 +669,116 @@ async fn missing_objects_fail_only_in_strict_mode() {
         other => panic!("{other:?}"),
     }
     assert_eq!(fixture.count("`{ns}_search`.search_indexversion").await, 0);
+    fixture.finish().await;
+}
+
+/// Files (`PhabricatorNgramsIndexEngineExtension`): the name's term
+/// ngrams replace the file's rows, then the `ngrams` version (the hash of
+/// `serialize(array('filename' => $name))`) is saved; a current version is
+/// left alone unless forced; a thumbnail whose original is gone doesn't
+/// load (PHP's query rejects it); a thumbnail of a thumbnail, and a name
+/// with capitals beyond ASCII, go to PHP.
+#[tokio::test]
+async fn indexes_files() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, metadata, mailKey, \
+               viewPolicy, isDeleted) VALUES \
+             (1, 'PHID-FILE-one', 'Screen Shot 10.png', 1, 'blob', 'raw', '1', 1, 1, '{}', \
+               'k', 'users', 0), \
+             (2, 'PHID-FILE-thumb', 'thumb.png', 1, 'blob', 'raw', '2', 1, 1, '{}', 'k', \
+               'users', 0), \
+             (3, 'PHID-FILE-thumb2', 'thumb2.png', 1, 'blob', 'raw', '3', 1, 1, '{}', 'k', \
+               'users', 0), \
+             (4, 'PHID-FILE-caps', '\u{c9}T\u{c9}.png', 1, 'blob', 'raw', '4', 1, 1, '{}', \
+               'k', 'users', 0); \
+             INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
+               transformedPHID, dateCreated, dateModified) VALUES \
+             ('PHID-FILE-gone', 'thumb-280x210', 'PHID-FILE-thumb', 1, 1), \
+             ('PHID-FILE-thumb', 'thumb-160x120', 'PHID-FILE-thumb2', 1, 1); \
+             INSERT INTO `{ns}_file`.file_filename_ngrams (objectID, ngram) VALUES \
+               (1, 'old')",
+        )
+        .await;
+    let ngrams = "`{ns}_file`.file_filename_ngrams";
+    succeeded(
+        &fixture
+            .index("PHID-FILE-one", json!([]), Config::default())
+            .await,
+    );
+    let expected = phab_app_search::text::term_ngrams("Screen Shot 10.png").unwrap();
+    let stored: Vec<String> = fixture
+        .rows(&format!(
+            "SELECT ngram FROM {ngrams} WHERE objectID = 1 ORDER BY id"
+        ))
+        .await
+        .into_iter()
+        .map(|row| row[0].clone().unwrap())
+        .collect();
+    // A `CHAR(3)` column: trailing spaces are dropped on reading.
+    assert_eq!(stored, trimmed(&expected));
+    let version =
+        phab_core::hash::digest_for_index(b"a:1:{s:8:\"filename\";s:18:\"Screen Shot 10.png\";}");
+    assert_eq!(
+        fixture
+            .rows(
+                "SELECT extensionKey, version, indexVersion FROM \
+                 `{ns}_search`.search_indexversion WHERE objectPHID = 'PHID-FILE-one'"
+            )
+            .await,
+        [vec![text("ngrams"), Some(version), text("2021-02-16-A")]]
+    );
+    // Current: nothing is rewritten, unless forced.
+    fixture
+        .execute("DELETE FROM `{ns}_file`.file_filename_ngrams WHERE objectID = 1")
+        .await;
+    succeeded(
+        &fixture
+            .index("PHID-FILE-one", json!([]), Config::default())
+            .await,
+    );
+    assert_eq!(fixture.count(ngrams).await, 0);
+    succeeded(
+        &fixture
+            .index("PHID-FILE-one", json!({"force": true}), Config::default())
+            .await,
+    );
+    assert_eq!(fixture.count(ngrams).await, expected.len());
+    // A thumbnail of a file which is gone: not indexed.
+    succeeded(
+        &fixture
+            .index("PHID-FILE-thumb", json!([]), Config::default())
+            .await,
+    );
+    assert_eq!(
+        fixture
+            .rows(
+                "SELECT id FROM `{ns}_search`.search_indexversion \
+                 WHERE objectPHID = 'PHID-FILE-thumb'"
+            )
+            .await
+            .len(),
+        0
+    );
+    // Left to PHP before the lease.
+    for phid in ["PHID-FILE-thumb2", "PHID-FILE-caps"] {
+        let id = fixture
+            .schedule(&json!({"documentPHID": phid, "parameters": []}))
+            .await;
+        assert!(
+            fixture
+                .worker(Config::default())
+                .work_on(Some(&[id]))
+                .await
+                .unwrap()
+                .is_none(),
+            "{phid}"
+        );
+    }
     fixture.finish().await;
 }
 

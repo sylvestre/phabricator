@@ -70,10 +70,10 @@ pub enum Outcome {
 pub async fn inspect(database: &Database, config: &Config, data: &Value) -> Result<(), Error> {
     if is_file_task(data) {
         let (phid, force, _) = index::parse_data(data)?;
-        if let Some(file) = files::load(database, &phid).await? {
-            if file_needs_index(database, &file, force).await? {
-                files::ngrams(&file)?;
-            }
+        if let Some(file) = files::load(database, &phid).await?
+            && file_needs_index(database, &file, force).await?
+        {
+            files::ngrams(&file)?;
         }
         return Ok(());
     }
