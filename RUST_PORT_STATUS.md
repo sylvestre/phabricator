@@ -8500,6 +8500,6 @@ install); rust/FALLBACK_AUDIT.md has the tables.
   alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py`
   realdata 448 / 0 / 4 (one more page); on fab68 after `seed-public-install.sh`: anonymous
   61 / 0 / 0, realdata-anonymous 739 / 0 / 5 (19 more pages, all same), the visitors' web
-  corpora 6 / 0, 7 / 2, 0 / 21 (as before) and 16 / 0; every DIFFERENT is D9115's. Workspace
+  corpora 6 / 0, 7 / 2, 0 / 21 and 16 / 0; every DIFFERENT is D9115's. Workspace
   tests with MySQL 2198 passed / 0 failed of 2198 announced, nginx routing ok, fmt and clippy
   clean.
