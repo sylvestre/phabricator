@@ -684,6 +684,40 @@ async fn write_herald(
     Ok(header)
 }
 
+/// `applyExternalEffects()`: the edges of the subscriptions and mutes of
+/// an edit.
+async fn write_followers(
+    transaction: &mut MySqlConnection,
+    database: &Database,
+    phid: &str,
+    followers: &Followers,
+    now: i64,
+) -> Result<(), MethodError> {
+    let (subscribed, unsubscribed) = &followers.subscriptions;
+    if !subscribed.is_empty() || !unsubscribed.is_empty() {
+        phab_db::editor::save_subscription_edges(
+            &mut *transaction,
+            database,
+            phid,
+            (subscribed, unsubscribed),
+            now,
+        )
+        .await?;
+    }
+    let (muting, unmuting) = &followers.mutes;
+    if !muting.is_empty() || !unmuting.is_empty() {
+        phab_db::editor::save_edges(
+            &mut *transaction,
+            database,
+            (phid, edges::MUTED_BY, edges::MUTED),
+            (unmuting, muting),
+            now,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Applies `change` to `target` as `HeraldRuleEditor` does
 /// (`setContinueOnNoEffect(true)`), as the viewer, with the content
 /// source `source` (`phab_db::editor::WEB_SOURCE` for the web forms).
@@ -764,29 +798,7 @@ pub async fn apply(
     if replaces_children {
         save_children(&mut transaction, database, (id, &state)).await?;
     }
-    // `applyExternalEffects()`: the edges of subscriptions and mutes.
-    let (subscribed, unsubscribed) = &followers.subscriptions;
-    if !subscribed.is_empty() || !unsubscribed.is_empty() {
-        phab_db::editor::save_subscription_edges(
-            &mut transaction,
-            database,
-            &state.phid,
-            (subscribed, unsubscribed),
-            now,
-        )
-        .await?;
-    }
-    let (muting, unmuting) = &followers.mutes;
-    if !muting.is_empty() || !unmuting.is_empty() {
-        phab_db::editor::save_edges(
-            &mut transaction,
-            database,
-            (&state.phid, edges::MUTED_BY, edges::MUTED),
-            (unmuting, muting),
-            now,
-        )
-        .await?;
-    }
+    write_followers(&mut transaction, database, &state.phid, &followers, now).await?;
     let applied = publication.transaction_phids();
     let header = write_herald(
         request,

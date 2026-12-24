@@ -192,6 +192,49 @@ fn validate_name(current: &str, names: &[&str]) -> Vec<String> {
     errors
 }
 
+/// The destinations of the file's edges of a type, newest first.
+async fn destinations(
+    database: &Database,
+    file: &str,
+    edge_type: i64,
+) -> Result<Vec<String>, DbError> {
+    Ok(
+        edges::load_destination_phids(database, &[Phid::new(file)], &[edge_type], None)
+            .await?
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    )
+}
+
+/// The old and new values of the actor's `core:subscribers` transaction
+/// (`getPHIDList()`: the old list, the actor added last or removed); the
+/// subscribers as the edit leaves them (the new edge is the newest) and
+/// the subscriptions it adds or removes are updated.
+fn plan_subscription(
+    subscribers: &mut Vec<String>,
+    (added, removed): &mut (Vec<String>, Vec<String>),
+    actor: &str,
+    subscribe: bool,
+) -> Result<(Value, Value), EditError> {
+    let old = subscribers.clone();
+    let mut new: Vec<String> = old.iter().filter(|phid| *phid != actor).cloned().collect();
+    if subscribe {
+        new.push(actor.to_owned());
+    }
+    if new == old {
+        return Err(EditError::Unsupported("edits without effect"));
+    }
+    if subscribe {
+        subscribers.insert(0, actor.to_owned());
+        added.push(actor.to_owned());
+    } else {
+        subscribers.retain(|phid| phid != actor);
+        removed.push(actor.to_owned());
+    }
+    Ok((json!(old), json!(new)))
+}
+
 /// Plans `changes` of the file `phid` by `actor`, who may edit it.
 pub async fn plan(
     database: &Database,
@@ -229,21 +272,8 @@ pub async fn plan(
         return Err(EditError::Unsupported("files with a saved Herald header"));
     }
 
-    let file_phid = [Phid::new(file.phid.as_str())];
-    let destinations = |edge_type| {
-        let file_phid = &file_phid;
-        async move {
-            Ok::<Vec<String>, DbError>(
-                edges::load_destination_phids(database, file_phid, &[edge_type], None)
-                    .await?
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            )
-        }
-    };
-    let mut subscribers = destinations(edges::OBJECT_HAS_SUBSCRIBER).await?;
-    let muted = destinations(edges::MUTED_BY).await?;
+    let mut subscribers = destinations(database, &file.phid, edges::OBJECT_HAS_SUBSCRIBER).await?;
+    let muted = destinations(database, &file.phid, edges::MUTED_BY).await?;
     let mut subscriptions = (Vec::new(), Vec::new());
 
     let mut transactions = Vec::new();
@@ -282,26 +312,7 @@ pub async fn plan(
                 (json!(old), json!(new))
             }
             Change::Subscribe(subscribe) => {
-                // `getPHIDList()`: the old list, the actor added last or
-                // removed.
-                let old = subscribers.clone();
-                let mut new: Vec<String> =
-                    old.iter().filter(|phid| *phid != actor).cloned().collect();
-                if *subscribe {
-                    new.push(actor.to_owned());
-                }
-                if new == old {
-                    return Err(EditError::Unsupported("edits without effect"));
-                }
-                // The new edge is the newest.
-                if *subscribe {
-                    subscribers.insert(0, actor.to_owned());
-                    subscriptions.0.push(actor.to_owned());
-                } else {
-                    subscribers.retain(|phid| phid != actor);
-                    subscriptions.1.push(actor.to_owned());
-                }
-                (json!(old), json!(new))
+                plan_subscription(&mut subscribers, &mut subscriptions, actor, *subscribe)?
             }
         };
         transactions.push(Planned {
@@ -491,6 +502,31 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans_subscriptions_like_the_controller() {
+        let mut subscribers = vec!["PHID-USER-bob".to_owned()];
+        let mut changes = (Vec::new(), Vec::new());
+        let values = plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true);
+        assert_eq!(
+            values.unwrap(),
+            (
+                json!(["PHID-USER-bob"]),
+                json!(["PHID-USER-bob", "PHID-USER-al"])
+            )
+        );
+        assert_eq!(subscribers, ["PHID-USER-al", "PHID-USER-bob"]);
+        assert!(plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true).is_err());
+        let values = plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", false);
+        assert_eq!(values.unwrap().1, json!(["PHID-USER-bob"]));
+        assert_eq!(
+            changes,
+            (
+                vec!["PHID-USER-al".to_owned()],
+                vec!["PHID-USER-al".to_owned()]
+            )
+        );
+    }
 
     #[test]
     fn names_are_validated_like_php() {
