@@ -71,13 +71,38 @@ fn current(uri: &Uri) -> &str {
 }
 
 /// The project `id` the viewer may edit: PHP's query requires `CAN_EDIT`
-/// and raises a policy exception, which PHP explains.
+/// and raises a policy exception, which explains the edit policy.
 async fn editable<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<Project, PageError> {
     let project = load(state, viewer, id).await?;
     if !has(state, viewer, &project, Capability::EDIT).await? {
-        return Err(PageError::Fallback("projects the viewer can't edit"));
+        return Err(edit_rejection(state, viewer, &project).await);
     }
     Ok(project)
+}
+
+/// The policy exception of a project the viewer can't edit, titled after
+/// the handle's object name (the hashtag, or the name). Subprojects and
+/// milestones, whose policies their ancestors extend, stay PHP's.
+pub(crate) async fn edit_rejection<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    project: &Project,
+) -> PageError {
+    if project.is_milestone() || project.parent_phid.is_some() {
+        return PageError::Fallback("projects the viewer can't edit");
+    }
+    let object_name = match &project.primary_slug {
+        Some(slug) => format!("#{slug}"),
+        None => project.name.clone(),
+    };
+    crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (&object_name, &project.edit_policy),
+        &[],
+        crate::error_pages::Controller::new(&project_edit_page::PROJECTS_DIALOG, "/project/"),
+    )
+    .await
 }
 
 /// `supportsEditMembers()`: neither a milestone nor a parent.
@@ -559,23 +584,7 @@ async fn archive_as<S: WebState>(
     let uri = &request.uri;
     let project = load(state, viewer, id).await?;
     if !has(state, viewer, &project, Capability::EDIT).await? {
-        // The query requires `CAN_EDIT`: its policy exception, titled
-        // after the handle's object name (the hashtag, or the name).
-        if project.is_milestone() || project.parent_phid.is_some() {
-            return Err(PageError::Fallback("projects the viewer can't edit"));
-        }
-        let object_name = match &project.primary_slug {
-            Some(slug) => format!("#{slug}"),
-            None => project.name.clone(),
-        };
-        return Err(crate::error_pages::edit_rejection(
-            state,
-            viewer,
-            (&object_name, &project.edit_policy),
-            &[],
-            crate::error_pages::Controller::new(&project_edit_page::PROJECTS_DIALOG, "/project/"),
-        )
-        .await);
+        return Err(edit_rejection(state, viewer, &project).await);
     }
     let done = format!("/project/manage/{id}/");
     let is_archived = project.is_archived();

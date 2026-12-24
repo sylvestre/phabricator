@@ -704,8 +704,9 @@ async fn editable<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<P
         ));
     }
     if !has(state, viewer, &project, Capability::EDIT).await? {
-        // PHP explains the policy.
-        return Err(PageError::Fallback("projects the viewer can't edit"));
+        // The edit engine's query requires `CAN_EDIT`: its policy
+        // exception.
+        return Err(crate::project_members::edit_rejection(state, viewer, &project).await);
     }
     let context = web_edit::context(state);
     let request = web_edit::request(state, &context, viewer, Map::new());
