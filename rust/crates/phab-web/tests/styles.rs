@@ -1270,6 +1270,77 @@ async fn insert_people_and_projects(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+async fn people_searches_post_from_their_forms() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // The people's advanced search, then its form's post, which saves the
+    // query and goes to its results.
+    assert_both_styles(
+        &test_db,
+        "/people/query/advanced/",
+        "\u{265f} Query: Advanced Search",
+        &[
+            r#"<button type="submit" name="__submit__">Search</button>"#,
+            r#"<input type="text" name="usernames" value="""#,
+        ],
+    )
+    .await;
+    let token = alice_csrf_token(&test_db).await;
+    let search = |usernames: &'static str, created: &'static str| {
+        [
+            ("__form__", "1"),
+            ("query", ""),
+            ("usernames", usernames),
+            ("nameLike", ""),
+            ("isDisabled", "false"),
+            ("createdStart", created),
+            ("order", "oldest"),
+        ]
+    };
+    let mut form = search("alice, bob", "").to_vec();
+    form.push(("__csrf__", token.as_str()));
+    let response = post(&test_db, "/people/query/advanced/", &form, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let target = response.headers()["location"].to_str().unwrap().to_owned();
+    let key = target
+        .strip_prefix("http://phab-rust-1.tail153c3.ts.net/people/query/")
+        .and_then(|rest| rest.strip_suffix("/#R"))
+        .expect(&target);
+    let saved = rows(
+        &test_db,
+        &format!(
+            "SELECT parameters AS line FROM `{{ns}}_search`.search_savedquery \
+             WHERE queryKey = '{key}'"
+        ),
+    )
+    .await;
+    assert!(
+        saved[0].contains(r#""usernames":["alice","bob"]"#),
+        "{saved:?}"
+    );
+    // Dates are PHP's, as are invalid tokens' exception pages drawn by Rust.
+    let mut form = search("", "2020-01-01").to_vec();
+    form.push(("__csrf__", token.as_str()));
+    let response = post(&test_db, "/people/", &form, None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "saved query parameters not ported"
+    );
+    let mut form = search("alice", "").to_vec();
+    form.push(("__csrf__", "nope"));
+    let response = post(&test_db, "/people/query/all/", &form, None).await;
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let response = post(&test_db, "/people/", &[("usernames", "alice")], None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_people_and_project_lists_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -1348,69 +1419,6 @@ async fn the_people_and_project_lists_render_in_both_styles() {
     assert_eq!(
         fallback_reason(&response),
         "the advanced search of a builtin query"
-    );
-
-    // The people's advanced search, then its form's post, which saves the
-    // query and goes to its results.
-    assert_both_styles(
-        &test_db,
-        "/people/query/advanced/",
-        "\u{265f} Query: Advanced Search",
-        &[
-            r#"<button type="submit" name="__submit__">Search</button>"#,
-            r#"<input type="text" name="usernames" value="""#,
-        ],
-    )
-    .await;
-    let token = alice_csrf_token(&test_db).await;
-    let search = |usernames: &'static str, created: &'static str| {
-        [
-            ("__form__", "1"),
-            ("query", ""),
-            ("usernames", usernames),
-            ("nameLike", ""),
-            ("isDisabled", "false"),
-            ("createdStart", created),
-            ("order", "oldest"),
-        ]
-    };
-    let mut form = search("alice, bob", "").to_vec();
-    form.push(("__csrf__", token.as_str()));
-    let response = post(&test_db, "/people/query/advanced/", &form, None).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
-    let target = response.headers()["location"].to_str().unwrap().to_owned();
-    let key = target
-        .strip_prefix("http://phab-rust-1.tail153c3.ts.net/people/query/")
-        .and_then(|rest| rest.strip_suffix("/#R"))
-        .expect(&target);
-    let saved = rows(
-        &test_db,
-        &format!(
-            "SELECT parameters AS line FROM `{{ns}}_search`.search_savedquery \
-             WHERE queryKey = '{key}'"
-        ),
-    )
-    .await;
-    assert!(
-        saved[0].contains(r#""usernames":["alice","bob"]"#),
-        "{saved:?}"
-    );
-    // Dates are PHP's, as are invalid tokens' exception pages drawn by Rust.
-    let mut form = search("", "2020-01-01").to_vec();
-    form.push(("__csrf__", token.as_str()));
-    let response = post(&test_db, "/people/", &form, None).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "saved query parameters not ported"
-    );
-    let mut form = search("alice", "").to_vec();
-    form.push(("__csrf__", "nope"));
-    let response = post(&test_db, "/people/query/all/", &form, None).await;
-    assert_eq!(response.headers()["x-phab-style"], "phabricator");
-    let response = post(&test_db, "/people/", &[("usernames", "alice")], None).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "requests which aren't form posts"
     );
 
     // What the list can't draw like PHP goes to PHP.

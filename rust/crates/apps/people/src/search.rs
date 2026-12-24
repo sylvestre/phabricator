@@ -510,23 +510,7 @@ impl Method for UserSearch {
             };
             let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;
             let page = paging.pager().slice(found);
-            let database = &request.context.database;
-            let accounts = if requested.contains(&"external-accounts") {
-                external_accounts(database, &page.items).await?
-            } else {
-                HashMap::new()
-            };
-            let availability = if requested.contains(&"availability") {
-                let phids: Vec<Phid> = page.items.iter().map(|user| user.phid.clone()).collect();
-                crate::query::availability(
-                    database,
-                    &phids,
-                    (request.now, request.context.config.is_read_only()),
-                )
-                .await?
-            } else {
-                HashMap::new()
-            };
+            let mut attachments = load_attachments(request, &requested, &page.items).await?;
             let verification_required = request
                 .context
                 .config
@@ -535,24 +519,7 @@ impl Method for UserSearch {
                 .items
                 .iter()
                 .map(|user| {
-                    let mut attachments = serde_json::Map::new();
-                    for key in &requested {
-                        if *key == "availability" {
-                            attachments.insert(
-                                (*key).to_owned(),
-                                availability.get(&user.phid).cloned().unwrap_or_default(),
-                            );
-                        }
-                        if *key == "external-accounts" {
-                            attachments.insert(
-                                (*key).to_owned(),
-                                json!({
-                                    "external-accounts":
-                                        accounts.get(&user.phid).cloned().unwrap_or_default(),
-                                }),
-                            );
-                        }
-                    }
+                    let attachments = attachments.remove(&user.phid).unwrap_or_default();
                     json!({
                         "id": user.id,
                         "type": "USER",
@@ -579,6 +546,56 @@ impl Method for UserSearch {
             ))
         })
     }
+}
+
+/// The attachments `requested` of the users of the page, by PHID, in the
+/// order they were asked for.
+async fn load_attachments(
+    request: &ApiRequest<'_>,
+    requested: &[&str],
+    users: &[UserRow],
+) -> Result<HashMap<Phid, serde_json::Map<String, Value>>, MethodError> {
+    let database = &request.context.database;
+    let accounts = if requested.contains(&"external-accounts") {
+        external_accounts(database, users).await?
+    } else {
+        HashMap::new()
+    };
+    let availability = if requested.contains(&"availability") {
+        let phids: Vec<Phid> = users.iter().map(|user| user.phid.clone()).collect();
+        crate::query::availability(
+            database,
+            &phids,
+            (request.now, request.context.config.is_read_only()),
+        )
+        .await?
+    } else {
+        HashMap::new()
+    };
+    Ok(users
+        .iter()
+        .map(|user| {
+            let mut attachments = serde_json::Map::new();
+            for key in requested {
+                if *key == "availability" {
+                    attachments.insert(
+                        (*key).to_owned(),
+                        availability.get(&user.phid).cloned().unwrap_or_default(),
+                    );
+                }
+                if *key == "external-accounts" {
+                    attachments.insert(
+                        (*key).to_owned(),
+                        json!({
+                            "external-accounts":
+                                accounts.get(&user.phid).cloned().unwrap_or_default(),
+                        }),
+                    );
+                }
+            }
+            (user.phid.clone(), attachments)
+        })
+        .collect())
 }
 
 #[cfg(test)]
