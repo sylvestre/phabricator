@@ -176,8 +176,8 @@ pub(crate) async fn clone<S: WebState>(
     dialog_page(state, viewer, headers, (&dialog, &[])).await
 }
 
-/// The `head` and `against` of a comparison's query string, or why PHP
-/// answers it.
+/// The `head` and `against` of a comparison's query string (`commit` is
+/// ignored, as in PHP), or why PHP answers it.
 fn compare_params(query: Option<&str>) -> Result<(String, String), PageError> {
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
@@ -188,6 +188,9 @@ fn compare_params(query: Option<&str>) -> Result<(String, String), PageError> {
         match key.as_ref() {
             "head" => head = value.into_owned(),
             "against" => against = value.into_owned(),
+            // The `commit` which `generateURI()` of the "compare" action
+            // writes, and which the controller doesn't read.
+            "commit" => {}
             _ => return Err(PageError::Fallback("a query string")),
         }
     }

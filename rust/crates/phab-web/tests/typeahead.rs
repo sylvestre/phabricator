@@ -340,6 +340,56 @@ async fn typeahead() {
         "a datasource not ported"
     );
 
+    // Diffusion's repositories: by name, callsign ("rSEC") or short name,
+    // only those the viewer sees.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, repositorySlug, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-pub', 'Parity', 'PAR', 'parity-git', 'git', \
+               '{\"tracking-enabled\":\"active\"}', 1, 1, 'users', 'admin', 'admin'), \
+             (2, 'PHID-REPO-sec', 'Partners', 'SEC', NULL, 'git', '{}', 1, 1, 'admin', 'admin', \
+               'admin')",
+        )
+        .await;
+    // A name which doesn't start with what was typed is in the content
+    // phase.
+    for (body, phase) in [
+        ("q=par&raw=par&__ajax__=1", "prefix"),
+        ("q=rPAR&raw=rPAR&__ajax__=1", "content"),
+        ("raw=parity-g&__ajax__=1", "content"),
+    ] {
+        assert_eq!(
+            payload(&test_db, "DiffusionRepositoryDatasource", body).await,
+            format!(
+                "[[\"Parity\\nparity-git\\nPAR\\nR1\\nrPAR\",\"\\/source\\/parity-git\\/\",\
+                 \"PHID-REPO-pub\",\"rPAR\",\"rPAR Parity\",\"Repository\",null,\"repo\",\
+                 \"fa-code\",null,\"phabricator-search-icon phui-font-fa phui-icon-view fa-code\",\
+                 null,null,null,null,\"{phase}\"]]"
+            ),
+            "{body}"
+        );
+    }
+    assert_eq!(
+        payload(
+            &test_db,
+            "DiffusionRepositoryDatasource",
+            "q=rSEC&raw=rSEC&__ajax__=1"
+        )
+        .await,
+        "[]"
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "DiffusionSymbolDatasource",
+            "q=main&raw=main&__ajax__=1"
+        )
+        .await,
+        "[]"
+    );
+
     // The header's search: applications (with their sprites), and the
     // projects of a token, which no user, repository or symbol matches.
     let applications = payload(

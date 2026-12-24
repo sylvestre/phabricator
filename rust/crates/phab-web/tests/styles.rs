@@ -4405,19 +4405,19 @@ async fn repository_history_renders_in_both_styles() {
     );
     assert!(!page.contains("diffusion-commit-graph-path-cell"), "{page}");
     assert!(page.contains("phui-oi-list-header"), "{page}");
-    for (path, reason) in [
-        (
-            "/diffusion/1/history/master/?offset=100",
-            "a history without commits",
-        ),
-        (
-            "/diffusion/1/history/master/;v1",
-            "the history of a symbolic commit",
-        ),
-    ] {
+    for (path, reason) in [(
+        "/diffusion/1/history/master/?offset=100",
+        "a history without commits",
+    )] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // At a symbolic commit: its tag after the branch's.
+    let page = text(get(&test_db, "/diffusion/1/history/master/;v1", Some(ALICE)).await).await;
+    let branch = page.find(">master</span>").expect("the branch's tag");
+    let tag = page.find("fa-tag").expect("the symbolic commit's tag");
+    assert!(branch < tag, "{page}");
+    assert!(page[tag..].contains(">v1</span>"), "{page}");
     test_db
         .execute("UPDATE `{ns}_repository`.repository_identity SET currentEffectiveUserPHID = NULL")
         .await;
@@ -4533,6 +4533,14 @@ World</p></div></div></div>"#;
         ],
     )
     .await;
+    // At a symbolic commit which isn't a tag: "Back to HEAD".
+    let page = text(get(&test_db, "/diffusion/1/browse/master/;feature", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"href="/diffusion/1/browse/master/""#)
+            && page.contains("Back to HEAD")
+            && page.contains(r#"href="/diffusion/1/history/master/;feature""#),
+        "{page}"
+    );
     for (path, reason) in [
         // A file is stored with its integrity hash, keyed by PHP's HMAC
         // key, which the test database lacks (`diffusion/file_page.rs`).
@@ -4540,10 +4548,7 @@ World</p></div></div></div>"#;
             "/diffusion/1/browse/master/README",
             "an HMAC key PHP has not made yet",
         ),
-        (
-            "/diffusion/1/browse/master/;v1",
-            "browsing a symbolic commit",
-        ),
+        ("/diffusion/1/browse/master/;v1", "browsing a tag"),
         (
             "/diffusion/1/browse/master/nowhere/",
             "a Git failure PHP rethrows",
@@ -4757,11 +4762,25 @@ async fn repository_refs_render_in_both_styles() {
             "/diffusion/1/branches/?offset=1&x=1",
             "a query string the pages don't read",
         ),
-        ("/diffusion/1/tags/master/;v1", "the tags of a commit"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // The tags of a commit: "Tags for" the commit in the crumbs.
+    let page = text(get(&test_db, "/diffusion/1/tags/master/;v1", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            "<a href=\"/R1:d61f24fe3e14bb3307532a9bc02968d7462cb336\" class=\"phui-crumb-view \
+             phabricator-last-crumb\"><span class=\"phui-crumb-name\"> Tags for d61f24fe3e14</span>"
+        ),
+        "{page}"
+    );
+    // `git tag --contains`: the later tag too.
+    assert!(page.contains("title=\"v1\">v1</a>"), "{page}");
+    assert!(page.contains("title=\"v2\">v2</a>"), "{page}");
+    // The branches which contain a commit.
+    let page = text(get(&test_db, "/diffusion/1/branches/master/;v1", Some(ALICE)).await).await;
+    assert!(page.contains("diffusion-branch-list"), "{page}");
     test_db.drop_databases().await;
 }
 

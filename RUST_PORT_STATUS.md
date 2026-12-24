@@ -8609,3 +8609,41 @@ settings, authentication excluded by rule (MFA, passwords, OAuth, one-time links
   Herald stories, "feed stories Rust can't render"); on a fresh public fab69 anonymous 61 / 0 / 0,
   `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2202
   passed / 0 failed (2202 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-24 (Diffusion tail)
+Branch `wip/diffusion-tail`, from `rust-port` 38239ffb1c. Census with `fallback-sweep.py
+--diffusion` (Diffusion's pages, every spelling of each repository, their links two rounds
+deep, the Ajax PHP's scripts send, nine typeaheads, and Diffusion's Conduit as moz-phab,
+Lando, arc and bugbug call it, in JSON and form encoding; as alice and admin);
+rust/FALLBACK_AUDIT.md has the tables.
+
+- **`diffusion.repository.search`**: the `projects` constraint (moz-phab's `uplift` asks by
+  hashtag; a project the viewer can't see gives no result, as PHP's empty query), the `uris`
+  constraint (arc's normalized remote URIs on `repository_uriindex`), the `uris` and `metrics`
+  attachments, attachments in the request's order. `repository.query`'s `remoteURIs`; a form
+  `limit` of `diffusion.querycommits` and `repository.query`.
+- **`lastmodified`** reads the CSRF token of `X-Phabricator-Csrf`, as `JX.Workflow` sends it:
+  browsers' requests no longer go to PHP.
+- **Pages at a symbolic commit**: histories, directories ("Back to HEAD"), the branches which
+  contain a commit, the tags of a commit, and comparisons with `?commit=`; a tag's directory
+  stays PHP's.
+- **Typeaheads** of repositories and symbols (`DiffusionRepositoryDatasource`,
+  `DiffusionSymbolDatasource`), routed.
+- **Census**: 1,122 → 680 of about 2,640 requests left to PHP (what's left: Mercurial, the
+  other Diffusion typeaheads, R3's missing working copy, repository forms, commit
+  hovercards, saved queries).
+- **Parity**: `parity/writes/diffusion-search.json` (37 same, 1 PHP's),
+  `diffusion-search-alice.json` (4 same, 1 PHP's), `parity/ajax/diffusion-typeaheads.json`
+  (32 same as alice and as admin); 22 pages at symbolic commits joined page-compare's
+  `diffusion-files` list.
+- Shared files touched: `nginx/rust-web.conf`, `scripts/fallback-sweep.py`,
+  `scripts/page-compare.py`, `scripts/test-nginx-routing.sh`, `phab-web/src/datasource.rs`.
+- Checks (release build of the branch): parity-all.sh on fresh fab71 and fab72, writes 1442 / 26 / 0 of 1468 (1401 / 24 / 0 of 1425 before, and the 43 new scenarios), web-writes 2255 / 67 / 0 of 2322. page-compare on a fresh fab73: alice
+  861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata
+  448 / 0 / 4, after `seed-diffusion-files.sh` diffusion-files as alice and admin 146 / 8 / 0
+  each (127 / 5 / 0 before: the 22 new pages, 19 same, a tag's directory, the tags of a
+  commit without tags and an empty history PHP's); on fab74 after `seed-public-install.sh`:
+  anonymous 61 / 0 / 0, realdata-anonymous 739 / 0 / 5, diffusion-files as a visitor
+  102 / 52 / 0 (the 22 new pages PHP's for visitors: the login link of a URI with `;` and
+  comparisons, as before); every DIFFERENT is D9115's. Workspace tests with MySQL 2206
+  passed / 0 failed of 2206 announced, nginx routing ok, fmt and clippy clean.

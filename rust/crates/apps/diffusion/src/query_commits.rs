@@ -63,18 +63,41 @@ fn id_list(request: &ApiRequest<'_>) -> Result<Option<Vec<i64>>, MethodError> {
 }
 
 /// `ConduitAPIMethod::newPager()`: the limit, 100 by default, between 1
-/// and 1000.
-fn page_size(value: Option<&Value>) -> Result<usize, MethodError> {
-    match value {
-        None | Some(Value::Null) => Ok(100),
-        Some(Value::Number(number)) if !number.is_f64() => {
-            let limit = number
-                .as_i64()
-                .ok_or(MethodError::Unsupported("a huge limit"))?;
-            usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)
+/// and 1000, and the page size `addPagerResults()` echoes. A string of
+/// digits, as form-encoded calls send it, compares and counts as its
+/// number in `min()` and `max()`, which return it as it is unless the
+/// bound wins (the bound, an integer, on a tie too).
+fn page_size(value: Option<&Value>) -> Result<(usize, Value), MethodError> {
+    if let Some(Value::String(text)) = value
+        && !text.is_empty()
+        && text.len() <= 18
+        && text.bytes().all(|b| b.is_ascii_digit())
+    {
+        let limit: i64 = text
+            .parse()
+            .map_err(|_| MethodError::Unsupported("a huge limit"))?;
+        if (2..1000).contains(&limit) {
+            let size = usize::try_from(limit).map_err(MethodError::internal)?;
+            return Ok((size, json!(text)));
         }
-        Some(_) => Err(MethodError::Unsupported("an unusual limit")),
     }
+    let size = page_size_value(value)?;
+    Ok((size, json!(size)))
+}
+
+fn page_size_value(value: Option<&Value>) -> Result<usize, MethodError> {
+    let limit = match value {
+        None | Some(Value::Null) => return Ok(100),
+        Some(Value::Number(number)) if !number.is_f64() => number.as_i64(),
+        Some(Value::String(text))
+            if !text.is_empty() && text.len() <= 18 && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            text.parse().ok()
+        }
+        Some(_) => return Err(MethodError::Unsupported("an unusual limit")),
+    }
+    .ok_or(MethodError::Unsupported("a huge limit"))?;
+    usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)
 }
 
 /// `withRepository()` of a visible `repositoryPHID`; an unknown one is no
@@ -387,10 +410,10 @@ impl Method for QueryCommits {
                 phids: string_list(request, "phids")?,
                 ..Filters::default()
             };
-            let size = page_size(request.value("limit"))?;
+            let (size, shown) = page_size(request.value("limit"))?;
             let paging = Paging {
                 size: PageSize {
-                    shown: json!(size),
+                    shown: shown.clone(),
                     value: size,
                 },
                 after: Cursor::parse(request.value("after"))?,
@@ -442,7 +465,7 @@ impl Method for QueryCommits {
                 "data": if results.is_empty() { json!([]) } else { Value::Object(results) },
                 "identifierMap": map,
                 "cursor": {
-                    "limit": size,
+                    "limit": shown,
                     "after": cursor(page.next),
                     "before": cursor(page.previous),
                 },
@@ -454,6 +477,27 @@ impl Method for QueryCommits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_like_new_pager() {
+        // `min(1000, max(1, $limit))` keeps a string of digits as it is.
+        for (value, size, shown) in [
+            (None, 100, json!(100)),
+            (Some(json!(10)), 10, json!(10)),
+            (Some(json!("10")), 10, json!("10")),
+            (Some(json!("010")), 10, json!("010")),
+            (Some(json!("1")), 1, json!(1)),
+            (Some(json!("0")), 1, json!(1)),
+            (Some(json!("1000")), 1000, json!(1000)),
+            (Some(json!("5000")), 1000, json!(1000)),
+            (Some(json!(-3)), 1, json!(1)),
+        ] {
+            assert_eq!(page_size(value.as_ref()), Ok((size, shown)), "{value:?}");
+        }
+        for value in [json!("x"), json!("-3"), json!(1.5), json!([])] {
+            assert!(page_size(Some(&value)).is_err(), "{value}");
+        }
+    }
 
     #[test]
     fn formats_users_like_php() {

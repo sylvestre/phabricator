@@ -6,8 +6,8 @@
 //! touching the path and the README. Files are [`super::file_page`]'s.
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: symbolic commits (the "Back
-//! to HEAD" button, the tag's properties), paths without a listing
+//! leaves it: tags as symbolic commits (their properties and message),
+//! paths without a listing
 //! (deleted, empty, missing), more than a page of paths, branches with
 //! lint messages, submodules, and READMEs which aren't remarkup or text
 //! or which are too large.
@@ -292,7 +292,8 @@ pub(super) fn readme_box(resources: &mut Resources, readme: Readme) -> String {
     readme_box.render(resources)
 }
 
-/// `buildActionButtons()` of a directory: "Compare" and "History".
+/// `buildActionButtons()` of a directory: "Compare", "Back to HEAD" (at a
+/// symbolic commit) and "History".
 fn action_buttons(context: &Context) -> Vec<Button> {
     let mut compare = Button {
         text: Some("Compare".to_owned()),
@@ -301,13 +302,33 @@ fn action_buttons(context: &Context) -> Vec<Button> {
         ..Button::link(context.compare_uri(None, None))
     };
     compare.view.workflow = true;
+    let mut buttons = vec![compare];
+    if context
+        .commit
+        .as_deref()
+        .is_some_and(phab_core::php::is_truthy_str)
+    {
+        buttons.push(Button {
+            text: Some("Back to HEAD".to_owned()),
+            icon: Some(Icon::new("fa-home")),
+            color: Some("grey"),
+            ..Button::link(context.uri(
+                "browse",
+                Link {
+                    commit: Some(""),
+                    ..Link::default()
+                },
+            ))
+        });
+    }
     let history = Button {
         text: Some("History".to_owned()),
         icon: Some(Icon::new("fa-history")),
         color: Some("grey"),
         ..Button::link(context.uri("history", Link::default()))
     };
-    vec![compare, history]
+    buttons.push(history);
+    buttons
 }
 
 /// `PHUILeftRightView` of the action bar, with `right`'s buttons.
@@ -423,8 +444,14 @@ pub(super) async fn render<S: WebState>(
     let (offset, offsets, others) = read_offset(query)?;
     let checked = if offsets { None } else { query };
     phabricator::check_browse(&context, checked)?;
-    if context.commit.is_some() {
-        return Err(PageError::Fallback("browsing a symbolic commit"));
+    // `buildPropertyView()`: a tag's properties and message.
+    if context
+        .commit
+        .as_deref()
+        .is_some_and(phab_core::php::is_truthy_str)
+        && stable.kind == "tag"
+    {
+        return Err(PageError::Fallback("browsing a tag"));
     }
     // `sliceResults()`.
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);

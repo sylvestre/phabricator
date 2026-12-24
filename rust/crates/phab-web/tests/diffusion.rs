@@ -112,6 +112,23 @@ struct Fixture {
     _directory: tempfile::TempDir,
 }
 
+/// A CSRF token of the session `token` of `phid`.
+async fn csrf_token(fixture: &Fixture, phid: &str, token: &str) -> String {
+    use phab_auth::csrf::{self, CsrfSecret};
+    let phab_auth::Outcome::Done(key) = csrf::load_key(fixture.test_db.database()).await.unwrap()
+    else {
+        panic!("no CSRF key");
+    };
+    // `accountSecret` is a `binary(64)`: "s", padded with zeros.
+    let account_secret = format!("s{}", "\0".repeat(63));
+    let secret = CsrfSecret::for_session(
+        &phab_core::Phid::new(phid),
+        &account_secret,
+        &session_key(token),
+    );
+    csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
 fn session_key(token: &str) -> String {
     hash::hmac_sha256(token.as_bytes(), &hex::decode(DIGEST_KEY_HEX).unwrap()).unwrap()
 }
@@ -295,17 +312,25 @@ async fn get(fixture: &Fixture, path: &str, cookie: &str) -> Response {
 }
 
 async fn post(fixture: &Fixture, path: &str, body: &str) -> Response {
+    post_with(fixture, path, body, None).await
+}
+
+/// Posts `body` as Alice, with `csrf` in `X-Phabricator-Csrf` as
+/// `JX.Request` and `JX.Workflow` send it.
+async fn post_with(fixture: &Fixture, path: &str, body: &str, csrf: Option<&str>) -> Response {
     let config = Config::default();
     let state = Arc::new(State {
         database: fixture.test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    let request = Request::post(path)
+    let mut request = Request::post(path)
         .header(header::COOKIE, ALICE)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(body.to_owned()))
-        .unwrap();
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(csrf) = csrf {
+        request = request.header("X-Phabricator-Csrf", csrf);
+    }
+    let request = request.body(Body::from(body.to_owned())).unwrap();
     phab_web::router::<State>()
         .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
@@ -757,6 +782,40 @@ async fn scripts(fixture: &Fixture) {
     )
     .await;
     check_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // `JX.Workflow` sends the token in the header; a bad one is PHP's,
+    // and so is a bad header when the field is there.
+    let token = csrf_token(fixture, "PHID-USER-alice", "alice-token").await;
+    for (body, header, status) in [
+        (
+            "paths=%5B%22README%22%5D&__wflow__=true",
+            Some(token.as_str()),
+            StatusCode::OK,
+        ),
+        (
+            "paths=%5B%22README%22%5D&__wflow__=true",
+            Some("nope"),
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+        (
+            "__csrf__=nope&paths=%5B%22README%22%5D",
+            Some(token.as_str()),
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+        (
+            "paths=%5B%22README%22%5D",
+            None,
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+    ] {
+        let response =
+            post_with(fixture, "/diffusion/GIT/lastmodified/master/", body, header).await;
+        if response.status() != status {
+            fail(format!(
+                "{body} {header:?}: {} != {status}",
+                response.status()
+            ));
+        }
+    }
 
     // The branches and tags of a commit.
     let branches = payload(fixture, &format!("/diffusion/GIT/commit/{C2}/branches/")).await;
@@ -886,6 +945,14 @@ async fn change_and_compare(fixture: &Fixture) {
     // A default the viewer must confirm, as PHP's dialog.
     let page = self::page(fixture, "/diffusion/GIT/compare/?head=feature", ALICE).await;
     check!(page.contains("Compare Against"), page);
+    check!(page.contains("name=\"against\" value=\"master\""), page);
+    // `?commit=`, which PHP's links write and its controller ignores.
+    let page = self::page(
+        fixture,
+        &format!("/diffusion/GIT/compare/?head=feature&commit={C2}"),
+        ALICE,
+    )
+    .await;
     check!(page.contains("name=\"against\" value=\"master\""), page);
     let page = self::page(fixture, "/diffusion/GIT/browse/master/dir/", ALICE).await;
     check!(

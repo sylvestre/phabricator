@@ -380,9 +380,11 @@ impl Context {
 
     /// `getCommit()`: the symbolic commit, or the stable one.
     async fn commit(&self) -> Result<String, PageError> {
+        // `getCommit()`: a falsy symbolic commit ("" or "0") falls back to
+        // the stable commit.
         match &self.commit {
-            Some(commit) => Ok(commit.clone()),
-            None => Ok(self.stable().await?.hash),
+            Some(commit) if phab_core::php::is_truthy_str(commit) => Ok(commit.clone()),
+            _ => Ok(self.stable().await?.hash),
         }
     }
 
@@ -828,7 +830,8 @@ struct RepositoryRequest {
 }
 
 /// The `paths` and CSRF token of a `lastmodified/` request, from its
-/// query string and body.
+/// query string and body; the token of the `X-Phabricator-Csrf` header
+/// when the body has none (`validateCSRF()`), as `JX.Workflow` sends it.
 fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<String>) {
     let mut paths = None;
     let mut token = None;
@@ -845,6 +848,15 @@ fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<S
             }
         }
     }
+    let token = token
+        .filter(|token| phab_core::php::is_truthy_str(token))
+        .or_else(|| {
+            request
+                .headers
+                .get("x-phabricator-csrf")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        });
     (paths, token)
 }
 

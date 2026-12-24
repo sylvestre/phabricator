@@ -1,0 +1,84 @@
+[
+ {
+  "name": "projects: a project only members see",
+  "method": "diffusion.repository.search",
+  "params": {
+   "constraints": {
+    "projects": [
+     "bmo-core-security-release"
+    ]
+   }
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-j3yuddryzkdl7b777uln', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0)",
+   "INSERT INTO phabricator_repository.repository_uriindex (repositoryPHID, repositoryURI) VALUES ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity'), ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity-mirror'), ('PHID-REPO-tk2tekowvewl4wfqh24m', 'hg.mozilla.org/mozilla-central'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/diffusion/FAB'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/source/fabrique-contract')"
+  ],
+  "result": true
+ },
+ {
+  "name": "projects: a project only members see, with another",
+  "method": "diffusion.repository.search",
+  "params": {
+   "constraints": {
+    "projects": [
+     "bmo-core-security-release",
+     "build_reviewers"
+    ]
+   }
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-j3yuddryzkdl7b777uln', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0)",
+   "INSERT INTO phabricator_repository.repository_uriindex (repositoryPHID, repositoryURI) VALUES ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity'), ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity-mirror'), ('PHID-REPO-tk2tekowvewl4wfqh24m', 'hg.mozilla.org/mozilla-central'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/diffusion/FAB'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/source/fabrique-contract')"
+  ],
+  "result": true
+ },
+ {
+  "name": "projects: a project only members see, a page after a cursor (PHP)",
+  "method": "diffusion.repository.search",
+  "params": {
+   "constraints": {
+    "projects": [
+     "bmo-core-security-release"
+    ]
+   },
+   "after": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-j3yuddryzkdl7b777uln', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0)",
+   "INSERT INTO phabricator_repository.repository_uriindex (repositoryPHID, repositoryURI) VALUES ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity'), ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity-mirror'), ('PHID-REPO-tk2tekowvewl4wfqh24m', 'hg.mozilla.org/mozilla-central'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/diffusion/FAB'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/source/fabrique-contract')"
+  ],
+  "result": true
+ },
+ {
+  "name": "projects: moz-phab uplift's hashtag",
+  "method": "diffusion.repository.search",
+  "params": {
+   "constraints": {
+    "projects": [
+     "build_reviewers"
+    ]
+   }
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-j3yuddryzkdl7b777uln', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0)",
+   "INSERT INTO phabricator_repository.repository_uriindex (repositoryPHID, repositoryURI) VALUES ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity'), ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity-mirror'), ('PHID-REPO-tk2tekowvewl4wfqh24m', 'hg.mozilla.org/mozilla-central'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/diffusion/FAB'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/source/fabrique-contract')"
+  ],
+  "result": true
+ },
+ {
+  "name": "attachments: all three",
+  "method": "diffusion.repository.search",
+  "params": {
+   "attachments": {
+    "metrics": true,
+    "uris": true,
+    "projects": true
+   }
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0), ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-cvurjiwfvh756mv2vhvi', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-j3yuddryzkdl7b777uln', 1, 0), ('PHID-REPO-wsjgxglylx2klxfvabgk', 41, 'PHID-PROJ-fw4ppopw3mj73juscyek', 1, 0)",
+   "INSERT INTO phabricator_repository.repository_uriindex (repositoryPHID, repositoryURI) VALUES ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity'), ('PHID-REPO-paritygit000000', 'github.com/mozilla/parity-mirror'), ('PHID-REPO-tk2tekowvewl4wfqh24m', 'hg.mozilla.org/mozilla-central'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/diffusion/FAB'), ('PHID-REPO-wsjgxglylx2klxfvabgk', '<base-uri>/source/fabrique-contract')"
+  ],
+  "result": true
+ }
+]

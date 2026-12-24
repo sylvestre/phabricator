@@ -45,7 +45,8 @@ pub(crate) struct CompareDialog {
     cancel_href: String,
 }
 
-/// The `head`, `against` and `offset` of the query string.
+/// The `head`, `against` and `offset` of the query string (`commit` is
+/// ignored, as in PHP).
 fn params(query: Option<&str>) -> Result<(String, String, i64), PageError> {
     let mut head = String::new();
     let mut against = String::new();
@@ -54,6 +55,8 @@ fn params(query: Option<&str>) -> Result<(String, String, i64), PageError> {
         match key.as_ref() {
             "head" => head = value.into_owned(),
             "against" => against = value.into_owned(),
+            // The `commit` of PHP's links, which its controller ignores.
+            "commit" => {}
             _ => {
                 rest.append_pair(&key, &value);
             }
