@@ -8539,3 +8539,41 @@ install); rust/FALLBACK_AUDIT.md has the tables.
   corpora 6 / 0, 7 / 2, 0 / 21 and 16 / 0; every DIFFERENT is D9115's. Workspace
   tests with MySQL 2198 passed / 0 failed of 2198 announced, nginx routing ok, fmt and clippy
   clean.
+
+## 2026-12-24 (Files' tail: what real use writes and asks)
+
+Branch `wip/files-tail`, from `rust-port` 5c8997635b: the remaining Files fallbacks of the audit,
+ranked by what real use does (`fallback-sweep.py --files`).
+
+- **Census** (`fallback-sweep.py --files`): moz-phab's and arc's uploads (allocate, upload,
+  chunked uploads of 9 MiB), drag and drop, raw diffs and changeset files stored by browsing, then
+  every file's pages, thumbnails, curtain lists, download dialogs and posts, documents and
+  Conduit reads for alice, admin, emilio and valentin. Before: 8,185 requests, 1,707 fall back
+  (1,416 thumbnails not made yet, which PHP makes with GD). After: on the same requests, the
+  fallbacks other than thumbnails went from 235 to 50; the pages now drawn link 2,408 more
+  requests (documents of files other viewers can't see 405, engines over text files, thumbnails).
+  The dump's 113 files are all in MySQL; production's engine can't be told from it (S3 would stay
+  PHP's).
+- **Bug fixed**: axum's 2 MiB `DefaultBodyLimit` answered 413 (not replayed by nginx) to
+  moz-phab's `file.upload` of a few MiB and every 4 MiB `file.uploadchunk`; bodies up to 32 MiB
+  reach the handlers now.
+- **Ported**: the download dialog (page and workflow; no CSRF token in forms posting to absolute
+  URIs, as `phabricator_form()`), its post, the redirect to the alternate file domain; file pages
+  of temporary files, user and custom policies, chunked files (the "Chunks" tab) and files attached
+  to diffs, repositories and build logs; documents of chunked files; `file.info` and
+  `file.download`'s policy exception; file handles through Files' own visibility; files their
+  policy shows kept whatever they're attached to; repository handles closed when untracked.
+- **Left to PHP**: thumbnails not made yet, partial uploads, ranges of chunked files, inline PDFs,
+  other storage engines and encryption, Conduit on files attached to build logs, documents of
+  hidden files (PHP's policy dialog), JSON/Remarkup engines Rust doesn't run, the upload dialog's
+  page, empty raw diffs.
+- New: `parity/web-writes/files-tail.json` (23) and `files-tail-alice.json` (8), 4 scenarios in
+  `parity/writes/files.json`; `web-write-parity.py` handles bodies which aren't UTF-8.
+- **Checks** (release build of d7c09cc085): full `parity-all.sh` on two fresh copies (fab73,
+  fab74; an earlier run lost both copies' databases, killed from outside, and was redone): writes
+  1229 / 9 / 0 (1238), web-writes 2241 / 67 / 0 (2308: files-tail 22 / 1 / 0, files-tail-alice
+  8 / 0 / 0), verdicts == scenarios. page-compare on a fresh fab70: alice 861 / 5 / 4, admin
+  923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` 432 / 0 / 4; on a fresh
+  public fab71 anonymous 61 / 0 / 0, `realdata-anonymous` 720 / 0 / 5; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2196 passed / 0 failed (2196 announced), nginx routing ok, fmt and
+  clippy clean.

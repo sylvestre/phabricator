@@ -296,8 +296,9 @@ impl File {
         format!("/{}", parts.join("/"))
     }
 
-    /// `getCDNURI()`: partial files are on the install itself.
-    fn cdn_uri(&self, config: &Config, kind: &str) -> String {
+    /// `getCDNURI()` of a request kind (`data`, `download`): partial
+    /// files are on the install itself.
+    pub fn cdn_uri(&self, config: &Config, kind: &str) -> String {
         let path = self.cdn_path(config, kind);
         let uri = if self.is_partial {
             config.uri(&path)
@@ -656,6 +657,30 @@ pub async fn chunk_completion(database: &Database, handle: &str) -> Result<Vec<b
         .iter()
         .map(|row| {
             Ok(rows::opt_text(row, "dataFilePHID")?.is_some_and(|phid| php::is_truthy_str(&phid)))
+        })
+        .collect()
+}
+
+/// The chunks of a chunked file (`PhabricatorFileChunkQuery`), sorted
+/// by their start (`msort($chunks, 'getByteStart')`): their start, end
+/// and whether their data is uploaded.
+pub async fn chunks(database: &Database, handle: &str) -> Result<Vec<(i64, i64, bool)>, DbError> {
+    let sql = format!(
+        "SELECT byteStart, byteEnd, dataFilePHID FROM {} WHERE chunkHandle = ? \
+         ORDER BY byteStart, id",
+        database.table("file", "file_chunk"),
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(handle)
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(|row| {
+            Ok((
+                rows::int(row, "byteStart")?,
+                rows::int(row, "byteEnd")?,
+                rows::opt_text(row, "dataFilePHID")?.is_some_and(|phid| php::is_truthy_str(&phid)),
+            ))
         })
         .collect()
 }

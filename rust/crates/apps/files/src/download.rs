@@ -1,9 +1,10 @@
 //! `file.download` (`FileDownloadConduitAPIMethod`): a file's data, in
 //! base64.
 //!
-//! Ported: raw data in MySQL, directly or in chunks. Left to PHP: other
-//! engines, encrypted data, incomplete chunked files, data failing its
-//! integrity check, and files the viewer can't see.
+//! Ported: raw data in MySQL, directly or in chunks, and the policy
+//! exception of a file the viewer can't see. Left to PHP: other engines,
+//! encrypted data, incomplete chunked files, data failing its integrity
+//! check, and thumbnails of files the viewer can't see.
 
 use base64::Engine as _;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -26,14 +27,15 @@ impl FileDownload {
         };
         let database = &request.context.database;
         let candidates = crate::load_by_phids(database, &[Phid::new(phid.clone())]).await?;
-        let exists = !candidates.is_empty();
+        let candidate = candidates.first().cloned();
         let Some(file) = search::visible_files(request, candidates)
             .await?
             .into_iter()
             .next()
         else {
-            if exists {
-                return Err(MethodError::Unsupported("a file the viewer can't see"));
+            // `executeOne()`'s policy exception.
+            if let Some(hidden) = candidate {
+                return Err(search::view_exception(request, &hidden).await);
             }
             return Err(MethodError::Conduit {
                 code: ERR_BAD_PHID.to_owned(),

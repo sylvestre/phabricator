@@ -255,6 +255,30 @@ pub(crate) fn build_name(build: &Build, plans: &HashMap<Phid, Plan>) -> String {
 
 /// `PhabricatorHandleQuery` as the viewer, for the objects Harbormaster
 /// pages name. Objects of other types go to PHP.
+/// `PhabricatorFileQuery`: the files attached to diffs, repositories or
+/// build logs the viewer sees too (raw changeset files, raw diffs of
+/// commits, archived logs), unless the viewer can't see Files.
+async fn visible_files<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    phids: &[Phid],
+) -> Result<Vec<phab_app_files::File>, PageError> {
+    let files = phab_app_files::load_by_phids(state.database(), phids).await?;
+    if files.is_empty()
+        || !crate::viewer::can_view_applications(
+            state,
+            &scope.viewer(),
+            &["PhabricatorFilesApplication"],
+        )
+        .await?
+        .into_iter()
+        .all(|visible| visible)
+    {
+        return Ok(Vec::new());
+    }
+    crate::files::visible_all_with_logs(state, scope, files).await
+}
+
 pub(crate) async fn load_handles<S: WebState>(
     state: &S,
     scope: &Scope,
@@ -331,18 +355,17 @@ pub(crate) async fn load_handles<S: WebState>(
         .map_err(internal)?
     {
         let monogram = repository.monogram();
-        found.insert(
-            repository.phid.clone(),
-            Handle::new(
-                monogram.clone(),
-                format!("{monogram} {}", repository.name),
-                repository.uri(),
-            ),
+        let mut handle = Handle::new(
+            monogram.clone(),
+            format!("{monogram} {}", repository.name),
+            repository.uri(),
         );
+        // `getStatus() !== STATUS_ACTIVE`.
+        handle.closed = !repository.is_tracked();
+        found.insert(repository.phid.clone(), handle);
     }
 
-    let files = phab_app_files::load_by_phids(database, &of_type(&phids, "FILE")).await?;
-    for file in crate::remarkup::visible_files(state, &viewer, files).await? {
+    for file in visible_files(state, scope, &of_type(&phids, "FILE")).await? {
         let monogram = file.monogram();
         found.insert(
             file.phid.clone(),

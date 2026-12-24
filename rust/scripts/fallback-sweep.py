@@ -1882,6 +1882,273 @@ def warm_favicon(phsid):
                    + cookie + [STACK + "/"], check=False)
 
 
+# --files: what real use asks of Files. ----------------------------------
+
+def tiny_png(width=3, height=2):
+    """A valid RGB PNG of `width` by `height` grey pixels."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+    rows = b"".join(b"\x00" + b"\x80\x80\x80" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def pseudo_random(length, seed):
+    """`length` bytes which don't compress, the same for the same seed."""
+    import hashlib
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        out += hashlib.sha256(f"{seed}:{counter}".encode()).digest()
+        counter += 1
+    return bytes(out[:length])
+
+
+BODY_MARK = "--phab-sweep-body--"
+
+
+def post_rust(path, body, headers=(), cookie=None):
+    """Posts `body` (bytes) to Rust's `path` from the copy's nginx container;
+    returns `(status, reason, answer)`."""
+    command = ["docker", "exec", "-i", NGINX, "sh", "-c",
+               'h=$(mktemp); b=$(mktemp); curl -s -o "$b" -D "$h" --max-time 300 '
+               '-H "Expect:" --data-binary @- "$@"; cat "$h"; printf "%s" "' + BODY_MARK + '"; cat "$b"; '
+               'rm -f "$h" "$b"', "_", "-H", f"Host: {HOST}"]
+    for header in headers:
+        command += ["-H", header]
+    if cookie:
+        command += ["-b", f"phsid={cookie}"]
+    command.append(RUST_URL + path)
+    done = subprocess.run(command, input=body, capture_output=True, check=False)
+    head, _, answer = done.stdout.partition(BODY_MARK.encode())
+    head = head.decode("utf-8", "replace")
+    statuses = [line.split(" ")[1] for line in head.splitlines()
+                if line.startswith("HTTP/") and " " in line]
+    status = statuses[-1] if statuses else "000"
+    reason = None
+    for line in head.splitlines():
+        if line.lower().startswith("x-phab-fallback:"):
+            reason = line.split(":", 1)[1].strip()
+    if status == "421" and reason is None:
+        reason = "(421 without a reason)"
+    if status == "000":
+        reason = "(no answer)"
+    return status, reason, answer
+
+
+def conduit_rust(method, params, token):
+    """Calls `method` of Rust's Conduit with `token`: `(status, reason,
+    result)`."""
+    params = dict(params, __conduit__={"token": token})
+    body = urllib.parse.urlencode(
+        {"params": json.dumps(params), "output": "json", "__conduit__": "1"}).encode()
+    status, reason, answer = post_rust(
+        f"/api/{method}", body, ["Content-Type: application/x-www-form-urlencoded"])
+    result = None
+    if not reason:
+        try:
+            decoded = json.loads(answer)
+            result = decoded.get("result")
+            if decoded.get("error_code"):
+                reason = None
+                result = {"error_code": decoded["error_code"]}
+        except ValueError:
+            reason = "(not JSON)"
+    return status, reason, result
+
+
+def files_real_use(viewer, minted, token, csrf, results):
+    """What clients and pages write as `viewer`: moz-phab's binary uploads
+    (`file.allocate`, then `file.upload`, or `file.querychunks` and
+    `file.uploadchunk` past the chunk threshold), the same content again
+    (found by its hash), arc's `file.upload` of a text and an image, the
+    drops of a remarkup field (an image, a text, a large file in chunks),
+    "Download Raw Diff" and raw changeset files. Appends to `results`."""
+    import base64
+    import hashlib
+
+    def record(kind, what, status, reason):
+        results.append((viewer, kind, what, status, reason))
+
+    def mozphab(name, data):
+        status, reason, allocation = conduit_rust("file.allocate", {
+            "name": name, "contentLength": len(data),
+            "contentHash": hashlib.sha256(data).hexdigest()}, token)
+        record("conduit write", f"file.allocate {name} ({len(data)} bytes)", status, reason)
+        if reason or not isinstance(allocation, dict) or not allocation.get("upload"):
+            return
+        phid = allocation.get("filePHID")
+        if not phid:
+            status, reason, _ = conduit_rust("file.upload", {
+                "data_base64": base64.b64encode(data).decode(), "name": name}, token)
+            record("conduit write", f"file.upload {name}", status, reason)
+            return
+        status, reason, chunks = conduit_rust("file.querychunks", {"filePHID": phid}, token)
+        record("conduit write", "file.querychunks", status, reason)
+        for chunk in chunks if isinstance(chunks, list) else []:
+            if chunk.get("complete"):
+                continue
+            start, end = int(chunk["byteStart"]), int(chunk["byteEnd"])
+            status, reason, _ = conduit_rust("file.uploadchunk", {
+                "filePHID": phid, "byteStart": start,
+                "data": base64.b64encode(data[start:end]).decode(),
+                "dataEncoding": "base64"}, token)
+            record("conduit write", f"file.uploadchunk {start}", status, reason)
+
+    tag = viewer
+    binary = pseudo_random(3000, f"{tag}-small")
+    mozphab("icon.bin", binary)
+    mozphab("icon-again.bin", binary)
+    # Past `storage.mysql-engine.max-size` (8 MiB on the stack): in chunks.
+    mozphab("library.so", pseudo_random(9 * 1024 * 1024 + 123, f"{tag}-large"))
+    mozphab("blob.dat", pseudo_random(5 * 1024 * 1024 + 7, f"{tag}-medium"))
+    mozphab("logo.png", tiny_png())
+    # arc's `file.upload` (`arc upload`, patches).
+    for name, data in (("notes.txt", f"notes of {tag}\n".encode()), ("shot.png", tiny_png(5, 4))):
+        status, reason, _ = conduit_rust("file.upload", {
+            "data_base64": base64.b64encode(data).decode(), "name": name}, token)
+        record("conduit write", f"file.upload {name}", status, reason)
+    # The drops of a remarkup field (`PhabricatorDragAndDropFileUpload`).
+    if csrf:
+        ajax = ["X-Phabricator-Csrf: " + csrf, "Content-Type: application/octet-stream"]
+        for name, data in (("pasted.png", tiny_png(7, 3)), ("dropped.txt", b"dropped\n"),
+                           ("empty.txt", b"")):
+            status, reason, _ = post_rust(
+                "/file/dropupload/?" + urllib.parse.urlencode({"name": name, "__ajax__": "true"}),
+                data, ajax, minted[viewer])
+            record("web write", f"POST /file/dropupload/ {name}", status, reason)
+        large = pseudo_random(9 * 1024 * 1024 + 77, f"{tag}-drop")
+        status, reason, answer = post_rust(
+            "/file/dropupload/?" + urllib.parse.urlencode(
+                {"allocate": "1", "name": "drop.bin", "length": len(large),
+                 "__ajax__": "true"}), b"", ajax, minted[viewer])
+        record("web write", "POST /file/dropupload/ allocate", status, reason)
+        try:
+            phid = json.loads(answer.decode().removeprefix("for (;;);"))["payload"]["filePHID"]
+        except (ValueError, KeyError, TypeError):
+            phid = None
+        if phid:
+            status, reason, answer = post_rust(
+                "/file/dropupload/?" + urllib.parse.urlencode(
+                    {"querychunks": "1", "phid": phid, "__ajax__": "true"}),
+                b"", ajax, minted[viewer])
+            record("web write", "POST /file/dropupload/ querychunks", status, reason)
+            try:
+                chunks = json.loads(answer.decode().removeprefix("for (;;);"))["payload"]
+            except (ValueError, KeyError, TypeError):
+                chunks = []
+            for chunk in chunks:
+                start, end = int(chunk["byteStart"]), int(chunk["byteEnd"])
+                status, reason, _ = post_rust(
+                    "/file/dropupload/?" + urllib.parse.urlencode(
+                        {"uploadchunk": "1", "phid": phid, "byteStart": start,
+                         "__ajax__": "true"}), large[start:end], ajax, minted[viewer])
+                record("web write", f"POST /file/dropupload/ uploadchunk {start}", status, reason)
+
+
+def files_census(viewers, minted, jobs):
+    """`--files`: what real use writes, then every request of every file's
+    pages, as each viewer, and the Conduit reads of each file as alice and
+    admin. Returns `(viewer, kind, url, status, reason)` rows."""
+    results = []
+    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    tokens = {"alice": os.environ.get("PARITY_ALICE_TOKEN"),
+              "admin": os.environ.get("PARITY_ADMIN_TOKEN")}
+    csrfs = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    for viewer in users:
+        if tokens.get(viewer):
+            files_real_use(viewer, minted, tokens[viewer], csrfs[viewer], results)
+    # The files real browsing stores: "Download Raw Diff", raw changeset
+    # files, raw diffs of commits (as the first user).
+    stored = [f"/D{rev}?download=true" for (rev,) in query(
+        "SELECT id FROM phabricator_differential.differential_revision ORDER BY id LIMIT 15")]
+    stored += [f"/differential/changeset/?view=new&ref={c}" for (c,) in query(
+        "SELECT id FROM phabricator_differential.differential_changeset "
+        "WHERE changeType NOT IN (3, 7) ORDER BY id LIMIT 25")]
+    if users:
+        answers = ask_rust([(url, minted[users[0]]) for url in stored], jobs)
+        results += [(users[0], "stored by browsing", url, status, reason)
+                    for url, (status, reason) in zip(stored, answers)]
+    files = query("SELECT id, phid FROM phabricator_file.file ORDER BY id")
+    attached = [phid for (phid,) in query(
+        "SELECT DISTINCT objectPHID FROM phabricator_file.file_attachment")]
+    urls = []
+    for fid, phid in files:
+        urls += [("file page", f"/F{fid}"), ("file info", f"/file/info/{phid}/"),
+                 ("file transforms", f"/file/transforms/{fid}/")]
+    urls += [("attachments", f"/file/ui/curtain/list/{phid}/") for phid in attached]
+    urls += [("upload", "/file/upload/"), ("upload", "/file/uploaddialog/"),
+             ("upload", "/file/uploaddialog/single/"), ("icons", "/file/iconset/project/select/")]
+    # The thumbnails pages and embeds ask (`getURIForTransform()`).
+    for phid, key in query(
+            "SELECT phid, secretKey FROM phabricator_file.file "
+            "WHERE mimeType LIKE 'image/%' ORDER BY id"):
+        urls += [("file xform", f"/file/xform/{transform}/{phid}/{key}/")
+                 for transform in ("preview", "thumbgrid", "profile")]
+    linked = files_linked(
+        [url for kind, url in urls if kind == "file page"], minted[users[0]]) if users else {}
+    for kind, found in linked.items():
+        urls += [(kind, url) for url in found]
+    requests = []
+    for viewer in viewers:
+        for kind, url in urls:
+            if kind == "download post":
+                if viewer in csrfs:
+                    requests.append((viewer, kind, url, urllib.parse.urlencode(
+                        {"__csrf__": csrfs[viewer], "__form__": "1"}), None))
+            elif kind in ("file document", "lightbox"):
+                requests.append((viewer, kind, url, AJAX_DATA, csrfs.get(viewer)))
+            else:
+                requests.append((viewer, kind, url, None, None))
+    print(f"{len(urls)} URLs, {len(requests)} requests", file=sys.stderr)
+    answers = ask_rust([(url, minted[viewer], data, token)
+                        for viewer, kind, url, data, token in requests], jobs)
+    for (viewer, kind, url, data, token), (status, reason) in zip(requests, answers):
+        shown = f"POST {url}" if data else url
+        results.append((viewer, kind, shown, status, reason))
+    # Conduit reads of every file.
+    for viewer in users:
+        if not tokens.get(viewer):
+            continue
+        for fid, phid in files:
+            for method, params in (("file.info", {"phid": phid}),
+                                   ("file.download", {"phid": phid}),
+                                   ("file.search", {"constraints": {"phids": [phid]},
+                                                    "attachments": {"subscribers": True}})):
+                status, reason, _ = conduit_rust(method, params, tokens[viewer])
+                results.append((viewer, "conduit read", f"{method} F{fid}", status, reason))
+    return results
+
+
+def files_linked(pages_, phsid):
+    """The file URIs Rust's file pages link to (data, download, transforms,
+    document engines, lightbox), as the viewer `phsid` sees them; the
+    "Download File" button's post too."""
+    found = collections.OrderedDict(
+        (kind, []) for kind in ("file data", "file download", "download post", "file xform",
+                                "file view", "file document", "lightbox"))
+    for url in pages_:
+        done = subprocess.run(
+            ["docker", "exec", NGINX, "curl", "-s", "--max-time", "120", "-H",
+             f"Host: {HOST}", "-b", f"phsid={phsid}", RUST_URL + url],
+            capture_output=True, text=True, errors="replace", check=False)
+        body = html.unescape(done.stdout).replace("\\/", "/")
+        for uri in re.findall(r"""(?:https?://[^/"\s]+)?(/file/[a-z]+/[^"'\s<>()\\]+)""", body):
+            kind = {"data": "file data", "download": "file download", "xform": "file xform",
+                    "view": "file view", "document": "file document",
+                    "thread": "lightbox"}.get(uri.split("/")[2])
+            if kind and uri not in found[kind]:
+                found[kind].append(uri)
+    # The download dialog's form posts to the download URI itself.
+    found["download post"] = list(found["file download"])
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--viewers", default="alice,admin,emilio,valentin")
@@ -1916,6 +2183,10 @@ def main():
                         "link to, the edit engines' pages and Conduit's core calls instead")
     parser.add_argument("--unread", type=int, metavar="N",
                         help="first mark each viewer's N newest notifications unread")
+    parser.add_argument("--files", action="store_true",
+                        help="what real use writes in Files (moz-phab's and arc's uploads, "
+                        "drops, raw diffs), then every file's pages, data, transforms, "
+                        "documents and Conduit reads instead")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -1936,7 +2207,12 @@ def main():
     if args.unread:
         mark_unread(viewers, args.unread)
     warm_favicon(next(iter(minted.values())))
-    if args.dashboards:
+    if args.files:
+        results = files_census(viewers, minted, args.jobs)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
+        urls = sorted({r[2] for r in results})
+    elif args.dashboards:
         kinds = dashboard_pages()
         urls = [(kind, url) for kind, listed in kinds.items() for url in listed
                 if not args.only or re.search(args.only, url)]

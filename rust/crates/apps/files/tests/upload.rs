@@ -368,15 +368,31 @@ async fn refuses_uploads_like_php() {
         error(&context, "file.download", json!({"phid": "PHID-FILE-none"})).await,
         ("ERR-BAD-PHID".to_owned(), "No such file exists.".to_owned())
     );
+    // `executeOne()`'s policy exception, as Conduit words it.
     assert_eq!(
-        call(
+        error(
             &context,
-            true,
             "file.download",
             json!({"phid": "PHID-FILE-hidden"})
         )
         .await,
-        Response::Fallback("a file the viewer can't see")
+        core(
+            "[You Shall Not Pass: Restricted File] (Can View) You do not have permission to \
+             view this object. // By default, no one can take this action. The user who \
+             uploaded a file can always view and edit it. Files attached to objects are \
+             visible to users who can view those objects. Thumbnails are visible only to \
+             users who can view the original file."
+        )
+    );
+    assert_eq!(
+        error(&context, "file.info", json!({"phid": "PHID-FILE-hidden"})).await,
+        core(
+            "[You Shall Not Pass: Restricted File] (Can View) You do not have permission to \
+             view this object. // By default, no one can take this action. The user who \
+             uploaded a file can always view and edit it. Files attached to objects are \
+             visible to users who can view those objects. Thumbnails are visible only to \
+             users who can view the original file."
+        )
     );
     assert_eq!(
         error(

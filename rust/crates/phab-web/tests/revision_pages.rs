@@ -84,7 +84,8 @@ async fn setup() -> Option<TestDatabase> {
              INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
                versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
                pushPolicy, repositorySlug) VALUES \
-             (1, 'PHID-REPO-git', 'project', 'PROJECT', 'git', '{{}}', 1, 1, 'users', 'users', \
+             (1, 'PHID-REPO-git', 'project', 'PROJECT', 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', 'users', \
                'users', 'project'), \
              (2, 'PHID-REPO-hid', 'secret', 'SECRET', 'git', '{{}}', 1, 1, 'PHID-USER-alice', \
                'users', 'users', 'secret'); \

@@ -540,9 +540,8 @@ async fn explain_revision<S: WebState>(
             .uri
             .clone()
             .ok_or(PageError::Fallback("repositories the viewer can't see"))?;
-        if handle.closed {
-            return Err(PageError::Fallback("closed repositories"));
-        }
+        // `renderTag()` ignores the handle's status (an untracked
+        // repository's tag is the same).
         let tag = Tag {
             name: handle.full_name.clone(),
             icon: Some("fa-code".to_owned()),

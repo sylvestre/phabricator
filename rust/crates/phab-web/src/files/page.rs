@@ -26,9 +26,9 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use phab_app_files::storage::{ENGINE_BLOB, FORMAT_RAW, Storage};
+use phab_app_files::storage::{ENGINE_BLOB, ENGINE_CHUNKS, FORMAT_RAW, Storage};
 use phab_app_files::{self as files, File};
-use phab_core::{Config, Phid, PhidType};
+use phab_core::{Phid, PhidType};
 use serde_json::{Value, json};
 
 use super::engines::{
@@ -46,7 +46,7 @@ use crate::phui::Resources;
 use crate::phui::comment::{self, CommentActions, CommentForm, tokenizer_action};
 use crate::phui::layout::{self, Tab, Table};
 use crate::phui::page::{self, Chrome, Page};
-use crate::phui::views::{Action, Button, Crumb, Header, ObjectBox, property_list};
+use crate::phui::views::{Action, Button, Crumb, Header, ObjectBox, Tag, property_list};
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
@@ -99,9 +99,12 @@ fn title(
     }))
 }
 
-/// `getPolicy(CAN_VIEW)` of a file, and the icon and short name of the
-/// global policies the header names.
-fn view_policy(file: &File, config: &Config) -> Result<(&'static str, &'static str), PageError> {
+/// `getPolicy(CAN_VIEW)` of a file, and the icon and short name the
+/// header names (`PhabricatorPolicy::getShortName()`): the global
+/// policies, custom policies and users (the handle's full name, as for
+/// the files a drop or an upload gives its author's policy).
+async fn view_policy<S: WebState>(state: &S, file: &File) -> Result<(String, String), PageError> {
+    let config = state.config();
     let policy = if file.is_builtin() || file.metadata_truthy("profile") {
         if config.allow_public() {
             "public"
@@ -111,13 +114,27 @@ fn view_policy(file: &File, config: &Config) -> Result<(&'static str, &'static s
     } else {
         file.view_policy.as_str()
     };
-    Ok(match policy {
-        "public" => ("fa-globe", "Public"),
-        "users" => ("fa-users", "All Users"),
-        "admin" => ("fa-eye", "Administrators"),
-        "no-one" => ("fa-ban", "No One"),
-        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
-    })
+    let named = |icon: &str, name: &str| Ok((icon.to_owned(), name.to_owned()));
+    match policy {
+        "public" => named("fa-globe", "Public"),
+        "users" => named("fa-users", "All Users"),
+        "admin" => named("fa-eye", "Administrators"),
+        "no-one" => named("fa-ban", "No One"),
+        _ if policy.starts_with("PHID-PLCY-") => named("fa-certificate", "Custom Policy"),
+        _ if policy.starts_with("PHID-USER-") => {
+            let user = phab_auth::user::load_users_by_phid(state.database(), &[Phid::new(policy)])
+                .await?
+                .pop()
+                .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
+            let name = if user.real_name.is_empty() {
+                user.user_name
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            };
+            Ok(("fa-user".to_owned(), name))
+        }
+        _ => Err(PageError::Fallback("view policies Rust can't describe")),
+    }
 }
 
 /// The "Dimensions" panel: `getImageWidth()` and `getImageHeight()`, as
@@ -204,12 +221,16 @@ async fn load_attachments<S: WebState>(
             ))
         })
         .collect::<Result<_, phab_db::DbError>>()?;
-    // Revisions, and the build logs archived into files.
+    // Revisions, diffs (raw changeset files), repositories (raw diffs of
+    // commits), and the build logs archived into files.
     if rows.iter().any(|(object, _)| {
-        object.phid_type() != PhidType::REVISION && object.as_str().get(5..9) != Some("HMCL")
+        !matches!(
+            object.phid_type(),
+            PhidType::REVISION | PhidType::DIFF | PhidType::REPOSITORY
+        ) && object.as_str().get(5..9) != Some("HMCL")
     }) {
         return Err(PageError::Fallback(
-            "files attached to objects other than revisions and build logs",
+            "files attached to objects other than revisions, diffs, repositories and build logs",
         ));
     }
     let objects: Vec<Phid> = rows.iter().map(|(object, _)| object.clone()).collect();
@@ -277,6 +298,38 @@ fn attachments_table(resources: &mut Resources, file: &File, attachments: &[Atta
     .render(resources)
 }
 
+/// The "Chunks" tab: the counts, then each chunk's offsets and whether
+/// it is complete.
+fn chunks_view(resources: &mut Resources, chunks: &[(i64, i64, bool)]) -> String {
+    let rows = chunks
+        .iter()
+        .map(|(start, end, complete)| {
+            vec![
+                Some(start.to_string()),
+                Some(end.to_string()),
+                Some(if *complete { "Yes" } else { "No" }.to_owned()),
+            ]
+        })
+        .collect();
+    let table = Table {
+        headers: vec!["Offset".to_owned(), "End".to_owned(), "Complete".to_owned()],
+        column_classes: vec!["", "", "wide"],
+        rows,
+        zebra: true,
+        ..Table::default()
+    }
+    .render(resources);
+    let completed = chunks.iter().filter(|(_, _, complete)| *complete).count();
+    crate::phui::views::property_list_with_raw(
+        resources,
+        &[
+            ("Total Chunks", chunks.len().to_string()),
+            ("Completed Chunks", completed.to_string()),
+        ],
+        &table,
+    )
+}
+
 /// The events of a file's timeline as `/transactions/showolder/` answers
 /// them: the page the cursor names, with the link to the next one, which
 /// keeps the request's quote target. Files which don't load, the viewer
@@ -299,7 +352,7 @@ pub(crate) async fn older_events<S: WebState>(
         .await?
         .remove(phid)
         .ok_or(PageError::Fallback("objects which don't load"))?;
-    if details.is_deleted || details.ttl.is_some() {
+    if details.is_deleted {
         return Err(PageError::Fallback("objects which don't load"));
     }
     let file = load_visible(state, viewer, phid)
@@ -309,7 +362,7 @@ pub(crate) async fn older_events<S: WebState>(
             _ => PageError::Fallback("objects which don't load"),
         })?;
     if file.is_partial {
-        return Err(PageError::Fallback("temporary and partial files"));
+        return Err(PageError::Fallback("partial files"));
     }
     let transactions = phab_app_harbormaster::web::transactions(
         database,
@@ -356,8 +409,8 @@ pub(crate) async fn render<S: WebState>(
         return Err(PageError::NotFound);
     }
     let file = load_visible(state, viewer, &phid).await?;
-    if details.ttl.is_some() || file.is_partial {
-        return Err(PageError::Fallback("temporary and partial files"));
+    if file.is_partial {
+        return Err(PageError::Fallback("partial files"));
     }
     let transactions = phab_app_harbormaster::web::transactions(
         database,
@@ -372,10 +425,21 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(method_error)?
         .ok_or(PageError::NotFound)?;
-    if storage.engine != ENGINE_BLOB || storage.format != FORMAT_RAW {
+    // Raw data in MySQL, whole or in chunks (past the MySQL engine's size
+    // limit).
+    if !matches!(storage.engine.as_str(), ENGINE_BLOB | ENGINE_CHUNKS)
+        || storage.format != FORMAT_RAW
+    {
         return Err(PageError::Fallback("storage Rust doesn't describe"));
     }
     let data = storage.load_data(database).await.map_err(method_error)?;
+    // The "Chunks" tab of a chunked file.
+    let chunks = if storage.engine == ENGINE_CHUNKS {
+        Some(files::chunks(database, &storage.handle).await?)
+    } else {
+        None
+    };
+
     let kind = Kind::of(&file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
     // The source engine highlights text with Pygments, when it shows.
     let source = if selected_engine(&kind, selection.engine)? == Engine::Source {
@@ -388,7 +452,7 @@ pub(crate) async fn render<S: WebState>(
     } else {
         None
     };
-    let policy = view_policy(&file, config)?;
+    let policy = view_policy(state, &file).await?;
     let dimensions = dimensions(&file)?;
     // `hasAutomaticCapability()` and `isAutomaticallySubscribed()`: the
     // author.
@@ -446,7 +510,19 @@ pub(crate) async fn render<S: WebState>(
     let mut main = document_box.render(&mut resources);
     let mut properties: Vec<(&str, String)> = super::properties(&file, config, &details, &storage)
         .into_iter()
-        .map(|property| (property.name, escape(&property.value)))
+        .map(|property| {
+            // `phabricator_datetime()` in the viewer's zone and the time
+            // left (`phutil_format_relative_time_detailed()`).
+            let value = match details.ttl {
+                Some(ttl) if property.name == "Expires" => format!(
+                    "{} ({})",
+                    chrome.datetime(ttl),
+                    crate::system::relative_time_detailed(ttl - state.now())
+                ),
+                _ => property.value,
+            };
+            (property.name, escape(&value))
+        })
         .collect();
     let mut metadata_box = ObjectBox::new();
     metadata_box.header_text = Some("File Metadata".to_owned());
@@ -454,29 +530,33 @@ pub(crate) async fn render<S: WebState>(
     let (file_ref, attachments_ref) = (&file, &attachments);
     metadata_box.children = Box::new(move |resources: &mut Resources| {
         let properties = std::mem::take(&mut properties);
-        layout::tab_group(
-            resources,
-            vec![
-                Tab {
-                    key: "details".to_owned(),
-                    name: "Details".to_owned(),
-                    content: Box::new(move |resources: &mut Resources| {
-                        property_list(resources, &properties)
-                    }),
-                    color: None,
-                },
-                Tab {
-                    key: "attached".to_owned(),
-                    name: "Attached".to_owned(),
-                    content: Box::new(move |resources: &mut Resources| {
-                        attachments_table(resources, file_ref, attachments_ref)
-                    }),
-                    color: None,
-                },
-            ],
-            "details",
-            false,
-        )
+        let mut tabs = vec![
+            Tab {
+                key: "details".to_owned(),
+                name: "Details".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    property_list(resources, &properties)
+                }),
+                color: None,
+            },
+            Tab {
+                key: "attached".to_owned(),
+                name: "Attached".to_owned(),
+                content: Box::new(move |resources: &mut Resources| {
+                    attachments_table(resources, file_ref, attachments_ref)
+                }),
+                color: None,
+            },
+        ];
+        if let Some(chunks) = chunks {
+            tabs.push(Tab {
+                key: "chunks".to_owned(),
+                name: "Chunks".to_owned(),
+                content: Box::new(move |resources: &mut Resources| chunks_view(resources, &chunks)),
+                color: None,
+            });
+        }
+        layout::tab_group(resources, tabs, "details", false)
     });
     main.push_str(&metadata_box.render(&mut resources));
     // A logged-out visitor who can't see the comment form: no form, and a
@@ -595,11 +675,17 @@ pub(crate) async fn render<S: WebState>(
     let header = Header {
         icon: Some("fa-file-o".to_owned()),
         action_list_id: Some(action_list_id),
-        policy: Some((
-            phid.as_str().to_owned(),
-            policy.0.to_owned(),
-            policy.1.to_owned(),
-        )),
+        policy: Some((phid.as_str().to_owned(), policy.0, policy.1)),
+        // `addTag()` of a file with a TTL.
+        tags: details
+            .ttl
+            .map(|_| Tag {
+                name: "Temporary".to_owned(),
+                color: Some("yellow".to_owned()),
+                ..Tag::default()
+            })
+            .into_iter()
+            .collect(),
         ..Header::new(file.name.clone())
     }
     .render(&mut resources);

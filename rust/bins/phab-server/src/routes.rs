@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path as UrlPath, RawQuery, State};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing};
@@ -100,6 +100,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .layer(axum::Extension(Arc::clone(&state)))
         .layer(RequestDecompressionLayer::new())
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
+        // Extractors (`Bytes`, forms) default to 2 MiB, which refused
+        // moz-phab's `file.upload` of a binary of a few MiB and every
+        // 4 MiB chunk of `file.uploadchunk` and of drag and drop uploads
+        // with a 413 nginx doesn't replay: PHP takes up to its
+        // `post_max_size` (32M).
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // 503 rather than 504, which nginx would replay against PHP.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::SERVICE_UNAVAILABLE,
