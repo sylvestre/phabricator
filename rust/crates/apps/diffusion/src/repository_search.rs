@@ -3,12 +3,17 @@
 //!
 //! Ported: the `callsigns`, `shortNames`, `types`, `almanacServicePHIDs`,
 //! `ids`, `phids` and fulltext `query` constraints
-//! (`phab_app_search::fulltext`), every builtin order but `relevance` (the
-//! default is `committed`, by the date of the latest commit), paging, the
-//! fields and the `projects` attachment. Left to PHP: `uris` and
-//! `projects` constraints, the `uris` and `metrics` attachments and order
-//! vectors which are no builtin order's. Saved and builtin queries (with
-//! the saved `status`) are ported.
+//! (`phab_app_search::fulltext`), `uris` (arc's: the normalized URIs of
+//! `repository_uriindex`), `projects` (moz-phab's `uplift` tag: project
+//! PHIDs and hashtags, as `PhabricatorProjectLogicalDatasource` evaluates
+//! them), every builtin order but `relevance` (the default is
+//! `committed`, by the date of the latest commit), paging, the fields and
+//! the `projects`, `uris` and `metrics` attachments. Left to PHP: project
+//! functions, projects with subprojects or milestones, hashtags which
+//! aren't ASCII, URIs `PhutilURI` may read differently, URIs of
+//! Subversion repositories, commits with audits as a `recentCommit`, and
+//! order vectors which are no builtin order's. Saved and builtin queries
+//! (with the saved `status`) are ported.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -204,6 +209,14 @@ pub(crate) struct Filters {
     pub(crate) uuids: Option<Vec<String>>,
     /// `query`, not empty: the Ferret engine's constraint.
     pub(crate) query: Option<String>,
+    /// `withURIs()`: the normalized forms of the URIs
+    /// (`getNormalizedURIs()`), deduplicated.
+    pub(crate) uris: Option<Vec<String>>,
+    /// The `projects` constraint as given (PHIDs and hashtags), resolved
+    /// by [`resolve_projects`].
+    pub(crate) projects: Option<Vec<String>>,
+    /// The `projects` constraint once resolved.
+    pub(crate) project_constraint: Option<ProjectConstraint>,
 }
 
 impl Filters {
@@ -223,9 +236,7 @@ impl Filters {
             types: list("types", true)?,
             ..Self::default()
         };
-        if list("uris", true)?.is_some() {
-            return Err(MethodError::Unsupported("repository URI constraints"));
-        }
+        filters.uris = list("uris", true)?;
         filters.services = list("almanacServicePHIDs", false)?;
         if let Some((key, value)) = constraints.get(&["query"]) {
             filters.query = Some(search::string(key, value)?).filter(|query| !query.is_empty());
@@ -234,10 +245,42 @@ impl Filters {
             filters.ids = Some(search::int_list(key, value, strict)?);
         }
         filters.phids = list("phids", false)?;
-        if constraints.has(&["projects"]) {
-            return Err(MethodError::Unsupported("repository project constraints"));
-        }
+        // `ConduitProjectListParameterType` allows an empty list, which is
+        // no constraint (`!empty($map['projectPHIDs'])`).
+        filters.projects = list("projects", true)?;
         Ok(filters)
+    }
+
+    /// `getNormalizedURIs()` of the `uris` constraint, with the install's
+    /// domain map (`getURINormalizerDomainMap()`).
+    pub(crate) fn normalize_uris(
+        &mut self,
+        config: &phab_core::config::Config,
+    ) -> Result<(), MethodError> {
+        let Some(uris) = &self.uris else {
+            return Ok(());
+        };
+        let base = config
+            .base_uri()
+            .ok()
+            .and_then(crate::remote_uri::RemoteUri::parse)
+            .ok_or(MethodError::Unsupported(
+                "base URIs PhutilURI may read differently",
+            ))?;
+        let domains = [("<base-uri>", base.domain.to_ascii_lowercase())];
+        let mut normalized = Vec::new();
+        for uri in uris {
+            let forms = crate::remote_uri::normalized_all(uri, &domains).ok_or(
+                MethodError::Unsupported("URIs PhutilURI may read differently"),
+            )?;
+            for form in forms {
+                if !normalized.contains(&form) {
+                    normalized.push(form);
+                }
+            }
+        }
+        self.uris = Some(normalized);
+        Ok(())
     }
 
     fn add_conditions(&self, clauses: &mut Clauses) {
@@ -256,6 +299,123 @@ impl Filters {
                 clauses.in_list(column, search::strings(values));
             }
         }
+    }
+}
+
+/// What the `projects` constraint leaves of a query
+/// (`withEdgeLogicConstraints()` after the datasource's evaluation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectConstraint {
+    /// Tagged with each of these projects (`OPERATOR_ANCESTOR`, one
+    /// project each: their descendants are left to PHP).
+    All(Vec<String>),
+    /// No result: a value which names no project the viewer can see
+    /// (`validateEdgeLogicConstraints()`' `PhabricatorEmptyQueryException`,
+    /// which the query catches).
+    Empty,
+}
+
+/// The `projects` constraint as PHP evaluates it:
+/// `ConduitProjectListParameterType` resolves values which aren't PHIDs as
+/// hashtags (`PhabricatorProjectPHIDResolver`: a project with this slug,
+/// lowercased, which the viewer can see; other values are kept as they
+/// are), then `PhabricatorProjectLogicalAncestorDatasource` makes one
+/// constraint of each value (duplicates once) and the query requires each
+/// to be a project the viewer can see.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for functions (`members()`, `null()`...),
+/// hashtags which aren't ASCII, and projects with subprojects or
+/// milestones (their descendants match too).
+pub(crate) async fn resolve_projects(
+    request: &ApiRequest<'_>,
+    values: &[String],
+) -> Result<ProjectConstraint, MethodError> {
+    if values.iter().any(|value| value.contains('(')) {
+        return Err(MethodError::Unsupported("project functions"));
+    }
+    let context = request.context;
+    let database = &context.database;
+    let mut phids: Vec<String> = Vec::new();
+    let mut slugs = Vec::new();
+    for value in values {
+        if phab_core::phid::phid_type_of(value) == phab_core::phid::PhidType::UNKNOWN {
+            if !value.is_ascii() {
+                return Err(MethodError::Unsupported("hashtags which aren't ASCII"));
+            }
+            slugs.push(value.to_ascii_lowercase());
+        }
+    }
+    let by_slug: HashMap<String, Phid> = if slugs.is_empty() {
+        HashMap::new()
+    } else {
+        let found = phab_app_project::storage::load_by_slug(database, &slugs).await?;
+        let (visible, _) = phab_app_project::policy::visible_projects(
+            database,
+            &context.config,
+            &request.viewer,
+            found.iter().map(|(_, project)| project.clone()).collect(),
+            request.now,
+        )
+        .await
+        .map_err(MethodError::internal)?;
+        found
+            .into_iter()
+            .filter(|(_, project)| visible.iter().any(|seen| seen.phid == project.phid))
+            .map(|(slug, project)| (slug, project.phid))
+            .collect()
+    };
+    for value in values {
+        let resolved = if phab_core::phid::phid_type_of(value) == phab_core::phid::PhidType::UNKNOWN
+        {
+            by_slug
+                .get(&value.to_ascii_lowercase())
+                .map_or_else(|| value.clone(), |phid| phid.as_str().to_owned())
+        } else {
+            value.clone()
+        };
+        if !phids.contains(&resolved) {
+            phids.push(resolved);
+        }
+    }
+    // Descendants (`withAncestorProjectPHIDs()`) would widen a constraint.
+    let sql = format!(
+        "SELECT phid FROM {} WHERE parentProjectPHID IN ({}) LIMIT 1",
+        database.table("project", "project"),
+        phab_db::placeholders(phids.len())
+    );
+    if !phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter())
+        .fetch_all(database.pool())
+        .await?
+        .is_empty()
+    {
+        return Err(MethodError::Unsupported("projects with subprojects"));
+    }
+    let projects = phab_app_project::storage::load_by_phid(
+        database,
+        &phids
+            .iter()
+            .map(|phid| Phid::new(phid.as_str()))
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    let (visible, _) = phab_app_project::policy::visible_projects(
+        database,
+        &context.config,
+        &request.viewer,
+        projects,
+        request.now,
+    )
+    .await
+    .map_err(MethodError::internal)?;
+    if phids
+        .iter()
+        .all(|phid| visible.iter().any(|project| project.phid.as_str() == phid))
+    {
+        Ok(ProjectConstraint::All(phids))
+    } else {
+        Ok(ProjectConstraint::Empty)
     }
 }
 
@@ -340,6 +500,32 @@ impl PolicyAwareQuery for Repositories<'_> {
             clauses.in_list("r.id", ids.iter().map(|id| json!(id)));
         } else {
             self.filters.add_conditions(&mut clauses);
+            if let Some(uris) = &self.filters.uris {
+                // The `uri` join, grouped by repository.
+                clauses.condition(
+                    format!(
+                        "r.phid IN (SELECT repositoryPHID FROM {} WHERE repositoryURI IN ({}))",
+                        database.table("repository", "repository_uriindex"),
+                        phab_db::placeholders(uris.len())
+                    ),
+                    search::strings(uris),
+                );
+            }
+            match &self.filters.project_constraint {
+                None => {}
+                Some(ProjectConstraint::Empty) => clauses.condition("1 = 0", []),
+                Some(ProjectConstraint::All(phids)) => {
+                    for phid in phids {
+                        clauses.condition(
+                            format!(
+                                "r.phid IN (SELECT src FROM {} WHERE type = ? AND dst = ?)",
+                                database.table("repository", "edge")
+                            ),
+                            [json!(edges::OBJECT_HAS_PROJECT), json!(phid)],
+                        );
+                    }
+                }
+            }
             if let Some(query) = &self.filters.query
                 && let Some((sql, binds)) = phab_app_search::fulltext::search_condition(
                     database,
@@ -502,16 +688,189 @@ fn php_string(value: &Value) -> String {
     }
 }
 
-/// One result: `getFieldValuesForConduit()` and the extensions' fields.
-fn result(repository: &Repository, columns: &Columns, projects: Option<&[Phid]>) -> Value {
-    let detail = |key: &str| repository.detail(key);
-    let mut attachments = Map::new();
-    if let Some(projects) = projects {
-        attachments.insert(
-            "projects".to_owned(),
-            json!({"projectPHIDs": projects.iter().map(Phid::as_str).collect::<Vec<_>>()}),
-        );
+/// `DiffusionRepositoryURIsSearchEngineAttachment` of each repository, by
+/// PHID: its URIs as `PhabricatorRepositoryURIQuery` lists them (newest
+/// first, without the builtin URIs' rows), each with
+/// `getFieldValuesForConduit()`.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for URIs `PhutilURI` may read differently
+/// and for Subversion repositories (`getNormalizedURI()` has no type for
+/// them).
+async fn uri_attachments(
+    database: &Database,
+    config: &phab_core::config::Config,
+    repositories: &[Repository],
+) -> Result<HashMap<String, Vec<Value>>, MethodError> {
+    if repositories.is_empty() {
+        return Ok(HashMap::new());
     }
+    let vcs: HashMap<&str, &str> = repositories
+        .iter()
+        .map(|repository| (repository.phid.as_str(), repository.vcs.as_str()))
+        .collect();
+    let sql = format!(
+        "SELECT id, phid, repositoryPHID, uri, builtinProtocol, builtinIdentifier, \
+         credentialPHID, ioType, displayType, isDisabled, dateCreated, dateModified \
+         FROM {} WHERE builtinProtocol IS NULL AND repositoryPHID IN ({}) ORDER BY id DESC",
+        database.table("repository", "repository_uri"),
+        phab_db::placeholders(repositories.len())
+    );
+    let found = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        repositories
+            .iter()
+            .map(|repository| repository.phid.as_str()),
+    )
+    .fetch_all(database.pool())
+    .await?;
+    let base = config
+        .base_uri()
+        .ok()
+        .and_then(crate::remote_uri::RemoteUri::parse)
+        .ok_or(MethodError::Unsupported(
+            "base URIs PhutilURI may read differently",
+        ))?;
+    let domains = [("<base-uri>", base.domain.to_ascii_lowercase())];
+    let mut attached: HashMap<String, Vec<Value>> = HashMap::new();
+    for row in &found {
+        let repository_phid = rows::text(row, "repositoryPHID")?;
+        let raw = rows::text(row, "uri")?;
+        // `getURIObject()`: the password and the default port removed.
+        let display = if raw.is_empty() {
+            String::new()
+        } else {
+            crate::remote_uri::RemoteUri::parse(&raw)
+                .ok_or(MethodError::Unsupported(
+                    "URIs PhutilURI may read differently",
+                ))?
+                .effective()
+                .to_uri_string()
+        };
+        let normalized = match vcs.get(repository_phid.as_str()).copied() {
+            _ if display.is_empty() => Some("<void>/".to_owned()),
+            Some("git") => crate::remote_uri::normalized_git(&display, &domains),
+            Some("hg") => crate::remote_uri::normalized_hg(&display, &domains),
+            _ => return Err(MethodError::Unsupported("URIs of Subversion repositories")),
+        }
+        .ok_or(MethodError::Unsupported(
+            "URIs PhutilURI may read differently",
+        ))?;
+        let io = rows::text(row, "ioType")?;
+        let display_type = rows::text(row, "displayType")?;
+        let effective_io = if io == "default" { "none" } else { io.as_str() };
+        let effective_display = if display_type == "default" {
+            "never"
+        } else {
+            display_type.as_str()
+        };
+        let phid = rows::text(row, "phid")?;
+        attached
+            .entry(repository_phid.clone())
+            .or_default()
+            .push(json!({
+                "id": rows::int(row, "id")?,
+                "type": phab_core::phid::phid_type_of(&phid).as_str(),
+                "phid": phid,
+                "fields": {
+                    "repositoryPHID": repository_phid,
+                    "uri": {
+                        "raw": raw,
+                        "display": display,
+                        "effective": display,
+                        "normalized": normalized,
+                    },
+                    "io": {
+                        "raw": io,
+                        "default": "none",
+                        "effective": effective_io,
+                    },
+                    "display": {
+                        "raw": display_type,
+                        "default": "never",
+                        "effective": effective_display,
+                    },
+                    "credentialPHID": rows::opt_text(row, "credentialPHID")?,
+                    "disabled": rows::int(row, "isDisabled")? != 0,
+                    "builtin": {
+                        "protocol": rows::opt_text(row, "builtinProtocol")?,
+                        "identifier": rows::opt_text(row, "builtinIdentifier")?,
+                    },
+                    "dateCreated": rows::int(row, "dateCreated")?,
+                    "dateModified": rows::int(row, "dateModified")?,
+                },
+            }));
+    }
+    Ok(attached)
+}
+
+/// `DiffusionRepositoryMetricsSearchEngineAttachment` of each repository,
+/// by ID: its commit count (`nonempty()` of the summary's size, 0 without
+/// one) and its most recent commit (`lastCommitID`, as
+/// `DiffusionCommitQuery` loads it for the viewer, with its
+/// `getFieldValuesForConduit()`), `null` when there is none.
+async fn metric_attachments(
+    request: &ApiRequest<'_>,
+    repositories: &[Repository],
+) -> Result<HashMap<i64, Value>, MethodError> {
+    if repositories.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let database = &request.context.database;
+    let sql = format!(
+        "SELECT repositoryID, size, lastCommitID FROM {} WHERE repositoryID IN ({})",
+        database.table("repository", "repository_summary"),
+        phab_db::placeholders(repositories.len())
+    );
+    let summaries: HashMap<i64, (Option<i64>, Option<i64>)> = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        repositories.iter().map(|repository| repository.id),
+    )
+    .fetch_all(database.pool())
+    .await?
+    .iter()
+    .map(|row| {
+        Ok((
+            rows::int(row, "repositoryID")?,
+            (
+                rows::opt_int(row, "size")?,
+                rows::opt_int(row, "lastCommitID")?,
+            ),
+        ))
+    })
+    .collect::<Result<_, DbError>>()?;
+    let mut commit_ids: Vec<i64> = summaries
+        .values()
+        .filter_map(|(_, last)| last.filter(|id| *id != 0))
+        .collect();
+    commit_ids.sort_unstable();
+    commit_ids.dedup();
+    let commits = crate::commit_search::conduit_fields(request, &commit_ids).await?;
+    Ok(repositories
+        .iter()
+        .map(|repository| {
+            let (size, last) = summaries
+                .get(&repository.id)
+                .copied()
+                .unwrap_or((None, None));
+            let recent = last
+                .filter(|id| *id != 0)
+                .and_then(|id| commits.get(&id).cloned());
+            (
+                repository.id,
+                json!({
+                    "commitCount": size.unwrap_or(0),
+                    "recentCommit": recent,
+                }),
+            )
+        })
+        .collect())
+}
+
+/// One result: `getFieldValuesForConduit()` and the extensions' fields.
+fn result(repository: &Repository, columns: &Columns, attachments: Map<String, Value>) -> Value {
+    let detail = |key: &str| repository.detail(key);
     json!({
         "id": repository.id,
         "type": "REPO",
@@ -577,12 +936,25 @@ impl Method for RepositorySearch {
                 saved.constraints(request, SAVED_FIELDS)?.as_ref(),
                 VALID_CONSTRAINTS,
             )?;
-            let filters = Filters::parse(&constraints, request.strictly_typed)?;
+            let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
+            filters.normalize_uris(&request.context.config)?;
+            if let Some(projects) = &filters.projects {
+                let constraint = resolve_projects(request, projects).await?;
+                // PHP's empty query stops before it reads the cursors.
+                if constraint == ProjectConstraint::Empty
+                    && (request.value("after").is_some_and(|value| !value.is_null())
+                        || request
+                            .value("before")
+                            .is_some_and(|value| !value.is_null()))
+                {
+                    return Err(MethodError::Unsupported(
+                        "cursors of queries on projects the viewer can't see",
+                    ));
+                }
+                filters.project_constraint = Some(constraint);
+            }
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            if requested.iter().any(|key| *key != "projects") {
-                return Err(MethodError::Unsupported("the uris and metrics attachments"));
-            }
             let order = ORDERS.resolve(
                 request.value("order"),
                 saved.order(&ORDERS),
@@ -621,7 +993,7 @@ impl Method for RepositorySearch {
             let database = &request.context.database;
             let columns = load_columns(database, &page.items).await?;
             let mut projects: HashMap<Phid, Vec<Phid>> = HashMap::new();
-            if !requested.is_empty() {
+            if requested.contains(&"projects") {
                 let phids: Vec<Phid> = page
                     .items
                     .iter()
@@ -633,6 +1005,16 @@ impl Method for RepositorySearch {
                     projects.entry(edge.src).or_default().push(edge.dst);
                 }
             }
+            let mut uris = if requested.contains(&"uris") {
+                uri_attachments(database, &request.context.config, &page.items).await?
+            } else {
+                HashMap::new()
+            };
+            let mut metrics = if requested.contains(&"metrics") {
+                metric_attachments(request, &page.items).await?
+            } else {
+                HashMap::new()
+            };
             let data: Vec<Value> = page
                 .items
                 .iter()
@@ -640,12 +1022,25 @@ impl Method for RepositorySearch {
                     let columns = columns
                         .get(&repository.id)
                         .ok_or_else(|| MethodError::internal("repository row vanished"))?;
-                    let projects = (!requested.is_empty()).then(|| {
-                        projects
-                            .get(&repository.phid)
-                            .map_or(&[][..], Vec::as_slice)
-                    });
-                    Ok(result(repository, columns, projects))
+                    let mut attachments = Map::new();
+                    for key in &requested {
+                        let attachment = match *key {
+                            "projects" => json!({"projectPHIDs": projects
+                                .get(&repository.phid)
+                                .map_or(&[][..], Vec::as_slice)
+                                .iter()
+                                .map(Phid::as_str)
+                                .collect::<Vec<_>>()}),
+                            "uris" => json!({"uris": uris
+                                .remove(&repository.phid.as_str().to_owned())
+                                .unwrap_or_default()}),
+                            _ => metrics
+                                .remove(&repository.id)
+                                .ok_or_else(|| MethodError::internal("metrics vanished"))?,
+                        };
+                        attachments.insert((*key).to_owned(), attachment);
+                    }
+                    Ok(result(repository, columns, attachments))
                 })
                 .collect::<Result<_, MethodError>>()?;
             Ok(search::response(

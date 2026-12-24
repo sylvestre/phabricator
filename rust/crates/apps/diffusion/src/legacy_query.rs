@@ -4,9 +4,10 @@
 //!
 //! Ported: `ids`, `phids`, `callsigns`, `vcsTypes`, `uuids`, and what
 //! `newQueryForRequest()` adds: `order` (by ID by default, as
-//! `getDefaultOrderVector()` says), `limit` and the cursors. Left to PHP:
-//! `remoteURIs` (normalized URIs), order vectors and remote URIs which
-//! `PhutilURI` would rewrite.
+//! `getDefaultOrderVector()` says), `limit` and the cursors, and
+//! `remoteURIs` (arc's: the normalized URIs of `repository_uriindex`, as
+//! `diffusion.repository.search`'s `uris`). Left to PHP: order vectors,
+//! remote URIs which `PhutilURI` may read differently.
 
 use phab_app_differential::repository::Repository;
 use phab_conduit::pager::{self, Cursor, PageSize, Paging};
@@ -17,18 +18,21 @@ use serde_json::{Value, json};
 use crate::repository_search::{Filters, Order, Repositories};
 
 /// `ConduitAPIMethod::newPager()`: the limit, 100 by default, between 1
-/// and 1000.
+/// and 1000. A string of digits, as form-encoded calls send it, compares
+/// and counts as its number in `min()` and `max()`.
 fn page_size(value: Option<&Value>) -> Result<usize, MethodError> {
-    match value {
-        None | Some(Value::Null) => Ok(100),
-        Some(Value::Number(number)) if !number.is_f64() => {
-            let limit = number
-                .as_i64()
-                .ok_or(MethodError::Unsupported("a huge limit"))?;
-            usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)
+    let limit = match value {
+        None | Some(Value::Null) => return Ok(100),
+        Some(Value::Number(number)) if !number.is_f64() => number.as_i64(),
+        Some(Value::String(text))
+            if !text.is_empty() && text.len() <= 18 && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            text.parse().ok()
         }
-        Some(_) => Err(MethodError::Unsupported("an unusual limit")),
+        Some(_) => return Err(MethodError::Unsupported("an unusual limit")),
     }
+    .ok_or(MethodError::Unsupported("a huge limit"))?;
+    usize::try_from(limit.clamp(1, 1000)).map_err(MethodError::internal)
 }
 
 /// A `list<string>` parameter; falsy is no constraint.
@@ -196,17 +200,16 @@ impl Method for LegacyQuery {
 
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
-            if string_list(request, "remoteURIs")?.is_some() {
-                return Err(MethodError::Unsupported("remote URI constraints"));
-            }
-            let filters = Filters {
+            let mut filters = Filters {
                 ids: id_list(request)?,
                 phids: string_list(request, "phids")?,
                 callsigns: string_list(request, "callsigns")?,
                 types: string_list(request, "vcsTypes")?,
                 uuids: string_list(request, "uuids")?,
+                uris: string_list(request, "remoteURIs")?,
                 ..Filters::default()
             };
+            filters.normalize_uris(&request.context.config)?;
             let order = match request.value("order") {
                 None | Some(Value::Null) => Order::Newest,
                 order => Order::parse(order)?,
