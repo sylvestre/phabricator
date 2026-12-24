@@ -36,7 +36,7 @@ use crate::viewer::WebUser;
 use crate::{remarkup, time};
 
 /// The description's custom field key.
-const DESCRIPTION: &str = "std:project:internal:description";
+pub(crate) const DESCRIPTION: &str = "std:project:internal:description";
 /// `PhabricatorProjectSilencedEdgeType`.
 const SILENCED: i64 = 61;
 /// `PhabricatorObjectHasWatcherEdgeType`.
@@ -99,7 +99,7 @@ pub(crate) fn edge_phids(value: &Value) -> Option<Vec<String>> {
 }
 
 /// A list of strings, as `array_diff()` reads it.
-fn strings(value: &Value) -> Option<Vec<String>> {
+pub(crate) fn strings(value: &Value) -> Option<Vec<String>> {
     match value {
         Value::Array(items) => items
             .iter()
@@ -252,7 +252,7 @@ fn named_phids(transaction: &Transaction) -> Vec<Phid> {
 }
 
 /// `$old == 0` of a status transaction: the project was active.
-fn was_active(old: &Value) -> Result<bool, PageError> {
+pub(crate) fn was_active(old: &Value) -> Result<bool, PageError> {
     Ok(match old {
         Value::Null | Value::Bool(false) => true,
         Value::Bool(true) => false,

@@ -6690,6 +6690,49 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              (9, 'PHID-XACT-PROJ-name0002', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
                '{BOB_PHID}', NULL, 0, 'project:name', '\"Alpha\"', '\"Alpha <i>\"', \
+               '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW}), \
+             (30, 'PHID-XACT-PROJ-slugs001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:slugs', '[\"old\"]', '[\"first\",\"a&b\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', {later4}, {later4}), \
+             (31, 'PHID-XACT-PROJ-status01', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:status', '\"100\"', '0', \
+               '{{\"source\":\"web\"}}', '{{}}', {later5}, {later5}), \
+             (32, 'PHID-XACT-PROJ-locked01', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:locked', '0', '1', \
+               '{{\"source\":\"web\"}}', '{{}}', {later6}, {later6}), \
+             (33, 'PHID-XACT-PROJ-descr001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:customfield', 'null', '\"Builds.\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:project:internal:description\"}}', \
+               {later7}, {later7})",
+            later4 = NOW + 1200,
+            later5 = NOW + 1500,
+            later6 = NOW + 1800,
+            later7 = NOW + 2100,
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/tag/alpha/",
+        &[
+            r#"</a> renamed this project from <span class="phui-timeline-value">Alpha</span> to <span class="phui-timeline-value">Alpha &lt;i&gt;</span>."#,
+            r#"</a> changed project hashtags, added <span class="phui-timeline-value">#first</span>, <span class="phui-timeline-value">#a&amp;b</span>; removed <span class="phui-timeline-value">#old</span>."#,
+            r#"</a> activated this project."#,
+            r#"</a> locked this project's membership."#,
+            r#"</a> edited Description. <a href="/transactions/detail/PHID-XACT-PROJ-descr001/" data-sigil="workflow">(Show Details)</a>"#,
+            "fa-check",
+            "fa-tag",
+        ],
+    )
+    .await;
+    // Other transactions are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_project`.project_transaction (id, phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-PROJ-image001', '{BOB_PHID}', 'PHID-PROJ-alpha', 'public', \
+               '{BOB_PHID}', NULL, 0, 'project:image', 'null', '\"PHID-FILE-x\"', \
                '{{\"source\":\"web\"}}', '{{}}', {NOW}, {NOW})"
         ))
         .await;

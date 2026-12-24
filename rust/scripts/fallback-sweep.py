@@ -710,8 +710,10 @@ def project_requests():
     projects = query(
         "SELECT p.id, p.phid, p.name, p.icon, p.color, p.viewPolicy, p.editPolicy, "
         "p.joinPolicy, p.status, "
-        "(SELECT s.slug FROM phabricator_project.project_slug s WHERE s.projectPHID = p.phid "
-        "ORDER BY s.id LIMIT 1), "
+        # The form's hashtags: all but the primary one.
+        "(SELECT GROUP_CONCAT(s.slug ORDER BY s.id SEPARATOR ', ') "
+        "FROM phabricator_project.project_slug s WHERE s.projectPHID = p.phid "
+        "AND s.slug != IFNULL(p.primarySlug, '')), "
         "(SELECT e.dst FROM phabricator_project.edge e WHERE e.src = p.phid AND e.type = 13 "
         "ORDER BY e.dateCreated, e.seq LIMIT 1), "
         "(SELECT e.dst FROM phabricator_project.edge e WHERE e.src = p.phid AND e.type = 49 "
@@ -784,7 +786,9 @@ def project_requests():
         ]
         requests += [("write", f"{kind} post", path, data) for kind, path, data in writes]
     requests = [("read", kind, path, data) for kind, path, data in read] + requests
-    slugs = [slug for (*_, slug, _m, _w, _d) in projects if slug not in (None, "NULL")]
+    slugs = [slug for (slug,) in query(
+        "SELECT primarySlug FROM phabricator_project.project WHERE primarySlug IS NOT NULL "
+        "ORDER BY id")]
     phids = [p[1] for p in projects]
     calls = [
         ("project.search slugs", "project.search", {"constraints": {"slugs": slugs[:5]}}),
