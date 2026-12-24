@@ -84,6 +84,15 @@ pub fn now() -> i64 {
         })
 }
 
+/// A 413 (a body over its route's limit) as a fallback, which nginx
+/// replays against PHP with the body it buffered.
+async fn too_large_to_php(response: Response) -> Response {
+    if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return fallback_response("bodies over the route's limit");
+    }
+    response
+}
+
 /// The service's routes.
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -91,21 +100,25 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/{method}",
             // `buildRequest()` clears the submit cookie of Conduit calls too.
-            routing::any(conduit).layer(axum::middleware::from_fn(
-                phab_web::cookies::ephemeral::<AppState>,
-            )),
+            // Up to PHP's `post_max_size` for `file.upload` and
+            // `file.uploadchunk` (4 MiB chunks) of moz-phab and arc.
+            routing::any(conduit)
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+                .layer(axum::middleware::from_fn(
+                    phab_web::cookies::ephemeral::<AppState>,
+                )),
         )
         .merge(phab_web::router::<AppState>())
         // The web pages' error pages load the chrome with it.
         .layer(axum::Extension(Arc::clone(&state)))
         .layer(RequestDecompressionLayer::new())
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
-        // Extractors (`Bytes`, forms) default to 2 MiB, which refused
-        // moz-phab's `file.upload` of a binary of a few MiB and every
-        // 4 MiB chunk of `file.uploadchunk` and of drag and drop uploads
-        // with a 413 nginx doesn't replay: PHP takes up to its
-        // `post_max_size` (32M).
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        // Extractors (`Bytes`, forms) keep axum's 2 MiB, so that bodies
+        // buffered before authentication stay small, except Conduit and
+        // the upload routes, which take up to PHP's `post_max_size`
+        // (32M). A body over its route's limit (a 413, which nginx
+        // doesn't replay) goes to PHP instead, which takes it.
+        .layer(axum::middleware::map_response(too_large_to_php))
         // 503 rather than 504, which nginx would replay against PHP.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::SERVICE_UNAVAILABLE,

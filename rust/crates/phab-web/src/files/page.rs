@@ -432,6 +432,9 @@ pub(crate) async fn render<S: WebState>(
     {
         return Err(PageError::Fallback("storage Rust doesn't describe"));
     }
+    if storage.engine == ENGINE_CHUNKS && file.byte_size > MAX_CHUNKED_BYTES {
+        return Err(PageError::Fallback("large chunked files"));
+    }
     let data = storage.load_data(database).await.map_err(method_error)?;
     // The "Chunks" tab of a chunked file.
     let chunks = if storage.engine == ENGINE_CHUNKS {
@@ -715,3 +718,8 @@ pub(crate) async fn render<S: WebState>(
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }
+
+/// Chunked files Rust reads whole for their page and documents: larger
+/// ones go to PHP, whose `memory_limit` bounds each request, rather than
+/// into the shared process's memory.
+pub(crate) const MAX_CHUNKED_BYTES: u64 = 16 * 1024 * 1024;

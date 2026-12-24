@@ -564,6 +564,9 @@ async fn load_data<S: WebState>(state: &S, file: &File) -> Result<Vec<u8>, PageE
     if storage.engine != ENGINE_BLOB && storage.engine != ENGINE_CHUNKS {
         return Err(PageError::Fallback("files outside MySQL"));
     }
+    if storage.engine == ENGINE_CHUNKS && file.byte_size > super::page::MAX_CHUNKED_BYTES {
+        return Err(PageError::Fallback("large chunked files"));
+    }
     storage.load_data(database).await.map_err(method_error)
 }
 
@@ -600,6 +603,9 @@ pub(crate) async fn render_response<S: WebState>(
         || storage.format != files::storage::FORMAT_RAW
     {
         return Err(PageError::Fallback("storage Rust doesn't describe"));
+    }
+    if storage.engine == ENGINE_CHUNKS && file.byte_size > super::page::MAX_CHUNKED_BYTES {
+        return Err(PageError::Fallback("large chunked files"));
     }
     let data = storage.load_data(database).await.map_err(method_error)?;
     let kind = Kind::of(file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;

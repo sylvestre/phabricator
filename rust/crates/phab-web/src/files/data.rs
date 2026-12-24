@@ -330,6 +330,10 @@ async fn serve<S: WebState>(
     if range.is_some() && storage.engine == ENGINE_CHUNKS {
         return Err("a range of a chunked file");
     }
+    // Read whole here: large chunked files go to PHP, which streams them.
+    if storage.engine == ENGINE_CHUNKS && file.byte_size > super::page::MAX_CHUNKED_BYTES {
+        return Err("large chunked files");
+    }
     let mut data = storage
         .load_data(database)
         .await

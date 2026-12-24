@@ -2,7 +2,12 @@
 
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::{Router, routing};
+
+/// Bodies of the upload routes: PHP's `post_max_size` (32M), for the
+/// 4 MiB chunks of drag and drop uploads; other routes keep axum's 2 MiB.
+const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 use crate::state::WebState;
 use crate::{
@@ -506,14 +511,19 @@ fn file_routes<S: WebState>() -> Router<Arc<S>> {
             "/file/edit/{id}/",
             routing::get(files::edit::<S>).post(files::edit::<S>),
         )
-        .route("/file/dropupload/", routing::any(files::drop_upload::<S>))
+        .route(
+            "/file/dropupload/",
+            routing::any(files::drop_upload::<S>).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+        )
         .route(
             "/file/thread/{phid}/",
             routing::get(files::thread::<S>).post(files::thread::<S>),
         )
         .route(
             "/file/upload/",
-            routing::get(files::upload::<S>).post(files::upload::<S>),
+            routing::get(files::upload::<S>)
+                .post(files::upload::<S>)
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
         .route(
             "/file/uploaddialog/",
