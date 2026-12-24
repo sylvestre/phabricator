@@ -319,9 +319,11 @@ fn might_jump(query: &str) -> bool {
     if query.starts_with(['@', '#']) || query.starts_with("PHID-") {
         return true;
     }
-    // `S1`, `B12`, `H3`, `F4`, `W5`, `E6`, `R7`, `D0`...
+    // `S1`, `B12`, `H3`, `F4`, `W5`, `E6`, `R7`, `D0`: the monograms of
+    // the PHID types Mozilla's applications have (`F` is case-sensitive);
+    // other letters name nothing.
     if let [first, rest @ ..] = bytes
-        && first.is_ascii_alphabetic()
+        && (b"BbDdEeHhRrSsWwF".contains(first))
         && !rest.is_empty()
         && rest.iter().all(u8::is_ascii_digit)
     {
@@ -964,6 +966,10 @@ mod tests {
             "uxyz",
             "D1 crash",
             "Firefox 120",
+            "T1",
+            "P1",
+            "Q12",
+            "f5x",
         ] {
             assert!(!might_jump(query), "{query}");
         }
