@@ -956,3 +956,17 @@ Relecture indépendante de `git diff a5d4f3b0a9...6e2d21ee0e -- rust/crates` : r
 - **Champs** : le contenu du commentaire est celui de l'édition et de ses commentaires en ligne, chargés avec `authorPHID` = l'acteur ; jamais les brouillons des autres.
 - **Pages** : webhooks, règles et plans des transcriptions passent par les handles du lecteur (« Restricted » sans lien sinon). Aucun SQL construit depuis la requête ; rien de nouveau pour les visiteurs.
 - **Basse, corrigée** : deux éditions simultanées qui déclenchent le même drapeau personnel faisaient échouer la seconde sur la clé unique `(ownerPHID, objectPHID)` ; PHP attrape `AphrontDuplicateKeyQueryException`. La clé en double est maintenant ignorée (InnoDB n'annule que l'instruction), l'édition continue.
+
+## Ajouts du 24 décembre, fin de Harbormaster (`wip/harbormaster-tail`)
+
+Fichiers : `rust/crates/phab-web/src/harbormaster/{phabricator,plan,forms,step,step_forms}.rs`, `timeline_ajax.rs`, `phui/views.rs` (`form_errors` sans titre), `herald/webhook_page.rs` (noms de politiques partagés), `rust/crates/apps/harbormaster/src/web.rs` (`step()`, `plan_view_policy()`, `step_plan_view_policy()`) ; test `tests/styles.rs` `harbormaster_histories_render_in_the_phabricator_style` ; `scripts/seed-harbormaster-tail.py`, `parity/ajax/harbormaster-show-older.json`.
+
+- **Lecture seule** : rien n'est écrit, aucune requête sortante ; les étapes HTTP ne sont toujours exécutées que par le worker de PHP.
+- **Chronologies** des constructions et des buildables : chargées par `harbormaster::transactions()` après que la construction ou le buildable est visible (la construction l'est par son buildable, le buildable par son objet, comme `willFilterPage()`) ; le filtre `PhuiTimeline` garde ses refus (commentaires, auteurs qui ne sont pas des utilisateurs, dont l'application de Harbormaster quand une commande n'a pas d'auteur, sources inhabituelles, transactions silencieuses ou MFA). « Show Older Changes » d'un buildable exige un spectateur connecté, comme la page ; un objet qui ne se charge pas va à PHP.
+- **Titres de politiques** : seulement les politiques globales et personnalisées, par leur nom (`policy_title_name`), jamais le contenu d'une politique personnalisée ; les autres vont à PHP.
+- **Étapes d'autres implémentations** : aucun réglage n'est dessiné (elles n'en ont pas ; une ligne `details` qui en contiendrait quand même, par exemple une URI ou un secret, n'est pas affichée, testé). Les réglages HTTP restent ceux que PHP montre ; pas de champ d'identifiants.
+- **Cibles d'étapes supprimées** ou que le spectateur ne voit pas : la note de PHP, sans la description de l'étape.
+- **Plans invisibles** : `step()` distingue maintenant une étape inexistante (404) d'une étape dont le plan est invisible (`Lookup::Denied`), comme `executeOne()` qui lève l'exception du plan depuis `willFilterPage()`. L'exception « Restricted Build Plan » n'expose que l'explication opaque de la politique de vue (« Administrators can take this action. », un projet sans son nom), comme PHP ; ni le nom du plan ni celui de l'étape. Un plan dont la ligne a disparu reste un 404. Les plans automatiques (politique la plus ouverte) ne sont jamais refusés.
+- **Visiteurs** : aucune route nouvelle ; leurs pages sont celles d'avant (l'Ajax d'un buildable exige une connexion comme sa page).
+
+Pas de question ouverte.

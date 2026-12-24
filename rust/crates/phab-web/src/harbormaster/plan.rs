@@ -190,6 +190,31 @@ pub(crate) fn plan_controller() -> crate::error_pages::Controller {
         .with_crumb("Build Plans", Some("/harbormaster/plan/"))
 }
 
+/// The policy exception of the plan `id` the viewer can't see
+/// (`executeOne()` of `HarbormasterBuildPlanQuery`), or of the plan of the
+/// step `id` (`HarbormasterBuildStepQuery` raises its plan's from
+/// `willFilterPage()`): "Restricted Build Plan", with its view policy and
+/// no special rule. A step whose plan's row is gone is PHP's 404.
+pub(crate) async fn view_rejection<S: WebState>(
+    state: &S,
+    request: &phab_conduit::ApiRequest<'_>,
+    (id, of_step): (i64, bool),
+) -> PageError {
+    let policy = if of_step {
+        harbormaster::step_plan_view_policy(request, id).await
+    } else {
+        harbormaster::plan_view_policy(request, id).await
+    };
+    match policy {
+        Ok(Some(policy)) => {
+            crate::error_pages::view_rejection(state, "Build Plan", &policy, &[], plan_controller())
+                .await
+        }
+        Ok(None) => PageError::NotFound,
+        Err(error) => super::method_error(error),
+    }
+}
+
 /// The policy exception of a plan the viewer can't edit, titled after its
 /// handle ("Plan <id> <name>"), with the rules of
 /// `HarbormasterBuildPlanPolicyCodex`, active unless the plan runs
@@ -787,7 +812,9 @@ pub(crate) async fn show<S: WebState>(
     {
         Lookup::Visible(plan) => plan,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state.as_ref(), &request, (id, false)).await);
+        }
     };
     let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
         .await

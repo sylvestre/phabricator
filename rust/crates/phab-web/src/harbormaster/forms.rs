@@ -381,7 +381,9 @@ async fn editable_plan<S: WebState>(
     {
         Lookup::Visible(plan) => plan,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, false)).await);
+        }
     };
     let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
         .await
@@ -1381,7 +1383,9 @@ pub(crate) async fn plan_run<S: WebState>(
     {
         Lookup::Visible(plan) => plan,
         Lookup::Missing => return Err(PageError::NotFound),
-        Lookup::Denied => return Err(PageError::PolicyDenied),
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, false)).await);
+        }
     };
     // `assertHasRunCapability()`.
     if !super::plan::can_run_without_edit_capability(&plan) {
@@ -1687,7 +1691,11 @@ async fn step_delete_dialog<S: WebState>(
         .map_err(method_error)?
     {
         Lookup::Visible(step) => step,
-        Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
+        Lookup::Missing => return Err(PageError::NotFound),
+        // PHP's policy exception of its plan.
+        Lookup::Denied => {
+            return Err(super::plan::view_rejection(state, &request, (id, true)).await);
+        }
     };
     // The step has the policies of its plan.
     let plan = harbormaster::plans_by_phid(&request, std::slice::from_ref(&step.plan_phid))

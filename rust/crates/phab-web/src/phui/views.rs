@@ -2018,8 +2018,8 @@ pub(crate) struct ObjectBox<'a> {
     /// `PHUIInfoView` of errors after the info view.
     pub(crate) validation_errors: Vec<String>,
     /// `setFormErrors()`: errors under a title, in a `PHUIInfoView` after
-    /// the info view.
-    pub(crate) form_errors: Option<(String, Vec<String>)>,
+    /// the info view (no title: `None`).
+    pub(crate) form_errors: Option<(Option<String>, Vec<String>)>,
     pub(crate) children: Render<'a>,
     pub(crate) object_list: Option<ObjectList>,
     /// `newTailButton()`: grey buttons after the list.
@@ -2174,7 +2174,7 @@ impl ObjectBox<'_> {
                 content.push_str(&super::layout::info_list_titled(
                     resources,
                     "error",
-                    Some(title),
+                    title.as_deref(),
                     errors,
                 ));
             }

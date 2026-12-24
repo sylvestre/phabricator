@@ -1348,7 +1348,7 @@ pub(crate) fn render_saved<S: WebState>(
         ));
         search_box.children = results;
         if failed {
-            search_box.form_errors = Some(("Query Errors".to_owned(), saved.query_errors));
+            search_box.form_errors = Some((Some("Query Errors".to_owned()), saved.query_errors));
         }
     } else {
         search_box.children = form;

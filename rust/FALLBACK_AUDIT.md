@@ -548,6 +548,35 @@ What stays PHP's, and why: "Add comment" (a second editor run inside the first, 
 
 Evidence: `parity/writes/herald-tail.json`, 31 scenarios (rules inserted per scenario, every effect and forbidding above, alice's personal rules), 31 same, none left to PHP, task rows and order compared; page-compare after `seed-herald-tail.py` (rules H201–H208, transcripts 9001–9006 of D50's edits): the 16 pages of `HERALD_TAIL_PAGES`, same as admin and alice.
 
+## Harbormaster's tail (`wip/harbormaster-tail`)
+
+From `rust-port` 63b56166af. Real data first: the dump's Harbormaster rows are the development seeds, not Mozilla's CI: 1 plan ("Try Build", view All Users, edit Administrators, no behavior set), 2 HTTP request steps (`ci.example.test`, step 2 depending on step 1), buildables B1 and B2 (diffs of D52 and D53, failed), 2 builds of generation 0, 4 targets, 2 archived logs, 2 URI artifacts, 4 build messages, 4 lint and 12 unit messages; plan transactions only of its creation, 12 step transactions, **no** build or buildable transaction. So the census came from the code and the sweep: `fallback-sweep.py` gained `harbormaster()` (lists, plans and their behavior dialogs, step creation forms, steps, builds and their commands and generations, buildables, unit results, logs and their renderings).
+
+What production hits that the dump hides, ranked: (1) a build page once its build has any transaction (every restart, by a user or by CI's `harbormaster.sendmessage`, writes one through the build worker), and a buildable page once a user restarted, paused or resumed its builds from it; (2) plan pages once a plan was disabled, had a behavior, view or edit policy changed; (3) step pages of steps other than HTTP requests ("Abort Older Builds", "Wait for Previous", arc lint and unit); (4) build pages with a target of a step deleted since; (5) plans an administrator restricted, and their steps.
+
+| | Before | After |
+|---|---|---|
+| Harbormaster sites (`fallback-sites.py`) | 195 | 197 |
+| other / not ported / visibility | 75 / 22 / 23 | 71 / 27 / 22 |
+| sweep, alice + admin + emilio (seeded copy, 116 URLs) | 21 of 264 requests (88 URLs, unseeded) | 34 of 348 requests: log renderings and behavior dialogs asked as pages, a saved query, the create form for non-creators |
+| `HARBORMASTER_TAIL_PAGES` after `seed-harbormaster-tail.py` | build and buildable pages and plan 2 left to PHP | as admin, plan 2's behavior dialog asked as a page; none as alice |
+
+Ported (`phab-web/src/harbormaster/phabricator.rs`, `timeline_ajax.rs`, `apps/harbormaster/src/web.rs`):
+
+1. **Build timelines**: the build worker's `message/restart`, `abort`, `pause`, `resume`, by the message's author (those by the application, for a message without one, stay PHP's), and their "Show Older Changes".
+2. **Buildable timelines**: `harbormaster:buildable:command` (restart, resume, pause, abort), and their older events (logged-in viewers, like the page).
+3. **Plan titles**: `harbormaster:status`, `behavior` (PHP's behavior and option names, unknown values raw), view and edit policies (global and custom ones; those set at creation hidden or "created this object with...").
+4. **Steps of other implementations**: their page (no setting: they have none), older events.
+5. **Targets of deleted steps** (or steps the viewer can't see): PHP's form error "This build step has since been deleted on the build plan.  Some information may be omitted." and no description.
+6. **Plans the viewer can't see**, and their steps (`HarbormasterBuildStepQuery` raises the plan's exception from `willFilterPage()`): "Restricted Build Plan" with the plan's view policy, on the plan, edit, behavior, disable, run, step add and creation, step view, edit and delete pages. Headers of plans for administrators or no one.
+7. The 404 of a build's generation outside its runs requires `harbormaster-css` like PHP's.
+
+Sites: 195 → 197: the broad "a Harbormaster timeline with transactions", "build steps of other implementations", "targets of deleted steps" and the header's policy guard went; narrow guards came (a build, buildable or plan transaction or command not ported, an unusual behavior value, a showolder object which doesn't load).
+
+What stays PHP's, and why: comments in Harbormaster timelines (Rust doesn't write them); build plan policies, tags and subscribers over Conduit (`harbormaster.buildplan.edit` view/edit types: writes, PHP's editor); the plan creation form for viewers who can't create plans (a capability exception); behavior dialogs and log renderings asked as pages rather than workflows; log views with a line range (nginx doesn't route them); HTTP request steps never run in Rust (the worker hands builds which act to PHP).
+
+Evidence: `HARBORMASTER_TAIL_PAGES` (`page-compare.py --viewer-pages harbormaster-tail`, after `seed-harbormaster-tail.py`, which writes through PHP: behaviors, status, policies, a new admin-only plan, steps of two other implementations, step 2 deleted, B1's builds restarted from the buildable, build 2's commands, build 1's 111-transaction timeline): 33 pages, same as alice, same as admin but plan 2's behavior dialog asked as a page (PHP's); `parity/ajax/harbormaster-show-older.json` (7 requests: 5 same, 2 left to PHP: an unknown build, a cursor outside the timeline).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

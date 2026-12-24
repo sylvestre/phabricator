@@ -109,9 +109,23 @@ pub async fn log(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Log>, Metho
     one(request, id).await
 }
 
-/// The build step with this ID (`HarbormasterBuildStepQuery::withIDs()`).
+/// The build step with this ID (`HarbormasterBuildStepQuery::withIDs()`):
+/// a step whose plan the viewer can't see is [`Lookup::Denied`], as
+/// `executeOne()` raises the plan's policy exception from
+/// `willFilterPage()` (its object query inherits the raising).
 pub async fn step(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Step>, MethodError> {
-    one(request, id).await
+    match one(request, id).await? {
+        Lookup::Missing => {
+            let rows: Vec<Step> =
+                storage::load_where(&request.context.database, "id", &[id.to_string()]).await?;
+            Ok(if rows.is_empty() {
+                Lookup::Missing
+            } else {
+                Lookup::Denied
+            })
+        }
+        found => Ok(found),
+    }
 }
 
 /// The build targets with these PHIDs the viewer can see.
@@ -163,6 +177,39 @@ pub async fn plan(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Plan>, Met
         .await?
         .pop()
         .map_or(Lookup::Denied, Lookup::Visible))
+}
+
+/// The view policy of the plan `id`, as stored, if there is such a row:
+/// what explains a [`Lookup::Denied`] of [`plan()`] (an autoplan, which
+/// has the most open policy, is never denied).
+pub async fn plan_view_policy(
+    request: &ApiRequest<'_>,
+    id: i64,
+) -> Result<Option<String>, MethodError> {
+    let rows: Vec<Plan> =
+        storage::load_where(&request.context.database, "id", &[id.to_string()]).await?;
+    Ok(rows.into_iter().next().map(|plan| plan.view_policy))
+}
+
+/// [`plan_view_policy()`] of the plan of the step `id`, for a
+/// [`Lookup::Denied`] of [`step()`]: `None` when the plan's row is gone
+/// too (PHP's 404).
+pub async fn step_plan_view_policy(
+    request: &ApiRequest<'_>,
+    id: i64,
+) -> Result<Option<String>, MethodError> {
+    let steps: Vec<Step> =
+        storage::load_where(&request.context.database, "id", &[id.to_string()]).await?;
+    let Some(step) = steps.into_iter().next() else {
+        return Ok(None);
+    };
+    let plans: Vec<Plan> = storage::load_where(
+        &request.context.database,
+        "phid",
+        &[step.plan_phid.as_str().to_owned()],
+    )
+    .await?;
+    Ok(plans.into_iter().next().map(|plan| plan.view_policy))
 }
 
 /// A page of a list, newest first, and the cursor of the next one.

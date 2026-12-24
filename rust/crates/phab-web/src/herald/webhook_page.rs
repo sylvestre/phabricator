@@ -56,7 +56,7 @@ fn status_spec(status: &str) -> Result<(&'static str, &'static str, &'static str
 
 /// The icon and name of a global or custom policy
 /// (`PhabricatorPolicy::getShortName()`, as the header shows it).
-pub(super) fn policy_icon_name(policy: &str) -> Result<(&'static str, &'static str), PageError> {
+pub(crate) fn policy_icon_name(policy: &str) -> Result<(&'static str, &'static str), PageError> {
     Ok(match policy {
         "public" => ("fa-globe", "Public"),
         "users" => ("fa-users", "All Users"),
@@ -73,7 +73,11 @@ pub(super) fn policy_icon_name(policy: &str) -> Result<(&'static str, &'static s
 
 /// `renderPolicyName()` of a global or custom policy in a policy
 /// transaction's title (`old` or `new`).
-fn policy_title_name(policy: &Value, state: &str, phid: &Phid) -> Result<String, PageError> {
+pub(crate) fn policy_title_name(
+    policy: &Value,
+    state: &str,
+    phid: &Phid,
+) -> Result<String, PageError> {
     let policy = policy
         .as_str()
         .ok_or(PageError::Fallback("an unusual policy transaction"))?;

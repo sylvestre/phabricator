@@ -19,7 +19,9 @@ lists; then the pages real users reach from those (`widened()`: changeset
 comparisons and raw files, the revisions' raw diffs, every comparison of
 their history tables and each diff's changeset list, the pages of Git working copies and of their
 commits and paths, Herald transcripts' side pages, users' activity log
-entries, "Manage" pages and profile links). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
+entries, "Manage" pages and profile links), and Harbormaster's own pages
+(`harbormaster()`: lists, plans and their behavior dialogs, steps, builds
+and their commands, buildables, unit results, logs). Each is asked of the Rust service directly (`PHAB_COMPARE_RUST`),
 from the copy's nginx container (`PHAB_COMPARE_NGINX`) as nginx asks it
 with `phab_ui=rust`, so PHP isn't needed: an answer with
 `X-Phab-Style: phabricator` is Rust's page; a `421` names its reason in
@@ -206,7 +208,64 @@ def pages():
     kinds["feed story"] = [f"/feed/{key}/" for (key,) in query(
         "SELECT chronologicalKey FROM phabricator_feed.feed_storydata ORDER BY id")]
     widened(kinds, revisions, users)
+    harbormaster(kinds)
     return kinds
+
+
+def harbormaster(kinds):
+    """Harbormaster's pages for every object of the copy
+    (`PhabricatorHarbormasterApplication::getRoutes()`): each plan (its
+    page, edit form, behaviors' and run dialogs, the step list), each
+    step (its page, edit form, deletion dialog), each build (its page and
+    its runs, each command's dialog), each buildable's commands, each log
+    (its page, a line range, its fragments and download), the unit and
+    lint pages of each buildable, and the lists with their builtin
+    queries. Only GETs: the dialogs of commands are drawn, not posted."""
+    hm = "phabricator_harbormaster"
+    kinds["harbormaster lists"] = [
+        "/harbormaster/query/all/", "/harbormaster/build/", "/harbormaster/build/query/all/",
+        "/harbormaster/build/query/initiated/", "/harbormaster/build/query/waiting/",
+        "/harbormaster/build/query/active/", "/harbormaster/build/query/completed/",
+        "/harbormaster/build/query/failed/", "/harbormaster/plan/query/all/",
+        "/harbormaster/plan/query/active/", "/harbormaster/plan/edit/",
+        "/harbormaster/plan/edit/form/default/", "/harbormaster/step/add/",
+        "/harbormaster/step/edit/", "/harbormaster/step/delete/"]
+    plans = [p for (p,) in query(f"SELECT id FROM {hm}.harbormaster_buildplan ORDER BY id")]
+    kinds["harbormaster plan"] = [page for p in plans for page in (
+        f"/harbormaster/plan/{p}/", f"/harbormaster/plan/edit/{p}/",
+        f"/harbormaster/plan/disable/{p}/", f"/harbormaster/plan/run/{p}/",
+        f"/harbormaster/step/add/{p}/",
+        f"/harbormaster/plan/behavior/{p}/hold-drafts/",
+        f"/harbormaster/plan/behavior/{p}/restartable/",
+        f"/harbormaster/plan/behavior/{p}/runnable/",
+        f"/harbormaster/plan/behavior/{p}/buildable/",
+        f"/harbormaster/plan/behavior/{p}/arc-land/",
+        f"/harbormaster/step/new/{p}/HarbormasterHTTPRequestBuildStepImplementation/",
+        f"/harbormaster/step/new/{p}/HarbormasterAbortOlderBuildsBuildStepImplementation/",
+        f"/harbormaster/step/new/{p}/HarbormasterWaitForPreviousBuildStepImplementation/")]
+    steps = [s for (s,) in query(f"SELECT id FROM {hm}.harbormaster_buildstep ORDER BY id")]
+    kinds["harbormaster step"] = [page for s in steps for page in (
+        f"/harbormaster/step/view/{s}/", f"/harbormaster/step/edit/{s}/",
+        f"/harbormaster/step/delete/{s}/")]
+    builds = query(f"SELECT id, buildGeneration FROM {hm}.harbormaster_build ORDER BY id")
+    kinds["harbormaster build"] = [page for b, generation in builds for page in (
+        f"/harbormaster/build/{b}/", f"/harbormaster/build/{b}/{generation}/",
+        *(f"/harbormaster/build/{action}/{b}/" for action in (
+            "pause", "resume", "restart", "abort")),
+        f"/harbormaster/build/restart/{b}/buildable/")]
+    buildables = [b for (b,) in query(
+        f"SELECT id FROM {hm}.harbormaster_buildable ORDER BY id")]
+    kinds["harbormaster buildable"] = [page for b in buildables for page in (
+        f"/harbormaster/unit/{b}/", f"/harbormaster/lint/{b}/",
+        *(f"/harbormaster/buildable/{b}/{action}/" for action in (
+            "pause", "resume", "restart", "abort")))]
+    kinds["harbormaster unit"] = [f"/harbormaster/unit/view/{u}/" for (u,) in query(
+        f"SELECT id FROM {hm}.harbormaster_buildunitmessage ORDER BY id")]
+    kinds["harbormaster log"] = [page for (log,) in query(
+        f"SELECT id FROM {hm}.harbormaster_buildlog ORDER BY id") for page in (
+        f"/harbormaster/log/view/{log}/", f"/harbormaster/log/view/{log}/$2-4",
+        f"/harbormaster/log/view/{log}/$3", f"/harbormaster/log/render/{log}/",
+        f"/harbormaster/log/render/{log}/$2-4", f"/harbormaster/log/download/{log}/")]
 
 
 def git(path, *args):

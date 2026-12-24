@@ -20,7 +20,7 @@ mod search;
 mod test_console;
 mod transcript;
 mod webhook_edit;
-mod webhook_page;
+pub(crate) mod webhook_page;
 mod webhook_search;
 mod webhook_view;
 mod webhooks;
