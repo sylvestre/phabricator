@@ -5,8 +5,9 @@
 //!
 //! Ported: stories about projects (`PhabricatorProjectTransaction`) and
 //! applications (`PhabricatorApplicationApplicationTransaction`), whose
-//! modular transaction types never hide themselves. Stories about other
-//! objects are left to PHP.
+//! modular transaction types never hide themselves, and stories about
+//! commits, which [`story::load_visible()`] filters as it filters those of
+//! revisions. Stories about other objects are left to PHP.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -104,8 +105,8 @@ impl Kind {
 
 /// A story the page holds, in order.
 enum Slot {
-    /// About a revision: `story::load_visible()` decides.
-    Revision(u64),
+    /// About a revision or a commit: `story::load_visible()` decides.
+    Loaded(u64),
     /// About a project or an application.
     Other(Box<StoryRow>, Kind, Phid, Vec<Phid>),
 }
@@ -114,7 +115,9 @@ enum Slot {
 enum Parsed {
     /// No transactions: never visible.
     Hidden,
-    Revision,
+    /// About a revision or a commit, which [`story::load_visible()`]
+    /// filters.
+    Loaded,
     Other(Kind, Phid, Vec<Phid>),
 }
 
@@ -139,11 +142,11 @@ fn parse(row: &StoryRow) -> Result<Parsed> {
         Some(Value::String(phid)) if php::is_truthy_str(phid) => phid.clone(),
         _ => return Err(Fail::Unsupported("feed story without a usable object")),
     };
-    if object.starts_with("PHID-DREV-") {
-        return Ok(Parsed::Revision);
+    if object.starts_with("PHID-DREV-") || object.starts_with("PHID-CMIT-") {
+        return Ok(Parsed::Loaded);
     }
     let kind = Kind::of(&object).ok_or(Fail::Unsupported(
-        "feed story about objects other than revisions, projects and applications",
+        "feed story about objects other than revisions, commits, projects and applications",
     ))?;
     if !transactions
         .iter()
@@ -435,7 +438,7 @@ pub(super) async fn filter(
 ) -> Result<Vec<VisibleStory>> {
     let context = request.context;
     let mut slots = Vec::new();
-    let mut revision_rows = Vec::new();
+    let mut loaded_rows = Vec::new();
     for row in rows {
         // Classes which don't exist (or aren't feed stories) don't load.
         if !row.story_type.eq_ignore_ascii_case(TRANSACTION_STORY) {
@@ -443,23 +446,23 @@ pub(super) async fn filter(
         }
         match parse(&row)? {
             Parsed::Hidden => {}
-            Parsed::Revision => {
-                slots.push(Slot::Revision(row.id));
-                revision_rows.push(row);
+            Parsed::Loaded => {
+                slots.push(Slot::Loaded(row.id));
+                loaded_rows.push(row);
             }
             Parsed::Other(kind, object, phids) => {
                 slots.push(Slot::Other(Box::new(row), kind, object, phids));
             }
         }
     }
-    let mut revisions: HashMap<u64, VisibleStory> = if revision_rows.is_empty() {
+    let mut loaded: HashMap<u64, VisibleStory> = if loaded_rows.is_empty() {
         HashMap::new()
     } else {
         story::load_visible(
             &context.database,
             &context.config,
             &Viewer::omnipotent(),
-            revision_rows,
+            loaded_rows,
             request.now,
             Unported::Fail,
         )
@@ -472,8 +475,8 @@ pub(super) async fn filter(
     let mut visible = Vec::new();
     for slot in slots {
         match slot {
-            Slot::Revision(id) => {
-                if let Some(story) = revisions.remove(&id) {
+            Slot::Loaded(id) => {
+                if let Some(story) = loaded.remove(&id) {
                     visible.push(story);
                 }
             }

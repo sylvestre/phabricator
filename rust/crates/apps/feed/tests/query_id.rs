@@ -567,7 +567,8 @@ async fn renders_stories_as_text() {
                 "objectPHID": "PHID-DREV-open",
                 "text": "Unknown Object (User) accepted D1: a.",
             }],
-            "cursor": {"limit": "1", "after": "1", "before": null},
+            // max(1, "1") returns the integer.
+            "cursor": {"limit": 1, "after": "1", "before": null},
         })
     );
     test_db
