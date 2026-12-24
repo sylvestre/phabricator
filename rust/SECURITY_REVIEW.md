@@ -970,3 +970,7 @@ Fichiers : `rust/crates/phab-web/src/dashboards/phui_panels.rs`, `revision_list.
 - **Éléments sans contenu** : la vue vide ne dépend que du type de l'élément, déjà résolu avec la politique du spectateur (les éléments d'applications qu'il ne voit pas restent cachés).
 
 Pas de question ouverte.
+
+**Suites de la relecture de `wip/dashboards-tail`** (deux points bas, corrigés) :
+- Panneaux de requête des flags : seule la requête intégrée `all` est dessinée par Rust ; les requêtes enregistrées (filtres de couleur et de groupe) vont à PHP. Toute clé de requête qui n'est pas faite de lettres, chiffres, `-` et `_` va à PHP avant qu'un URI « View All Results » ne soit construit (plus de chemin arbitraire du même site choisi par l'auteur du panneau).
+- Formulaires intégrés enregistrés : comptés comme intégrés seulement avec la politique la plus ouverte de l'installation (`getMostOpenPolicy()` : « public » quand `policy.allow-public` est actif, « users » sinon) ; une copie restreinte aux utilisateurs sur une installation publique va à PHP, qui montre « (Restricted/Invalid Form) » aux visiteurs. Tests : `dashboard_pages_render_in_the_phabricator_style`, `stored_builtin_forms_keep_their_policy_on_public_installs`.
