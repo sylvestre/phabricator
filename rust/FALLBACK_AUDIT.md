@@ -640,6 +640,49 @@ What stays PHP's, and why:
 - Renamed or restricted builtin forms.
 - Dashboard and panel edit transactions, which no census request hit on the dump or the seeded copy, so nothing was ported without evidence.
 
+## Dashboards, panels and menus, second pass (`wip/dashboards-tail-2`)
+
+From `rust-port` 989fc4875a. The dump still has no dashboard, panel or portal; what real users reach is the home menu's 20 global items (and `portal.search`, 414 calls in the call log, already Rust's). The census is `fallback-sweep.py --dashboards` as before, on a fresh copy of the dump and after `seed-wide-dashboards.php` (which now also seeds three panels edited after their creation, W83-W85).
+
+Before (`rust-port` 989fc4875a, fresh fab65):
+
+| | URLs / requests | left to PHP |
+|---|---|---|
+| real data (4 viewers) | 192 / 768 | 6 requests (3 URLs): the builtin home item `/home/menu/view/3/` 4 ("menu items other than dashboards"), the edit forms of the Diviner and Pholio application items 2 ("applications not ported") |
+| seeded | 608 / 2344 | 247: "the results of query panels" 216 (Herald rules W31-W36, notifications W63-W66, identities W67-W68, webhooks W69-W72, portals W73-W74, each as `/W`, its render page and its asynchronous post), "the results of saved queries" 24 (alice's saved commit queries W79, W80), the two item forms 2, the builtin home item 4, "tokens of forms" 1 (alice's favorites form item) |
+
+Ported:
+
+1. **Query panels of five more engines** (`dashboards/phui_panels.rs`), builtin queries, with and without a limit, for logged-in viewers who can use the query's application: Herald rules (`herald::panel_results()`, the rules `HeraldRuleListView` lists, paged in memory as the rule list), webhooks (`herald::webhook_items()`, the list page's loop with the panel's page size), notifications (`notification_search::panel_results()`: the builder's notifications in the `phabricator-notification-list` box, whose CSS the box requires when it renders, without the result view's "Mark All Read", which panels drop; the comments' remarkup numbered first, as on the page), repository identities (`diffusion::identity_search::panel_results()`) and portals (`phabricator::portal_panel_results()`, `visible_page_of()` with the panel's size). "View All Results" as for the other engines.
+2. **Saved commit queries in panels** (`diffusion/commit_list.rs`): the saved query loaded by key and engine (`SavedQuery::load_any`), run as its page runs it (`saved_filters()`), one list; unknown keys and what the page leaves to PHP stay PHP's.
+3. **The builtin home page item** (`PhabricatorHomeProfileMenuItem::newPageContent()`): `/home/menu/view/<id>/` of the home menu's builtin item draws `PHUIHomeView` (`home_page::home_view()`, shared with `/`) and the upload target.
+4. **Item forms' tokens**: an application item whose class PHP doesn't have (Mozilla's install lacks Diviner and Pholio) shows PHP's "Unknown Object (Application)" token; a form item whose key names no result of `PhabricatorEditEngineDatasource` (results are keyed by the form's ID once stored, so `differential.revision/default` names none after the builtin form was saved) shows "Unknown Object (????)". Keys naming a visible form stay PHP's.
+5. **Panel timelines with edits** of query, text and tab panel properties (`query.application`, `search.query`, `search.limit`, `text.text`, `tabs.tabs`): these transaction types have no title of their own, so PHP shows `getTitle()`'s default, "edited this Panel." (developer mode, where PHP names the type, stays PHP's as for every timeline).
+
+After (fresh copies of the same dump, same requests):
+
+| | before | after |
+|---|---|---|
+| real data, requests left to PHP (768, fresh fab69) | 6 (3 URLs) | 0 |
+| seeded, requests left to PHP (2344, fab65) | 247 | 0 |
+
+Evidence:
+
+- `parity/ajax/dashboard-query-panels.json` (164 posts, after the seed): as admin and as alice 164 same, 0 left to PHP, 0 DIFFERENT (124 same before).
+- `page-compare.py --viewer-pages dashboards` (now with `/home/menu/view/3/`, the Diviner and Pholio item forms, alice's favorites form item and W83-W85): on the seeded census copy as admin 200 same / 2 PHP's / 0 (the 302s of project configuration, as before) and as alice 196 / 6 / 0; in the full check on a fresh copy after `seed-herald-tail.py` and the seed, admin 199 / 9 / 0 and alice 193 / 15 / 0 (was 156 / 42 / 0 and 148 / 50 / 0): what remains is the redirects, and the home page, the builtin home item and the feed panels W19-W22, whose feeds hold stories the Herald seed adds that Rust's feed builder doesn't render ("feed stories Rust can't render", the feed's).
+- The dashboard and menu write corpora (17 files, 359 scenarios) on a fresh copy: 358 same, 1 left to PHP (a form key without its separator, PHP's warning), 0 DIFFERENT.
+
+Checks (release build of 09cae8cadc): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1454 / 28 / 0 (1482), web-writes 2340 / 73 / 0 (2413), verdicts == scenarios. page-compare on a fresh fab68: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 457 / 33 / 4 (three home menu pages added); on a fresh public fab69: anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2213 passed / 0 failed (2213 announced), nginx routing ok, fmt and clippy clean.
+
+Sites in `fallback-sites.py`: 232 → 233 (other 84 → 86: "logged out" for the new engines' visitors, the overheating guard moved into `visible_page_of()`; not ported 28 → 27: "applications not ported" of the item form's tokens). The engines' own narrow guards ("rule authors Rust can't render", "query panels of unknown queries") count in Herald and Diffusion.
+
+What stays PHP's, and why:
+
+- Dashboards with tags (the list's `PHUIHandleTagListView` of projects, the page's "Tags" curtain, `core:edge` titles): no dashboard on the dump, and no tag list of project handles drawn by Rust yet.
+- Query panels of engines whose lists Rust doesn't draw as an object list a panel can reuse (files, dashboards, panels, transcripts, activity logs...), saved queries of engines other than Differential and commits, logged-out visitors' panels of most engines, overheated queries (PHP's partial results and "Query Overheated" warning).
+- "Manage Portal", menus without items, the item forms' tokens of real forms, the edit forms of renamed or restricted builtin forms.
+- The rest of the 233 sites: malformed stored properties (tabs, texts, limits, keys), the modern style's own forms and dialogs, workflow and Quicksand variants, read-only installs and invalid CSRF tokens, which neither the dump nor what users make reach.
+
 ## Search, subscriptions and policies: what pages ask (`wip/search-tail`)
 
 From `rust-port` 63b56166af. The sites of this family are guards; what decides is what pages make browsers ask. `fallback-sweep.py --search` enumerates, for alice, admin, emilio and valentin on a fresh copy, the policy dialogs (`/policy/explain/<phid>/<capability>/`, as pages and as workflow requests) of every revision, project, file, Herald rule, repository, commit, diff and application, `/search/handle/`, hovercards as `JX.HovercardList` asks them (one card per request, `cards` as JSON, with the reviewer list's diff or the comment's revision as context), the subscriber lists and typeahead prefixes, then counts how many rendered pages reference each request (policy, subscriber and handle links, `hovercardSpec`, `/typeahead/class/`). `--search-corpus USER` writes the same requests as an `ajax-compare.py` corpus. The dump has 3 policy rows, no saved or named query, no flag, no space, no calendar invitee and only user subscribers: the "saved queries" and "flags" guards are never reached by real data.
@@ -1165,13 +1208,13 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | visibility / policies | 2 | viewers who can't use files or flags (1); revisions of a user the viewer mostly can't see (1) |
 | saved queries | 2 | saved search queries (1); saved query parameters not ported (1) |
 
-### Dashboards and menus (231 sites)
+### Dashboards and menus (233 sites)
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|
-| other | 84 | configured quick-create forms (4); icons not in the icon set (4); configured panel forms (4); the results of query panels (3); configured dashboard forms (2); dashboards with tags (2) |
-| malformed input | 37 | an unusual tab panel (3); query panels with unusual properties (3); nested dashboard panels (2); an unusual text panel (2); tabs which aren't maps (2); posts which aren't edit form posts (2) |
-| not ported | 28 | a dashboard transaction not ported (4); file storage Rust can't describe (3); tokens Rust can't describe (3); search engines Rust doesn't know (2); objects which don't load (2); a panel transaction not ported (2) |
+| other | 86 | configured quick-create forms (4); icons not in the icon set (4); configured panel forms (4); the results of query panels (3); configured dashboard forms (2); dashboards with tags (2) |
+| malformed input | 38 | an unusual tab panel (3); query panels with unusual properties (3); nested dashboard panels (2); an unusual text panel (2); tabs which aren't maps (2); posts which aren't edit form posts (2) |
+| not ported | 27 | a dashboard transaction not ported (4); file storage Rust can't describe (3); tokens Rust can't describe (3); search engines Rust doesn't know (2); objects which don't load (2); a panel transaction not ported (2) |
 | visibility / policies | 19 | objects the viewer can't see (2); panels the viewer can't see (2); policies Rust doesn't set (2); contexts the viewer can't edit (2); query panels of applications the viewer can't use (1); panels the viewer can't edit (1) |
 | Ajax / workflow | 16 | a workflow request (5); the dialog choosing a panel (3); workflow posts with Rust's own input (2); add dialogs without a panel (2); the rename dialog (1); an Ajax request without its parents (1) |
 | saved queries | 10 | the results of saved queries (3); named queries saved twice (2); saved search queries (2); a saved search query (2); named queries with numeric names (1) |

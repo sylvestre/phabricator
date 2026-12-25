@@ -1639,7 +1639,8 @@ HARBORMASTER_TAIL_PAGES = [
 # fresh copy, as admin, alice or emilio: the menus' configuration and item
 # pages, the dashboards of every engine's query panels (W1-W80, with and
 # without limits), the text and tab panels (W81, W82) and alice's personal
-# home dashboard and favorites form.
+# home dashboard and favorites form; since `wip/dashboards-tail-2`, the
+# panels edited after their creation (W83-W85).
 DASHBOARD_PAGES = [
     "/", "/home/", "/favorites/",
     "/home/menu/configure/", "/home/menu/configure/custom/", "/home/menu/configure/global/",
@@ -1649,10 +1650,19 @@ DASHBOARD_PAGES = [
     "/project/2/item/configure/global/", "/project/3/item/configure/global/",
     "/home/menu/view/21/", "/home/menu/view/22/", "/home/menu/view/23/",
     "/project/2/item/view/24/", "/project/2/item/view/25/",
+    # `wip/dashboards-tail-2`: the builtin home page item of the dump's
+    # home menu, and the edit forms of its items of applications Mozilla's
+    # install lacks (Diviner, Pholio).
+    "/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/",
+    "/favorites/menu/edit/25/",
 ] + [f"/dashboard/view/{id}/" for id in range(1, 17)] + [
-    f"/W{id}" for id in range(1, 83)
-] + [f"/dashboard/panel/render/{id}/" for id in range(1, 83)]
+    f"/W{id}" for id in range(1, 86)
+] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)]
 
+# The dump's home menu items left to PHP before `wip/dashboards-tail-2`
+# (as admin): the builtin home page item and the forms of the Diviner and
+# Pholio items.
+REALDATA_PAGES += ["/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/"]
 
 # `wip/system-tail`: object names and the header's search box's jumps to
 # files, Herald rules, buildables and panels (and the monograms of types

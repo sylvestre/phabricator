@@ -8808,3 +8808,38 @@ subscriptions, policies" family of the audit, ranked by the action links real pa
   anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is D9115's.
   Workspace tests with MySQL 2216 passed / 0 failed (2216 announced), nginx routing ok, fmt and
   clippy clean.
+
+## 2026-12-24 (Dashboards, panels and menus, second pass)
+Branch `wip/dashboards-tail-2`, from `rust-port` 989fc4875a. The dump still has no dashboard,
+panel or portal: real users reach the home menu's 20 global items. The census
+(`fallback-sweep.py --dashboards`) ran on fresh copies as they are and after
+`seed-wide-dashboards.php`; rust/FALLBACK_AUDIT.md has the tables.
+
+- **Query panels of five more engines**: Herald rules and webhooks, notifications (the builder's
+  box, without "Mark All Read"), repository identities and portals (builtin queries, with and
+  without limits, logged-in viewers who can use the application); saved commit queries.
+- **The builtin home page item** (`/home/menu/view/<id>/`): `PHUIHomeView`, shared with `/`.
+- **Item forms' tokens**: application items whose class PHP doesn't have (the dump's Diviner and
+  Pholio items, "Unknown Object (Application)"), form items whose key names no datasource result
+  ("Unknown Object (????)").
+- **Panel timelines with edits** of query, text and tab panel properties ("edited this Panel.").
+- **Census**: real data 6 requests left to PHP → 0; seeded 247 → 0.
+- **Parity**: `dashboard-query-panels.json` 164 / 0 / 0 as admin and alice (124 same before);
+  the dashboard and menu write corpora 358 / 1 / 0 on a fresh copy.
+- New: `seed-wide-dashboards.php` seeds panels edited after their creation (W83-W85);
+  page-compare's `dashboards` list adds `/home/menu/view/3/`, the Diviner and Pholio item forms,
+  alice's favorites form item and W83-W85, `realdata` the three home menu pages;
+  `ajax-compare.py --dump DIR`.
+- Left to PHP: dashboards with tags, panels of engines whose lists Rust doesn't draw (files,
+  dashboards, panels...), saved queries of other engines, logged-out visitors' panels of most
+  engines, overheated panel queries, "Manage Portal", tokens of real forms.
+- **Checks** (release build of 09cae8cadc): full `parity-all.sh` on two fresh copies (fab66,
+  fab67): writes 1454 / 28 / 0 (1482), web-writes 2340 / 73 / 0 (2413), verdicts == scenarios.
+  page-compare on a fresh fab68: alice 861 / 5 /
+  4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` 457 / 33 / 4
+  (three home menu pages added: the item forms same, the builtin home item PHP's because the
+  Herald seed's feed stories are, as `/` is), after `seed-wide-dashboards.php` dashboards as
+  admin 199 / 9 / 0 and as alice 193 / 15 / 0 (was 156 / 42 / 0 and 148 / 50 / 0); on a fresh
+  public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2213 passed / 0 failed (2213 announced), nginx routing ok,
+  fmt and clippy clean.

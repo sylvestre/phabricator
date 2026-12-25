@@ -371,6 +371,79 @@ foreach (array('differential.revision') as $engine_key) {
     $alice);
 }
 
+// Panels edited after their creation (`wip/dashboards-tail-2`), whose
+// timelines show the properties' default titles: a query panel whose
+// engine, query and limit change (W83), a text panel's text (W84) and a tab
+// panel's tabs (W85), edited by their author (whose edit policy they
+// have) in later transactions.
+$edited_query = query_panel(
+  'Wide: Edited Query',
+  'DifferentialRevisionSearchEngine',
+  'all',
+  null,
+  $bob);
+apply(
+  new PhabricatorDashboardPanelTransactionEditor(),
+  $edited_query,
+  array(
+    xaction(
+      $edited_query,
+      PhabricatorDashboardQueryPanelApplicationTransaction::TRANSACTIONTYPE,
+      'PhabricatorCommitSearchEngine'),
+    xaction(
+      $edited_query,
+      PhabricatorDashboardQueryPanelQueryTransaction::TRANSACTIONTYPE,
+      'all'),
+    xaction(
+      $edited_query,
+      PhabricatorDashboardQueryPanelLimitTransaction::TRANSACTIONTYPE,
+      4),
+  ),
+  $bob);
+$edited_text = seed_panel(
+  'text',
+  'Wide: Edited Text',
+  array(
+    PhabricatorDashboardTextPanelTextTransaction::TRANSACTIONTYPE =>
+      'Draft.',
+  ),
+  $bob);
+apply(
+  new PhabricatorDashboardPanelTransactionEditor(),
+  $edited_text,
+  array(
+    xaction(
+      $edited_text,
+      PhabricatorDashboardTextPanelTextTransaction::TRANSACTIONTYPE,
+      "Reviews happen **daily**."),
+  ),
+  $bob);
+$edited_tabs = seed_panel(
+  'tabs',
+  'Wide: Edited Tabs',
+  array(
+    PhabricatorDashboardTabsPanelTabsTransaction::TRANSACTIONTYPE => array(
+      array('name' => 'Text', 'panelID' => $edited_text->getID()),
+    ),
+  ),
+  $bob);
+apply(
+  new PhabricatorDashboardPanelTransactionEditor(),
+  $edited_tabs,
+  array(
+    xaction(
+      $edited_tabs,
+      PhabricatorDashboardTabsPanelTabsTransaction::TRANSACTIONTYPE,
+      array(
+        array('name' => 'Read Me', 'panelID' => $edited_text->getID()),
+        array('name' => 'Commits', 'panelID' => $edited_query->getID()),
+      )),
+  ),
+  $bob);
+echo $edited_query->getMonogram().' '.$edited_query->getName()."\n";
+echo $edited_text->getMonogram().' '.$edited_text->getName()."\n";
+echo $edited_tabs->getMonogram().' '.$edited_tabs->getName()."\n";
+
 foreach ($by_engine as $panels) {
   foreach ($panels as $panel) {
     echo $panel->getMonogram().' '.$panel->getName()."\n";

@@ -841,3 +841,45 @@ pub(crate) async fn render_transcripts<S: WebState>(
         errors,
     )
 }
+
+/// The results of a query panel of `HeraldRuleSearchEngine` (a builtin
+/// query `key`, for a logged-in viewer): the first page of the panel's
+/// limit (`limit`, or the engine's page size) of the rules the viewer can
+/// see, as `HeraldRuleListView::newObjectList()` lists them, and whether
+/// there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    key: &str,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    let key = ENGINE
+        .builtin(Some(key))
+        .ok_or(PageError::Fallback("the results of saved queries"))?
+        .0;
+    let scope = Scope::new(state, viewer);
+    let page = load_rule_list(state, &scope, viewer, key).await?;
+    let sliced = search_page::page_list(
+        &page.rules,
+        |rule| rule.id,
+        None,
+        limit.unwrap_or(crate::search_form::PAGE_SIZE),
+    )?;
+    let authors: Vec<Phid> = sliced
+        .items
+        .iter()
+        .filter(|rule| rule.rule_type == "personal")
+        .map(|rule| rule.author_phid.clone())
+        .collect();
+    let handles = crate::hovercard::load_handles(state, viewer, &authors).await?;
+    if authors.iter().any(|author| !handles.contains_key(author)) {
+        return Err(PageError::Fallback("rule authors Rust can't render"));
+    }
+    let items = sliced
+        .items
+        .iter()
+        .map(|rule| rule_item(resources, rule, &handles, page.has_valid_author(rule)))
+        .collect();
+    Ok((items, sliced.next.is_some()))
+}

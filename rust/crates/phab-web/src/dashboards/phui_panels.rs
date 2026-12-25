@@ -11,8 +11,14 @@
 //! asynchronously, and the results of the active revisions (the home
 //! page's panel, `revision_list::Panel`) otherwise.
 //!
-//! Left to PHP (`421`): the results of other query panels, or of panels
-//! with a limit, panels nested deeper than
+//! Query panels show their results, with or without a limit, for the
+//! engines whose lists Rust draws: revisions and commits (builtin and
+//! saved queries), projects, people, repositories, flags, the feed,
+//! Harbormaster's buildables, builds and plans, Herald rules and webhooks,
+//! notifications, repository identities and portals (builtin queries).
+//!
+//! Left to PHP (`421`): the results of other query panels and logged-out
+//! visitors' panels of most engines, panels nested deeper than
 //! PHP allows, tab panels without tabs or whose tabs aren't a list,
 //! text panels with remarkup Rust doesn't render like PHP, and query
 //! panels of engines Rust doesn't know.
@@ -539,15 +545,20 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         let application = match engine.class {
             "DifferentialRevisionSearchEngine" => "PhabricatorDifferentialApplication",
             "PhabricatorPeopleSearchEngine" => "PhabricatorPeopleApplication",
-            "PhabricatorRepositorySearchEngine" | "PhabricatorCommitSearchEngine" => {
-                "PhabricatorDiffusionApplication"
-            }
+            "PhabricatorRepositorySearchEngine"
+            | "PhabricatorCommitSearchEngine"
+            | "DiffusionRepositoryIdentitySearchEngine" => "PhabricatorDiffusionApplication",
             "PhabricatorProjectSearchEngine" => "PhabricatorProjectApplication",
             "PhabricatorFlagSearchEngine" => "PhabricatorFlagsApplication",
             "PhabricatorFeedSearchEngine" => "PhabricatorFeedApplication",
             "HarbormasterBuildableSearchEngine"
             | "HarbormasterBuildSearchEngine"
             | "HarbormasterBuildPlanSearchEngine" => "PhabricatorHarbormasterApplication",
+            "HeraldRuleSearchEngine" | "HeraldWebhookSearchEngine" => {
+                "PhabricatorHeraldApplication"
+            }
+            "PhabricatorNotificationSearchEngine" => "PhabricatorNotificationsApplication",
+            "PhabricatorDashboardPortalSearchEngine" => "PhabricatorDashboardApplication",
             _ => return Err(PageError::Fallback("the results of query panels")),
         };
         if !crate::harbormaster::can_use(state, viewer, application).await? {
@@ -645,6 +656,63 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                     items,
                     "No build plans found.",
                     more(ids.next.is_some()),
+                ));
+            }
+            // Logged-out visitors' panels of these engines are PHP's.
+            _ if viewer.is_anonymous() => {
+                return Err(PageError::Fallback("logged out"));
+            }
+            "HeraldRuleSearchEngine" => {
+                let (items, has_more) =
+                    crate::herald::panel_results(state, viewer, resources, &key, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No rules found.",
+                    more(has_more),
+                ));
+            }
+            "HeraldWebhookSearchEngine" if matches!(key.as_str(), "active" | "all") => {
+                let (items, has_more) = crate::herald::webhook_items(
+                    state,
+                    viewer,
+                    &key,
+                    limit.unwrap_or(crate::search_form::PAGE_SIZE),
+                )
+                .await?;
+                return Ok(object_list_results(
+                    items,
+                    "No webhooks found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorNotificationSearchEngine" => {
+                let (list, has_more) = crate::notification_search::panel_results(
+                    state, viewer, resources, &key, limit,
+                )
+                .await?;
+                let tail = more(has_more);
+                return Ok(Box::new(move |resources: &mut Resources| {
+                    let mut html = crate::notification_search::notification_box(resources, &list);
+                    html.push_str(&more_list(resources, tail.as_deref()));
+                    html
+                }));
+            }
+            "DiffusionRepositoryIdentitySearchEngine" if key == "all" => {
+                let (items, has_more) =
+                    crate::diffusion::identity_search::panel_results(state, viewer, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No Identities found.",
+                    more(has_more),
+                ));
+            }
+            "PhabricatorDashboardPortalSearchEngine" if key == "all" => {
+                let (items, has_more) =
+                    super::phabricator::portal_panel_results(state, viewer, limit).await?;
+                return Ok(object_list_results(
+                    items,
+                    "No portals found.",
+                    more(has_more),
                 ));
             }
             _ => return Err(PageError::Fallback("the results of query panels")),

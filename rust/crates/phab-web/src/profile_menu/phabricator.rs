@@ -12,8 +12,10 @@
 //! item's empty view ("Empty"; nothing on the home menu, whose content is
 //! its upload target), archived and invalid dashboards theirs.
 //!
-//! Left to PHP (`421`): the builtin home page and "Manage Portal" items
-//! and menus without any item, on top of what the dashboard, the
+//! The home menu's builtin home page item shows `PHUIHomeView`, as `/`.
+//!
+//! Left to PHP (`421`): the "Manage Portal" item and menus without any
+//! item, on top of what the dashboard, the
 //! navigation and the chrome leave it (projects' pictures, subprojects).
 
 use axum::http::{HeaderMap, Uri};
@@ -280,6 +282,7 @@ async fn respond<S: WebState>(
     }
     // `newPageContent()`: a dashboard, the item's empty view, or nothing.
     let mut empty = None;
+    let mut home_view = false;
     let dashboard = match selected {
         None => None,
         Some(selected) => match &resolved[selected].content {
@@ -298,6 +301,12 @@ async fn respond<S: WebState>(
                 None
             }
             ItemContent::Nothing => None,
+            // `PhabricatorHomeProfileMenuItem::newPageContent()`, which
+            // only the home menu has.
+            ItemContent::Home if matches!(engine.owner, Owner::Home) => {
+                home_view = true;
+                None
+            }
             ItemContent::Home | ItemContent::ManagePortal => {
                 return Err(PageError::Fallback("menu items other than dashboards"));
             }
@@ -335,6 +344,9 @@ async fn respond<S: WebState>(
         }
         // The home menu's content is never empty: it holds the upload
         // target.
+        (None, Some(_), None) if home_view => {
+            crate::home_page::home_view(state, viewer, &mut resources, &chrome).await?
+        }
         (None, Some(_), None) if is_home => String::new(),
         (None, Some(_), None) => crate::phui::views::info_view(
             &mut resources,

@@ -110,40 +110,12 @@ pub(crate) async fn render<S: WebState>(
     }
     .crumb_action(state, viewer)
     .await?;
-    let statuses: Option<&[&str]> = (key == "active").then_some(&["firehose", "enabled"]);
-    // `PhabricatorCursorPagedPolicyAwareQuery`: pages of rows until a page
-    // of them is visible.
-    let mut shown = Vec::new();
-    let mut before = None;
-    loop {
-        let rows = herald::webhooks(state.database(), statuses, before, PAGE_SIZE + 1).await?;
-        let exhausted = rows.len() <= PAGE_SIZE;
-        before = rows.last().map(|row| row.id);
-        shown.extend(visible(state, viewer, rows).await?);
-        if shown.len() > PAGE_SIZE || exhausted {
-            break;
-        }
-    }
-    if shown.len() > PAGE_SIZE {
+    let (items, has_more) = items(state, viewer, key, PAGE_SIZE).await?;
+    if has_more {
         return Err(PageError::Fallback("more than a page of webhooks"));
     }
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
-    let items: Vec<ObjectItem> = shown
-        .into_iter()
-        .map(|hook| {
-            let (icon, name) = status(&hook.status);
-            ObjectItem {
-                object_name: Some(format!("Webhook {}", hook.id)),
-                header: hook.name,
-                href: Some(format!("/herald/webhook/view/{}/", hook.id)),
-                attributes: vec![Attribute::Html(escape(&hook.webhook_uri))],
-                icons: vec![(icon.to_owned(), escape(name))],
-                disabled: hook.status == "disabled",
-                ..ObjectItem::default()
-            }
-        })
-        .collect();
     let query = search_page::Query {
         key,
         title,
@@ -167,4 +139,46 @@ pub(crate) async fn render<S: WebState>(
     search_page::render(
         state, viewer, headers, path, &ENGINE, &frame, resources, query,
     )
+}
+
+/// The webhooks of the builtin query `key` the viewer can see, a page of
+/// `page_size` as `renderResultList()` lists them, and whether there are
+/// more (`PhabricatorCursorPagedPolicyAwareQuery`: pages of rows until a
+/// page of them, and one more, is visible).
+pub(crate) async fn items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: &str,
+    page_size: usize,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    let statuses: Option<&[&str]> = (key == "active").then_some(&["firehose", "enabled"]);
+    let mut shown = Vec::new();
+    let mut before = None;
+    loop {
+        let rows = herald::webhooks(state.database(), statuses, before, page_size + 1).await?;
+        let exhausted = rows.len() <= page_size;
+        before = rows.last().map(|row| row.id);
+        shown.extend(visible(state, viewer, rows).await?);
+        if shown.len() > page_size || exhausted {
+            break;
+        }
+    }
+    let has_more = shown.len() > page_size;
+    shown.truncate(page_size);
+    let items = shown
+        .into_iter()
+        .map(|hook| {
+            let (icon, name) = status(&hook.status);
+            ObjectItem {
+                object_name: Some(format!("Webhook {}", hook.id)),
+                header: hook.name,
+                href: Some(format!("/herald/webhook/view/{}/", hook.id)),
+                attributes: vec![Attribute::Html(escape(&hook.webhook_uri))],
+                icons: vec![(icon.to_owned(), escape(name))],
+                disabled: hook.status == "disabled",
+                ..ObjectItem::default()
+            }
+        })
+        .collect();
+    Ok((items, has_more))
 }

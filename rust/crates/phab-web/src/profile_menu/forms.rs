@@ -403,7 +403,16 @@ async fn field_tokens<S: WebState>(
             for value in values {
                 let Some(application) = value.strip_prefix(prefix).and_then(catalog::application)
                 else {
-                    return Err(PageError::Fallback("applications not ported"));
+                    // A class PHP doesn't have (Mozilla's install lacks
+                    // Diviner and Pholio, which the dump's home menu
+                    // names): its handle is unknown.
+                    tokens.push(object_token(
+                        value,
+                        "Unknown Object (Application)".to_owned(),
+                        "fa-globe",
+                        "blue",
+                    ));
+                    continue;
                 };
                 let visible = viewer
                     .can_view_applications(state, &[application.class.as_str()])
@@ -511,18 +520,33 @@ async fn form_tokens<S: WebState>(
 ) -> Result<Vec<Token>, PageError> {
     let mut tokens = Vec::new();
     for value in values {
-        if has_form(state, viewer, value).await? {
+        // `renderSpecialTokens()`: the datasource's results, keyed by the
+        // forms' IDs (builtin keys for builtin forms never saved).
+        let Some((engine_key, identifier)) = split_form_key(value)? else {
+            tokens.push(unknown_form_token(value));
+            continue;
+        };
+        if edit_engines::viewer_sees_form_result(state, viewer, engine_key, identifier)
+            .await?
+            .ok_or(PageError::Fallback("forms of edit engines"))?
+        {
             return Err(PageError::Fallback("tokens of forms"));
         }
-        tokens.push(Token {
-            key: value.clone(),
-            value: "Unknown Object (????)".to_owned(),
-            icon: None,
-            color: Some("blue".to_owned()),
-            kind: "object",
-        });
+        tokens.push(unknown_form_token(value));
     }
     Ok(tokens)
+}
+
+/// The token of a form key no result has: its handle's,
+/// "Unknown Object (????)" without an icon.
+fn unknown_form_token(value: &str) -> Token {
+    Token {
+        key: value.to_owned(),
+        value: "Unknown Object (????)".to_owned(),
+        icon: None,
+        color: Some("blue".to_owned()),
+        kind: "object",
+    }
 }
 
 /// The tokens of dashboards (`PhabricatorDashboardDatasource`), as

@@ -16,7 +16,7 @@ use axum::response::Response;
 use phab_app_dashboard::storage::{self, Dashboard, ListFilter, Panel, Portal};
 use phab_core::Phid;
 
-use super::lists::{visible_page, visible_paged};
+use super::lists::{visible_page, visible_page_of, visible_paged};
 use crate::error::PageError;
 use crate::hovercard::Handle;
 use crate::phui::Resources;
@@ -607,15 +607,7 @@ pub(crate) async fn portals<S: WebState>(
     }
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
-    let items: Vec<ObjectItem> = shown
-        .iter()
-        .map(|portal| ObjectItem {
-            object_name: Some(format!("Portal {}", portal.id)),
-            header: portal.name.clone(),
-            href: Some(portal.uri()),
-            ..ObjectItem::default()
-        })
-        .collect();
+    let items = portal_items(&shown);
     let query = search_page::Query {
         key,
         title,
@@ -649,6 +641,40 @@ pub(crate) async fn portals<S: WebState>(
         resources,
         query,
     )
+}
+
+/// The portals of `renderResultList()`.
+fn portal_items(portals: &[Portal]) -> Vec<ObjectItem> {
+    portals
+        .iter()
+        .map(|portal| ObjectItem {
+            object_name: Some(format!("Portal {}", portal.id)),
+            header: portal.name.clone(),
+            href: Some(portal.uri()),
+            ..ObjectItem::default()
+        })
+        .collect()
+}
+
+/// The results of a query panel of `PhabricatorDashboardPortalSearchEngine`
+/// (its builtin query, `all`): the first page of the panel's limit of the
+/// portals the viewer can see, and whether there are more.
+pub(crate) async fn portal_panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    let database = state.database();
+    let id: fn(&Portal) -> i64 = |portal| portal.id;
+    let (shown, next) = visible_page_of(
+        state,
+        &viewer.user.viewer(),
+        (None, id),
+        limit.unwrap_or(PAGE_SIZE),
+        |before, limit| storage::portal_page(database, (before, limit)),
+    )
+    .await?;
+    Ok((portal_items(&shown), next.is_some()))
 }
 
 /// `/dashboard/console/` in the Phabricator style
