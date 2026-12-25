@@ -6,9 +6,17 @@
 //! navigation (overview, documentation, call, examples), with the
 //! Conduit search engine's queries as the application menu.
 //!
-//! Left to PHP (`421`): methods with documentation pages (the search and
-//! edit engines, whose pages depend on the install, or which PHP needs a
-//! viewer to list), viewers with saved Conduit queries (the menu lists
+//! The documentation pages of the search and edit engines' methods
+//! (`getDocumentationPages()`: queries, constraints, orders, fields,
+//! attachments, paging, transaction types) are PHP's own, rendered into
+//! the `conduitdocs.json` catalog for a user, an administrator and a
+//! logged-out visitor ([`documentation_pages()`]).
+//!
+//! Left to PHP (`421`): documentation pages of an install whose custom
+//! fields, subtypes, applications or Spaces differ from the catalog's, of
+//! viewers with saved queries of the method's search engine (the
+//! "Prebuilt Queries" page lists them), and those PHP fails to render for
+//! visitors; viewers with saved Conduit queries (the menu lists
 //! them), base URIs `csprintf('%R')` would quote, query strings and
 //! what the chrome can't draw.
 
@@ -17,7 +25,7 @@ use std::fmt::Write as _;
 use axum::http::HeaderMap;
 use axum::response::Response;
 
-use super::catalog::Method;
+use super::catalog::{self, AnonymousPages, DocumentationPage, Method};
 use super::phabricator_lists::{CONDUIT, CONDUIT_ENGINE};
 use crate::diff_html::escape;
 use crate::error::PageError;
@@ -153,20 +161,133 @@ fn examples(method: &str, base: &str) -> [String; 3] {
     [arc, curl, php].map(|code| example_code(&code))
 }
 
-/// `newNavigationView()` without documentation pages.
-fn navigation() -> Vec<ListItem> {
-    [
-        ("Overview", "#overview", "fa-list"),
-        ("Documentation", "#documentation", "fa-book"),
-        ("Call Method", "#call", "fa-play"),
-        ("Examples", "#examples", "fa-folder-open-o"),
-    ]
-    .into_iter()
-    .map(|(name, href, icon)| ListItem {
+/// `newNavigationView()`: the documentation pages, indented, after
+/// "Documentation".
+fn navigation(pages: &[DocumentationPage]) -> Vec<ListItem> {
+    let link = |name: &str, href: &str, icon: &str| ListItem {
         icon: Some(icon.to_owned()),
         ..ListItem::link(name, href)
-    })
-    .collect()
+    };
+    let mut items = vec![
+        link("Overview", "#overview", "fa-list"),
+        link("Documentation", "#documentation", "fa-book"),
+    ];
+    for page in pages {
+        let mut item = link(&page.name, &format!("#{}", page.anchor), &page.icon);
+        item.view.classes.push("phui-list-item-indented".to_owned());
+        items.push(item);
+    }
+    items.push(link("Call Method", "#call", "fa-play"));
+    items.push(link("Examples", "#examples", "fa-folder-open-o"));
+    items
+}
+
+/// `getDocumentationPages()` of `method` for the viewer, from the
+/// catalog: none for most methods; the search and edit engines' pages
+/// when the install is the catalog's (its configuration of custom fields,
+/// subtypes and applications, and whether Spaces exist), for a viewer
+/// without saved queries of the method's search engine.
+async fn documentation_pages<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    method: &Method,
+) -> Result<&'static [DocumentationPage], PageError> {
+    if method.documentation_pages == 0 {
+        return Ok(&[]);
+    }
+    let unsupported = || PageError::Fallback("a method with documentation pages");
+    let documentation = catalog::conduit_documentation().ok_or_else(unsupported)?;
+    let entry = documentation
+        .methods
+        .iter()
+        .find(|entry| entry.name == method.name)
+        .ok_or_else(unsupported)?;
+    let config = state.config();
+    for (key, value) in &documentation.config {
+        if config.value(key).is_some_and(|set| set != value) {
+            return Err(PageError::Fallback(
+                "documentation pages of another configuration",
+            ));
+        }
+    }
+    if crate::hovercard::spaces_exist(state).await? != documentation.spaces {
+        return Err(PageError::Fallback(
+            "documentation pages of another install",
+        ));
+    }
+    if let Some(engine) = &entry.search_engine
+        && phab_app_harbormaster::web::has_named_queries(
+            state.database(),
+            &viewer.user.phid,
+            engine,
+        )
+        .await?
+    {
+        return Err(PageError::Fallback(
+            "saved queries of the method's search engine",
+        ));
+    }
+    let pages = if viewer.is_anonymous() {
+        match &entry.anonymous {
+            None => &entry.user,
+            Some(AnonymousPages::Pages(pages)) => pages,
+            Some(AnonymousPages::Failed(false | true)) => {
+                return Err(PageError::Fallback(
+                    "documentation pages PHP fails to render for visitors",
+                ));
+            }
+        }
+    } else if viewer.user.is_admin {
+        entry.admin.as_ref().unwrap_or(&entry.user)
+    } else {
+        &entry.user
+    };
+    if pages.iter().any(|page| !page.behaviors.is_empty()) {
+        return Err(PageError::Fallback("documentation pages with behaviors"));
+    }
+    Ok(pages)
+}
+
+/// A documentation page as `newView()` renders it on the page: its
+/// resources required in order, its metadata added to the page's, which
+/// its `data-meta` attributes name.
+fn render_documentation_page(resources: &mut Resources, page: &DocumentationPage) -> String {
+    for name in &page.resources {
+        resources.require(name);
+    }
+    let ids: Vec<String> = page
+        .metadata
+        .iter()
+        .map(|metadata| resources.add_metadata(metadata.clone()))
+        .collect();
+    if ids.is_empty() {
+        return page.html.clone();
+    }
+    const ATTRIBUTE: &str = "data-meta=\"0_";
+    let mut html = String::with_capacity(page.html.len());
+    let mut rest = page.html.as_str();
+    while let Some(at) = rest.find(ATTRIBUTE) {
+        html.push_str(&rest[..at]);
+        let after = &rest[at + ATTRIBUTE.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        match after[..digits]
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| ids.get(index))
+        {
+            Some(id) if after[digits..].starts_with('"') => {
+                html.push_str("data-meta=\"");
+                html.push_str(id);
+                rest = &after[digits..];
+            }
+            _ => {
+                html.push_str(ATTRIBUTE);
+                rest = after;
+            }
+        }
+    }
+    html.push_str(rest);
+    html
 }
 
 /// The page of `method` in the Phabricator style; the caller checked that
@@ -185,9 +306,6 @@ pub(crate) async fn render<S: WebState>(
     if query.is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("a query string"));
     }
-    if method.documentation_pages != 0 {
-        return Err(PageError::Fallback("a method with documentation pages"));
-    }
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
         &viewer.user.phid,
@@ -203,6 +321,7 @@ pub(crate) async fn render<S: WebState>(
         .nonempty_string("phabricator.base-uri")
         .ok_or(PageError::Fallback("no phabricator.base-uri"))?;
     let base = format!("{}/", base.trim_end_matches('/'));
+    let documentation = documentation_pages(state, viewer, method).await?;
     let call_uri = format!("{}api/{}", base, method.name);
     if !is_plain_argument(&call_uri) {
         return Err(PageError::Fallback("a base URI csprintf() quotes"));
@@ -284,6 +403,9 @@ pub(crate) async fn render<S: WebState>(
         )
     });
     footer.push_str(&description_box.render(&mut resources));
+    for page in documentation {
+        footer.push_str(&render_documentation_page(&mut resources, page));
+    }
 
     footer.push_str(&anchor(&mut resources, "call", false));
     let csrf_token = viewer.csrf_token.clone();
@@ -384,7 +506,7 @@ pub(crate) async fn render<S: WebState>(
         ],
         crumbs_border: true,
         nav: Some(SideNav {
-            items: navigation(),
+            items: navigation(documentation),
             profile_menu: false,
         }),
         // `buildApplicationMenu()`: the search engine's navigation.

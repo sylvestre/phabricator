@@ -9,8 +9,8 @@
 //     < rust/scripts/generate-catalogs.php \
 //     > rust/crates/phab-web/catalog/applications.json
 //
-// with "applications", "config", "conduit", "storage", "herald" or
-// "editengine" as the argument.
+// with "applications", "config", "conduit", "storage", "herald",
+// "editengine" or "conduitdocs" as the argument.
 
 $which = isset($argv[1]) ? $argv[1] : null;
 $root = '/app/phabricator';
@@ -363,6 +363,109 @@ function catalog_editengine() {
   );
 }
 
+// The documentation pages of the Conduit console
+// (`getDocumentationPages()`: the search and edit engines' methods), as PHP
+// renders them for a logged-in user who saved no query, for an
+// administrator and for a logged-out visitor (each `null` when it is the
+// user's): each page's name, anchor, icon, HTML and the resources
+// it requires, in order. The pages depend on the install (custom fields,
+// Spaces): `config` and `spaces` say what they were generated with, and
+// the Rust console leaves the pages to PHP when the install differs.
+function catalog_conduitdocs() {
+  // Every option of custom fields and subtypes, and the applications.
+  $keys = array('phabricator.uninstalled-applications');
+  foreach (PhabricatorApplicationConfigOptions::loadAllOptions() as $key => $o) {
+    if (preg_match('/\\.(fields|custom-field-definitions|subtypes)\z/', $key)) {
+      $keys[] = $key;
+    }
+  }
+  sort($keys);
+  $config = array();
+  foreach ($keys as $key) {
+    $config[$key] = PhabricatorEnv::getEnvConfig($key);
+  }
+  $spaces = (bool)PhabricatorSpacesNamespaceQuery::getSpacesExist();
+  // Users with the default settings (no favorite policies).
+  $settings = array(PhabricatorUserPreferencesCacheType::KEY_PREFERENCES => '[]');
+  $viewers = array(
+    'user' => id(new PhabricatorUser())
+      ->setPHID('PHID-USER-conduitdocs')
+      ->attachRawCacheData($settings),
+    'admin' => id(new PhabricatorUser())
+      ->setPHID('PHID-USER-conduitdocs')
+      ->setIsAdmin(true)
+      ->attachRawCacheData($settings),
+    'anonymous' => id(new PhabricatorUser())
+      ->attachRawCacheData($settings),
+  );
+  $methods = id(new PhutilClassMapQuery())
+    ->setAncestorClass('ConduitAPIMethod')
+    ->setSortMethod('getSortOrder')
+    ->execute();
+  $out = array();
+  foreach ($methods as $method) {
+    $variants = array();
+    foreach ($viewers as $kind => $viewer) {
+      $method->setViewer($viewer);
+      try {
+        $pages = $method->getDocumentationPages($viewer);
+      } catch (Exception $ex) {
+        // PHP fails for this viewer: Rust leaves the page to PHP.
+        $variants[$kind] = false;
+        continue;
+      }
+      $rendered = array();
+      foreach ($pages as $page) {
+        // A new response for each page, to see what it requires.
+        $property = new ReflectionProperty('CelerityAPI', 'response');
+        $property->setAccessible(true);
+        $property->setValue(null, new CelerityStaticResourceResponse());
+        $response = CelerityAPI::getStaticResourceResponse();
+        $html = hsprintf('%s', $page->newView())->getHTMLContent();
+        $resources = array();
+        foreach (catalog_private($response, 'symbols') as $source => $names) {
+          foreach ($names as $name => $ignored) {
+            $resources[] = $name;
+          }
+        }
+        $rendered[] = array(
+          'name' => catalog_string($page->getName()),
+          'anchor' => $page->getAnchor(),
+          'icon' => $page->getIconIcon(),
+          'html' => $html,
+          'resources' => $resources,
+          'metadata' => array_values(catalog_private($response, 'metadata')),
+          'behaviors' => array_keys(catalog_private($response, 'behaviors')),
+        );
+      }
+      $variants[$kind] = $rendered;
+    }
+    if (!$variants['user']) {
+      continue;
+    }
+    $engine_class = null;
+    if ($method instanceof PhabricatorSearchEngineAPIMethod) {
+      $engine_class = get_class($method->newSearchEngine());
+    }
+    $out[] = array(
+      'name' => $method->getAPIMethodName(),
+      'search_engine' => $engine_class,
+      'user' => $variants['user'],
+      'admin' => ($variants['admin'] == $variants['user'])
+        ? null
+        : $variants['admin'],
+      'anonymous' => ($variants['anonymous'] == $variants['user'])
+        ? null
+        : $variants['anonymous'],
+    );
+  }
+  return array(
+    'config' => $config,
+    'spaces' => $spaces,
+    'methods' => $out,
+  );
+}
+
 switch ($which) {
   case 'applications':
     $data = catalog_applications();
@@ -373,6 +476,9 @@ switch ($which) {
   case 'conduit':
     $data = catalog_conduit();
     break;
+  case 'conduitdocs':
+    echo id(new PhutilJSON())->encodeFormatted(catalog_conduitdocs());
+    exit(0);
   case 'storage':
     $data = catalog_storage();
     break;
@@ -383,7 +489,7 @@ switch ($which) {
     echo id(new PhutilJSON())->encodeFormatted(catalog_editengine());
     exit(0);
   default:
-    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage|herald|editengine\n");
+    fwrite(STDERR, "usage: generate-catalogs.php applications|config|conduit|storage|herald|editengine|conduitdocs\n");
     exit(1);
 }
 echo id(new PhutilJSON())->encodeAsList($data);
