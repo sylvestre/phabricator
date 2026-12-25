@@ -504,16 +504,54 @@ async fn creates_diffs_like_php() {
                'global', 'PHID-HRUL-block', 0, NULL)",
         )
         .await;
-    let params = create_params(&json!([change("x", "+x\n")]));
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES (1, 1, 'differential.diff.affected', 'contains', '\"secret\"')",
+        )
+        .await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (1, 1, 'differential.block', '\"No secrets.\"')",
+        )
+        .await;
+    // The rule blocks the diff as a validation error, before any write.
+    let params = create_params(&json!([change("secret.key", "+x\n")]));
     assert_eq!(
-        fallback(&context, "differential.creatediff", params).await,
-        "Herald rules on diffs"
+        error(&context, "differential.creatediff", params).await,
+        (
+            "ERR-CONDUIT-CORE".to_owned(),
+            "Validation errors:\n  - Creation of this diff was rejected by Herald rule H1.\n  \
+             Rule: Block\nReason: No secrets."
+                .to_owned()
+        )
     );
     assert_eq!(
         count(&test_db, "`{ns}_differential`.differential_diff").await,
         11
     );
-    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 8);
+    // Other diffs pass.
+    let params = create_params(&json!([change("x", "+x\n")]));
+    answer(&context, "differential.creatediff", params).await;
+    assert_eq!(
+        count(&test_db, "`{ns}_differential`.differential_diff").await,
+        12
+    );
+    // A personal rule, which the adapter doesn't offer, is PHP's.
+    test_db
+        .execute("UPDATE `{ns}_herald`.herald_rule SET ruleType = 'personal' WHERE id = 1")
+        .await;
+    let params = create_params(&json!([change("x", "+x\n")]));
+    assert_eq!(
+        fallback(&context, "differential.creatediff", params).await,
+        "Herald diff rules other than global ones repeating every time"
+    );
+    assert_eq!(
+        count(&test_db, "`{ns}_differential`.differential_diff").await,
+        12
+    );
+    assert_eq!(count(&test_db, "`{ns}_worker`.worker_activetask").await, 9);
 }
 
 /// Mozilla's `properties` (Bug 2074873): saved with the diff, as given

@@ -1,0 +1,174 @@
+[
+ {
+  "name": "web: create a rule depending on H1 (Another Herald rule)",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: after H1",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"rule\",\"conditions\",\"PHID-HRUL-qfiuh4wcceqot7c3zeoq\"],[\"differential.revision.title\",\"contains\",\"zzform\"]],\"actions\":[[\"nothing\",null]]}"
+  }
+ },
+ {
+  "name": "web: create a rule on tags added and removed",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: tags moved",
+   "must_match": "any",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"projects.added\",\"any\",{\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\":\"Frontend Reviewers\"}],[\"projects.removed\",\"!exists\",null]],\"actions\":[[\"nothing\",null]]}"
+  }
+ },
+ {
+  "name": "web: create a rule on comments",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: comments",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"comment.content\",\"regexp\",\"/please land/i\"]],\"actions\":[[\"subscribers.add\",{\"{@dave}\":\"dave\"}]]}"
+  }
+ },
+ {
+  "name": "web: create a rule with a bad comment regexp (form errors)",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: comments",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"comment.content\",\"regexp\",\"please land\"]],\"actions\":[[\"nothing\",null]]}"
+  }
+ },
+ {
+  "name": "web: create a rule running a build plan",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: build",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"differential.revision.title\",\"contains\",\"zzbuild\"]],\"actions\":[[\"harbormaster.build\",{\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\":\"Plan 1 Try Build\"}]]}"
+  }
+ },
+ {
+  "name": "web: create a rule calling a webhook",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (91, 'PHID-HWBH-ruleform00000091', 'Form Hook', 'http://93.184.215.14/form', 'users', 'admin', 'enabled', 'formformformformformformformform', 1794600000, 1794600000)"
+  ],
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: hook",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"differential.revision.title\",\"contains\",\"zzhook\"]],\"actions\":[[\"webhook\",{\"PHID-HWBH-ruleform00000091\":\"Webhook 91 Form Hook\"}]]}"
+  }
+ },
+ {
+  "name": "web: create a rule requesting an AI review",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: AI",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"differential.revision.repository\",\"isany\",{\"PHID-REPO-paritygit000000\":\"R2 Parity Git\"}]],\"actions\":[[\"reviewhelper.request\",null]]}"
+  }
+ },
+ {
+  "name": "web: create a rule adding a comment (left to PHP)",
+  "path": "/herald/edit/?content_type=differential&rule_type=global",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: comment",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"always\",\"unconditionally\",null]],\"actions\":[[\"comment\",\"Thanks!\"]]}"
+  }
+ },
+ {
+  "name": "web: edit H2 (Secure Mail), its rule condition kept",
+  "path": "/herald/edit/2/",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Secure Mail (edited)",
+   "must_match": "any",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"rule\",\"conditions\",\"PHID-HRUL-qfiuh4wcceqot7c3zeoq\"],[\"projects\",\"any\",{\"PHID-PROJ-ny4vv46ou3q6czrebiig\":\"secure-revision\"}]],\"actions\":[[\"email.must-encrypt\",null]]}"
+  }
+ },
+ {
+  "name": "web: edit H2 to depend on no rule (does not match)",
+  "path": "/herald/edit/2/",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Secure Mail",
+   "must_match": "any",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"rule\",\"!conditions\",\"PHID-HRUL-qfiuh4wcceqot7c3zeoq\"]],\"actions\":[[\"email.must-encrypt\",null]]}"
+  }
+ },
+ {
+  "name": "web: edit a rule with a build plan and a webhook",
+  "path": "/herald/edit/951/",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (91, 'PHID-HWBH-ruleform00000091', 'Form Hook', 'http://93.184.215.14/form', 'users', 'admin', 'enabled', 'formformformformformformformform', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) SELECT 951, 'Parity: form 951', phid, 'differential', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-parityform0951', 0, NULL FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (951, 'differential.revision.title', 'contains', '\"zz\"')",
+   "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (951, 'harbormaster.build', '[\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\"]')",
+   "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (951, 'webhook', '[\"PHID-HWBH-ruleform00000091\"]')"
+  ],
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: both",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"differential.revision.title\",\"contains\",\"zzboth\"]],\"actions\":[[\"harbormaster.build\",{\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\":\"Plan 1 Try Build\"}],[\"webhook\",{\"PHID-HWBH-ruleform00000091\":\"Webhook 91 Form Hook\"}]]}"
+  }
+ },
+ {
+  "name": "web: edit a rule's webhook action into AI review",
+  "path": "/herald/edit/952/",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_webhook (id, phid, name, webhookURI, viewPolicy, editPolicy, status, hmacKey, dateCreated, dateModified) VALUES (91, 'PHID-HWBH-ruleform00000091', 'Form Hook', 'http://93.184.215.14/form', 'users', 'admin', 'enabled', 'formformformformformformformform', 1794600000, 1794600000)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) SELECT 952, 'Parity: form 952', phid, 'differential', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-parityform0952', 0, NULL FROM phabricator_user.user WHERE userName = 'admin'",
+   "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (952, 'comment.content', 'contains', '\"zz\"')",
+   "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (952, 'webhook', '[\"PHID-HWBH-ruleform00000091\"]')"
+  ],
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Parity: AI now",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\":[[\"comment.content\",\"contains\",\"zz\"]],\"actions\":[[\"reviewhelper.request\",null]]}"
+  }
+ }
+]

@@ -1175,6 +1175,34 @@ What stays PHP's, and why:
 
 Evidence: `parity/writes/harbormaster-tail-2.json` (admin, 14: duplicate artifact keys on a target, a sibling target, a later generation, markup; `queryautotargets` of a Git diff, of both keys on a failed buildable, with the autoplan there, without its unit step, with its build there, on a passed buildable which becomes building; a diff without revision of another author, a monogram and a run editing the revision left to PHP; an unknown key): 11 same, 3 left to PHP; `harbormaster-tail-2-alice.json` (3: alice initiating a build of admin's diff, her diff without revision, B2's diff with the autoplan): 3 same; `worker-parity.py --harbormaster` gained the start and restart of builds 1 and 2 with the revision in R1 (hg), R2 and R3 (git): 49 same; page-compare's `harbormaster-tail-2` list after `seed-harbormaster-tail-2.py` (PHP creates the autotargets of D1 and D9104 and sends their lint, unit and coverage results; the bot's results and URI artifacts on builds 1 and 2): 29 same as admin and as alice.
 
+## Herald's tail, second pass (`wip/herald-tail-2`)
+
+From `rust-port` 5c29cd389d. Real rules first, from the census `fallback-sweep.py --herald` now prints before it asks the pages (`rule_census()`: rules by adapter and type, the verdict of each enabled rule, the fields, conditions and actions they use and whether Rust has them): the dump still has 27 enabled rules, all of the revision adapter (22 global, 5 personal; H1 and H2 are Mozilla's, the rest parity seeds), no object, diff, commit or project rule, no webhook; 27 / 27 "Rust evaluates it", before and after. Transcripts: 723 (552 revisions, 163 projects, 5 commits, 3 rules).
+
+`--herald` asks, as alice, admin, emilio and valentin: Herald's lists, every rule page, edit form and disable/enable dialog, the creation steps of each adapter and rule type, every transcript in each of its views, the test console's two steps for revisions, `R<id>:<hash>` commits, `#slug` projects and `H` rules, and admin's posts of each global rule's form unchanged.
+
+| Reason (requests left to PHP) | before (fab70) | after (fresh fab72) |
+|---|---|---|
+| objects other than revisions (test console: projects 304, rules 40, commits 16) | 360 | 360 |
+| a page without its Phabricator style (GET disable dialogs 48; creation forms of object rules and of adapters not ported 28) | 76 | 28 |
+| a Herald rule of an adapter not ported (rule forms of other adapters) | 44 | 44 |
+| transaction titles Rust can't render (transcripts' transaction views; revision timeline titles, Differential's) | 44 | 44 |
+| a Herald condition not ported (`/herald/edit/2/`, GET and POST: H2's "Another Herald rule") | 2 | 0 |
+| an object Herald rule, a transcript of an adapter not ported, policy exceptions Rust doesn't explain, an action the adapter doesn't have | 12 | 12 |
+| total | 538 | 488 |
+
+(The "before" copy had 243 more transcripts, written by the test console posts of the default sweep run first: 17046 requests against 13158; the reasons and URLs are otherwise the same.)
+
+Ported:
+
+1. **Diff rules** (`HeraldDifferentialDiffAdapter`, `apps/differential/src/diff_herald.rs`), in `differential.creatediff`, `differential.createrawdiff` and the web diff form (through `createrawdiff`), which went to PHP as soon as one diff rule was enabled: global rules repeating every time, as `DifferentialDiffEditor::validateTransaction()` runs them: author and its projects, repository (the PHID the request gives, before the lookup, read with the omnipotent viewer as `loadRepository()` does) and its projects, affected paths, content (the changesets' masked lines, the last changeset of a path), added and removed content, comment content (an empty list), acting user, content source (`conduit`), "always", other rules; actions "Block diff with message" and "Do nothing". The first block effect is PHP's validation error ("Creation of this diff was rejected by Herald rule H… Rule: … Reason: …", "(None.)" without message), before any write; no transcript, as PHP saves none. Left to PHP: personal and object rules, other repetition policies, diffs which aren't UTF-8, Subversion repositories, URI base paths, non-string block messages, a raw diff blocked while it asks for a view policy, and broken regexps (`check_supported()`).
+2. **The rule editor's missing fields and actions** (`phab-web/src/herald/rule_edit.rs`, `rule_form.rs`): "Another Herald rule" (H2 is now editable in Rust), "Project tags added", "Project tags removed", "Comment content"; "Call webhooks", "Run build plans" and "Request AI review" for global rules (PHP's `supportsRuleType()`), webhook and build plan tokens drawn from their handles as `getWireTokens()` does (disabled webhooks without color, unknown objects named "Unknown Object (…)"); objects the viewer can't see stay PHP's.
+3. **The disable and enable dialogs as pages** in the Phabricator style (`herald/forms.rs`), under Herald's crumb.
+
+What stays PHP's, and why: the test console for projects, commits and rules (their adapters aren't Rust's; projects' rules don't exist on the dump), the forms and pages of rules of other adapters (no such rule on the dump, editors not ported), "Add comment" (a second editor run with its own mail), object rules, the transaction views of transcripts (Differential's timeline titles), the creation forms of object rules (PHP's target step).
+
+Evidence: `parity/writes/herald-diffs.json` (34 scenarios, rules H301–H326 inserted per scenario: every field, block messages, several rules, rule dependencies, repetition, personal rules, broken regexps, raw diffs with policies) and `herald-diffs-alice.json` (3): 32 same, 5 left to PHP, 0 DIFFERENT; `parity/web-writes/herald-rule-forms.json` (12: creating and editing rules with the new fields and actions, H2): 11 same, 1 left to PHP (the comment action), 0 DIFFERENT; page-compare: H2's form, rules with webhooks, plans, the new fields and unknown objects, the disable and enable dialogs as admin and alice, all same; `HERALD_TAIL_2_PAGES` in `realdata`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

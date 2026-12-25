@@ -298,7 +298,12 @@ fn properties(request: &ApiRequest<'_>) -> Result<Vec<(String, String)>, MethodE
 
 /// The `TYPE_DIFF_CREATE` dictionary, after the steps of `execute()`
 /// which precede it.
-async fn fields(request: &ApiRequest<'_>, actor: String) -> Result<DiffFields, MethodError> {
+/// The diff's fields, and its repository PHID as the transaction gives it
+/// (before `applyFinalEffects()` looks one up), which Herald reads.
+async fn fields(
+    request: &ApiRequest<'_>,
+    actor: String,
+) -> Result<(DiffFields, Option<String>), MethodError> {
     let (repository_phid, repository_uuid) = repository(request).await?;
     let lint_status = status(request, "lintStatus")?;
     let unit_status = status(request, "unitStatus")?;
@@ -337,6 +342,7 @@ async fn fields(request: &ApiRequest<'_>, actor: String) -> Result<DiffFields, M
     // diff's row is the same as if it was given (the transaction's value
     // has the fields as sent, and Herald ran before, during validation).
     let truthy = |value: &Option<String>| value.as_deref().is_some_and(php::is_truthy_str);
+    let given = fields.repository_phid.clone();
     let mut fields = fields;
     if !truthy(&fields.repository_phid)
         && let Some((phid, uuid)) = lookup_repository(request, &fields).await?
@@ -344,7 +350,7 @@ async fn fields(request: &ApiRequest<'_>, actor: String) -> Result<DiffFields, M
         fields.repository_phid = Some(phid);
         fields.repository_uuid = uuid;
     }
-    Ok(fields)
+    Ok((fields, given))
 }
 
 /// `DifferentialRepositoryLookup::lookupRepository()`: the newest
@@ -453,8 +459,18 @@ impl CreateDiff {
             .map(change)
             .collect::<Result<Vec<_>, _>>()?;
         let (changesets, line_count) = diff_editor::build_changesets(request, &changes).await?;
-        let fields = fields(request, actor).await?;
-        diff_editor::check_herald(request).await?;
+        let (fields, given_repository) = fields(request, actor).await?;
+        diff_editor::check_herald(
+            request,
+            &crate::diff_herald::NewDiff {
+                author: &fields.author_phid,
+                repository_phid: given_repository.as_deref(),
+                source_control_path: fields.source_control_path.as_deref(),
+                changesets: &changesets,
+                bytes: false,
+            },
+        )
+        .await?;
         let planned = PlannedDiff {
             changesets,
             line_count,

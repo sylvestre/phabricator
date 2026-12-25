@@ -1,0 +1,108 @@
+[
+ {
+  "name": "Block alice's diffs (alice)",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (306, 'Diffs: alice', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000306', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3060, 306, 'differential.diff.author', 'isany', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3060, 306, 'differential.block', '\"Not alice.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of Frontend Reviewers members (alice)",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (326, 'Diffs: frontend', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000326', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3260, 326, 'differential.diff.author.projects', 'any', '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3260, 326, 'differential.block', '\"Frontend members.\"')"
+  ]
+ },
+ {
+  "name": "Block alice's raw diffs (alice)",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n # Parity\n-old line\n+new line\n context\n"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (306, 'Diffs: alice', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000306', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3060, 306, 'differential.diff.author', 'isany', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3060, 306, 'differential.block', '\"Not alice.\"')"
+  ]
+ }
+]

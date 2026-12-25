@@ -127,8 +127,27 @@ async fn create(
                 .to_owned(),
         ));
     }
-    // Herald's rules are left to PHP whatever the policy says.
-    diff_editor::check_herald(request).await?;
+    // Herald runs as the creation's validation, before the view policy's.
+    let herald = diff_editor::check_herald(
+        request,
+        &crate::diff_herald::NewDiff {
+            author: &actor,
+            repository_phid: repository_phid.as_deref(),
+            source_control_path: None,
+            changesets: &changesets,
+            bytes,
+        },
+    )
+    .await;
+    // The view policy's validation may add its own error to a block.
+    if matches!(herald, Err(MethodError::Conduit { .. }))
+        && request.value("viewPolicy").is_some_and(php::is_truthy)
+    {
+        return Err(MethodError::Unsupported(
+            "diffs Herald blocks with a view policy",
+        ));
+    }
+    herald?;
     let view_policy = match view_policy(request.value("viewPolicy"), &request.viewer) {
         Err(MethodError::Unsupported(CUSTOM)) => {
             Some(custom_view_policy(request, request.value("viewPolicy")).await?)

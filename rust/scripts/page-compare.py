@@ -1529,6 +1529,13 @@ HERALD_TAIL_PAGES = [f"/H{id}" for id in range(201, 209)] + [
     f"/herald/transcript/{id}/" for id in range(9001, 9007)] + [
     "/herald/transcript/9005/fields/", "/herald/transcript/9006/fields/"]
 REALDATA_PAGES += HERALD_TAIL_PAGES
+# `wip/herald-tail-2`: the rule forms of the actions and fields
+# `seed-herald-tail.py`'s rules use (webhooks, build plans, Review Helper,
+# the tags and comments of the applied transactions), and the disable and
+# enable dialogs as pages.
+HERALD_TAIL_2_PAGES = [f"/herald/edit/{id}/" for id in (201, 202, 203, 206, 207, 208)] + [
+    "/herald/disable/202/disable/", "/herald/disable/203/enable/"]
+REALDATA_PAGES += HERALD_TAIL_2_PAGES
 # `wip/feed-tail`: the stories whose text feed.query now renders
 # (applications' policies, commits, failed builds), the feeds of the users
 # with the most notifications, project profiles and the unread

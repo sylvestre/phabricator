@@ -8,7 +8,7 @@
 //! for diffs (no mail, feed or search). Here everything is checked first,
 //! and one MySQL transaction writes the same rows.
 //!
-//! Left to PHP: Herald rules on diffs (they may reject the diff), binary
+//! Herald's diff rules are [`crate::diff_herald`]'s. Left to PHP: binary
 //! files which are thumbnails of other files, `differential.generated-paths`
 //! patterns which don't compile, values of a type or length MySQL would
 //! refuse or convert, and repositories which exist but which the viewer
@@ -253,22 +253,17 @@ pub(crate) fn rebuild_changesets(
     Ok((changesets, line_count))
 }
 
-/// The Herald rules of `HeraldDifferentialDiffAdapter`, which run as a
-/// validation and may reject the diff: any is left to PHP.
-pub(crate) async fn check_herald(request: &ApiRequest<'_>) -> Result<(), MethodError> {
-    let database = &request.context.database;
-    let sql = format!(
-        "SELECT id FROM {} WHERE contentType = 'differential.diff' AND isDisabled = 0 LIMIT 1",
-        database.table("herald", "herald_rule")
-    );
-    if phab_db::sqlx::query(&sql)
-        .fetch_optional(database.pool())
-        .await?
-        .is_some()
-    {
-        return Err(MethodError::Unsupported("Herald rules on diffs"));
+/// The Herald rules of `HeraldDifferentialDiffAdapter`, which run as the
+/// validation of `TYPE_DIFF_CREATE` ([`crate::diff_herald::check()`]): a
+/// rule which blocks the diff is PHP's validation error.
+pub(crate) async fn check_herald(
+    request: &ApiRequest<'_>,
+    diff: &crate::diff_herald::NewDiff<'_>,
+) -> Result<(), MethodError> {
+    match crate::diff_herald::check(&request.context.database, diff).await? {
+        Some(message) => Err(phab_conduit::edit::validation_error(&[message])),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// `PhabricatorRepositoryQuery::withPHIDs(array($phid))->executeOne()`:

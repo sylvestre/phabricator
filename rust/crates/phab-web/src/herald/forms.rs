@@ -12,11 +12,12 @@ use phab_app_herald::editor::{Change, Target};
 
 use super::APPLICATION;
 use super::rule::{can_edit, visible_rules};
+use super::search::HERALD_DIALOG;
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::harbormaster::Scope;
 use crate::login::request::LoginRequest;
-use crate::phui::views::{Dialog, LazyHtml};
+use crate::phui::views::{Crumb, Dialog, LazyHtml};
 use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
@@ -104,16 +105,22 @@ pub(crate) async fn disable<S: WebState>(
             "Enable Rule",
         )
     };
+    let dialog = Dialog {
+        title: title.to_owned(),
+        children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
+        submit: Some(button.to_owned()),
+        cancel_uri: next,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
     if is_workflow {
-        let dialog = Dialog {
-            title: title.to_owned(),
-            children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
-            submit: Some(button.to_owned()),
-            cancel_uri: next,
-            cancel_text: "Cancel".to_owned(),
-            ..Dialog::default()
-        };
         return workflow::dialog(state, &viewer, &request, &dialog).await;
+    }
+    if crate::style::Style::from_headers(request.headers()) == crate::style::Style::Phabricator {
+        if uri.query().is_some() {
+            return Err(PageError::Fallback("query parameters"));
+        }
+        return phabricator_dialog(state, &viewer, request.headers(), &dialog).await;
     }
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(DialogPage::new(
@@ -125,4 +132,27 @@ pub(crate) async fn disable<S: WebState>(
         format!("/{}", rule.monogram()),
     ))
     .into_response())
+}
+
+/// PHP's dialog as a page in the Phabricator style, under the
+/// application's crumb.
+async fn phabricator_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    let crumbs = vec![Crumb {
+        name: "Herald".to_owned(),
+        href: Some("/herald/".to_owned()),
+        icon: Some(HERALD_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        dialog,
+        (&HERALD_DIALOG, crumbs),
+    )
+    .await
 }

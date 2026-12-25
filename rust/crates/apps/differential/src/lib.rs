@@ -12,6 +12,7 @@ pub mod create_inline;
 pub mod create_raw_diff;
 pub mod details;
 pub(crate) mod diff_editor;
+pub(crate) mod diff_herald;
 pub mod diff_search;
 pub mod edge_search;
 pub mod edit;
