@@ -674,14 +674,22 @@ async fn explain_project<S: WebState>(
         database,
         state.config(),
         &viewer.user.viewer(),
-        vec![project],
+        vec![project.clone()],
         state.now(),
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
-    let project = visible.pop().ok_or(PageError::Fallback(
-        "the policies of a project the viewer can't see",
-    ))?;
+    // The project exists: `PhabricatorObjectQuery::executeOne()` raises
+    // its policy exception, whatever the capability.
+    let Some(project) = visible.pop() else {
+        return Err(crate::projects::view_rejection_by(
+            state,
+            &viewer.user.viewer(),
+            &project,
+            controller(),
+        )
+        .await);
+    };
     if project.parent_phid.is_some() {
         return Err(PageError::Fallback(
             "the extended policies of subprojects and milestones",

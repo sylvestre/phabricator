@@ -1590,6 +1590,18 @@ PROJECTS_TAIL_PAGES = [
     "/project/edit/6/", "/project/members/7/", "/project/query/advanced/", "/project/",
     "/project/query/all/",
 ]
+# `wip/projects-tail-2`: the policy explanations of the three projects
+# only the members of #secure-revision see (alice is no member: the policy
+# exception `PhabricatorObjectQuery` raises, whatever the capability;
+# admin is: their explanations), and a capability which doesn't exist:
+# `--viewer-pages projects-tail-2 <phsid>`, as alice and admin, on any copy.
+PROJECTS_TAIL_2_PAGES = [
+    f"/policy/explain/{phid}/{capability}/"
+    for phid in ("PHID-PROJ-j3yuddryzkdl7b777uln", "PHID-PROJ-3kt2nmhl44vlb2qkxazd",
+                 "PHID-PROJ-c4buil3zjvfypggcn24f")
+    for capability in ("view", "edit", "join")
+] + ["/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/bogus/", "/project/view/3/",
+     "/project/members/3/", "/project/manage/3/"]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -1812,6 +1824,9 @@ VIEWER_PAGES = {
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,
+    # Not a viewer: policy explanations of hidden projects, as alice and
+    # admin.
+    "projects-tail-2": PROJECTS_TAIL_2_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.

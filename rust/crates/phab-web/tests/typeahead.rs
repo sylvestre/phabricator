@@ -464,7 +464,144 @@ async fn typeahead() {
         .await,
         "a user who is away"
     );
+
+    // `PhabricatorProjectLogicalDatasource`, the project fields of search
+    // forms: its function tokens, then the projects as they are, `any()`
+    // and `not()` of each (`wip/projects-tail-2`).
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorProjectLogicalDatasource",
+            "q=only&raw=only&__ajax__=1"
+        )
+        .await,
+        "[[\"Only\",null,\"only()\",null,null,null,null,null,\"fa-asterisk\",null,null,null,\
+         \"function\",1,null,\"prefix\"]]"
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorProjectLogicalDatasource",
+            "q=not&raw=not&__ajax__=1"
+        )
+        .await,
+        "[[\"null Not Tagged With Any Projects\",null,\"null()\",null,\
+         \"Not Tagged With Any Projects\",null,null,null,\"fa-ban\",null,null,null,\
+         \"function\",1,null,\"content\"]]"
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorProjectLogicalDatasource",
+                "q=cur&raw=cur&__ajax__=1"
+            )
+            .await
+        ),
+        ["viewerprojects()"]
+    );
+    let logical = payload(
+        &test_db,
+        "PhabricatorProjectLogicalDatasource",
+        "q=alp&raw=alp&__ajax__=1",
+    )
+    .await;
+    assert_eq!(
+        phids(&logical),
+        [
+            "PHID-PROJ-alpha",
+            "any(PHID-PROJ-alpha)",
+            "any(PHID-PROJ-beta)",
+            "PHID-PROJ-beta",
+            "not(PHID-PROJ-alpha)",
+            "not(PHID-PROJ-beta)",
+        ]
+    );
+    assert!(
+        logical.contains(&format!(
+            "[\"any Alpha\\nalpha\",\"\\/project\\/view\\/1\\/\",\
+             \"any(PHID-PROJ-alpha)\",null,\"In Any: Alpha\",\"Project\",\"{image}\",\
+             \"proj\",\"fa-asterisk\",null,null,null,\"function\",null,\"#alpha\",\
+             \"content\"]"
+        )),
+        "{logical}"
+    );
+    // `projects(<user>)` of each user.
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorProjectLogicalDatasource",
+                "q=bob&raw=bob&__ajax__=1"
+            )
+            .await
+        ),
+        ["projects(PHID-USER-bob)"]
+    );
+    assert_eq!(
+        fallback(
+            &test_db,
+            "PhabricatorProjectLogicalDatasource",
+            "q=any(alp&raw=any(alp&__ajax__=1"
+        )
+        .await,
+        "a typeahead function"
+    );
+    // The reviewers and responsible users of revision searches.
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DifferentialReviewerFunctionDatasource",
+                "q=no&raw=no&__ajax__=1"
+            )
+            .await
+        ),
+        ["none()"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DifferentialReviewerFunctionDatasource",
+                "q=bob&raw=bob&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-USER-bob", "projects(PHID-USER-bob)"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DifferentialResponsibleDatasource",
+                "q=bob&raw=bob&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-USER-bob", "exact(PHID-USER-bob)"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DiffusionAuditorFunctionDatasource",
+                "q=beta&raw=beta&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-PROJ-beta", "members(PHID-PROJ-beta)"]
+    );
     test_db.drop_databases().await;
+}
+
+/// The PHIDs of a payload's results, in order.
+fn phids(payload: &str) -> Vec<String> {
+    let results: Vec<Vec<serde_json::Value>> = serde_json::from_str(payload).unwrap();
+    results
+        .iter()
+        .map(|result| result[2].as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

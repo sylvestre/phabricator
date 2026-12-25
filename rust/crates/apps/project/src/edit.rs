@@ -451,12 +451,40 @@ async fn load_project(
             .into_iter()
             .next(),
     };
-    // PHP raises an exception for unknown and hidden projects; Rust
-    // explains the unknown ones.
+    // PHP raises an exception for unknown and hidden projects.
     let project = found.ok_or_else(|| edit::missing_object(request, identifier))?;
-    visible(request, project)
-        .await?
-        .ok_or_else(|| unsupported("projects the viewer can't see"))
+    match visible(request, project.clone()).await? {
+        Some(project) => Ok(project),
+        None => Err(view_rejection(request, &project).await?),
+    }
+}
+
+/// The policy exception `executeOne()` raises for a root project the
+/// viewer can't see, as `project.search`'s cursors do: the opaque
+/// explanation of its view policy and its special rule. Subprojects and
+/// milestones (their parents' policies) and projects in spaces (the
+/// space's rejection first) stay PHP's.
+async fn view_rejection(
+    request: &ApiRequest<'_>,
+    project: &Project,
+) -> Result<MethodError, MethodError> {
+    let unported = || unsupported("projects the viewer can't see");
+    if project.parent_phid.is_some() || project.space_phid.is_some() {
+        return Err(unported());
+    }
+    let explanation =
+        edit::opaque_policy_explanation(&request.context.database, &project.view_policy)
+            .await?
+            .ok_or_else(unported)?;
+    Ok(edit::policy_exception(
+        &request.context.config,
+        "Restricted Project",
+        (
+            "Can View",
+            "You do not have permission to view this object.",
+        ),
+        &[&explanation, "Members of a project can always view it."],
+    ))
 }
 
 /// Forms configured in the web UI may change the fields.

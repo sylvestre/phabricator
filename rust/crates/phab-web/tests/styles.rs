@@ -408,6 +408,26 @@ async fn error_pages_render_in_both_styles() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    // Its policy explanations: the same exception, which
+    // `PhabricatorObjectQuery` raises in the policy controller, whatever
+    // the capability (`wip/projects-tail-2`).
+    for capability in ["view", "edit", "join", "nope"] {
+        let path = format!("/policy/explain/PHID-PROJ-secret/{capability}/");
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        for expected in [
+            "<title>You Shall Not Pass: Restricted Project</title>",
+            r#"<li class="remarkup-list-item">By default, no one can take this action.</li>"#,
+            r#"<li class="remarkup-list-item">Members of a project can always view it.</li></ul></div>"#,
+        ] {
+            assert!(page.contains(expected), "{path}: {expected}\n{page}");
+        }
+        assert!(
+            !page.contains(r#"<a href="/project/" class="phui-crumb-view"#),
+            "{page}"
+        );
+    }
     // `phabricator.serious-business`.
     let response = get_configured(
         &test_db,
