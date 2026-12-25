@@ -461,7 +461,10 @@ async fn creates_revisions_with_parents() {
     );
     assert_eq!(values(&test_db, &sql).await, ["1 5 0", "0 6 1"]);
 
-    // Children, and parents before other transactions, are left to PHP.
+    // Children, and parents before other transactions, are left to PHP
+    // when valid; with the diff attached now, PHP's validation error, to
+    // which the stack edges add nothing (a cycle is the edge editor's
+    // exception, after validation).
     for params in [
         creation(&[json!({"type": "children.add", "value": ["PHID-DREV-2"]})]),
         json!({"transactions": [
@@ -471,10 +474,15 @@ async fn creates_revisions_with_parents() {
             {"type": "testPlan", "value": "P"},
         ]}),
     ] {
-        assert!(
-            matches!(
-                edit(&context, ALICE, params.clone()).await,
-                Response::Fallback(_)
+        let Response::Envelope(envelope) = edit(&context, ALICE, params.clone()).await else {
+            panic!("{params}");
+        };
+        assert_eq!(
+            envelope.error_info.as_deref(),
+            Some(
+                "Validation errors:\n  - You can not update this revision with the specified \
+                 diff (\"PHID-DIFF-new\") because the diff is already attached to another \
+                 revision."
             ),
             "{params}"
         );
@@ -1152,10 +1160,15 @@ async fn leaves_the_rest_to_php() {
             {"type": "testPlan", "value": "See {F1}."}]}),
     ];
     for params in refused {
-        assert!(
-            matches!(
-                edit(&context, ALICE, params.clone()).await,
-                Response::Fallback(_)
+        let Response::Envelope(envelope) = edit(&context, ALICE, params.clone()).await else {
+            panic!("{params}");
+        };
+        assert_eq!(
+            envelope.error_info.as_deref(),
+            Some(
+                "Validation errors:\n  - You can not update this revision with the specified \
+                 diff (\"PHID-DIFF-new\") because the diff is already attached to another \
+                 revision."
             ),
             "{params}"
         );
