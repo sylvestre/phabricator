@@ -8966,3 +8966,29 @@ members see) make users and clients still send to PHP.
   every DIFFERENT is D9115's. Ajax corpora (typeaheads, hovercards, policy dialogs, search
   typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
   2223 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Shared rendering, second pass: users who can't be reached)
+Branch `wip/shared-tail-2`, from `rust-port` 76f4edf1aa. The top real-use fallback `wip/people-tail-2`
+left in Shared code: the shared handle loader sent to PHP every page naming a disabled, unapproved
+or unverified user. The dump has none: `seed-shared-tail-2.py` (new) disables bob, unapproves carol
+and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copy, alice, admin, emilio and valentin): unseeded, Shared reasons are 624 of
+  13,440 requests falling back (`/search/handle/` of other objects 472, the edit engine's
+  configuration pages 141, a few probes). Seeded, before: "users who can't be reached" 5,227
+  requests on 1,373 URLs (default 3,537, `--feed` 896, `--people` 311, `--search` 483), mentions
+  PHP marks 22, tokens of users Rust can't describe 32; after: none of them.
+- **Ported**: user handles' availability as `PhabricatorPeopleUserPHIDType::loadHandles()` sets it
+  (`disabled`, `no-email`) and `renderLink()` draws it (`handle-availability-*`, the bullet), for
+  every page through the shared loader; disabled users' and archived projects' tokens
+  (`TYPE_DISABLED`), unapproved and unverified users' plain tokens, disabled blocking reviewers'
+  function tokens; the violet dot of mentions of users who can't be reached; manual user links
+  which ignored the state (dashboards' authors, menu owners, the commit graph, identities, Conduit
+  logs) and a disabled user's profile menu picture item.
+- **Left to PHP**: users who are away (calendar; none in the dump), `/search/handle/` of commits,
+  files, diffs and Herald rules, the edit engine's configuration pages, comments mentioning inactive
+  users.
+- New: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (pages, hovercards,
+  previews and a comment naming the three users, made unreachable by each scenario's `sql`),
+  `parity/ajax/shared-tail-2.json`, page-compare's `shared-tail-2` list.
+- CHECKS_PLACEHOLDER

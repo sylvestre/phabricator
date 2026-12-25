@@ -1273,6 +1273,34 @@ Evidence: `parity/ajax/projects-tail-2.json` (159 requests: the six datasources 
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1573 / 42 / 0 (1615), web-writes 2401 / 83 / 0 (2484), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 468 / 33 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, `projects-tail-2` 13 / 0 / 0 (both); on a fresh public copy anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `projects-tail-2-anonymous` 21 / 5 / 0 (every DIFFERENT is D9115's).
 
+## Shared rendering, second pass: users who can't be reached (`wip/shared-tail-2`)
+
+From `rust-port` 76f4edf1aa. `wip/people-tail-2` found the top real-use fallback left in its area in shared code: "users who can't be reached", the shared handle loader (`hovercard::load_handles`, behind `PageHandles`, curtains, feeds, timelines, lists, hovercards) sending to PHP every page naming a disabled, unapproved or unverified user. The dump has none (92 users, none disabled, unapproved or unverified, no calendar invitee), so the census seeds them: `seed-shared-tail-2.py` (new) disables bob through PHP's `user.disable` (a blocking reviewer of most revisions, D3's author, a member of Build Reviewers), unapproves carol (D4, D5 and D50's author) and unverifies dave (D6 and D7's author), and mentions all three in a comment on D5.
+
+Census, fresh copy, release builds of `rust-port` and of the branch (alice, admin, emilio and valentin). Unseeded, real data reaches Shared code little: `fallback-tally.py` over the default, `--ajax`, `--feed`, `--search`, `--transactions`, `--dashboards`, `--projects` and `--differential` sweeps (13,440 requests falling back) gives 624 with a Shared reason: `/search/handle/` of commits, files, diffs and Herald rules 472 (118 URLs no page links to), "a page without its Phabricator style" 93 (Harbormaster logs and the edit engine's configuration pages), "policy exceptions Rust doesn't explain" 48 (the edit engine's configuration pages, administrators'), "handles Rust can't render" 3, "an edit action" 4, "objects of other names" 4. Seeded (the same copy, after `seed-shared-tail-2.py`):
+
+| Census | Requests | Fall back (before) | "users who can't be reached" (before) | Fall back (after) |
+|---|---|---|---|---|
+| default | 64,980 → 72,412 (Rust's pages link more pages) | 5,015 | 3,537 (954 URLs: every revision bob reviews, their diffs and comparisons, D3 to D7, D50, profiles, lists, feeds) | 1,489 (none of them) |
+| `--feed` | 10,512 | 1,083 | 896 (272 URLs) | 177 |
+| `--people` | 9,152 | 1,037 | 311 (81 URLs) | 725 |
+| `--search` | 27,368 → 32,099 | 10,861 | 483 (66 URLs: hovercards of revisions bob reviews, policy dialogs) | 9,635 |
+
+"mentions of users PHP marks" 22 → 0, "tokens of users Rust can't describe" 32 → 0 (D4 and D5's edit forms, searches). The census's own "(no answer)" (curl timeouts, 0 to 3,017 per run of `--search`, on both builds) is left out. What the pages naming them hit next is other areas' (D1 and D7: "reviews by someone else", Differential's; bob's manage page: "a user with transactions", People's).
+
+Ported:
+
+1. **Handles of disabled users and users who can't be reached** (`hovercard::Availability`): `PhabricatorPeopleUserPHIDType::loadHandles()`'s `AVAILABILITY_DISABLED`, then `AVAILABILITY_NOEMAIL` for `!isResponsive()` (not approved, or the address isn't verified), rendered as `renderLinkWithAttributes()`: `handle-availability-<value>` after the status class, the `perfect-circle` bullet and a space before the name (`Handle::classes()`, `content()`, `plain_link()`); the revision page's hovercard links with a context and the commit graph's authors use them. Users who are away (`AVAILABILITY_NONE`/`PARTIAL`, from calendar events) stay PHP's.
+2. **Tokens** of the revision page's comment actions, commits' and files' subscriber actions: a disabled user's (and an archived project's) is `TYPE_DISABLED` without a color; the revision edit forms' and search forms' tokens of unapproved or unverified users are plain tokens (`newFromHandle()` colors only partial and no availability), a disabled blocking reviewer the red function token (`renderFunctionTokens()` overrides the type).
+3. **Mentions** of users who can't be reached: the violet dot (`PhabricatorMentionRemarkupRule`), beside the disabled users' grey one; users who are away stay PHP's.
+4. **Manual user links which ignored the user's state**: dashboards' and panels' authors (drawn as closed, which a user's handle never is), personal menu items' owners (disabled ones went to PHP), Diffusion identities (unapproved or unverified users drawn without their availability: a DIFFERENT once seeded), Conduit call logs' callers, and the picture item of a disabled user's profile menu (`phui-list-item-disabled`).
+
+What stays PHP's, and why: users who are away (no calendar data in the dump; their hovercards name the event, under its policy; tokens and mentions would need the availability colors); `/search/handle/` of commits, files, diffs and Herald rules (a debugging page no page links to); the edit engine's configuration pages and their policy exceptions (administrators', Transactions'); comments mentioning inactive users (Differential's editor); the settings' sessions panel's own link (`settings/`, not this branch's: an unverified viewer's sessions).
+
+Evidence: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (admin): the pages naming the three users (profiles, revisions, lists, the feed, Build Reviewers' members and profile, the people and commit lists, edit forms with their tokens, a search by bob, identities), their hovercards, a preview mentioning them and a comment on D2, each with `sql` making them unreachable; `parity/ajax/shared-tail-2.json` (hovercards after the seed); page-compare's `shared-tail-2` list after `seed-shared-tail-2.py`; unit tests (`hovercard.rs`, `phab-remarkup`'s mentions).
+
+CHECKS_PLACEHOLDER
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
