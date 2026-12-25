@@ -1346,6 +1346,8 @@ async fn resolve_users<S: WebState>(
                 phid: user.phid.as_str().to_owned(),
                 user_name: user.user_name.clone().into_bytes(),
                 is_disabled: user.is_disabled,
+                // `!isResponsive()`: the address counts whatever
+                // `auth.require-email-verification` says.
                 is_unresponsive: !user.is_approved || !user.is_email_verified,
                 can_view_context: true,
             },

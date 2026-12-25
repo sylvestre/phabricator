@@ -476,6 +476,11 @@ pub(crate) enum Availability {
 
 impl Availability {
     /// The availability `loadHandles()` gives `user`, away aside.
+    /// `isResponsive()` is `isUserActivated()` (which tests the address
+    /// only when verification is required) and then
+    /// `getIsEmailVerified()` whatever the configuration
+    /// (`PhabricatorUser.php`): an enabled user with an unverified address
+    /// is `no-email` on every install, as the seeded dave shows PHP's.
     pub(crate) fn of(user: &User) -> Self {
         if user.is_disabled {
             Self::Disabled
