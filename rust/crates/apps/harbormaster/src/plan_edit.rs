@@ -202,7 +202,11 @@ fn check_conduit_values(raw: &[RawTransaction]) -> Result<(), MethodError> {
         } else if kind == "name" || kind.starts_with("behavior.") {
             edit::string(kind, &xaction.value)?;
         } else {
-            break;
+            // A policy value, which PHP checks (with the values after it)
+            // before the edit capability: Rust doesn't, and never writes
+            // policies (`changes()`), so PHP answers before Rust could
+            // show the edit rejection instead of PHP's value error.
+            return Err(unsupported("policy values PHP checks before the edit policy"));
         }
     }
     Ok(())

@@ -289,10 +289,15 @@ async fn edits_names_and_behaviors() {
     }
 
     // Left to PHP: creations by alice (who may not create plans), other
-    // types.
+    // types, and policy values on a plan alice can't edit, which PHP
+    // checks (with the values after them) before the edit capability.
     for params in [
         json!({"transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 1, "transactions": [{"type": "view", "value": "users"}]}),
+        json!({"objectIdentifier": 2, "transactions": [
+            {"type": "edit", "value": "users"},
+            {"type": "name", "value": ["not", "a", "string"]},
+        ]}),
     ] {
         let response = call(&context, params.clone()).await;
         assert!(
