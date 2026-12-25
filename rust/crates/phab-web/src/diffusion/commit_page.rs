@@ -14,9 +14,9 @@
 //! them through Git), query strings (`?diff=`, `?show_all=`), Bugtraq links,
 //! ambiguous, unimported, unreachable or unpublished commits, commits
 //! with audits or an audit status, with several revisions or one the
-//! viewer can't see, reverts, a reviewer,
-//! projects, comments or other transactions, authors and committers who
-//! aren't users, empty commits and commits of more than 100 paths, moves
+//! viewer can't see, reverts of objects other than commits the viewer
+//! sees, a reviewer who isn't a user,
+//! projects, comments or other transactions, empty commits and commits of more than 100 paths, moves
 //! and copies, more than 50 merged commits, and the viewer's paths panel
 //! and editor settings.
 
@@ -157,14 +157,95 @@ struct Facts {
     changesets: Vec<Changeset>,
     /// The users of the page, by PHID, with their handles and images.
     users: HashMap<Phid, UserRef>,
-    author: Phid,
-    committer: Option<Phid>,
+    /// The author and committer (`newCommitAuthorView()`,
+    /// `newCommitCommitterView()`), if PHP shows them.
+    author: Option<Provenance>,
+    committer: Option<Provenance>,
+    /// "Reviewer": the user of the `reviewerPHID` detail.
+    reviewer: Option<Phid>,
     author_epoch: i64,
     /// The handle of the commit's revision, if any.
     revision: Option<Handle>,
+    /// The commits it reverts, and those which revert it.
+    reverts: Vec<Handle>,
+    reverted_by: Vec<Handle>,
+}
+
+/// The handles of the commits the edges of `edge_type` name, which
+/// `renderHandleList()` links with their hovercards: commits the viewer
+/// sees (their full name; struck when unreachable). Other objects, and
+/// commits the viewer can't see, go to PHP.
+async fn revert_handles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    related: &[edges::Edge],
+    edge_type: i64,
+) -> Result<Vec<Handle>, PageError> {
+    let phids: Vec<Phid> = related
+        .iter()
+        .filter(|edge| edge.edge_type == edge_type)
+        .map(|edge| edge.dst.clone())
+        .collect();
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if phids
+        .iter()
+        .any(|phid| phid.phid_type() != PhidType::COMMIT)
+    {
+        return Err(PageError::Fallback("reverts of objects other than commits"));
+    }
+    let handles = crate::harbormaster::load_handles(
+        state,
+        &crate::harbormaster::Scope::new(state, viewer),
+        &phids,
+    )
+    .await?;
+    phids
+        .iter()
+        .map(|phid| {
+            let handle = handles
+                .get(phid)
+                .filter(|handle| handle.uri.is_some())
+                .ok_or(PageError::Fallback("reverts the viewer can't see"))?;
+            Ok(Handle {
+                phid: phid.clone(),
+                name: handle.full_name.clone(),
+                uri: handle.uri.clone().unwrap_or_default(),
+                closed: handle.closed,
+                is_user: false,
+                availability: crate::hovercard::Availability::Full,
+            })
+        })
+        .collect()
+}
+
+/// Who authored or committed a commit, as the details show them.
+enum Provenance {
+    /// A user's handle.
+    User(Phid),
+    /// The handle of an identity without a user.
+    Identity(Handle),
+    /// `DiffusionView::renderName()` of the raw name.
+    Raw(String),
 }
 
 impl Facts {
+    /// The link or name of an author or committer (`renderLink()`).
+    fn provenance_html(
+        &self,
+        resources: &mut Resources,
+        person: &Provenance,
+    ) -> Result<String, PageError> {
+        Ok(match person {
+            Provenance::User(phid) => {
+                crate::hovercard::handle_link(resources, &self.user(phid)?.handle, false)
+            }
+            Provenance::Identity(handle) => handle.plain_link(),
+            Provenance::Raw(name) => super::commit_list::render_name(resources, name),
+        })
+    }
+
     fn user(&self, phid: &Phid) -> Result<&UserRef, PageError> {
         self.users
             .get(phid)
@@ -306,12 +387,19 @@ async fn load<S: WebState>(
     if !commit.has_flags(commits::IMPORTED_PERMANENT) {
         return Err(PageError::Fallback("unpublished commits"));
     }
-    if commit
-        .detail("reviewerPHID")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(PageError::Fallback("commits with a reviewer"));
-    }
+    // `if ($data->getCommitDetail('reviewerPHID'))`: a user's handle.
+    let reviewer = match commit.detail("reviewerPHID") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(phid)) if !phab_core::php::is_truthy_str(phid) => None,
+        Some(Value::String(phid)) if Phid::new(phid.as_str()).phid_type() == PhidType::USER => {
+            Some(Phid::new(phid.as_str()))
+        }
+        Some(_) => {
+            return Err(PageError::Fallback(
+                "commits with a reviewer other than a user",
+            ));
+        }
+    };
     let message = commit
         .message()
         .ok_or(PageError::Fallback("commits without data"))?
@@ -330,10 +418,18 @@ async fn load<S: WebState>(
     .await?;
     if related
         .iter()
-        .any(|edge| edge.edge_type != edges::COMMIT_HAS_REVISION)
+        .any(|edge| edge.edge_type == edges::OBJECT_HAS_PROJECT)
     {
-        return Err(PageError::Fallback("commits with reverts or projects"));
+        return Err(PageError::Fallback("commits with projects"));
     }
+    // "Reverts" and "Reverted By": `renderHandleList()` of the commits,
+    // in the edges' order.
+    let reverts = revert_handles(state, viewer, &related, COMMIT_REVERTS_COMMIT).await?;
+    let reverted_by = revert_handles(state, viewer, &related, COMMIT_REVERTED_BY_COMMIT).await?;
+    let related: Vec<_> = related
+        .into_iter()
+        .filter(|edge| edge.edge_type == edges::COMMIT_HAS_REVISION)
+        .collect();
     // "Differential Revision": the first revision's link
     // (`renderLink()`), which the viewer must see.
     let revision = match related.as_slice() {
@@ -461,17 +557,44 @@ async fn load<S: WebState>(
         phid.filter(|phid| phid.phid_type() == PhidType::USER)
             .ok_or(PageError::Fallback(what))
     };
-    let author = user(commit.author_display_phid(), "authors who aren't users")?;
+    let author = commit.author();
     let committer = if commit.is_author_committer() {
         None
     } else {
-        Some(user(
-            commit.committer_display_phid(),
-            "committers who aren't users",
-        )?)
+        commit.committer()
     };
-    let mut phids = vec![author.clone()];
-    phids.extend(committer.clone());
+    let identities: Vec<Phid> = [&author, &committer]
+        .into_iter()
+        .flatten()
+        .filter_map(|person| match person {
+            commits::Person::Phid(phid) if phid.phid_type() == super::hovercard::IDENTITY => {
+                Some(phid.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let identities = super::hovercard::identity_handles(state, &identities).await?;
+    let mut phids: Vec<Phid> = Vec::new();
+    let mut provenance = |person: Option<commits::Person>| -> Result<_, PageError> {
+        Ok(match person {
+            None => None,
+            Some(commits::Person::Raw(name)) if name.is_empty() => None,
+            Some(commits::Person::Raw(name)) => Some(Provenance::Raw(name)),
+            Some(commits::Person::Phid(phid)) if phid.phid_type() == PhidType::USER => {
+                phids.push(phid.clone());
+                Some(Provenance::User(phid))
+            }
+            Some(commits::Person::Phid(phid)) => Some(Provenance::Identity(
+                identities
+                    .get(&phid)
+                    .cloned()
+                    .ok_or(PageError::Fallback("authors Rust can't show"))?,
+            )),
+        })
+    };
+    let author = provenance(author)?;
+    let committer = provenance(committer)?;
+    phids.extend(reviewer.clone());
     let transaction = transactions.into_iter().next();
     if let Some(transaction) = &transaction {
         phids.push(transaction.author.clone());
@@ -508,8 +631,11 @@ async fn load<S: WebState>(
         users,
         author,
         committer,
+        reviewer,
         author_epoch,
         revision,
+        reverts,
+        reverted_by,
     })
 }
 
@@ -558,31 +684,35 @@ fn committed_title(
 }
 
 /// `buildPropertyListView()`: the details box.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's properties, in PHP's order"
+)]
 fn details_box(
     resources: &mut Resources,
     context: &Context,
     chrome: &Chrome,
     facts: &Facts,
+    (author, committer): &(Option<String>, Option<String>),
 ) -> Result<String, PageError> {
     let mut properties: Vec<(&str, String)> = Vec::new();
     // The provenance: who authored the commit, and committed it.
-    let author =
-        crate::hovercard::handle_link(resources, &facts.user(&facts.author)?.handle, false);
-    let mut provenance = vec![StatusItem {
-        icon: None,
-        target: author,
-        note: Some(escape(&format!(
-            "Authored on {}",
-            chrome.datetime(facts.author_epoch)
-        ))),
-        highlighted: false,
-    }];
-    if let Some(committer) = &facts.committer {
-        let committer =
-            crate::hovercard::handle_link(resources, &facts.user(committer)?.handle, false);
+    let mut provenance = Vec::new();
+    if let Some(author) = author {
         provenance.push(StatusItem {
             icon: None,
-            target: committer,
+            target: author.clone(),
+            note: Some(escape(&format!(
+                "Authored on {}",
+                chrome.datetime(facts.author_epoch)
+            ))),
+            highlighted: false,
+        });
+    }
+    if let Some(committer) = committer {
+        provenance.push(StatusItem {
+            icon: None,
+            target: committer.clone(),
             note: Some(escape(&format!(
                 "Committed on {}",
                 chrome.datetime(facts.commit.epoch)
@@ -591,6 +721,12 @@ fn details_box(
         });
     }
     properties.push(("Provenance", layout::status_list(resources, &provenance)));
+    if let Some(reviewer) = &facts.reviewer {
+        properties.push((
+            "Reviewer",
+            crate::hovercard::handle_link(resources, &facts.user(reviewer)?.handle, false),
+        ));
+    }
     if let Some(revision) = &facts.revision {
         properties.push((
             "Differential Revision",
@@ -639,6 +775,26 @@ fn details_box(
             })
             .collect();
         properties.push(("References", links.join(", ")));
+    }
+    for (label, handles) in [
+        ("Reverts", &facts.reverts),
+        ("Reverted By", &facts.reverted_by),
+    ] {
+        if handles.is_empty() {
+            continue;
+        }
+        let links: Vec<String> = handles
+            .iter()
+            .map(|handle| crate::hovercard::handle_link(resources, handle, true))
+            .collect();
+        properties.push((
+            label,
+            phutil_tag(
+                "span",
+                &Attrs::new().with("class", ""),
+                Some(&links.join("<br />")),
+            ),
+        ));
     }
     let list = crate::phui::views::property_list(resources, &properties);
     let mut details = ObjectBox::new();
@@ -886,7 +1042,21 @@ pub(crate) async fn render<S: WebState>(
     let repository = &context.repository;
     // `newCurtainView()`: the action list's ID.
     let action_list_id = resources.unique_id();
-    // `buildPropertyListView()`: the branches and tags load later.
+    // `buildPropertyListView()`: the author and committer render now (a
+    // raw name's tooltip takes its metadata first), the branches and tags
+    // load later.
+    let provenance = (
+        facts
+            .author
+            .as_ref()
+            .map(|person| facts.provenance_html(&mut resources, person))
+            .transpose()?,
+        facts
+            .committer
+            .as_ref()
+            .map(|person| facts.provenance_html(&mut resources, person))
+            .transpose()?,
+    );
     let root = format!("{}commit/{}", repository.uri(), commit.identifier);
     resources.init_behavior_with(
         "diffusion-commit-branches",
@@ -1002,7 +1172,7 @@ pub(crate) async fn render<S: WebState>(
             )
         });
         let mut main = description.render(resources);
-        match details_box(resources, &context, &chrome, &facts) {
+        match details_box(resources, &context, &chrome, &facts, &provenance) {
             Ok(html) => main.push_str(&html),
             Err(error) => {
                 failure = Some(error);

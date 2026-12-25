@@ -15,7 +15,9 @@
 //! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`),
 //! remarkup's emoji (`PhabricatorEmojiDatasource`), and the repositories
 //! and symbols of Diffusion (`DiffusionRepositoryDatasource`,
-//! `DiffusionSymbolDatasource`). The composite datasources'
+//! `DiffusionSymbolDatasource`), its auditors (`DiffusionAuditorDatasource`,
+//! `DiffusionAuditorFunctionDatasource`) and identities' assignees
+//! (`DiffusionIdentityAssigneeDatasource`, with `unassigned()`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. PHP keeps (421): other datasources, the browse dialog and
@@ -68,6 +70,8 @@ const PROJECT_OR_USER_FUNCTIONS: &str = "PhabricatorProjectOrUserFunctionDatasou
 const PROJECT_USER_FUNCTIONS: &str = "PhabricatorProjectUserFunctionDatasource";
 const REVIEWER_FUNCTIONS: &str = "DifferentialReviewerFunctionDatasource";
 const AUDITOR_FUNCTIONS: &str = "DiffusionAuditorFunctionDatasource";
+const AUDITORS: &str = "DiffusionAuditorDatasource";
+const IDENTITY_ASSIGNEES: &str = "DiffusionIdentityAssigneeDatasource";
 const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
@@ -139,6 +143,8 @@ enum Function {
     Only,
     /// `DifferentialNoReviewersDatasource`: `none()`.
     NoReviewers,
+    /// `DiffusionIdentityUnassignedDatasource`: `unassigned()`.
+    Unassigned,
 }
 
 impl Function {
@@ -147,6 +153,7 @@ impl Function {
         match self {
             Self::NoProjects | Self::ViewerProjects | Self::Only => "PhabricatorProjectApplication",
             Self::NoReviewers => "PhabricatorDifferentialApplication",
+            Self::Unassigned => "PhabricatorDiffusionApplication",
         }
     }
 
@@ -170,6 +177,12 @@ impl Function {
                 "No Reviewers none",
                 Some("No Reviewers"),
                 "none()",
+                "fa-ban",
+            ),
+            Self::Unassigned => (
+                "Unassigned unassigned",
+                Some("Unassigned"),
+                "unassigned()",
                 "fa-ban",
             ),
         };
@@ -403,6 +416,17 @@ impl Source {
                 transform: Transform::None,
                 application: Some("PhabricatorDiffusionApplication"),
                 children: vec![Self::project_or_user_functions()],
+            },
+            AUDITORS => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorDiffusionApplication"),
+                children: vec![Self::people(), Self::projects()],
+            },
+            // No application of its own.
+            IDENTITY_ASSIGNEES => Self::Composite {
+                transform: Transform::None,
+                application: None,
+                children: vec![Self::people(), Self::Function(Function::Unassigned)],
             },
             RESPONSIBLE => Self::Composite {
                 transform: Transform::None,

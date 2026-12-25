@@ -1079,6 +1079,38 @@ What stays PHP's, and why:
 - A tag's directory (its properties and message in remarkup) and the tags of a commit which has none (PHP's status message): 30 requests, rare.
 - Saved search queries of `/diffusion/query/<key>/`, JSON documents PHP formats with a message, Git failures PHP rethrows, binaries this host lacks: as before.
 
+## Diffusion's tail, second pass (`wip/diffusion-tail-2`)
+
+From `rust-port` db0b997da1, on fresh copies of the dump (`cebu-20261216.sql`), with the same census as `wip/diffusion-tail` (`fallback-sweep.py --diffusion --viewers alice,admin`), plus `fallback-sweep.py --search --only 'CMIT|REPO|IDNT|diffusion|Diffusion|/source/'` for the Diffusion objects of the search, hovercard, handle and policy endpoints. Real use first: Lando calls `diffusion.repository.search` (PHIDs, projects attachment) and `diffusion.looksoon`, moz-phab `diffusion.repository.search` (callsigns, short names, project hashtags): all already Rust's; neither calls `diffusion.commit.search`. What pages and bots ask that fell back: commit hovercards (every commit link of a revision, a feed or a history), commit policy dialogs, the auditor and identity typeaheads of audit and identity forms, and commit pages with a reviewer, identities, raw names or reverts.
+
+Before (`--diffusion`, 2,645 requests): 680 fall back (alice 335, admin 345); the reasons as at the end of `wip/diffusion-tail`, with hovercards of commits 16, (not routed) datasources 96, a repository without tags 18, a history without commits 8. `--search` (254 requests): 160 fall back: datasources not ported 80, policies of commits 32, hovercards of commits 26, `/search/handle/` of commits and repositories 22.
+
+Ported:
+
+1. **Commit hovercards** (`diffusion/hovercard.rs`, `DiffusionHovercardEngineExtension`): commits of repositories the viewer sees, Mercurial ones too (the card reads only the database): the name (with an unreachable commit's rewrite hint), the message cut at 512 glyphs with `<br />`, Repository, Author and Committer (users, or identities without a user), Commit Date and Audit Status. Hidden commits keep the plain "Restricted" card. Spaces, commits without data, unknown audit states and authors of other types stay PHP's.
+2. **Commit pages** (`commit_page.rs`): the "Reviewer" of the `reviewerPHID` detail (a user), authors and committers who are identities without a user or raw names (`DiffusionView::renderName()`, its tooltip's metadata allocated before the curtain's behaviors, as PHP), "Reverts" and "Reverted By" of commits the viewer sees. History graphs show identity authors (raw names stay PHP's: their tooltip's place in the metadata depends on the graph).
+3. **Commit policy explanations** (`system/policy.rs`): `/policy/explain/PHID-CMIT-…/{view,edit}/`, dialog and page: the repository's view policy, "All Users" to edit, and the special rule "Commits inherit the policies of the repository they belong to."; commits the viewer can't see (PHP's exception) and Spaces stay PHP's.
+4. **Typeaheads** (`datasource.rs`, `rust-web.conf`): `DiffusionAuditorDatasource` and `DiffusionAuditorFunctionDatasource` (people and projects), `DiffusionIdentityAssigneeDatasource` (people and `unassigned()`).
+5. **Tags pages without tags** ("No Tags", "This commit has no tags."/"This repository has no tags.") and **histories without commits** (a path a tag doesn't have: the empty list).
+
+Evidence:
+
+- `parity/ajax/commit-hovercards.json`: 9 same as alice, 9 same as admin. `parity/ajax/diffusion-typeaheads.json` (62 scenarios, 30 new): 59 same and 3 PHP's (`members(` of the new datasources: functions with arguments) as alice and as admin.
+- `parity/web-writes/diffusion-tail-2-alice.json` (34 scenarios, setup in SQL undone afterwards: hovercards with a committer, statuses, long messages, a disabled identity user, a hidden repository; commit pages with the import's rows inserted: reviewers, identities, raw names, reverts both ways, a hidden revert, a revision; commit policy dialogs and pages; tags and histories): 27 same, 7 left to PHP (unknown audit status, no data, project reviewer, hidden revert, revert of a revision, and the policies of commits alice can't see: a repository for admins, one visible to a project she isn't in).
+- page-compare as alice and admin on R2 imported (`bin/repository discover/refs`, the task queue): commits with a reviewer and reverts, identity authors, raw names, merges, histories and comparisons, same; the census's 13 tags pages and empty histories, same as alice and as admin.
+
+After (same requests on a fresh copy): `--diffusion` 590 of 2,645 fall back (alice 290, admin 300): Mercurial 243, R3's missing working copy 97, (not routed) datasources 64 (commits, refs, repository functions, tagged repositories), JSON documents with a message 30, saved queries 20, (not routed) `/diffusion/edit/` 18, a Git failure PHP rethrows 14, browsing a tag 12, repository forms 12, a Git command which fails 12, commits of other repositories (commit edit) 10, others 58. `--search`: 62 of 254: `DiffusionRepositoryFunctionDatasource` 40, `/search/handle/` of commits and repositories 22.
+
+Sites in `fallback-sites.py`: Diffusion 474 → 483 (two reasons gone, the narrower reasons of commit pages and cards added).
+
+What stays PHP's, and why:
+
+- Mercurial repositories, SSH and HTTP Git serving, cluster repositories: by rule.
+- A tag's directory (its message in Diffusion's remarkup): 12 requests, one test tag.
+- Commit, ref, repository function and tagged repository typeaheads: Herald and saved search forms, each its own source.
+- `/search/handle/` of commits and repositories (`wip/search-tail`'s area), Conduit form nits (`getlintmessages` with `files` `[]`, `lastmodifiedquery` with `paths` `{}` in a form, `getrecentcommitsbypath` with an empty callsign), `internal.commit.search`'s refs (read from the working copy): census artifacts or a handful of calls.
+- Raw-name authors in history graphs, reviewers which aren't users, reverts of hidden commits or revisions, commit cards on installs with Spaces: rare, and each changes what PHP draws.
+
 ## System, other applications and workers (`wip/system-tail`)
 
 From `rust-port` ec81c2dcd0. Mozilla's fork only has the applications Phabricator's core needs plus Differential, Diffusion, Herald, Harbormaster, Dashboards, Calendar, Almanac, Spaces and Files (no Maniphest, Phriction, Phame, Paste, Conpherence...). The dump has no space, no calendar event or import, no Almanac device, no bulk job, no invite, no `feed.http-hooks`; 3 `config_entry` rows, 4 application policy transactions (Differential's), 24,561 Conduit calls (every method Rust-routed). Its worker queue and archive hold only `PhabricatorSearchWorker` tasks of files (4, the uploads' `saveAndIndex()`), which `phab-worker` declined.
