@@ -304,5 +304,50 @@
    "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
    "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
   ]
+ },
+ {
+  "name": "shared tail 2 (admin): a preview of a comment on D1 mentioning zybo, who can't see it (custom policy)",
+  "path": "/differential/revision/edit/1/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"1\", \"right\": \"1\", \"old\": \"1,2\", \"new\": \"1,2\"}",
+   "comment": "cc @zybo, can you look?"
+  }
+ },
+ {
+  "name": "shared tail 2 (admin): a preview of a comment on D1 mentioning alice, admin and carol, who can see it (author, policy project, subscriber)",
+  "path": "/differential/revision/edit/1/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"1\", \"right\": \"1\", \"old\": \"1,2\", \"new\": \"1,2\"}",
+   "comment": "cc @alice, @admin and @carol."
+  }
+ },
+ {
+  "name": "shared tail 2 (admin): a preview of a comment on D1 mentioning bob (a reviewer) and dave and zybo (neither can see it)",
+  "path": "/differential/revision/edit/1/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"1\", \"right\": \"1\", \"old\": \"1,2\", \"new\": \"1,2\"}",
+   "comment": "@bob, @dave, @zybo: see above."
+  }
  }
 ]
