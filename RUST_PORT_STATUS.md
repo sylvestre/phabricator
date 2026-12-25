@@ -8768,3 +8768,41 @@ anonymous --no-writes` on a public copy; rust/FALLBACK_AUDIT.md has the tables.
   after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 750 / 0 / 5; every
   DIFFERENT is D9115's. Workspace tests with MySQL 2211 passed / 0 failed of 2211 announced,
   nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Harbormaster's tail 2: CI bots)
+Branch `wip/harbormaster-tail-2`, from `rust-port` 539ea83612. Census with the new `fallback-sweep.py
+--harbormaster` (Harbormaster's pages, buildables and revisions with builds, the bots' reads in JSON
+and form encoding as libmozdata sends them, then their writes on 40 diffs: `queryautotargets` of
+`arcanist.lint`/`arcanist.unit`, lint, unit and coverage messages, `work`/`pass`, URI artifacts;
+then everything again), as alice, admin and emilio; rust/FALLBACK_AUDIT.md has the tables.
+
+- **`harbormaster.queryautotargets` creates what it returns** (`engine/autobuild.rs`): the
+  `arcanist` autoplan, its steps, the diff's buildable and the build, whose worker tasks run in
+  process as PHP's `setRunAllTasksInProcess(true)` (`Sim::run_in_process()`: the build worker, the
+  new Arcanist targets' worker, each task saved then archived). Before, every new diff's first call
+  went to PHP.
+- **Build variables of revisions in a repository** (`repository.*`): builds of Mozilla's revisions
+  (all in a repository) were PHP's in the worker; now Rust's, but for remote URIs `PhutilURI` would
+  rewrite.
+- **Duplicate artifact keys**: MySQL's error as PHP shows it (`#1062: ...`).
+- **Build pages of Arcanist targets**: their empty configuration as PHP renders it.
+- **Census**: 172 of 1,544 requests → 104 of 7,938 (the second pass of reads on the 42 new
+  buildables included); autotargets 120 → 0 (6 racing calls on the new autoplan: Rust rolls back,
+  PHP answers); what's left is log views with line ranges and pages nginx doesn't route, log
+  renderings and dialogs asked as pages, the autoplan's page. `fallback-sites.py`: Harbormaster
+  197 → 200 (narrow guards replace the broad one).
+- **Parity**: `parity/writes/harbormaster-tail-2.json` (admin, 14: 11 same, 3 left to PHP),
+  `harbormaster-tail-2-alice.json` (3 same); `worker-parity.py --harbormaster` 49 same (the new
+  repository scenarios included); page-compare's new `harbormaster-tail-2` list after
+  `seed-harbormaster-tail-2.py`: 29 / 0 / 0 as admin and alice.
+- Shared files touched: `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `scripts/worker-parity.py`, `apps/differential/src/repository.rs` (`remote_uri()`,
+  `round_trips()` moved from Diffusion).
+- Checks (release build of de4aba3a9c): parity-all.sh on fresh fab72 and fab73, writes 1566 / 42 / 0
+  of 1608, web-writes 2353 / 75 / 0 of 2428, verdicts == scenarios. page-compare on a fresh fab74: alice
+  861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata
+  466 / 32 / 4, after `seed-harbormaster-tail.py` harbormaster-tail 32 / 1 / 0 (admin) and
+  33 / 0 / 0 (alice), after `seed-harbormaster-tail-2.py` harbormaster-tail-2 29 / 0 / 0 (both); on
+  fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5;
+  every DIFFERENT is D9115's. Workspace tests with MySQL 2220 passed / 0 failed of 2220 announced,
+  nginx routing ok, fmt and clippy clean.
