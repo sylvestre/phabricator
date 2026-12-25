@@ -510,9 +510,8 @@ pub(super) async fn render<S: WebState>(
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
     let has_more = changes.len() > page_size;
     changes.truncate(page_size);
-    if changes.is_empty() {
-        return Err(PageError::Fallback("a history without commits"));
-    }
+    // A history without commits (a path the commit doesn't have yet) draws
+    // an empty graph, as PHP's view does.
     let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
     let items = graph_items(state, viewer, &context, &hashes).await?;
     let chrome = phabricator::chrome(state, viewer, headers).await?;

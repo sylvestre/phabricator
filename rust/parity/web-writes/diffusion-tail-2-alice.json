@@ -405,5 +405,129 @@
    "INSERT INTO phabricator_repository.repository_pathchange (repositoryID, pathID, commitID, targetPathID, targetCommitID, changeType, fileType, isDirect, commitSequence) SELECT 2, id, 9105, NULL, NULL, 1, 4, 1, 1794600200 FROM phabricator_repository.repository_path WHERE pathHash = MD5('/dir')",
    "INSERT INTO phabricator_repository.repository_pathchange (repositoryID, pathID, commitID, targetPathID, targetCommitID, changeType, fileType, isDirect, commitSequence) SELECT 2, id, 9105, NULL, NULL, 1, 5, 1, 1794600200 FROM phabricator_repository.repository_path WHERE pathHash = MD5('/link')"
   ]
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: an hg commit's view policy",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: an hg commit's edit policy",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: an unreachable commit's view policy (its rewrite in the title)",
+  "path": "/policy/explain/PHID-CMIT-cepxgumi2qreeyvpwcxh/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: a git commit's view policy",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: a commit's push policy (404)",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/diffusion.push/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: a commit which doesn't exist (404)",
+  "path": "/policy/explain/PHID-CMIT-doesnotexist000000/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  }
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: a commit of a repository visible to a project",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'PHID-PROJ-fw4ppopw3mj73juscyek' WHERE id = 2"
+  ]
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy dialog: a commit of a repository alice can't see (left to PHP)",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": null,
+   "__csrf__": null
+  },
+  "sql": [
+   "UPDATE phabricator_repository.repository SET viewPolicy = 'admin' WHERE id = 1"
+  ]
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy page: an hg commit's view policy",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/view/",
+  "method": "GET"
+ },
+ {
+  "name": "diffusion tail 2 (alice): policy page: a git commit's edit policy",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/edit/",
+  "method": "GET"
+ },
+ {
+  "name": "diffusion tail 2 (alice): tags of a commit which has none",
+  "path": "/diffusion/2/tags/master/;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+  "method": "GET"
+ },
+ {
+  "name": "diffusion tail 2 (alice): tags of a commit which has none, by its short hash",
+  "path": "/diffusion/2/tags/feature/;59965686ade7",
+  "method": "GET"
+ },
+ {
+  "name": "diffusion tail 2 (alice): the history of a path at a tag which doesn't have it",
+  "path": "/diffusion/2/history/master/dir/b.txt;v1",
+  "method": "GET"
+ },
+ {
+  "name": "diffusion tail 2 (alice): the history of a directory at a tag which doesn't have it",
+  "path": "/diffusion/2/history/master/dir;v1",
+  "method": "GET"
  }
 ]
