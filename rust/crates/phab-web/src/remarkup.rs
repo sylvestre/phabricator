@@ -378,6 +378,20 @@ pub(crate) async fn render_phui_marked<S: WebState>(
     render_phui_with(state, viewer, texts, (early, code), config).await
 }
 
+/// [`render_phui_marked()`] with the engine's context object, a revision
+/// (`setContextObject()`): mentions of users who can't see it are exiled,
+/// as `PhabricatorMentionRemarkupRule` marks them.
+pub(crate) async fn render_phui_marked_in<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    (early, code): (bool, Option<&CachedCode>),
+    context: Option<&storage::Revision>,
+) -> Result<Vec<String>, PageError> {
+    let config = phab_app_differential::markup::engine_config(state.config());
+    render_phui_in(state, viewer, texts, (early, code), (config, context)).await
+}
+
 /// [`render_phui()`] of a README, with the `diffusion-readme` ruleset:
 /// without preserved line breaks, and with the headers' anchors.
 pub(crate) async fn render_phui_readme<S: WebState>(
@@ -469,6 +483,17 @@ async fn render_phui_with<S: WebState>(
     (early, code): (bool, Option<&CachedCode>),
     config: phab_remarkup::Config,
 ) -> Result<Vec<String>, PageError> {
+    render_phui_in(state, viewer, texts, (early, code), (config, None)).await
+}
+
+/// [`render_phui_with()`] with the engine's context object, if any.
+async fn render_phui_in<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    texts: &[&str],
+    (early, code): (bool, Option<&CachedCode>),
+    (config, context): (phab_remarkup::Config, Option<&storage::Revision>),
+) -> Result<Vec<String>, PageError> {
     let unsupported = || PageError::Fallback("remarkup Rust can't render like PHP");
     if texts
         .iter()
@@ -513,7 +538,7 @@ async fn render_phui_with<S: WebState>(
     }) {
         return Err(unsupported());
     }
-    let resolved = resolve(state, viewer, &prepared).await?;
+    let mut resolved = resolve(state, viewer, &prepared).await?;
     // Files Rust doesn't find visible may be visible to PHP through what
     // they are attached to: whether to show them is PHP's.
     if prepared.iter().any(|text| {
@@ -551,6 +576,9 @@ async fn render_phui_with<S: WebState>(
     {
         return Err(PageError::Fallback("mentions of users PHP marks"));
     }
+    if let Some(revision) = context {
+        mark_exiled_users(state, revision, &users, &mut resolved).await?;
+    }
     let mut finished: Vec<Markup> = prepared
         .into_iter()
         .map(|prepared| engine.finish(prepared, resolved.clone()).output)
@@ -577,6 +605,62 @@ async fn render_phui_with<S: WebState>(
         .into_iter()
         .map(|output| checked_output(output, early, code.is_some(), missing))
         .collect()
+}
+
+/// The mentioned users who can't see the context object `revision`
+/// (`PhabricatorPolicyFilterSet` with each user as the viewer, as
+/// `didMarkupText()` asks): the users whose tag PHP exiles.
+async fn mark_exiled_users<S: WebState>(
+    state: &S,
+    revision: &storage::Revision,
+    users: &[phab_auth::user::User],
+    resolved: &mut Resolved,
+) -> Result<(), PageError> {
+    for user in users {
+        let sees = storage::visible_revisions(
+            state.database(),
+            state.config(),
+            &user.viewer(),
+            vec![revision.clone()],
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        if sees.is_empty() {
+            for mentioned in resolved.users.values_mut() {
+                if mentioned.phid == user.phid.as_str() {
+                    mentioned.can_view_context = false;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A marked output whose exiled mentions (see [`mark_exiled_users()`])
+/// render as an engine without a context object renders them: without
+/// the crossed eye, and with a plain hovercard mark. Only the metadata of
+/// the result counts (the editor's markups, which nothing shows).
+pub(crate) fn without_exile(output: &str) -> String {
+    const ICON: &str = "<span class=\"visual-only phui-icon-view phui-font-fa fa-eye-slash red\" \
+                        data-meta=\"\x02";
+    const ICON_END: &str = ":icon\x02\" aria-hidden=\"true\"></span>";
+    let mut output = output.replace(
+        "phui-tag-view phui-tag-type-person phui-tag-icon-view phui-tag-exiled ",
+        "phui-tag-view phui-tag-type-person ",
+    );
+    let mut from = 0;
+    while let Some(start) = output[from..].find(ICON).map(|at| from + at) {
+        let digits = &output[start + ICON.len()..];
+        let length = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if length > 0 && digits[length..].starts_with(ICON_END) {
+            output.replace_range(start..start + ICON.len() + length + ICON_END.len(), "");
+            from = start;
+        } else {
+            from = start + ICON.len();
+        }
+    }
+    output.replace(":^PHID-", ":PHID-")
 }
 
 /// Whether `PhabricatorSlug::normalizeProjectSlug()` of the hashtag `id`
@@ -671,7 +755,7 @@ fn marks_pair_up(output: &str) -> bool {
                     && !target.is_empty()
                     && target
                         .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"~:-_.".contains(&byte))
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"~^:-_.".contains(&byte))
             })
         };
         if !(mark == "early" || mark == "earlytag" || numbered()) {
@@ -1014,7 +1098,7 @@ pub(crate) fn number_all_marks(
             .map(|at| {
                 marks
                     .get(at + 1)
-                    .is_some_and(|next| next.1.starts_with('~'))
+                    .is_some_and(|next| next.1.starts_with(['~', '^']))
             })
             .collect();
         for ((_, target, mark), tagged) in marks.into_iter().zip(tagged) {
@@ -1032,6 +1116,19 @@ pub(crate) fn number_all_marks(
                 resources.add_metadata(serde_json::json!({
                     "hovercardSpec": { "objectPHID": phid },
                 }))
+            } else if let Some(phid) = target.strip_prefix('^') {
+                // An exiled mention's hovercard, after its icon, with the
+                // engine's context object.
+                resources.require("phui-tag-view-css");
+                resources.init_behavior("phui-hovercards");
+                let spec = match context {
+                    Some(context) => serde_json::json!({
+                        "objectPHID": phid,
+                        "contextPHID": context.as_str(),
+                    }),
+                    None => serde_json::json!({ "objectPHID": phid }),
+                };
+                resources.add_metadata(serde_json::json!({ "hovercardSpec": spec }))
             } else if target == "icon" {
                 resources.require("phui-icon-view-css");
                 resources.require("phui-font-icon-base-css");
@@ -1828,6 +1925,22 @@ mod tests {
         ));
         assert!(!marks_pair_up("<p>a \x02 b</p>"));
         assert!(!marks_pair_up("\x021:<b>\x02"));
+    }
+
+    #[test]
+    fn exiled_mentions_render_plain_without_a_context() {
+        let exiled = "<a href=\"/p/bob/\" class=\"phui-tag-view phui-tag-type-person \
+                      phui-tag-icon-view phui-tag-exiled \" data-sigil=\"hovercard\" \
+                      data-meta=\"\x022:^PHID-USER-b\x02\"><span class=\"phui-tag-core \
+                      phui-tag-color-person\"><span class=\"visual-only phui-icon-view \
+                      phui-font-fa fa-eye-slash red\" data-meta=\"\x021:icon\x02\" \
+                      aria-hidden=\"true\"></span>@bob</span></a>";
+        assert_eq!(
+            super::without_exile(exiled),
+            "<a href=\"/p/bob/\" class=\"phui-tag-view phui-tag-type-person \" \
+             data-sigil=\"hovercard\" data-meta=\"\x022:PHID-USER-b\x02\"><span \
+             class=\"phui-tag-core phui-tag-color-person\">@bob</span></a>"
+        );
     }
 
     use super::*;

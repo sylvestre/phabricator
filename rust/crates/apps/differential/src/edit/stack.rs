@@ -117,7 +117,10 @@ pub(super) async fn plan(
 /// appended, or the next list when the first is empty), as
 /// `getEdgeTransactionNewValue()` computes them: the old edges the set
 /// keeps, the set, the additions, then without the removals.
-fn merged_new_list<'a>(old: &[String], transactions: impl Iterator<Item = &'a Wanted>) -> Vec<String> {
+fn merged_new_list<'a>(
+    old: &[String],
+    transactions: impl Iterator<Item = &'a Wanted>,
+) -> Vec<String> {
     let mut lists: [Option<Vec<String>>; 3] = [None, None, None];
     for transaction in transactions {
         let index = match transaction.operation {
@@ -265,16 +268,31 @@ mod tests {
         let unlink_link = [wanted(Operation::Set, &[]), wanted(Operation::Set, &["C"])];
         assert_eq!(merged_new_list(&old, unlink_link.iter()), strings(&["C"]));
         // Two sets are a union, the first's order first.
-        let two_sets = [wanted(Operation::Set, &["B", "C"]), wanted(Operation::Set, &["D", "B"])];
-        assert_eq!(merged_new_list(&old, two_sets.iter()), strings(&["B", "C", "D"]));
+        let two_sets = [
+            wanted(Operation::Set, &["B", "C"]),
+            wanted(Operation::Set, &["D", "B"]),
+        ];
+        assert_eq!(
+            merged_new_list(&old, two_sets.iter()),
+            strings(&["B", "C", "D"])
+        );
         // A set then an empty set keeps the first.
         let set_empty = [wanted(Operation::Set, &["C"]), wanted(Operation::Set, &[])];
         assert_eq!(merged_new_list(&old, set_empty.iter()), strings(&["C"]));
         // Removals apply last, whatever their place.
-        let remove_set = [wanted(Operation::Remove, &["C"]), wanted(Operation::Set, &["C", "D"])];
+        let remove_set = [
+            wanted(Operation::Remove, &["C"]),
+            wanted(Operation::Set, &["C", "D"]),
+        ];
         assert_eq!(merged_new_list(&old, remove_set.iter()), strings(&["D"]));
-        let add_remove = [wanted(Operation::Add, &["C"]), wanted(Operation::Remove, &["A"])];
-        assert_eq!(merged_new_list(&old, add_remove.iter()), strings(&["B", "C"]));
+        let add_remove = [
+            wanted(Operation::Add, &["C"]),
+            wanted(Operation::Remove, &["A"]),
+        ];
+        assert_eq!(
+            merged_new_list(&old, add_remove.iter()),
+            strings(&["B", "C"])
+        );
         // An empty set with additions drops the old edges.
         let empty_add = [wanted(Operation::Set, &[]), wanted(Operation::Add, &["C"])];
         assert_eq!(merged_new_list(&old, empty_add.iter()), strings(&["C"]));

@@ -84,12 +84,13 @@ async fn cached_markup<S: WebState>(
 
 /// The comments `texts` (of the comments `phids`) as PHP marks them up:
 /// with their code blocks as PHP highlighted them and the metadata IDs of
-/// their views, from its markup cache, or anew.
+/// their views, from its markup cache, or anew; `context` is the markup
+/// engine's context object, the revision (none in a comment's history).
 async fn render_comments<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    texts: &[String],
-    phids: &[String],
+    (texts, phids): (&[String], &[String]),
+    context: Option<&Revision>,
 ) -> Result<Vec<String>, PageError> {
     // The comments as PHP cached them: their code blocks, highlighted,
     // and the metadata IDs of their views.
@@ -110,12 +111,12 @@ async fn render_comments<S: WebState>(
     let mut markup: Vec<String> = if text_refs.is_empty() {
         Vec::new()
     } else {
-        crate::remarkup::render_phui_marked(
+        crate::remarkup::render_phui_marked_in(
             state,
             &viewer.user.viewer(),
             &text_refs,
-            true,
-            Some(&code),
+            (true, Some(&code)),
+            context,
         )
         .await?
         .into_iter()
@@ -1733,7 +1734,7 @@ pub(super) async fn load_page<S: WebState>(
         loaded.push(transaction);
     }
     resolve_closings(state, viewer, &mut loaded).await?;
-    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
+    let markup = render_comments(state, viewer, (&texts, &text_phids), Some(revision)).await?;
 
     // The changesets of the inline comments: those of the sides (the
     // view data's), and the others' (`DifferentialRevisionTimelineEngine`).
@@ -2134,7 +2135,12 @@ impl Timeline {
     /// anything of the preview renders.
     fn editor_markup(&self, resources: &mut Resources) {
         for _ in 0..3 {
-            let mut discarded = self.markup.clone();
+            // Without a context object, no mention is exiled.
+            let mut discarded: Vec<String> = self
+                .markup
+                .iter()
+                .map(|output| crate::remarkup::without_exile(output))
+                .collect();
             crate::remarkup::number_all_marks(resources, &mut discarded, None);
         }
     }
@@ -2717,7 +2723,7 @@ pub(crate) async fn comment_history<S: WebState>(
             ..template.clone()
         });
     }
-    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
+    let markup = render_comments(state, viewer, (&texts, &text_phids), None).await?;
     // Comments never group: each version is its own event.
     let mut groups = Vec::new();
     for (index, transaction) in transactions.iter().enumerate() {
@@ -2838,7 +2844,7 @@ pub(crate) async fn preview<S: WebState>(
         .filter(|row| row.kind == "differential:inline")
         .filter_map(|row| row.comment.as_ref().map(|(phid, _)| phid.clone()))
         .collect();
-    let markup = render_comments(state, viewer, &texts, &text_phids).await?;
+    let markup = render_comments(state, viewer, (&texts, &text_phids), Some(revision)).await?;
     let (groups, _) = build_groups(&transactions, None)?;
     let timeline = Timeline {
         transactions,
