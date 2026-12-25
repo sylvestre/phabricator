@@ -601,6 +601,8 @@ pub(crate) struct ListItem {
     pub(crate) dropdown: Option<Vec<Action>>,
     /// `setStatusColor()`: its class (`phui-list-item-fail`...).
     pub(crate) status_color: Option<&'static str>,
+    /// `setIndented()`: a class of the link.
+    pub(crate) indented: bool,
     pub(crate) view: TagView,
 }
 
@@ -750,10 +752,11 @@ impl ListItem {
             .with("href", self.href.clone())
             .with(
                 "class",
-                if self.href.is_some() {
-                    "phui-list-item-href"
-                } else {
-                    ""
+                match (self.href.is_some(), self.indented) {
+                    (true, true) => "phui-list-item-href phui-list-item-indented",
+                    (true, false) => "phui-list-item-href",
+                    (false, true) => "phui-list-item-indented",
+                    (false, false) => "",
                 },
             )
             .with("meta", meta)

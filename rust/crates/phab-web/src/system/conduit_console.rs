@@ -173,9 +173,10 @@ fn navigation(pages: &[DocumentationPage]) -> Vec<ListItem> {
         link("Documentation", "#documentation", "fa-book"),
     ];
     for page in pages {
-        let mut item = link(&page.name, &format!("#{}", page.anchor), &page.icon);
-        item.view.classes.push("phui-list-item-indented".to_owned());
-        items.push(item);
+        items.push(ListItem {
+            indented: true,
+            ..link(&page.name, &format!("#{}", page.anchor), &page.icon)
+        });
     }
     items.push(link("Call Method", "#call", "fa-play"));
     items.push(link("Examples", "#examples", "fa-folder-open-o"));
@@ -204,7 +205,10 @@ async fn documentation_pages<S: WebState>(
         .ok_or_else(unsupported)?;
     let config = state.config();
     for (key, value) in &documentation.config {
-        if config.value(key).is_some_and(|set| set != value) {
+        if config
+            .value(key)
+            .is_some_and(|set| !same_php_value(set, value))
+        {
             return Err(PageError::Fallback(
                 "documentation pages of another configuration",
             ));
@@ -246,6 +250,30 @@ async fn documentation_pages<S: WebState>(
         return Err(PageError::Fallback("documentation pages with behaviors"));
     }
     Ok(pages)
+}
+
+/// Whether two configuration values are the same PHP value: an empty
+/// JSON list and an empty JSON object are both PHP's empty array (the
+/// catalog has PHP's `[]` where the defaults of Rust's configuration may
+/// have `{}`).
+fn same_php_value(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (left, right) {
+        (Value::Array(list), Value::Object(map)) | (Value::Object(map), Value::Array(list)) => {
+            list.is_empty() && map.is_empty()
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(a, b)| same_php_value(a, b))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|((ka, a), (kb, b))| ka == kb && same_php_value(a, b))
+        }
+        _ => left == right,
+    }
 }
 
 /// A documentation page as `newView()` renders it on the page: its
@@ -525,6 +553,38 @@ pub(crate) async fn render<S: WebState>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compares_configuration_as_php() {
+        use serde_json::json;
+        assert!(same_php_value(&json!({}), &json!([])));
+        assert!(same_php_value(
+            &json!({"a": {"b": []}}),
+            &json!({"a": {"b": {}}})
+        ));
+        assert!(!same_php_value(&json!({"a": 1}), &json!({"a": 2})));
+        assert!(!same_php_value(&json!(["a"]), &json!({})));
+    }
+
+    #[test]
+    fn renames_the_metadata_of_pages() {
+        let page = DocumentationPage {
+            name: "Constraints".to_owned(),
+            anchor: "constraints".to_owned(),
+            icon: "fa-filter".to_owned(),
+            html: "<a data-meta=\"0_1\"></a><b data-meta=\"0_0\"></b><i data-meta=\"0_10\">"
+                .to_owned(),
+            resources: Vec::new(),
+            metadata: (0..11).map(serde_json::Value::from).collect(),
+            behaviors: Vec::new(),
+        };
+        let mut resources = Resources::new(0);
+        resources.add_metadata(serde_json::Value::Null);
+        assert_eq!(
+            render_documentation_page(&mut resources, &page),
+            "<a data-meta=\"0_2\"></a><b data-meta=\"0_1\"></b><i data-meta=\"0_11\">"
+        );
+    }
 
     #[test]
     fn examples_quote_as_php() {
