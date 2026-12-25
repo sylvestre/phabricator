@@ -3306,7 +3306,7 @@ def ask_ajax(phases, viewers, minted, jobs):
     the ranges the first phase's changeset answers offer make the "Show
     Context" requests of a phase in between. Returns `(viewer, kind, url,
     status, reason)` rows."""
-    tokens = {viewer: csrf_token(minted[viewer]) for viewer in viewers}
+    tokens = {viewer: csrf_token(minted[viewer]) if minted[viewer] else "" for viewer in viewers}
     first, last = phases
     results = []
     # Only the revisions whose page the viewer sees: their browser asks
@@ -3314,7 +3314,7 @@ def ask_ajax(phases, viewers, minted, jobs):
     # (A policy exception is a page too: "You Shall Not Pass".)
     revisions = sorted({str(request[0]) for request in first + last}, key=int)
     asked = [(viewer, rev) for viewer in viewers for rev in revisions]
-    lines = "".join(f"{index} phsid={minted[viewer]} /D{rev}\n"
+    lines = "".join(f"{index} {f'phsid={minted[viewer]}' if minted[viewer] else 'none=1'} /D{rev}\n"
                     for index, (viewer, rev) in enumerate(asked))
     done = subprocess.run(
         ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
@@ -4671,8 +4671,7 @@ def main():
         first, last = ajax_requests()
         keep = (lambda listed: [r for r in listed if not args.only
                                 or re.search(args.only, r[2] + " " + str(r[3]))])
-        results = ask_ajax((keep(first), keep(last)),
-                           [v for v in viewers if v != "anonymous"], minted, args.jobs)
+        results = ask_ajax((keep(first), keep(last)), viewers, minted, args.jobs)
         urls = sorted({r[2] for r in results})
     else:
         kinds = pages()
