@@ -771,6 +771,8 @@ Ported:
 
 Evidence: `parity/web-writes/feed-tail-2-alice.json` (52 scenarios: `/feed/`, `/` and the notification menu with a story changed to each new title, secret projects among edges, edge metadata out of order, project descriptions on `/feed/`, a story page and a project profile, `/home/menu/view/3/`, H3 and F1 with subscribers added, removed, both, five, and a mute), `parity/writes/feed-tail-2-text-alice.json` (10 `feed.query` calls, `text` and `data`, results compared); page-compare of the 149 file and rule pages, of the 163 pages the `--differential` writes sent to PHP, and of the dashboards and home pages after the seeds, as alice and admin: all same.
 
+Checks (release build of 586d78cc0e; later commits change only tests, scripts and docs): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1560 / 41 / 0 (1601), web-writes 2445 / 91 / 0 (2536), verdicts == scenarios. A first run had one DIFFERENT in `herald-actions` ("Herald tags D50 while the edit tags it too", the publish task's data, a path this branch does not touch) while page-compare ran on another copy; that corpus was 48 / 48 same three times on a fresh copy, and the whole second run is clean. page-compare on a fresh fab67: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, then `seed-herald-tail.py` and realdata 474 / 32 / 4 (8 pages more, all same); on fab68 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2222 passed / 0 failed (2222 announced), nginx routing ok, fmt and clippy clean.
+
 What stays PHP's, and why:
 
 - The `html` views, `feed.for_email` without `lando.url`, project tokens the viewer can't see, cursors on hidden stories: as after `wip/feed-tail`.
