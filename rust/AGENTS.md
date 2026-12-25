@@ -359,8 +359,8 @@ would send a request is left to PHP (the handler sends requests only
 through an `HttpClient` it is given, `TargetWorker::with_client()`, and
 none is configured). Also left to PHP: buildables of commits, a buildable
 status the revision editor leaves to PHP (Herald rules it doesn't
-evaluate, project watchers...), targets of revisions with a repository
-(clone URI variables), restarts of plans restartable only if failed, the
+evaluate, project watchers...), revisions in a repository whose remote
+URI `PhutilURI` may rewrite (the `repository.uri` variable), restarts of plans restartable only if failed, the
 other step implementations, and lock logs
 (`daemon.lock-log`).
 

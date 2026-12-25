@@ -14,7 +14,8 @@
 
 use phab_conduit::Context;
 use phab_core::{Phid, PhidType};
-use phab_db::rows as db_rows;
+use phab_db::sqlx::MySqlConnection;
+use phab_db::{Database, rows as db_rows};
 use serde_json::{Map, json};
 
 use super::rows::{self, BuildRow, BuildableRow, StepRow};
@@ -176,29 +177,10 @@ pub async fn create(
     let mut transaction = database.pool().begin().await?;
     let connection = &mut *transaction;
     // `generateBuildStepMap()`: the plan, then its new steps.
-    let plan = match spec.plan {
-        Some(plan) => plan.clone(),
-        None => {
-            let phid = Phid::generate(PhidType::new(*b"HMCP"), None);
-            let id = phab_db::sqlx::query(&format!(
-                "INSERT INTO {} (phid, name, planStatus, dateCreated, dateModified, planAutoKey, \
-                 viewPolicy, editPolicy, properties) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, '[]')",
-                database.table("harbormaster", "harbormaster_buildplan")
-            ))
-            .bind(phid.as_str())
-            .bind(PLAN_KEY)
-            .bind(now)
-            .bind(now)
-            .bind(PLAN_KEY)
-            .bind(spec.new_plan_policies.0)
-            .bind(spec.new_plan_policies.1)
-            .execute(&mut *connection)
-            .await?
-            .last_insert_id();
-            let mut plan = new_plan(spec, phid, now);
-            plan.id = i64::try_from(id).unwrap_or(i64::MAX);
-            plan
-        }
+    let plan = if let Some(plan) = spec.plan {
+        plan.clone()
+    } else {
+        insert_plan(connection, database, spec, now).await?
     };
     for (key, class) in spec.new_steps {
         let phid = Phid::generate(PhidType::new(*b"HMCS"), None);
@@ -219,25 +201,10 @@ pub async fn create(
         .await?;
     }
     // `createOrLoadExisting()`.
-    let buildable_phid = match spec.buildable_phid {
-        Some(phid) => phid.to_owned(),
-        None => {
-            let phid = Phid::generate(PhidType::new(*b"HMBB"), None).into_string();
-            phab_db::sqlx::query(&format!(
-                "INSERT INTO {} (phid, buildablePHID, containerPHID, buildableStatus, \
-                 dateCreated, dateModified, isManualBuildable) VALUES (?, ?, ?, 'preparing', ?, \
-                 ?, 0)",
-                database.table("harbormaster", "harbormaster_buildable")
-            ))
-            .bind(&phid)
-            .bind(spec.diff_phid)
-            .bind(spec.container_phid)
-            .bind(now)
-            .bind(now)
-            .execute(&mut *connection)
-            .await?;
-            phid
-        }
+    let buildable_phid = if let Some(phid) = spec.buildable_phid {
+        phid.to_owned()
+    } else {
+        insert_buildable(connection, database, spec, now).await?
     };
     // `applyPlan()`: the pending build; the steps' `willStartBuild()` do
     // nothing for autotargets.
@@ -287,4 +254,56 @@ pub async fn create(
         })
         .collect::<Result<_, phab_db::DbError>>()
         .map_err(EngineError::from)
+}
+
+/// The autoplan's row, with the application's default policies.
+async fn insert_plan(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    spec: &Autobuild<'_>,
+    now: i64,
+) -> Result<Plan, EngineError> {
+    let phid = Phid::generate(PhidType::new(*b"HMCP"), None);
+    let id = phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (phid, name, planStatus, dateCreated, dateModified, planAutoKey, \
+         viewPolicy, editPolicy, properties) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, '[]')",
+        database.table("harbormaster", "harbormaster_buildplan")
+    ))
+    .bind(phid.as_str())
+    .bind(PLAN_KEY)
+    .bind(now)
+    .bind(now)
+    .bind(PLAN_KEY)
+    .bind(spec.new_plan_policies.0)
+    .bind(spec.new_plan_policies.1)
+    .execute(&mut *connection)
+    .await?
+    .last_insert_id();
+    let mut plan = new_plan(spec, phid, now);
+    plan.id = i64::try_from(id).unwrap_or(i64::MAX);
+    Ok(plan)
+}
+
+/// The diff's automatic buildable (`createOrLoadExisting()`), preparing:
+/// its PHID.
+async fn insert_buildable(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    spec: &Autobuild<'_>,
+    now: i64,
+) -> Result<String, EngineError> {
+    let phid = Phid::generate(PhidType::new(*b"HMBB"), None).into_string();
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (phid, buildablePHID, containerPHID, buildableStatus, dateCreated, \
+         dateModified, isManualBuildable) VALUES (?, ?, ?, 'preparing', ?, ?, 0)",
+        database.table("harbormaster", "harbormaster_buildable")
+    ))
+    .bind(&phid)
+    .bind(spec.diff_phid)
+    .bind(spec.container_phid)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *connection)
+    .await?;
+    Ok(phid)
 }

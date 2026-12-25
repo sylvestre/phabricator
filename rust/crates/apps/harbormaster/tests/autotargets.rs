@@ -240,13 +240,13 @@ async fn creates_autotargets() {
             ),
         ]
     );
-    assert!(
+    assert_eq!(
         lines(
             &test_db,
             "SELECT CAST(id AS CHAR) AS line FROM `{ns}_worker`.worker_activetask",
         )
-        .await
-        .is_empty()
+        .await,
+        Vec::<String>::new()
     );
 
     // Asked again, with the unit key too: the build exists, but the unit
