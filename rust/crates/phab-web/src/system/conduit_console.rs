@@ -280,6 +280,7 @@ fn same_php_value(left: &serde_json::Value, right: &serde_json::Value) -> bool {
 /// resources required in order, its metadata added to the page's, which
 /// its `data-meta` attributes name.
 fn render_documentation_page(resources: &mut Resources, page: &DocumentationPage) -> String {
+    const ATTRIBUTE: &str = "data-meta=\"0_";
     for name in &page.resources {
         resources.require(name);
     }
@@ -291,7 +292,6 @@ fn render_documentation_page(resources: &mut Resources, page: &DocumentationPage
     if ids.is_empty() {
         return page.html.clone();
     }
-    const ATTRIBUTE: &str = "data-meta=\"0_";
     let mut html = String::with_capacity(page.html.len());
     let mut rest = page.html.as_str();
     while let Some(at) = rest.find(ATTRIBUTE) {

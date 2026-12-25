@@ -467,5 +467,21 @@
     }
    ]
   }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on an autoplan: a new name (alice)",
+  "method": "harbormaster.buildplan.edit",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (id, phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES (900, 'PHID-HMCP-autoplanparity0000', 'Autoplan', 'active', 1798215711, 1798215711, 'arcanist', 'users', 'users', '[]')"
+  ],
+  "params": {
+   "objectIdentifier": 900,
+   "transactions": [
+    {
+     "type": "name",
+     "value": "Renamed"
+    }
+   ]
+  }
  }
 ]

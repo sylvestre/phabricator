@@ -1425,12 +1425,11 @@ pub(crate) fn render_saved<S: WebState>(
             application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
         }
     }
-    match controller_menu {
-        Some(menu) => application_menu.extend(menu),
-        None => {
-            application_menu.extend(engine.frame_navigation(frame, None));
-            application_menu.extend(saved.navigation.iter().cloned());
-        }
+    if let Some(menu) = controller_menu {
+        application_menu.extend(menu);
+    } else {
+        application_menu.extend(engine.frame_navigation(frame, None));
+        application_menu.extend(saved.navigation.iter().cloned());
     }
     let page = Page {
         title: format!("Query: {title}"),
