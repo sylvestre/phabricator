@@ -1,6 +1,8 @@
 //! `PhabricatorFileEditor`: what the Files web forms write (deleting a
-//! file, renaming it, its alternate text, its view policy), with a web
-//! content source.
+//! file, renaming it, its alternate text, its view policy), and the
+//! actor's subscription (the curtain's action), with a web content
+//! source. Muting a file is no edit PHP's editor accepts (`core:edge` is
+//! not one of its types: it throws).
 //!
 //! An edit is planned first: the file as the editor reloads it, and the
 //! old and new values of its transactions. Then one MySQL transaction
@@ -11,13 +13,15 @@
 //! - the file row (`PhabricatorFile::save()`: Lisk saves every column; the
 //!   changed ones are written, and `metadata` as PHP encodes it again);
 //! - the transactions;
+//! - the subscriber edges, with their inverses;
 //! - the `PhabricatorApplicationTransactionPublishWorker` task, whose mail
 //!   (to the actor and the author, cc'ing the subscribers), feed story
 //!   and search indexing PHP's daemons do.
 //!
 //! Files have no Herald adapter. Left to PHP ([`EditError::Unsupported`]):
 //! files with a saved Herald header, metadata PHP wouldn't encode back the
-//! same (floats) and edits by viewers without a PHID.
+//! same (floats), edits by viewers without a PHID, and subscriptions
+//! without effect.
 
 use phab_core::{Phid, PhidType, php, random};
 use phab_db::editor::{self as db_editor, TransactionRow, WEB_SOURCE};
@@ -61,6 +65,10 @@ pub enum Change {
     AltText(Option<String>),
     /// `core:view-policy`: the new view policy, which the caller checked.
     ViewPolicy(String),
+    /// `core:subscribers`: the actor subscribes (`true`, `'+'`) or
+    /// unsubscribes (`'-'`), as `PhabricatorSubscriptionsEditController`
+    /// edits.
+    Subscribe(bool),
 }
 
 impl Change {
@@ -70,6 +78,7 @@ impl Change {
             Self::Name(_) => "file:name",
             Self::AltText(_) => "file:alt",
             Self::ViewPolicy(_) => "core:view-policy",
+            Self::Subscribe(_) => "core:subscribers",
         }
     }
 }
@@ -143,8 +152,12 @@ pub struct Plan {
     transactions: Vec<Planned>,
     deleted: bool,
     group_id: String,
+    /// The subscribers once the edit is written, newest first.
     subscribers: Vec<String>,
+    /// The users who muted the file, newest first.
     muted: Vec<String>,
+    /// The subscribers the edit adds and removes.
+    subscriptions: (Vec<String>, Vec<String>),
 }
 
 impl Plan {
@@ -177,6 +190,54 @@ fn validate_name(current: &str, names: &[&str]) -> Vec<String> {
         }
     }
     errors
+}
+
+/// The destinations of the file's edges of a type, newest first.
+async fn destinations(
+    database: &Database,
+    file: &str,
+    edge_type: i64,
+) -> Result<Vec<String>, DbError> {
+    Ok(
+        edges::load_destination_phids(database, &[Phid::new(file)], &[edge_type], None)
+            .await?
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    )
+}
+
+/// The old and new values of the actor's `core:subscribers` transaction
+/// (`getPHIDList()`: the old list, the actor added last or removed); the
+/// subscribers as the edit leaves them (the new edge is the newest) and
+/// the subscriptions it adds or removes are updated.
+fn plan_subscription(
+    subscribers: &mut Vec<String>,
+    (added, removed): &mut (Vec<String>, Vec<String>),
+    actor: &str,
+    subscribe: bool,
+) -> Result<(Value, Value), EditError> {
+    let old = subscribers.clone();
+    // A subscriber who subscribes again keeps their place.
+    let mut new: Vec<String> = old
+        .iter()
+        .filter(|phid| subscribe || *phid != actor)
+        .cloned()
+        .collect();
+    if subscribe && !new.iter().any(|phid| phid == actor) {
+        new.push(actor.to_owned());
+    }
+    if new == old {
+        return Err(EditError::Unsupported("edits without effect"));
+    }
+    if subscribe {
+        subscribers.insert(0, actor.to_owned());
+        added.push(actor.to_owned());
+    } else {
+        subscribers.retain(|phid| phid != actor);
+        removed.push(actor.to_owned());
+    }
+    Ok((json!(old), json!(new)))
 }
 
 /// Plans `changes` of the file `phid` by `actor`, who may edit it.
@@ -216,6 +277,10 @@ pub async fn plan(
         return Err(EditError::Unsupported("files with a saved Herald header"));
     }
 
+    let mut subscribers = destinations(database, &file.phid, edges::OBJECT_HAS_SUBSCRIBER).await?;
+    let muted = destinations(database, &file.phid, edges::MUTED_BY).await?;
+    let mut subscriptions = (Vec::new(), Vec::new());
+
     let mut transactions = Vec::new();
     let mut deleted = false;
     let mut name = file.name.clone();
@@ -251,6 +316,9 @@ pub async fn plan(
                 let old = std::mem::replace(&mut view_policy, new.clone());
                 (json!(old), json!(new))
             }
+            Change::Subscribe(subscribe) => {
+                plan_subscription(&mut subscribers, &mut subscriptions, actor, *subscribe)?
+            }
         };
         transactions.push(Planned {
             phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::FILE)).into_string(),
@@ -263,22 +331,6 @@ pub async fn plan(
     planned.name = name;
     planned.metadata = metadata;
     planned.view_policy = view_policy;
-
-    let file_phid = [Phid::new(file.phid.as_str())];
-    let destinations = |edge_type| {
-        let file_phid = &file_phid;
-        async move {
-            Ok::<Vec<String>, DbError>(
-                edges::load_destination_phids(database, file_phid, &[edge_type], None)
-                    .await?
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            )
-        }
-    };
-    let subscribers = destinations(edges::OBJECT_HAS_SUBSCRIBER).await?;
-    let muted = destinations(edges::MUTED_BY).await?;
     Ok(Plan {
         file: planned,
         actor: actor.to_owned(),
@@ -287,6 +339,7 @@ pub async fn plan(
         group_id: random::random_characters(32),
         subscribers,
         muted,
+        subscriptions,
     })
 }
 
@@ -407,12 +460,12 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
         .map_err(DbError::from)?;
 
     let table = database.table("file", "file_transaction");
-    let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
     for planned in &plan.transactions {
         let (old, new) = (
             php::json_encode(&planned.old),
             php::json_encode(&planned.new),
         );
+        let metadata = php::json_encode(&json!({"core.groupID": plan.group_id}));
         let row = TransactionRow {
             phid: &planned.phid,
             author: &plan.actor,
@@ -424,6 +477,19 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
             content_source: WEB_SOURCE,
         };
         db_editor::insert_transaction(connection, &table, row, now).await?;
+    }
+
+    // `applyExternalEffects()`: the edges of subscriptions.
+    let (subscribed, unsubscribed) = &plan.subscriptions;
+    if !subscribed.is_empty() || !unsubscribed.is_empty() {
+        db_editor::save_subscription_edges(
+            connection,
+            database,
+            &file.phid,
+            (subscribed, unsubscribed),
+            now,
+        )
+        .await?;
     }
 
     let data = worker_data(plan);
@@ -441,6 +507,31 @@ pub async fn write(database: &Database, plan: &Plan, now: i64) -> Result<(), Edi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plans_subscriptions_like_the_controller() {
+        let mut subscribers = vec!["PHID-USER-bob".to_owned()];
+        let mut changes = (Vec::new(), Vec::new());
+        let values = plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true);
+        assert_eq!(
+            values.unwrap(),
+            (
+                json!(["PHID-USER-bob"]),
+                json!(["PHID-USER-bob", "PHID-USER-al"])
+            )
+        );
+        assert_eq!(subscribers, ["PHID-USER-al", "PHID-USER-bob"]);
+        assert!(plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true).is_err());
+        let values = plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", false);
+        assert_eq!(values.unwrap().1, json!(["PHID-USER-bob"]));
+        assert_eq!(
+            changes,
+            (
+                vec!["PHID-USER-al".to_owned()],
+                vec!["PHID-USER-al".to_owned()]
+            )
+        );
+    }
 
     #[test]
     fn names_are_validated_like_php() {

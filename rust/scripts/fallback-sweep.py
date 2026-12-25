@@ -117,6 +117,17 @@ writes they make (`differential.revision.edit` actions and fields,
 the update that follows): a copy only (`--no-writes` leaves them out).
 The Ajax of the revision pages is `--ajax`'s.
 
+`--search-actions` asks instead what the action links of real pages ask
+of the subscription, flag, policy and saved query applications
+(`ask_search_actions()`): the pages of the census, Harbormaster's plans,
+dashboards and the edit forms of objects with policies, scraped for their
+subscribe, unsubscribe and mute actions, flag actions, policy dialogs and
+custom policy links, subscriber lists and saved query links (each weighted
+by the pages drawing it), then the same actions on every subscribable and
+flaggable object of the copy; each as the browser sends it (the workflow
+dialog, then its form's post: writes, a copy only). Requests nginx sends
+to PHP are marked `(nginx sends it to PHP)`.
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -3649,6 +3660,169 @@ def ask_system(viewers, minted, jobs):
     return routed_rows
 
 
+# Run in the copy's nginx container for each page (`id cookie path`):
+# prints the id and each action link of the page to the policy,
+# subscription, flag and saved query applications (their JSON escapes
+# undone): policy dialogs and custom policy forms, subscribe, unsubscribe
+# and mute actions, flags, subscriber lists, saved query management.
+ACTION_REFERENCES = (
+    r"""curl -s --max-time 120 -H "Host: %s" -b "$2" "%s$3" | sed 's/&quot;/"/g; s/&amp;/\&/g; s/\\//g' """
+    r"""| grep -oE '/policy/explain/PHID-[A-Za-z0-9_-]+/[a-z.]+/|/policy/edit/[A-Za-z0-9_/-]+"""
+    r"""|/subscriptions/(add|delete|mute|list)/PHID-[A-Za-z0-9-]+/"""
+    r"""|/flag/(edit/PHID-[A-Za-z0-9-]+|delete/[0-9]+)/"""
+    r"""|/search/(edit/(key|id)/[^/"]+|delete/(id/[0-9]+|key/[^/"]+/[^/"]+)|order/[^/"]+"""
+    r"""|default/[^/"]+/[^/"]+)/' | sort -u | sed "s/^/$1 /" > "$0/$1" """
+)
+
+# Subscribable (`PhabricatorSubscribableInterface`) and flaggable
+# (`PhabricatorFlaggableInterface`) objects of Mozilla's install, by table.
+SUBSCRIBABLE = [
+    ("phabricator_differential.differential_revision", 5),
+    ("phabricator_repository.repository_commit", 40),
+    ("phabricator_file.file", 40),
+    ("phabricator_herald.herald_rule", 0),
+    ("phabricator_harbormaster.harbormaster_buildplan", 0),
+]
+FLAGGABLE = SUBSCRIBABLE + [
+    ("phabricator_user.user", 0),
+    ("phabricator_project.project", 0),
+    ("phabricator_repository.repository", 0),
+    ("phabricator_dashboard.dashboard", 0),
+    ("phabricator_dashboard.dashboard_panel", 0),
+]
+
+
+def action_pages():
+    """The pages whose action links `--search-actions` follows: the
+    census's object pages, Harbormaster's plans, dashboards and panels,
+    and the edit forms of objects with policies (their custom policy
+    links)."""
+    kinds = pages()
+    urls = [url for kind in REFERENCING_KINDS + ("buildable", "harbormaster plan")
+            for url in kinds.get(kind, [])]
+    boards = dashboard_pages()
+    urls += [url for kind in ("dashboard", "panel", "portal") for url in boards.get(kind, [])]
+    urls += [f"/differential/revision/edit/{i}/" for (i,) in query(
+        "SELECT id FROM phabricator_differential.differential_revision ORDER BY id")]
+    urls += [f"/project/edit/{i}/" for (i,) in query(
+        "SELECT id FROM phabricator_project.project ORDER BY id")]
+    urls += [f"/herald/edit/{i}/" for (i,) in query(
+        "SELECT id FROM phabricator_herald.herald_rule ORDER BY id")]
+    urls += [f"/file/edit/{i}/" for (i,) in query(
+        "SELECT id FROM phabricator_file.file ORDER BY id DESC LIMIT 40")]
+    urls += ["/search/", "/differential/query/edit/", "/people/query/edit/",
+             "/project/query/edit/", "/herald/query/edit/", "/file/query/edit/",
+             "/diffusion/commit/query/edit/", "/feed/query/edit/",
+             "/project/edit/", "/herald/create/", "/dashboard/edit/", "/dashboard/panel/edit/"]
+    return list(dict.fromkeys(urls))
+
+
+def action_references(urls, phsid, jobs):
+    """The action links of each page of `urls` (`ACTION_REFERENCES`), as
+    `{link: pages}`."""
+    lines = "".join(f"{index} phsid={phsid} {url}\n" for index, url in enumerate(urls))
+    folder = "/tmp/sweep-actions"
+    subprocess.run(["docker", "exec", NGINX, "sh", "-c", f"rm -rf {folder}; mkdir {folder}"],
+                   check=True)
+    subprocess.run(
+        ["docker", "exec", "-i", NGINX, "xargs", "-P", str(jobs), "-n", "3", "sh", "-c",
+         ACTION_REFERENCES % (HOST, RUST_URL), folder],
+        input=lines, capture_output=True, text=True, errors="replace", check=True)
+    done = subprocess.run(
+        ["docker", "exec", NGINX, "sh", "-c", f"cat {folder}/*; rm -rf {folder}"],
+        capture_output=True, text=True, errors="replace", check=True)
+    found = collections.defaultdict(set)
+    for line in done.stdout.splitlines():
+        index, _, reference = line.partition(" ")
+        if index.isdigit() and reference:
+            found[reference].add(urls[int(index)])
+    return found
+
+
+def action_kind(path):
+    """A short kind for an action link: its route and object type."""
+    parts = path.strip("/").split("/")
+    phid = next((p for p in parts if p.startswith("PHID-")), "")
+    kind = " ".join(parts[:2]) if parts[0] in ("subscriptions", "flag", "policy", "search") \
+        else parts[0]
+    if parts[:2] == ["policy", "edit"] and len(parts) > 2:
+        kind += " " + parts[2]
+    return (kind + (" " + phid[5:9] if phid else "")).strip()
+
+
+def action_requests(path):
+    """What a browser sends for an action link, as `(suffix, fields)`:
+    the dialog of a workflow link, then the dialog's own post (the
+    subscribe actions are forms posted as workflow requests)."""
+    if re.match(r"/subscriptions/(add|delete)/", path):
+        return [("post", {"__wflow__": "true", "__form__": "1"})]
+    dialog_post = {"__wflow__": "true", "__form__": "1", "__dialog__": "1"}
+    if path.startswith("/subscriptions/mute/"):
+        return [("dialog", {"__wflow__": "true"}), ("post", dialog_post)]
+    if path.startswith("/flag/edit/"):
+        return [("dialog", {"__wflow__": "true"}),
+                ("post", {**dialog_post, "color": "3", "note": "census"})]
+    if path.startswith("/flag/delete/"):
+        return [("post", {"__wflow__": "true"})]
+    if path.startswith(("/policy/", "/subscriptions/list/")):
+        # Workflow links only.
+        return [("dialog", {"__wflow__": "true"})]
+    return [("dialog", {"__wflow__": "true"}), ("page", None)]
+
+
+def ask_search_actions(viewers, minted, jobs):
+    """Asks, as each viewer, the action links real pages draw
+    (`action_pages()`, weighted by the pages drawing each link), then the
+    same actions on every subscribable and flaggable object of the copy
+    (weight 0), as a browser sends them: dialogs, their posts (writes: a
+    copy only). Returns `(viewer, kind, url, status, reason, pages)`
+    rows; requests nginx doesn't send to the service are marked."""
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
+    tokens = {viewer: csrf_token(minted[viewer]) if viewer in users else ""
+              for viewer in viewers}
+    urls = action_pages()
+    listed = []
+    for table, limit in FLAGGABLE:
+        order = "ORDER BY id DESC LIMIT %d" % limit if limit else "ORDER BY id"
+        phids = [p for (p,) in query(f"SELECT phid FROM {table} {order}")]
+        for phid in phids:
+            listed.append((f"/flag/edit/{phid}/", 0))
+            if (table, limit) in SUBSCRIBABLE:
+                listed += [(f"/subscriptions/mute/{phid}/", 0),
+                           (f"/subscriptions/add/{phid}/", 0)]
+            if table.endswith(("harbormaster_buildplan", "dashboard", "dashboard_panel",
+                               "repository_commit", "user")):
+                listed.append((f"/policy/explain/{phid}/view/", 0))
+                listed.append((f"/policy/edit/object/{phid}/", 0))
+    routed = nginx_routes()
+    results = []
+    for viewer in viewers:
+        found = action_references(urls, minted[viewer], jobs)
+        print(f"{viewer}: {len(urls)} pages, {len(found)} action links", file=sys.stderr)
+        mine = [(path, len(pages_)) for path, pages_ in sorted(found.items())] + listed
+        asks, shown = [], []
+        for path, weight in mine:
+            for suffix, fields in action_requests(path):
+                kind = f"{action_kind(path)} {suffix}"
+                if not routed(path.split("?")[0]):
+                    results.append((viewer, kind, f"{path} ({suffix})", "-",
+                                    "(nginx sends it to PHP)", weight))
+                    continue
+                if fields is None:
+                    asks.append((path, minted[viewer]))
+                else:
+                    body = {"__ajax__": "true", "__metablock__": "1", **fields,
+                            "__csrf__": tokens[viewer]}
+                    asks.append((path, minted[viewer], urllib.parse.urlencode(body),
+                                 tokens[viewer] or None))
+                shown.append((viewer, kind, f"{path} ({suffix})", weight))
+        # The posts write: one at a time, in order (a dialog before its post).
+        answers = ask_rust(asks, 1)
+        results += [(viewer, kind, url, status, reason, weight)
+                    for (viewer, kind, url, weight), (status, reason) in zip(shown, answers)]
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--viewers", default="alice,admin,emilio,valentin")
@@ -3660,6 +3834,11 @@ def main():
     parser.add_argument("--search", action="store_true",
                         help="the policy explanations, subscriber lists, handle dialogs, "
                         "hovercards and typeahead results of the copy's objects instead")
+    parser.add_argument("--search-actions", action="store_true",
+                        help="the action links real pages draw to the subscription, flag, "
+                        "policy and saved query applications, and the same actions on every "
+                        "subscribable and flaggable object, as browsers send them instead "
+                        "(writes: a copy only)")
     parser.add_argument("--search-corpus", metavar="USER",
                         help="print an ajax-compare.py corpus of the Ajax requests of "
                         "--search, with the pages' references as USER")
@@ -3766,6 +3945,13 @@ def main():
         results = ask_projects(viewers, minted, args.jobs)
         if args.only:
             results = [r for r in results if re.search(args.only, r[2])]
+        urls = sorted({r[2] for r in results})
+    elif args.search_actions:
+        weighted = ask_search_actions(viewers, minted, args.jobs)
+        if args.only:
+            weighted = [r for r in weighted if re.search(args.only, r[2])]
+        print_referenced(weighted)
+        results = [r[:5] for r in weighted]
         urls = sorted({r[2] for r in results})
     elif args.search:
         weighted = ask_search(viewers, minted, args.jobs)

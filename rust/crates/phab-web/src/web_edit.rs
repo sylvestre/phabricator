@@ -1906,9 +1906,10 @@ async fn save_draft<S: WebState>(
 }
 
 /// `POST /subscriptions/{add|delete}/{phid}/`: the viewer subscribes to a
-/// revision or unsubscribes. Other objects and the authors and reviewers
-/// of the revision, who are subscribed automatically (PHP says so in a
-/// dialog), are left to PHP.
+/// revision or unsubscribes; the authors and reviewers of the revision,
+/// who are subscribed automatically, get PHP's dialog which says so. Files
+/// and Herald rules go through their own editors
+/// ([`crate::object_subscriptions`]); other objects are left to PHP.
 pub(crate) async fn subscription<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1935,6 +1936,16 @@ pub(crate) async fn subscription<S: WebState>(
         check_form_post(state.as_ref(), &viewer, &request)?;
     }
     let phid = Phid::new(phid.as_str());
+    if crate::object_subscriptions::is_handled(&phid) {
+        return other_subscription(
+            state.as_ref(),
+            &viewer,
+            (request, &page_headers),
+            &phid,
+            is_add,
+        )
+        .await;
+    }
     if phid.phid_type() != PhidType::REVISION {
         return Err(PageError::Fallback("subscriptions to other objects"));
     }
@@ -1956,36 +1967,9 @@ pub(crate) async fn subscription<S: WebState>(
             .iter()
             .any(|reviewer| reviewer.phid.as_str() == actor && reviewer.status != "resigned");
     if is_automatic {
-        let message = (
-            "Automatically Subscribed",
-            "You are automatically subscribed to this object.",
-        );
-        if workflow {
-            let dialog = crate::subscriptions::error_dialog(message, format!("/D{}", revision.id));
-            return crate::workflow::dialog(state.as_ref(), &viewer, &request, &dialog).await;
-        }
-        // `buildErrorResponse()`'s dialog; in the modern style, the same
-        // text in a modern dialog. Nothing is written.
-        if crate::style::Style::from_headers(&page_headers) != crate::style::Style::Phabricator {
-            let (title, text) = message;
-            let dialog = crate::modern_dialog::ModernDialog::new(
-                state.as_ref(),
-                &viewer,
-                &request.uri,
-                title.to_owned(),
-                format!("/D{}", revision.id),
-            )
-            .paragraph(text);
-            return Ok(crate::style::unwritten(dialog.response()));
-        }
-        return crate::subscriptions::error_dialog_page(
-            state.as_ref(),
-            &viewer,
-            &page_headers,
-            message,
-            format!("/D{}", revision.id),
-        )
-        .await;
+        let uri = format!("/D{}", revision.id);
+        return automatic_subscription(state.as_ref(), &viewer, (&request, &page_headers), uri)
+            .await;
     }
     let kind = if is_add {
         "subscribers.add"
@@ -2003,6 +1987,66 @@ pub(crate) async fn subscription<S: WebState>(
         return crate::workflow::redirect(state.as_ref(), &viewer, &request, None).await;
     }
     Ok(back(state.as_ref(), request, revision.id))
+}
+
+/// `buildErrorResponse()`'s "Automatically Subscribed" dialog, as a
+/// workflow's answer or a page; in the modern style, the same text in a
+/// modern dialog. Nothing is written.
+async fn automatic_subscription<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, page_headers): (&LoginRequest, &HeaderMap),
+    uri: String,
+) -> Result<Response, PageError> {
+    let message = (
+        "Automatically Subscribed",
+        "You are automatically subscribed to this object.",
+    );
+    if crate::workflow::is_workflow(request) {
+        let dialog = crate::subscriptions::error_dialog(message, uri);
+        return crate::workflow::dialog(state, viewer, request, &dialog).await;
+    }
+    if crate::style::Style::from_headers(page_headers) != crate::style::Style::Phabricator {
+        let (title, text) = message;
+        let dialog = crate::modern_dialog::ModernDialog::new(
+            state,
+            viewer,
+            &request.uri,
+            title.to_owned(),
+            uri,
+        )
+        .paragraph(text);
+        return Ok(crate::style::unwritten(dialog.response()));
+    }
+    crate::subscriptions::error_dialog_page(state, viewer, page_headers, message, uri).await
+}
+
+/// [`subscription()`] of a file or a Herald rule
+/// ([`crate::object_subscriptions`]), its CSRF token checked: objects which
+/// don't exist get PHP's "Bad Object" dialog, left to PHP.
+async fn other_subscription<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (request, page_headers): (LoginRequest, &HeaderMap),
+    phid: &Phid,
+    is_add: bool,
+) -> Result<Response, PageError> {
+    use crate::object_subscriptions::{self as objects, Edit};
+
+    let followed = objects::load(state, viewer, phid)
+        .await?
+        .ok_or(PageError::Fallback(
+            "subscriptions to objects which don't exist",
+        ))?;
+    if followed.automatic {
+        return automatic_subscription(state, viewer, (&request, page_headers), followed.uri).await;
+    }
+    objects::apply(state, viewer, &followed, Edit::Subscribe(is_add)).await?;
+    // AphrontReloadResponse, to the handle's URI (none in Ajax).
+    if crate::workflow::is_workflow(&request) {
+        return crate::workflow::redirect(state, viewer, &request, None).await;
+    }
+    Ok(request.redirect(state.config(), &followed.uri))
 }
 
 /// PHP's routes of the comment form and of the subscribe action.

@@ -1,0 +1,577 @@
+[
+ {
+  "name": "web: alice subscribes to F54 from its curtain",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice subscribes to F54, admin subscribed already",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to F54 (a page post)",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {}
+ },
+ {
+  "name": "web: alice unsubscribes from F54",
+  "path": "/subscriptions/delete/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice unsubscribes from F54 she unsubscribed from (left to PHP)",
+  "path": "/subscriptions/delete/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice subscribes to a file she uploaded (automatically subscribed)",
+  "path": "/subscriptions/add/PHID-FILE-parityalicefile1/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload, builtinKey, contentHash) VALUES ('PHID-FILE-parityalicefile1', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, '{@alice}', 'parityalicesecret001', '{}', 'k', 'users', 0, 0, NULL, 1, NULL, NULL)"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to a build log (which its build shows her)",
+  "path": "/subscriptions/add/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice opens the mute dialog of F54",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice mutes F54 (PHP fails: left to PHP)",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: alice mutes F54 (a page post) (PHP fails: left to PHP)",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the unmute dialog of F54",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 68, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice unmutes F54 (PHP fails: left to PHP)",
+  "path": "/subscriptions/mute/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 68, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice opens the mute dialog of a file which doesn't exist",
+  "path": "/subscriptions/mute/PHID-FILE-doesnotexist/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to H1",
+  "path": "/subscriptions/add/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice unsubscribes from H4",
+  "path": "/subscriptions/delete/PHID-HRUL-parityalways0004/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-parityalways0004', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-HRUL-parityalways0004', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to her personal rule H19 (automatically subscribed)",
+  "path": "/subscriptions/add/PHID-HRUL-minealice000019/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice subscribes to her personal rule H19 (a page post)",
+  "path": "/subscriptions/add/PHID-HRUL-minealice000019/",
+  "fields": {}
+ },
+ {
+  "name": "web: alice subscribes to Dave's personal rule (visible to users)",
+  "path": "/subscriptions/add/PHID-HRUL-minedave0000018/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice subscribes to a rule which doesn't exist (left to PHP)",
+  "path": "/subscriptions/add/PHID-HRUL-doesnotexist/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice opens the mute dialog of H4",
+  "path": "/subscriptions/mute/PHID-HRUL-parityalways0004/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice mutes H4",
+  "path": "/subscriptions/mute/PHID-HRUL-parityalways0004/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: alice unmutes H1",
+  "path": "/subscriptions/mute/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-qfiuh4wcceqot7c3zeoq', 68, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', 1, 0)"
+  ]
+ },
+ {
+  "name": "web: alice mutes her personal rule H19",
+  "path": "/subscriptions/mute/PHID-HRUL-minealice000019/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1"
+  }
+ },
+ {
+  "name": "web: alice opens the mute dialog of a rule which doesn't exist",
+  "path": "/subscriptions/mute/PHID-HRUL-doesnotexist/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to H1 with an invalid CSRF token (left to PHP)",
+  "path": "/subscriptions/add/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__csrf__": "B@nope"
+  }
+ },
+ {
+  "name": "web: alice opens the flag dialog of F54",
+  "path": "/flag/edit/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-FILE-w2zp4zhb3p575ymjr3ta'"
+  ]
+ },
+ {
+  "name": "web: alice flags F54",
+  "path": "/flag/edit/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "3",
+   "note": "Later\r\nmaybe"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-FILE-w2zp4zhb3p575ymjr3ta'"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of H1",
+  "path": "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HRUL-qfiuh4wcceqot7c3zeoq'"
+  ]
+ },
+ {
+  "name": "web: alice flags H1",
+  "path": "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "3",
+   "note": "Later\r\nmaybe"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HRUL-qfiuh4wcceqot7c3zeoq'"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of rVCT152e0f678058",
+  "path": "/flag/edit/PHID-CMIT-3eggks6trcbkxwbswzns/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-CMIT-3eggks6trcbkxwbswzns'"
+  ]
+ },
+ {
+  "name": "web: alice flags rVCT152e0f678058",
+  "path": "/flag/edit/PHID-CMIT-3eggks6trcbkxwbswzns/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "3",
+   "note": "Later\r\nmaybe"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-CMIT-3eggks6trcbkxwbswzns'"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of the Try Build plan",
+  "path": "/flag/edit/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ]
+ },
+ {
+  "name": "web: alice flags the Try Build plan",
+  "path": "/flag/edit/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "__dialog__": "1",
+   "color": "3",
+   "note": "Later\r\nmaybe"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of F54 as a page",
+  "path": "/flag/edit/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-FILE-w2zp4zhb3p575ymjr3ta'"
+  ]
+ },
+ {
+  "name": "web: alice edits her flag of H1",
+  "path": "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__dialog__": "1",
+   "color": "1",
+   "note": "x"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HRUL-qfiuh4wcceqot7c3zeoq'",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('{@alice}', 'HRUL', 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', '{@alice}', 4, 'old', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of her flag of H1",
+  "path": "/flag/edit/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = 'PHID-HRUL-qfiuh4wcceqot7c3zeoq'",
+   "INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES ('{@alice}', 'HRUL', 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', '{@alice}', 4, 'old', 1, 1)"
+  ]
+ },
+ {
+  "name": "web: alice opens the flag dialog of a build log as a page",
+  "path": "/flag/edit/PHID-FILE-fpussfnnrzknyahikh2r/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the flag dialog of Dave's personal rule",
+  "path": "/flag/edit/PHID-HRUL-minedave0000018/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice flags D1 with a note in CRLF",
+  "path": "/flag/edit/{D1}/",
+  "fields": {
+   "__dialog__": "1",
+   "color": "2",
+   "note": "a\r\nb\rc"
+  },
+  "sql": [
+   "DELETE FROM phabricator_flag.flag WHERE ownerPHID = '{@alice}' AND objectPHID = '{D1}'"
+  ]
+ },
+ {
+  "name": "web: alice opens the custom policy dialog of a project's edit form",
+  "path": "/policy/edit/object/PHID-PROJ-fw4ppopw3mj73juscyek/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "capability": "edit"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens the custom policy dialog of a project's view policy",
+  "path": "/policy/edit/object/PHID-PROJ-fw4ppopw3mj73juscyek/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "capability": "view"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens the custom policy dialog of a project she can't see (left to PHP)",
+  "path": "/policy/edit/object/PHID-PROJ-3kt2nmhl44vlb2qkxazd/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "capability": "view"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens the custom policy dialog of a project which doesn't exist",
+  "path": "/policy/edit/object/PHID-PROJ-doesnotexist/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice saves a custom policy from a project's edit form",
+  "path": "/policy/edit/object/PHID-PROJ-fw4ppopw3mj73juscyek/select:custom/",
+  "fields": {
+   "rules": [
+    {
+     "action": "allow",
+     "rule": "PhabricatorUsersPolicyRule",
+     "value": [
+      "{@alice}",
+      "{@admin}"
+     ]
+    }
+   ],
+   "default": "deny"
+  }
+ },
+ {
+  "name": "web: alice saves a custom policy from a project's edit form, as a workflow",
+  "path": "/policy/edit/object/PHID-PROJ-fw4ppopw3mj73juscyek/select:custom/",
+  "fields": {
+   "rules": [
+    {
+     "action": "allow",
+     "rule": "PhabricatorUsersPolicyRule",
+     "value": [
+      "{@alice}",
+      "{@admin}"
+     ]
+    }
+   ],
+   "default": "deny",
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: alice subscribes to F54 again, admin subscribed after her (left to PHP)",
+  "path": "/subscriptions/add/PHID-FILE-w2zp4zhb3p575ymjr3ta/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 1, 0)",
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-FILE-w2zp4zhb3p575ymjr3ta', 21, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 2, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 22, 'PHID-FILE-w2zp4zhb3p575ymjr3ta', 2, 0)"
+  ]
+ },
+ {
+  "name": "web: alice subscribes to H1 again, admin subscribed after her (left to PHP)",
+  "path": "/subscriptions/add/PHID-HRUL-qfiuh4wcceqot7c3zeoq/",
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-qfiuh4wcceqot7c3zeoq', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', 1, 0)",
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HRUL-qfiuh4wcceqot7c3zeoq', 21, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 2, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 22, 'PHID-HRUL-qfiuh4wcceqot7c3zeoq', 2, 0)"
+  ]
+ }
+]

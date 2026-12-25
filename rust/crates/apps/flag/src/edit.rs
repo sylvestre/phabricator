@@ -339,6 +339,65 @@ impl Method for FlagEdit {
     }
 }
 
+/// `PhabricatorFlagEditController`'s save (`isDialogFormPost()`): the
+/// flag `owner` has on `object` gets the posted color and note, or a new
+/// one is inserted (`type` the object's PHID type, the owner as the
+/// reason), as Lisk saves them. The caller checked that the owner sees the
+/// object (`isComplete()`).
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`] for several flags of one object
+/// (`loadOneWhere()` throws), the database's otherwise.
+pub async fn save_dialog(
+    database: &phab_db::Database,
+    (owner, object): (&str, &str),
+    (color, note): (i64, &str),
+    now: i64,
+) -> Result<(), MethodError> {
+    let table = database.table("flag", "flag");
+    let rows = phab_db::sqlx::query(&format!(
+        "SELECT * FROM {table} WHERE objectPHID = ? AND ownerPHID = ?"
+    ))
+    .bind(object)
+    .bind(owner)
+    .fetch_all(database.pool())
+    .await?;
+    match rows.as_slice() {
+        [] => {
+            phab_db::sqlx::query(&format!(
+                "INSERT INTO {table} (ownerPHID, type, objectPHID, reasonPHID, color, note, \
+                 dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            ))
+            .bind(owner)
+            .bind(phid_type(object))
+            .bind(object)
+            .bind(owner)
+            .bind(color)
+            .bind(note)
+            .bind(now)
+            .bind(now)
+            .execute(database.pool())
+            .await?;
+        }
+        [row] => {
+            let flag = Flag::from_row(row)?;
+            // Lisk saves every column; only these change.
+            phab_db::sqlx::query(&format!(
+                "UPDATE {table} SET color = ?, note = ?, dateModified = ? WHERE id = ?"
+            ))
+            .bind(color)
+            .bind(note)
+            .bind(now)
+            .bind(flag.id)
+            .execute(database.pool())
+            .await?;
+        }
+        _ => return Err(MethodError::Unsupported("several flags of one object")),
+    }
+    Ok(())
+}
+
 /// `ERR_NOT_FOUND` of `flag.delete`.
 const ERR_NOT_FOUND: &str = "ERR_NOT_FOUND";
 /// `ERR_WRONG_USER` of `flag.delete`.
