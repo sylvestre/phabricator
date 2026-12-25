@@ -28,6 +28,9 @@ DB = os.environ["PHAB_COMPARE_DB"]
 TOKEN = os.environ["PARITY_ALICE_TOKEN"]
 STACK = "http://phabricator.test"
 BOB = "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+# A Git repository without merge conflict checks (`merge.conflict.repository-phids`
+# lists the other), whose stored statuses would send the pages to PHP.
+REPOSITORY = "PHID-REPO-wsjgxglylx2klxfvabgk"
 BASE = "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c"
 
 
@@ -74,7 +77,8 @@ def diff(changes):
         "changes": changes, "sourceMachine": "parity-laptop", "sourcePath": "/home/alice/parity",
         "branch": "HEAD", "sourceControlSystem": "git", "sourceControlPath": "/",
         "sourceControlBaseRevision": BASE, "creationMethod": "moz-phab-git",
-        "lintStatus": "none", "unitStatus": "none"})["phid"]
+        "lintStatus": "none", "unitStatus": "none",
+        "repositoryPHID": REPOSITORY})["phid"]
 
 
 def create(title, phid):
