@@ -203,17 +203,15 @@ async fn choices<S: WebState>(
         .profile_image_phid
         .as_ref()
         .filter(|phid| !phid.as_str().is_empty())
+        && let Some(file) = visible_file(state, viewer, current).await?
+        && is_transformable(&file, config)
     {
-        if let Some(file) = visible_file(state, viewer, current).await? {
-            if is_transformable(&file, config) {
-                has_current = true;
-                choices.push(Choice {
-                    phid: current.as_str().to_owned(),
-                    uri: file.best_uri(config),
-                    tip: "Current Picture".to_owned(),
-                });
-            }
-        }
+        has_current = true;
+        choices.push(Choice {
+            phid: current.as_str().to_owned(),
+            uri: file.best_uri(config),
+            tip: "Current Picture".to_owned(),
+        });
     }
     for key in &keys[..BUILTINS.len()] {
         let file = builtin(key)?;
@@ -270,45 +268,7 @@ pub(crate) async fn form<S: WebState>(
     resources.require("people-profile-css");
     resources.init_behavior("phabricator-tooltips");
     let csrf = viewer.csrf_token.clone();
-    // Each button is drawn as it is built, before the page.
-    let mut buttons: Vec<String> = choices
-        .iter()
-        .map(|choice| {
-            let image = phutil_tag(
-                "img",
-                &Attrs::new()
-                    .with("height", "50")
-                    .with("width", "50")
-                    .with("src", choice.uri.as_str()),
-                None,
-            );
-            let button = javelin_tag(
-                &mut resources,
-                "button",
-                Attrs::new()
-                    .with("class", "button-grey profile-image-button")
-                    .with("sigil", "has-tooltip")
-                    .with("meta", json!({ "tip": choice.tip, "size": 300 })),
-                Some(&image),
-            );
-            let input = phutil_tag(
-                "input",
-                &Attrs::new()
-                    .with("type", "hidden")
-                    .with("name", "phid")
-                    .with("value", choice.phid.as_str()),
-                None,
-            );
-            page::form(
-                &mut resources,
-                &csrf,
-                Attrs::new()
-                    .with("class", "profile-image-form")
-                    .with("method", "POST"),
-                &format!("{input}{button}"),
-            )
-        })
-        .collect();
+    let mut buttons = buttons(&mut resources, &csrf, &choices);
     let name = frame.user.user_name.clone();
     let done = format!("/p/{name}/");
     let mut controls = Vec::new();
@@ -336,6 +296,74 @@ pub(crate) async fn form<S: WebState>(
         form::layout_view(resources, &layout_name, &controls)
     });
     let form_box = form_box.render(&mut resources);
+    let upload_box = upload_box(&mut resources, (csrf, user_name), done);
+    let body = crate::phui::views::two_column_with_footer(
+        &mut resources,
+        &["project-view-home", "project-view-people-home"],
+        "",
+        "",
+        &header,
+        &format!("{form_box}{upload_box}"),
+    );
+    let page = frame.page(
+        "Edit Profile Picture".to_owned(),
+        ("Manage", Some("Edit Profile Picture")),
+        crate::people_search::navigation_for(viewer),
+    );
+    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
+    Ok(page::html_response(config, headers, state.now(), html))
+}
+
+/// A form per picture, each drawn as PHP builds it, before the page: a
+/// hidden `phid` and the picture's button with its tooltip.
+fn buttons(resources: &mut Resources, csrf: &str, choices: &[Choice]) -> Vec<String> {
+    choices
+        .iter()
+        .map(|choice| {
+            let image = phutil_tag(
+                "img",
+                &Attrs::new()
+                    .with("height", "50")
+                    .with("width", "50")
+                    .with("src", choice.uri.as_str()),
+                None,
+            );
+            let button = javelin_tag(
+                resources,
+                "button",
+                Attrs::new()
+                    .with("class", "button-grey profile-image-button")
+                    .with("sigil", "has-tooltip")
+                    .with("meta", json!({ "tip": choice.tip, "size": 300 })),
+                Some(&image),
+            );
+            let input = phutil_tag(
+                "input",
+                &Attrs::new()
+                    .with("type", "hidden")
+                    .with("name", "phid")
+                    .with("value", choice.phid.as_str()),
+                None,
+            );
+            page::form(
+                resources,
+                csrf,
+                Attrs::new()
+                    .with("class", "profile-image-form")
+                    .with("method", "POST"),
+                &format!("{input}{button}"),
+            )
+        })
+        .collect()
+}
+
+/// The box of the upload form (`multipart/form-data`), its file control
+/// marked "Required" as PHP marks it before any post.
+fn upload_box(
+    resources: &mut Resources,
+    (csrf, user_name): (String, String),
+    done: String,
+) -> String {
     let upload = vec![
         Control::Captioned(
             Box::new(Control::Required(Box::new(Control::File {
@@ -361,22 +389,7 @@ pub(crate) async fn form<S: WebState>(
             &upload,
         )
     });
-    let upload_box = upload_box.render(&mut resources);
-    let body = crate::phui::views::two_column_with_footer(
-        &mut resources,
-        &["project-view-home", "project-view-people-home"],
-        "",
-        "",
-        &header,
-        &format!("{form_box}{upload_box}"),
-    );
-    let page = frame.page(
-        "Edit Profile Picture".to_owned(),
-        ("Manage", Some("Edit Profile Picture")),
-        crate::people_search::navigation_for(viewer),
-    );
-    let html = chrome.render(&mut resources, config, &page, &body, headers)?;
-    Ok(page::html_response(config, headers, state.now(), html))
+    upload_box.render(resources)
 }
 
 #[cfg(test)]

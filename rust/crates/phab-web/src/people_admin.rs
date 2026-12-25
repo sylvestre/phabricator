@@ -1518,29 +1518,7 @@ pub(crate) async fn picture<S: WebState>(
         .require_application(state, application::PEOPLE)
         .await?;
     let database = state.database();
-    let user = phab_auth::user::load_user_by_id(database, id)
-        .await?
-        .ok_or(PageError::NotFound)?;
-    // `requireCapabilities(CAN_EDIT)`: the user themself, or
-    // administrators for bots and mailing lists.
-    let can_edit = viewer.user.phid == user.phid
-        || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list));
-    if !can_edit {
-        // `PhabricatorUser::getPolicy()`, as the profile form's.
-        let policy = if user.is_system_agent || user.is_mailing_list {
-            phab_policy::POLICY_ADMIN
-        } else {
-            phab_policy::POLICY_NOONE
-        };
-        return Err(crate::error_pages::edit_rejection(
-            state,
-            &viewer,
-            (&user.user_name, policy),
-            &["Only you can edit your information."],
-            crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
-        )
-        .await);
-    }
+    let user = picture_user(state, &viewer, id).await?;
     if !is_form_post {
         // The controller reads no parameter.
         crate::phui::page::ignored_parameters(request.uri.query(), "the profile picture form")?;
@@ -1615,6 +1593,38 @@ pub(crate) async fn picture<S: WebState>(
     .await?;
     transaction.commit().await.map_err(phab_db::DbError::from)?;
     Ok(request.redirect(state.config(), &format!("/p/{}/", user.user_name)))
+}
+
+/// The user of a picture form, whom the viewer must be able to edit
+/// (`requireCapabilities(CAN_EDIT)`): the user themself, or administrators
+/// for bots and mailing lists; PHP's policy exception for the others.
+async fn picture_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+) -> Result<phab_auth::User, PageError> {
+    let user = phab_auth::user::load_user_by_id(state.database(), id)
+        .await?
+        .ok_or(PageError::NotFound)?;
+    let can_edit = viewer.user.phid == user.phid
+        || (viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list));
+    if can_edit {
+        return Ok(user);
+    }
+    // `PhabricatorUser::getPolicy()`, as the profile form's.
+    let policy = if user.is_system_agent || user.is_mailing_list {
+        phab_policy::POLICY_ADMIN
+    } else {
+        phab_policy::POLICY_NOONE
+    };
+    Err(crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        (&user.user_name, policy),
+        &["Only you can edit your information."],
+        crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+    )
+    .await)
 }
 
 /// The controller of the profile pages once `setUser()` gave it the user:

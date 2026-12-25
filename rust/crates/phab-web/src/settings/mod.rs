@@ -623,7 +623,7 @@ async fn show<S: WebState>(
         style,
     };
     match selected.kind {
-        Kind::Form => form::handle(panel_request).await,
+        Kind::Form => Box::pin(form::handle(panel_request)).await,
         Kind::MailTags => mail::handle(panel_request).await,
         Kind::EmailAddresses => lists::email_addresses(panel_request).await,
         Kind::Factors => lists::factors(panel_request).await,
