@@ -198,8 +198,9 @@ struct Loaded {
     stories: Vec<VisibleStory>,
     /// The ones it shows, one more with a pager.
     visible: Vec<VisibleStory>,
-    /// The objects of every story PHP loads which the viewer can see.
-    objects: Vec<Phid>,
+    /// Each round of raw rows PHP loads (`loadPage()`): the objects of
+    /// its stories which the viewer can see, and its stories' keys.
+    rounds: Vec<(Vec<Phid>, Vec<u64>)>,
 }
 
 /// `PhabricatorPolicyAwareQuery::execute()` on `PhabricatorFeedQuery`:
@@ -214,7 +215,7 @@ async fn query<S: WebState>(
     let need = query.limit + usize::from(query.pager);
     let mut loaded = Vec::new();
     let mut visible = Vec::new();
-    let mut objects = Vec::new();
+    let mut rounds = Vec::new();
     let backward = query.after.is_none() && query.before.is_some();
     let mut after = query.after.or(query.before);
     let mut seen = 0;
@@ -253,7 +254,7 @@ async fn query<S: WebState>(
             StoryError::Unsupported(_) => PageError::Fallback("feed stories Rust can't load"),
             other => crate::feed::page_error(other),
         })?;
-        objects.extend(stories.objects);
+        let objects = stories.objects;
         let mut round: Vec<(bool, VisibleStory)> = stories
             .visible
             .into_iter()
@@ -264,12 +265,15 @@ async fn query<S: WebState>(
         if !backward {
             round.reverse();
         }
+        let mut keys = Vec::with_capacity(round.len());
         for (shown, story) in round {
             if shown && visible.len() < need {
                 visible.push(story.clone());
             }
+            keys.push(story.row.chronological_key);
             loaded.push(story);
         }
+        rounds.push((objects, keys));
         if visible.len() >= need || exhausted || after.is_none() {
             break;
         }
@@ -283,7 +287,7 @@ async fn query<S: WebState>(
     Ok(Loaded {
         stories: loaded,
         visible,
-        objects,
+        rounds,
     })
 }
 
@@ -552,7 +556,7 @@ pub(crate) async fn load<S: WebState>(
     let Loaded {
         stories: loaded,
         mut visible,
-        objects,
+        rounds,
     } = query(state, viewer, &feed_query).await?;
     let has_more = visible.len() > feed_query.limit;
     if has_more && feed_query.after.is_none() && feed_query.before.is_some() {
@@ -621,28 +625,34 @@ pub(crate) async fn load<S: WebState>(
 
     // `setProjectPHIDs()`: the projects of revisions and commits
     // (`PhabricatorProjectInterface`), newest edge first. PHP loads the
-    // edges of every story it loads, shown or not, which orders the edges
-    // of the same second.
-    let mut tagged: Vec<Phid> = objects
-        .into_iter()
-        .filter(|object| matches!(object.phid_type(), PhidType::REVISION | PhidType::COMMIT))
-        .collect();
-    tagged.sort();
-    tagged.dedup();
-    let edges = phab_db::edges::load_edges(
-        database,
-        &tagged,
-        &[phab_db::edges::OBJECT_HAS_PROJECT],
-        None,
-    )
-    .await?;
-    let mut projects: HashMap<Phid, Vec<Phid>> = HashMap::new();
-    for edge in edges {
-        let list = projects.entry(edge.src).or_default();
-        if !list.contains(&edge.dst) {
-            list.push(edge.dst.clone());
+    // edges of every round of stories it loads, shown or not, with a query
+    // per round, whose plan orders the edges of the same second.
+    let mut round_of: HashMap<u64, usize> = HashMap::new();
+    let mut projects: Vec<HashMap<Phid, Vec<Phid>>> = Vec::with_capacity(rounds.len());
+    for (objects, keys) in rounds {
+        let mut tagged: Vec<Phid> = objects
+            .into_iter()
+            .filter(|object| matches!(object.phid_type(), PhidType::REVISION | PhidType::COMMIT))
+            .collect();
+        tagged.sort();
+        tagged.dedup();
+        let edges = phab_db::edges::load_edges(
+            database,
+            &tagged,
+            &[phab_db::edges::OBJECT_HAS_PROJECT],
+            None,
+        )
+        .await?;
+        let mut round: HashMap<Phid, Vec<Phid>> = HashMap::new();
+        for edge in edges {
+            let list = round.entry(edge.src).or_default();
+            if !list.contains(&edge.dst) {
+                list.push(edge.dst.clone());
+            }
+            phids.push(edge.dst);
         }
-        phids.push(edge.dst);
+        round_of.extend(keys.into_iter().map(|key| (key, projects.len())));
+        projects.push(round);
     }
 
     let authors: Vec<Phid> = drafts
@@ -663,7 +673,11 @@ pub(crate) async fn load<S: WebState>(
             epoch,
             title,
             bodies,
-            tags: projects.get(&story.object).cloned().unwrap_or_default(),
+            tags: round_of
+                .get(&story.row.chronological_key)
+                .and_then(|&round| projects[round].get(&story.object))
+                .cloned()
+                .unwrap_or_default(),
             actor,
             app_icon,
         });
@@ -1102,7 +1116,7 @@ impl StoryHandles {
             match done {
                 Some(done) => html.push_str(&done),
                 None => {
-                    html.push_str(&self.part(resources, part, (&plan.plain, plan.list_views))?)
+                    html.push_str(&self.part(resources, part, (&plan.plain, plan.list_views))?);
                 }
             }
         }
