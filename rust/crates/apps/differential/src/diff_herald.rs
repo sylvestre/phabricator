@@ -246,9 +246,18 @@ fn paths(
     }
     // getAbsoluteRepositoryPath(): the path of the diff's
     // `sourceControlPath` (a URI's), then the file's.
+    // Only paths `parse_url()` keeps as they are: not `//host/...` (an
+    // authority to PHP), nor control characters (which it turns into `_`).
     let base = match diff.source_control_path {
         None | Some("") => "/",
-        Some(path) if path.starts_with('/') && !path.contains(['?', '#']) => path,
+        Some(path)
+            if path.starts_with('/')
+                && !path.starts_with("//")
+                && !path.contains(['?', '#'])
+                && !path.chars().any(char::is_control) =>
+        {
+            path
+        }
         Some(_) => return Err(MethodError::Unsupported("Herald diff fields of URI paths")),
     };
     Ok(diff
@@ -353,6 +362,12 @@ mod tests {
         assert!(paths(&new, Some(&svn)).is_err());
         let uri = diff(&changesets, Some("svn://host/trunk"));
         assert!(paths(&uri, Some(&git)).is_err());
+        // `parse_url()` reads an authority, or turns control characters
+        // into `_`: PHP's.
+        let authority = diff(&changesets, Some("//host/secret"));
+        assert!(paths(&authority, Some(&git)).is_err());
+        let control = diff(&changesets, Some("/trunk\x01/"));
+        assert!(paths(&control, Some(&git)).is_err());
     }
 
     #[test]
