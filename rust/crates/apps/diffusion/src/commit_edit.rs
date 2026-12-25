@@ -161,6 +161,47 @@ fn web_auditor_edit(value: &Value) -> Result<ListEdit, MethodError> {
     })
 }
 
+/// `getConduitEditTypesFromFields()` of `DiffusionCommitEditEngine`, in
+/// the order of its fields.
+const CONDUIT_TYPES: &[&str] = &[
+    "auditors.add",
+    "auditors.remove",
+    "auditors.set",
+    "accept",
+    "concern",
+    "verify",
+    "resign",
+    "projects.add",
+    "projects.remove",
+    "projects.set",
+    "subscribers.add",
+    "subscribers.remove",
+    "subscribers.set",
+    "comment",
+];
+
+/// What `getConduitTransactions()` raises once the commit is loaded: a
+/// type the engine doesn't have, then the first value its parameter type
+/// refuses, in order (lists which aren't lists of strings, comments which
+/// aren't strings, actions which aren't booleans).
+fn check_conduit_values(
+    request: &ApiRequest<'_>,
+    raw: &[RawTransaction],
+) -> Result<(), MethodError> {
+    edit::check_types(raw, CONDUIT_TYPES)?;
+    for xaction in raw {
+        let kind = xaction.kind.as_str();
+        if kind == "comment" {
+            edit::string(kind, &xaction.value)?;
+        } else if Action::of_conduit_type(kind).is_some() {
+            edit::boolean(kind, &xaction.value, request.strictly_typed)?;
+        } else {
+            edit::list_value(kind, &xaction.value)?;
+        }
+    }
+    Ok(())
+}
+
 /// The transactions of the request, as the edit types build them: one of
 /// each, and one action.
 fn changes(
@@ -1662,8 +1703,11 @@ impl CommitEdit {
         let raw = edit::raw_transactions(request)?;
         // Commits can't be created (a "No One" creation policy).
         let identifier = edit::identifier(request)?.ok_or_else(|| unsupported("creations"))?;
-        let changes = changes(request, &raw, source)?;
         let target = load(request, identifier).await?;
+        if source == CONDUIT_SOURCE {
+            check_conduit_values(request, &raw)?;
+        }
+        let changes = changes(request, &raw, source)?;
         let plan = plan(request, &target, changes, (actor, source)).await?;
         write(request, &target, &plan).await?;
         Ok(json!({

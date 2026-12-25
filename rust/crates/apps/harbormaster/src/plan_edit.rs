@@ -4,7 +4,9 @@
 //! no Herald; the publish task indexes the plan).
 //!
 //! Ported edit types: `name` and the plan behaviors (`behavior.<key>`),
-//! once each, and new plans with a name ([`create()`]). Left to PHP: the other types (policies,
+//! once each, and new plans with a name ([`create()`]); unknown types and
+//! values the parameter types refuse get PHP's exception, before the
+//! editor's policy check. Left to PHP: the other types (policies,
 //! projects, subscribers), empty names of new plans, plans the viewer can't see or
 //! edit (PHP raises policy exceptions), and several validation errors at
 //! once. An edit without effect is saved all the same (the plan row and
@@ -122,6 +124,17 @@ async fn load_plan(
     identifier: Identifier,
     missing: impl FnOnce() -> MethodError,
 ) -> Result<Plan, MethodError> {
+    let plan = load_visible_plan(request, identifier, missing).await?;
+    require_edit(request, &plan).await?;
+    Ok(plan)
+}
+
+/// `newObjectFromIdentifier()` with `CAN_VIEW`.
+async fn load_visible_plan(
+    request: &ApiRequest<'_>,
+    identifier: Identifier,
+    missing: impl FnOnce() -> MethodError,
+) -> Result<Plan, MethodError> {
     let database = &request.context.database;
     let (column, value) = match identifier {
         Identifier::Id(id) => ("id", id.to_string()),
@@ -131,16 +144,66 @@ async fn load_plan(
     if found.is_empty() {
         return Err(missing());
     }
-    let plan = crate::visibility::visible_plans(request, found)
+    crate::visibility::visible_plans(request, found)
         .await?
         .into_iter()
         .next()
-        .ok_or_else(|| unsupported("plans the viewer can't see"))?;
-    let can_edit = crate::web::can_edit_plans(request, std::slice::from_ref(&plan)).await?;
+        .ok_or_else(|| unsupported("plans the viewer can't see"))
+}
+
+/// `CAN_EDIT` on the plan, which the editor requires (PHP's policy
+/// exception names the plan's special rules: left to PHP).
+async fn require_edit(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), MethodError> {
+    let can_edit = crate::web::can_edit_plans(request, std::slice::from_ref(plan)).await?;
     if !can_edit.first().copied().unwrap_or(false) {
         return Err(unsupported("plans the viewer can't edit"));
     }
-    Ok(plan)
+    Ok(())
+}
+
+/// The list edit types of the engine's projects and subscribers.
+const LIST_TYPES: [&str; 6] = [
+    "projects.add",
+    "projects.remove",
+    "projects.set",
+    "subscribers.add",
+    "subscribers.remove",
+    "subscribers.set",
+];
+
+/// `getConduitEditTypesFromFields()` of `HarbormasterBuildPlanEditEngine`:
+/// the name, the behaviors, the policies, then the projects and
+/// subscribers.
+fn conduit_types() -> Vec<String> {
+    let mut types = vec!["name".to_owned()];
+    types.extend(
+        BEHAVIORS
+            .iter()
+            .map(|(key, _, _)| format!("behavior.{key}")),
+    );
+    types.extend(["view", "edit"].map(str::to_owned));
+    types.extend(LIST_TYPES.map(str::to_owned));
+    types
+}
+
+/// What `getConduitTransactions()` raises before the editor runs, which it
+/// does before the editor's `CAN_EDIT` check: a type the engine doesn't
+/// have, then the first value its parameter type refuses, in order. The
+/// check stops at the policies, whose values Rust doesn't read.
+fn check_conduit_values(raw: &[RawTransaction]) -> Result<(), MethodError> {
+    let types = conduit_types();
+    edit::check_types(raw, &types.iter().map(String::as_str).collect::<Vec<_>>())?;
+    for xaction in raw {
+        let kind = xaction.kind.as_str();
+        if LIST_TYPES.contains(&kind) {
+            edit::list_value(kind, &xaction.value)?;
+        } else if kind == "name" || kind.starts_with("behavior.") {
+            edit::string(kind, &xaction.value)?;
+        } else {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// The values of the transactions, the plan as they leave it, and the
@@ -241,7 +304,9 @@ impl BuildPlanEdit {
         let actor = crate::writes::actor(request)?;
         // `newObjectFromIdentifier()`'s exception quotes the identifier.
         let missing = || edit::missing_object(request, &identifier);
-        let plan = load_plan(request, identifier.clone(), missing).await?;
+        let plan = load_visible_plan(request, identifier.clone(), missing).await?;
+        check_conduit_values(&raw)?;
+        require_edit(request, &plan).await?;
         let changes = changes(&raw)?;
         let publication = write(request, (actor, CONDUIT_SOURCE), &plan, changes).await?;
         Ok(publication.response(plan.id))
