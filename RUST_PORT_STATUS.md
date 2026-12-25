@@ -8881,3 +8881,45 @@ then everything again), as alice, admin and emilio; rust/FALLBACK_AUDIT.md has t
   fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5;
   every DIFFERENT is D9115's. Workspace tests with MySQL 2220 passed / 0 failed of 2220 announced,
   nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Projects' tail 2: search forms, security groups' cards, visitors)
+
+Branch `wip/projects-tail-2`, from `rust-port` f4cab270f3: a second pass on Projects, ranked by what
+the copy's real projects (reviewer groups, `secure-revision`, the BMO security groups only its
+members see) make users and clients still send to PHP.
+
+- **Census before** (fresh copy; alice, admin, emilio, valentin): project pages 1,288 requests, 0
+  fall back; `fallback-sweep.py --projects` (now with member adds and removals, watcher removals,
+  locks, more `project.search`/`project.query` calls) 6,706, 158 (the picture form 143,
+  `project.edit` of hidden projects 7, policies excluding the actor 4, `project.query`'s offset 2,
+  new projects with policies 2); `--search` 8,345, 1,223, of which 288 about projects (the
+  datasources of search forms 240, policy explanations of hidden projects 36, the security groups'
+  hovercards 6, handles of hidden projects 6); visitors of the public copy: 845 of 923 project
+  requests "logged out".
+- **Ported**: the typeaheads of search forms (`PhabricatorProjectLogicalDatasource`, project-or-user
+  functions, revision reviewers and responsible users, Diffusion's auditors); hovercards of projects
+  whose view policy is a project the viewer sees; policy explanations and `project.edit` of projects
+  the viewer can't see (PHP's policy exception); visitors get PHP's login page on the project forms
+  and dialogs PHP shows only to users. `viewer()` is no longer offered to visitors in typeaheads
+  (PHP doesn't).
+- **Census after** (fresh copy, release build): `--projects` 6,698, 151 (the picture form 143,
+  policies excluding the actor 4, `project.query`'s offset 2, new projects with policies 2);
+  `--search` 8,345, 941 (projects: handles of hidden projects 6); visitors 465 of 923 (workflow
+  posts, the profile menus' configuration, the lock dialog, removal dialogs with a query string).
+- **Left to PHP**: the picture form (GD, builtins in `find`'s order), policies excluding the actor,
+  new projects with policies, `project.query` offsets, typed typeahead functions, handles of hidden
+  projects, the lock dialog for visitors, visitors' Ajax posts, the profiles' feed stories after
+  writes (`wip/feed-tail-2`).
+- New: `parity/ajax/projects-tail-2.json` (159: same as alice and as admin),
+  `parity/writes/projects-tail-2-alice.json` (7), page-compare's `projects-tail-2` (13 / 0 / 0 as
+  alice and as admin) and `projects-tail-2-anonymous` (21 / 5 / 0) lists.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab72,
+  fab73): writes 1573 / 42 / 0 (1615: projects-tail-2-alice 7 / 0 / 0), web-writes 2401 / 83 / 0
+  (2484), verdicts == scenarios;
+  page-compare on a fresh fab74: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` realdata 468 / 33 / 4, after `seed-projects-tail.py` projects-tail admin
+  12 / 1 / 0 and alice 13 / 0 / 0, projects-tail-2 13 / 0 / 0 (both); on a fresh public fab74:
+  anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5, projects-tail-2-anonymous 21 / 5 / 0;
+  every DIFFERENT is D9115's. Ajax corpora (typeaheads, hovercards, policy dialogs, search
+  typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
+  2223 announced, nginx routing ok, fmt and clippy clean.

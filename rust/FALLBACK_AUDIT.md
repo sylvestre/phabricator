@@ -1213,6 +1213,8 @@ What stays PHP's, and why: the picture form (builtin images in `find`'s order an
 
 Evidence: `parity/ajax/projects-tail-2.json` (159 requests: the six datasources with 24 prefixes, the hovercards and policy dialogs of the three hidden projects; same as alice and as admin), `parity/writes/projects-tail-2-alice.json` (7: `project.edit` of hidden projects by PHID, ID and hashtag, with view policies of a user, administrators and no one: 7 same), page-compare's `projects-tail-2` list (policy explanations of the hidden projects and their pages: 13 same as alice and as admin) and `projects-tail-2-anonymous` (the visitors' login pages, after `seed-public-install.sh`: 21 same, 5 left to PHP: the lock dialog and the removal dialogs with a query string).
 
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1573 / 42 / 0 (1615), web-writes 2401 / 83 / 0 (2484), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 468 / 33 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, `projects-tail-2` 13 / 0 / 0 (both); on a fresh public copy anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `projects-tail-2-anonymous` 21 / 5 / 0 (every DIFFERENT is D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
