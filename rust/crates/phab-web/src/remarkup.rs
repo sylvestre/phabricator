@@ -375,7 +375,44 @@ pub(crate) async fn render_phui_marked<S: WebState>(
     code: Option<&CachedCode>,
 ) -> Result<Vec<String>, PageError> {
     let config = phab_app_differential::markup::engine_config(state.config());
+    refuse_disabled_mentions(state, &config, texts).await?;
     render_phui_with(state, viewer, texts, (early, code), config).await
+}
+
+/// The pages' texts (comments, fields, feed stories) are marked up with
+/// their object as the engine's context: PHP marks a disabled user's
+/// mention as unable to see it (a disabled user sees nothing), which
+/// Rust's mentions don't. Those texts are PHP's; previews and
+/// `remarkup.process`, without a context, aren't refused.
+async fn refuse_disabled_mentions<S: WebState>(
+    state: &S,
+    config: &phab_remarkup::Config,
+    texts: &[&str],
+) -> Result<(), PageError> {
+    let engine = phab_remarkup::phabricator::engine(config.clone());
+    let names: Vec<String> = texts
+        .iter()
+        .flat_map(|text| {
+            engine
+                .prepare(text.as_bytes(), Mode::Html)
+                .mentioned_usernames()
+        })
+        .filter_map(|name| String::from_utf8(name).ok())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if phab_auth::user::load_users_by_username(state.database(), &names)
+        .await?
+        .iter()
+        .any(|user| user.is_disabled)
+    {
+        return Err(PageError::Fallback(
+            "mentions of disabled users in a context",
+        ));
+    }
+    Ok(())
 }
 
 /// [`render_phui()`] of a README, with the `diffusion-readme` ruleset:
@@ -410,23 +447,7 @@ pub(crate) async fn render_phui_oneoff<S: WebState>(
         preserve_linebreaks: false,
         ..phab_app_differential::markup::engine_config(state.config())
     };
-    let mentioned = phab_remarkup::phabricator::engine(config.clone())
-        .prepare(text.as_bytes(), Mode::Html)
-        .mentioned_usernames();
-    let names: Vec<String> = mentioned
-        .into_iter()
-        .filter_map(|name| String::from_utf8(name).ok())
-        .collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    if phab_auth::user::load_users_by_username(state.database(), &names)
-        .await?
-        .iter()
-        .any(|user| user.is_disabled)
-    {
-        return Err(PageError::Fallback(
-            "mentions of disabled users in a context",
-        ));
-    }
+    refuse_disabled_mentions(state, &config, &[text]).await?;
     let fragment = format!(
         "{}:oneoff",
         phab_core::hash::digest_for_index(text.as_bytes())
@@ -752,6 +773,7 @@ pub(crate) async fn render_phui_views<S: WebState>(
         .map(|text| oneoff_cache_fragment(text, None))
         .collect();
     let config = phab_app_differential::markup::engine_config(state.config());
+    refuse_disabled_mentions(state, &config, texts).await?;
     render_phui_cached(state, viewer, texts, &fragments, config).await
 }
 

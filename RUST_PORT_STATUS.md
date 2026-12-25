@@ -8976,7 +8976,7 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
 - **Census** (fresh copy, alice, admin, emilio and valentin): unseeded, Shared reasons are 624 of
   13,440 requests falling back (`/search/handle/` of other objects 472, the edit engine's
   configuration pages 141, a few probes). Seeded, before: "users who can't be reached" 5,227
-  requests on 1,373 URLs (default 3,537, `--feed` 896, `--people` 311, `--search` 483), mentions
+  requests on 1,049 URLs (default 3,537, `--feed` 896, `--people` 311, `--search` 483), mentions
   PHP marks 22, tokens of users Rust can't describe 32; after: none of them.
 - **Ported**: user handles' availability as `PhabricatorPeopleUserPHIDType::loadHandles()` sets it
   (`disabled`, `no-email`) and `renderLink()` draws it (`handle-availability-*`, the bullet), for
@@ -8985,7 +8985,7 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
   function tokens; the violet dot of mentions of users who can't be reached; manual user links
   which ignored the state (dashboards' authors, menu owners, the commit graph, identities, Conduit
   logs) and a disabled user's profile menu picture item.
-- **Left to PHP**: users who are away (calendar; none in the dump), `/search/handle/` of commits,
+- **Left to PHP**: texts mentioning a disabled user (PHP marks the mention exiled), users who are away (calendar; none in the dump), `/search/handle/` of commits,
   files, diffs and Herald rules, the edit engine's configuration pages, comments mentioning inactive
   users.
 - New: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (pages, hovercards,
