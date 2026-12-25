@@ -1160,15 +1160,10 @@ async fn leaves_the_rest_to_php() {
             {"type": "testPlan", "value": "See {F1}."}]}),
     ];
     for params in refused {
-        let Response::Envelope(envelope) = edit(&context, ALICE, params.clone()).await else {
-            panic!("{params}");
-        };
-        assert_eq!(
-            envelope.error_info.as_deref(),
-            Some(
-                "Validation errors:\n  - You can not update this revision with the specified \
-                 diff (\"PHID-DIFF-new\") because the diff is already attached to another \
-                 revision."
+        assert!(
+            matches!(
+                edit(&context, ALICE, params.clone()).await,
+                Response::Fallback(_)
             ),
             "{params}"
         );
