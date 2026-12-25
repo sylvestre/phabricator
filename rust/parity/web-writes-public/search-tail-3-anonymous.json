@@ -1,0 +1,199 @@
+[
+ {
+  "name": "visitor: searches from the URI (a word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity visitor crash"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (the results of a common word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a phrase)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "\"reviewers tests\""
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a negated word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "-test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a field)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "title:test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a prefix)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "tes*"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a substring, with the pager)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "~e"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a substring, second page)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "~e",
+   "offset": "100"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (the offset first)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "offset": "100",
+   "query": "~s"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (without jumps)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "D1",
+   "jump": "no"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a revision which doesn't exist)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "D999999"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (an empty query)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": ""
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a user name, which isn't a jump)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "alice"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a bug number)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "bug 1234567"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: repeats a search from the URI (the query is saved already)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity get repeated"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{\"query\":\"parity get repeated\",\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}', 1, 1, 'pUWS7Da6rVAL')"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a type (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity typed",
+   "types": "DREV"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI for a commit hash (PHP's: it might jump)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "152e0f678058"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a query PHP's compiler rejects (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "\"parity unclosed"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with text Rust can't fold (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "Ölmühle"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a carriage return (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity\rreturn",
+   "jump": "no"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: jumps from the URI (Differential)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "d"
+  },
+  "cookies": ""
+ }
+]

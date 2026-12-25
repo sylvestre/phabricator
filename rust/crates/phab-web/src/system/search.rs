@@ -1,8 +1,9 @@
 //! `/search/?query=...` (`PhabricatorSearchController`), the header's
-//! search box, as far as it works without the fulltext engine: the jumps
-//! of `PhabricatorDatasourceEngine::newJumpURI()` to applications and to
-//! revisions by monogram. A query which isn't a jump is a fulltext search,
-//! and goes to PHP.
+//! search box: the jumps of `PhabricatorDatasourceEngine::newJumpURI()`
+//! to applications and to revisions by monogram. A query which isn't a
+//! jump is a fulltext search: its query is saved and its results shown at
+//! `/search/` (`fulltext::from_request()`); queries which might be jumps
+//! Rust doesn't make go to PHP first, as for the posts below.
 //!
 //! The header's form posts the query with `search:primary`: Rust jumps as
 //! above, or saves the query of the scope the viewer picked (a
@@ -121,34 +122,68 @@ pub(crate) async fn search<S: WebState>(
     if raw.is_none() && style == crate::style::Style::Phabricator {
         return super::fulltext::default_page(state.as_ref(), &viewer, &headers).await;
     }
-    let request = LoginRequest::new(Method::GET, uri, headers, &Bytes::new());
+    let request = LoginRequest::new(Method::GET, uri, headers.clone(), &Bytes::new());
     let config = state.config();
-    let mut query = None;
+    // The request's parameters, decoded, in order (`getRequestURI()`'s,
+    // which the results' pager keeps): the query, the pager's offset and
+    // the results form's `jump`, each once.
+    let mut parameters: Vec<(String, String)> = Vec::new();
     for (name, value) in form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
-        match name.as_ref() {
-            "query" => query = Some(value.into_owned()),
-            _ => return Err(PageError::Fallback("a search with options")),
+        if !matches!(name.as_ref(), "query" | "offset" | "jump")
+            || parameters.iter().any(|(seen, _)| *seen == name)
+        {
+            return Err(PageError::Fallback("a search with options"));
         }
+        if value.contains('\u{fffd}') {
+            return Err(PageError::Fallback("parameters which aren't UTF-8"));
+        }
+        parameters.push((name.into_owned(), value.into_owned()));
     }
-    let query = query
-        .filter(|query| !query.is_empty())
-        .ok_or(PageError::Fallback("the search page"))?;
-    if let Some(uri) = application_jump(&query) {
-        return Ok(request.redirect(config, uri));
+    let find = |key: &str| {
+        parameters
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    // Query data without a query (`?offset=`, `?jump=`) saves a query
+    // whose text is `null`: PHP's.
+    let query = find("query")
+        .ok_or(PageError::Fallback("the search page"))?
+        .to_owned();
+    // `getStr()` folds CR and CRLF into LF; control characters are odd.
+    if query.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        return Err(PageError::Fallback("unusual search parameters"));
     }
-    if let Some(id) = revision_id(&query)
-        && let RevisionJump::To(uri) = revision_jump(state.as_ref(), &viewer, id).await?
-    {
-        return Ok(request.redirect(config, &uri));
-    }
-    if is_object_name(&query) {
-        if let Some(uri) = crate::datasource::object_jump(state.as_ref(), &viewer, &query).await? {
+    if find("jump") != Some("no") && !query.is_empty() {
+        if let Some(uri) = application_jump(&query) {
+            return Ok(request.redirect(config, uri));
+        }
+        if let Some(id) = revision_id(&query) {
+            match revision_jump(state.as_ref(), &viewer, id).await? {
+                RevisionJump::To(uri) => return Ok(request.redirect(config, &uri)),
+                RevisionJump::Missing => {}
+                RevisionJump::Unknown => {
+                    return Err(PageError::Fallback(
+                        "monograms of objects Rust doesn't jump to",
+                    ));
+                }
+            }
+        } else if is_object_name(&query) {
+            if let Some(uri) =
+                crate::datasource::object_jump(state.as_ref(), &viewer, &query).await?
+            {
+                return Ok(request.redirect(config, &uri));
+            }
+        } else if let Some(uri) = extension_jump(state.as_ref(), &viewer, &query).await? {
             return Ok(request.redirect(config, &uri));
+        } else if might_jump(&query) && !is_unknown_hash(state.as_ref(), &query).await? {
+            return Err(PageError::Fallback("searches which might be jumps"));
         }
-    } else if let Some(uri) = extension_jump(state.as_ref(), &viewer, &query).await? {
-        return Ok(request.redirect(config, &uri));
     }
-    Err(PageError::Fallback("a fulltext search"))
+    if style != crate::style::Style::Phabricator {
+        return Err(PageError::Fallback("a fulltext search"));
+    }
+    super::fulltext::from_request(state.as_ref(), &viewer, &headers, &query, &parameters).await
 }
 
 /// Whether only `PhabricatorMonogramDatasourceEngineExtension` might jump
