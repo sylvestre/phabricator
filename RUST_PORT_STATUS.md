@@ -8716,7 +8716,9 @@ panel or portal: real users reach the home menu's 20 global items. The census
 - Left to PHP: dashboards with tags, panels of engines whose lists Rust doesn't draw (files,
   dashboards, panels...), saved queries of other engines, logged-out visitors' panels of most
   engines, overheated panel queries, "Manage Portal", tokens of real forms.
-- **Checks** (release build of 09cae8cadc): FULLRUN page-compare on a fresh fab68: alice 861 / 5 /
+- **Checks** (release build of 09cae8cadc): full `parity-all.sh` on two fresh copies (fab66,
+  fab67): writes 1454 / 28 / 0 (1482), web-writes 2340 / 73 / 0 (2413), verdicts == scenarios.
+  page-compare on a fresh fab68: alice 861 / 5 /
   4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` 457 / 33 / 4
   (three home menu pages added: the item forms same, the builtin home item PHP's because the
   Herald seed's feed stories are, as `/` is), after `seed-wide-dashboards.php` dashboards as
