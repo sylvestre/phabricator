@@ -110,11 +110,17 @@ async fn revision_jump<S: WebState>(
 pub(crate) async fn search<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: crate::style::Style,
     uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, PageError> {
     viewer.require_application(&*state, APPLICATION).await?;
     let raw = uri.query().map(str::to_owned);
+    // No query data at all: the default query's results
+    // (`processSearchRequest()` without a query key).
+    if raw.is_none() && style == crate::style::Style::Phabricator {
+        return super::fulltext::default_page(state.as_ref(), &viewer, &headers).await;
+    }
     let request = LoginRequest::new(Method::GET, uri, headers, &Bytes::new());
     let config = state.config();
     let mut query = None;

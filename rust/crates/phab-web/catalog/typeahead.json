@@ -1,0 +1,705 @@
+[
+    {
+        "class": "AlmanacInterfaceDatasource",
+        "application": "PhabricatorAlmanacApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "AlmanacServiceDatasource",
+        "application": "PhabricatorAlmanacApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "AlmanacServiceTypeDatasource",
+        "application": "PhabricatorAlmanacApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "DifferentialBlockingReviewerDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [
+            {
+                "key": "blocking",
+                "name": "Blocking: ...",
+                "arguments": "reviewer",
+                "summary": "Select a blocking reviewer.",
+                "description": "This function allows you to add a reviewer as a blocking reviewer. For example, this will add `alincoln` as a blocking reviewer: \n\n> blocking(alincoln)\n\n"
+            }
+        ],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialExactUserFunctionDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "exact",
+                "name": "Exact: ...",
+                "arguments": "username",
+                "summary": "Find results matching users exactly.",
+                "description": "This function allows you to find results associated only with a user, exactly, and not any of their projects or packages. For example, this will find results associated with only `alincoln`:\n\n> exact(alincoln)\n\n"
+            }
+        ],
+        "components": [
+            "PhabricatorPeopleDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialNoReviewersDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [
+            {
+                "key": "none",
+                "name": "No Reviewers",
+                "arguments": null,
+                "summary": "Find results which have no reviewers.",
+                "description": "This function includes results which have no reviewers. Use a query like this to find results with no reviewers:\n\n> none()\n\nIf you combine this function with other functions, the query will return results which match the other selectors //or// have no reviewers. For example, this query will find results which have `alincoln` as a reviewer, and will also find results which have no reviewers:\n\n> alincoln, none()"
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "DifferentialResponsibleDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": [
+            "DifferentialResponsibleUserDatasource",
+            "DifferentialResponsibleViewerFunctionDatasource",
+            "DifferentialExactUserFunctionDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialResponsibleUserDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialResponsibleViewerFunctionDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "viewer",
+                "name": "Current Viewer",
+                "arguments": null,
+                "summary": "Use the current viewing user.",
+                "description": "Show revisions the current viewer is responsible for. This function includes revisions the viewer is responsible for through membership in projects and packages."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "DifferentialReviewerDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource",
+            "DifferentialBlockingReviewerDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialReviewerFunctionDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorProjectOrUserFunctionDatasource",
+            "DifferentialNoReviewersDatasource"
+        ]
+    },
+    {
+        "class": "DifferentialRevisionClosedStatusDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [
+            {
+                "key": "closed",
+                "name": "Any Closed Status",
+                "arguments": null,
+                "summary": "Find results with any closed status.",
+                "description": "This function includes results which have any closed status."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "DifferentialRevisionOpenStatusDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [
+            {
+                "key": "open",
+                "name": "Any Open Status",
+                "arguments": null,
+                "summary": "Find results with any open status.",
+                "description": "This function includes results which have any open status."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "DifferentialRevisionStatusDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "DifferentialRevisionStatusFunctionDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "DifferentialRevisionStatusDatasource",
+            "DifferentialRevisionClosedStatusDatasource",
+            "DifferentialRevisionOpenStatusDatasource"
+        ]
+    },
+    {
+        "class": "DiffusionAuditorDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "DiffusionAuditorFunctionDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorProjectOrUserFunctionDatasource"
+        ]
+    },
+    {
+        "class": "DiffusionIdentityAssigneeDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "DiffusionIdentityUnassignedDatasource"
+        ]
+    },
+    {
+        "class": "DiffusionIdentityUnassignedDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [
+            {
+                "key": "unassigned",
+                "name": "Explicitly Unassigned",
+                "arguments": null,
+                "summary": "Find results which are not assigned.",
+                "description": "This function includes results which have been explicitly unassigned. Use a query like this to find explicitly unassigned results:\n\n> unassigned()\n\nIf you combine this function with other functions, the query will return results which match the other selectors //or// have no assignee. For example, this query will find results which are assigned to `alincoln`, and will also find results which have been unassigned:\n\n> alincoln, unassigned()"
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "DiffusionRefDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "DiffusionRepositoryDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "DiffusionRepositoryFunctionDatasource",
+        "application": "PhabricatorDifferentialApplication",
+        "functions": [],
+        "components": [
+            "DiffusionTaggedRepositoriesFunctionDatasource",
+            "DiffusionRepositoryDatasource"
+        ]
+    },
+    {
+        "class": "DiffusionSymbolDatasource",
+        "application": "PhabricatorDiffusionApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "DiffusionTaggedRepositoriesFunctionDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "tagged",
+                "name": "Repositories: ...",
+                "arguments": "project",
+                "summary": "Find results for repositories of a project.",
+                "description": "This function allows you to find results for any of the `.\n          `repositories of a project:\n\n> tagged(engineering)"
+            }
+        ],
+        "components": [
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "HarbormasterBuildDependencyDatasource",
+        "application": "PhabricatorHarbormasterApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HarbormasterBuildInitiatorDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorApplicationDatasource",
+            "PhabricatorPeopleUserFunctionDatasource",
+            "HeraldRuleDatasource"
+        ]
+    },
+    {
+        "class": "HarbormasterBuildPlanDatasource",
+        "application": "PhabricatorHarbormasterApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HarbormasterBuildStatusDatasource",
+        "application": "PhabricatorHarbormasterApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HeraldAdapterDatasource",
+        "application": "PhabricatorHeraldApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HeraldRuleDatasource",
+        "application": "PhabricatorHeraldApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HeraldRuleTypeDatasource",
+        "application": "PhabricatorHeraldApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "HeraldWebhookDatasource",
+        "application": "PhabricatorHeraldApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorApplicationDatasource",
+        "application": "PhabricatorApplicationsApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorCalendarInviteeDatasource",
+        "application": "PhabricatorCalendarApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorCalendarInviteeUserDatasource",
+            "PhabricatorCalendarInviteeViewerFunctionDatasource",
+            "DifferentialExactUserFunctionDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorCalendarInviteeUserDatasource",
+        "application": "PhabricatorCalendarApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorCalendarInviteeViewerFunctionDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "viewer",
+                "name": "Current Viewer",
+                "arguments": null,
+                "summary": "Use the current viewing user.",
+                "description": "Show invites the current viewer is invited to. This function includes events the user is invited to because a project they are a member of is invited."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorCustomFieldApplicationSearchAnyFunctionDatasource",
+        "application": null,
+        "functions": [
+            {
+                "key": "any",
+                "name": "Any Value",
+                "arguments": null,
+                "summary": "Find results with any value.",
+                "description": "This function includes results which have any value. Use a query like this to find results with any value:\n\n> any()"
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorCustomFieldApplicationSearchNoneFunctionDatasource",
+        "application": null,
+        "functions": [
+            {
+                "key": "none",
+                "name": "No Value",
+                "arguments": null,
+                "summary": "Find results with no value.",
+                "description": "This function includes results which have no value. Use a query like this to find results with no value:\n\n> any()\n\nIf you combine this function with other constraints, results which have no value or the specified values will be returned."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorDashboardDatasource",
+        "application": "PhabricatorDashboardApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorDashboardPanelDatasource",
+        "application": "PhabricatorDashboardApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorDashboardPortalDatasource",
+        "application": "PhabricatorDashboardApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorEditEngineDatasource",
+        "application": "PhabricatorTransactionsApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorEmojiDatasource",
+        "application": null,
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorIconDatasource",
+        "application": "PhabricatorFilesApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorMetaMTAMailableDatasource",
+        "application": "PhabricatorMetaMTAApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorMetaMTAMailableFunctionDatasource",
+        "application": "PhabricatorMetaMTAApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorViewerDatasource",
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectMembersDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorPeopleAnyOwnerDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "anyone",
+                "name": "Anyone",
+                "arguments": null,
+                "summary": "Find results which are assigned to anyone.",
+                "description": "This function includes results which have any owner. It excludes unassigned or unowned results."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorPeopleDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorPeopleNoOwnerDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "none",
+                "name": "No Owner",
+                "arguments": null,
+                "summary": "Find results which are not assigned.",
+                "description": "This function includes results which have no owner. Use a query like this to find unassigned results:\n\n> none()\n\nIf you combine this function with other functions, the query will return results which match the other selectors //or// have no owner. For example, this query will find results which are owned by `alincoln`, and will also find results which have no owner:\n\n> alincoln, none()"
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorPeopleOwnerDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorViewerDatasource",
+            "PhabricatorPeopleNoOwnerDatasource",
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectMembersDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorPeopleUserFunctionDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorViewerDatasource",
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectMembersDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorProjectLogicalAncestorDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectLogicalDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorProjectNoProjectsDatasource",
+            "PhabricatorProjectLogicalAncestorDatasource",
+            "PhabricatorProjectLogicalOrNotDatasource",
+            "PhabricatorProjectLogicalViewerDatasource",
+            "PhabricatorProjectLogicalOnlyDatasource",
+            "PhabricatorProjectLogicalUserDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectLogicalOnlyDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "only",
+                "name": "Only Match Other Constraints",
+                "arguments": null,
+                "summary": "Find results with only the specified tags.",
+                "description": "This function is used with other tags, and causes the query to match only results with exactly those tags. For example, to find tasks tagged only iOS:\n\n> ios, only()\n\nThis will omit results with any other project tag."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorProjectLogicalOrNotDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "any",
+                "name": "In Any: ...",
+                "arguments": "project",
+                "summary": "Find results in any of several projects.",
+                "description": "This function allows you to find results in one of several projects. Another way to think of this function is that it allows you to perform an \"or\" query.\n\nBy default, if you enter several projects, results are returned only if they belong to all of the projects you enter. That is, this query will only return results in //both// projects:\n\n> ios, android\n\nIf you want to find results in any of several projects, you can use the `any()` function. For example, you can use this query  to find results which are in //either// project:\n\n> any(ios), any(android)\n\nYou can combine the `any()` function with normal project tokens to refine results. For example, use this query to find bugs in //either// iOS or Android:\n\n> bug, any(ios), any(android)"
+            },
+            {
+                "key": "not",
+                "name": "Not In: ...",
+                "arguments": "project",
+                "summary": "Find results not in specific projects.",
+                "description": "This function allows you to find results which are not in one or more projects. For example, use this query to find results which are not associated with a specific project:\n\n> not(vanilla)\n\nYou can exclude multiple projects. This will cause the query to return only results which are not in any of the excluded projects:\n\n> not(vanilla), not(chocolate)\n\nYou can combine this function with other functions to refine results. For example, use this query to find iOS results which are not bugs:\n\n> ios, not(bug)"
+            }
+        ],
+        "components": [
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectLogicalUserDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "projects",
+                "name": "Projects: ...",
+                "arguments": "username",
+                "summary": "Find results in any of a user's projects.",
+                "description": "This function allows you to find results associated with any of the projects a specified user is a member of. For example, this will find results associated with all of the projects `alincoln` is a member of:\n\n> projects(alincoln)\n\n"
+            }
+        ],
+        "components": [
+            "PhabricatorPeopleDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectLogicalViewerDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "viewerprojects",
+                "name": "Current Viewer's Projects",
+                "arguments": null,
+                "summary": "Find results in any of the current viewer's projects.",
+                "description": "This function matches results in any of the current viewing user's projects:\n\n> viewerprojects()\n\nThis normally means //your// projects, but if you save a query using this function and send it to someone else, it will mean //their// projects when they run it (they become the current viewer). This can be useful for building dashboard panels."
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorProjectMembersDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "members",
+                "name": "Members: ...",
+                "arguments": "project",
+                "summary": "Find results for members of a project.",
+                "description": "This function allows you to find results for any of the members of a project:\n\n> members(frontend)"
+            }
+        ],
+        "components": [
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectNoProjectsDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [
+            {
+                "key": "null",
+                "name": "Not Tagged With Any Projects",
+                "arguments": null,
+                "summary": "Find results which are not tagged with any projects.",
+                "description": "This function matches results which are not tagged with any projects. It is usually most often used to find objects which might have slipped through the cracks and not been organized properly.\n\n> null()"
+            }
+        ],
+        "components": null
+    },
+    {
+        "class": "PhabricatorProjectOrUserDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectOrUserFunctionDatasource",
+        "application": null,
+        "functions": [],
+        "components": [
+            "PhabricatorViewerDatasource",
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource",
+            "PhabricatorProjectMembersDatasource",
+            "PhabricatorProjectUserFunctionDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorProjectSubtypeDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorProjectUserFunctionDatasource",
+        "application": "PhabricatorProjectApplication",
+        "functions": [],
+        "components": [
+            "PhabricatorProjectLogicalUserDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorSearchDatasource",
+        "application": "PhabricatorSearchApplication",
+        "functions": [],
+        "components": [
+            "DiffusionRepositoryDatasource",
+            "DiffusionSymbolDatasource",
+            "PhabricatorApplicationDatasource",
+            "PhabricatorTypeaheadMonogramDatasource",
+            "PhabricatorPeopleDatasource",
+            "PhabricatorProjectDatasource"
+        ]
+    },
+    {
+        "class": "PhabricatorSearchDocumentTypeDatasource",
+        "application": "PhabricatorSearchApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorSpacesNamespaceDatasource",
+        "application": "PhabricatorSpacesApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorStandardSelectCustomFieldDatasource",
+        "application": null,
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorTransactionsObjectTypeDatasource",
+        "application": "PhabricatorTransactionsApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorTypeaheadMonogramDatasource",
+        "application": null,
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorTypeaheadRuntimeCompositeDatasource",
+        "application": null,
+        "functions": [],
+        "components": []
+    },
+    {
+        "class": "PhabricatorUserLogTypeDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [],
+        "components": null
+    },
+    {
+        "class": "PhabricatorViewerDatasource",
+        "application": "PhabricatorPeopleApplication",
+        "functions": [
+            {
+                "key": "viewer",
+                "name": "Current Viewer",
+                "arguments": null,
+                "summary": "Use the current viewing user.",
+                "description": "This function allows you to change the behavior of a query based on who is running it. When you use this function, you will be the current viewer, so it works like you typed your own username.\n\nHowever, if you save a query using this function and send it to someone else, it will work like //their// username was the one that was typed. This can be useful for building dashboard panels that always show relevant information to the user who is looking at them."
+            }
+        ],
+        "components": null
+    }
+]

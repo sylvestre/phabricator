@@ -150,6 +150,54 @@ impl Engines {
     pub fn chunk_threshold(self) -> Option<i64> {
         self.chunks_writable().then_some(CHUNK_SIZE)
     }
+
+    /// `loadAllEngines()` but the test engine, by priority, as Files'
+    /// "Storage Engines" panel lists them: each engine's identifier and
+    /// class, whether it can write files (`canWriteFiles()`), its size
+    /// limit (`None` without one) and whether new files go to it (a
+    /// writable engine, or the writable chunk engine).
+    pub fn all(self) -> [StorageEngineRow; 4] {
+        [
+            StorageEngineRow {
+                key: ENGINE_BLOB,
+                class: "PhabricatorMySQLFileStorageEngine",
+                writable: self.mysql_limit > 0,
+                limit: Some(self.mysql_limit),
+            },
+            StorageEngineRow {
+                key: "local-disk",
+                class: "PhabricatorLocalDiskFileStorageEngine",
+                writable: self.local_disk,
+                limit: Some(DEFAULT_LIMIT),
+            },
+            StorageEngineRow {
+                key: "amazon-s3",
+                class: "PhabricatorS3FileStorageEngine",
+                writable: self.s3,
+                limit: Some(DEFAULT_LIMIT),
+            },
+            StorageEngineRow {
+                key: ENGINE_CHUNKS,
+                class: "PhabricatorChunkedFileStorageEngine",
+                writable: self.chunks_writable(),
+                limit: None,
+            },
+        ]
+    }
+}
+
+/// A row of [`Engines::all()`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageEngineRow {
+    /// `getEngineIdentifier()`.
+    pub key: &'static str,
+    /// The engine's class.
+    pub class: &'static str,
+    /// `canWriteFiles()`; writable engines and the writable chunk engine
+    /// take new files.
+    pub writable: bool,
+    /// `getFilesizeLimit()`, when `hasFilesizeLimit()`.
+    pub limit: Option<i64>,
 }
 
 /// The parameters of a new file (`readPropertiesFromParameters()`).

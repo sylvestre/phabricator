@@ -1122,7 +1122,7 @@ async fn task_data(database: &Database, id: i64) -> Result<serde_json::Value, Pa
 /// `GET /daemon/bulk/`.
 pub(crate) async fn bulk<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -1138,6 +1138,8 @@ pub(crate) async fn bulk<S: WebState>(
         )
         .await;
     }
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style only.
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     if has_named_queries(state.database(), &viewer.user.phid, BULK_ENGINE).await? {
         return Err(PageError::Fallback("saved bulk job queries"));
@@ -1151,7 +1153,7 @@ pub(crate) async fn bulk<S: WebState>(
 /// `GET /daemon/bulk/query/<key>/`.
 pub(crate) async fn bulk_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -1168,6 +1170,7 @@ pub(crate) async fn bulk_query<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     let key = match key.as_str() {
         "authored" => "authored",

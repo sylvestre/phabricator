@@ -308,7 +308,13 @@ pub(crate) async fn keyboard_shortcuts<S: WebState>(
     viewer.require_application(&*state, APPLICATION).await?;
     let state = state.as_ref();
     let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);
+    // `phutil_json_decode()` of a missing or empty `keys`: PHP's
+    // `Aphront400Response`, to pages and workflows alike.
+    let missing_keys = request.str("keys").is_none_or(str::is_empty);
     if crate::workflow::is_workflow(&request) {
+        if missing_keys {
+            return Ok(crate::flags::bad_request(state, &headers));
+        }
         let dialog = shortcut_dialog(shortcuts(request.str("keys"))?);
         return crate::workflow::dialog(state, &viewer, &request, &dialog).await;
     }
@@ -321,6 +327,9 @@ pub(crate) async fn keyboard_shortcuts<S: WebState>(
         }
         if request.exists("__dialog__") {
             return Err(PageError::Fallback("dialogs of the dialog parameter"));
+        }
+        if missing_keys {
+            return Ok(crate::flags::bad_request(state, &headers));
         }
         let dialog = shortcut_dialog(shortcuts(request.str("keys"))?);
         let crumbs = vec![Crumb {
