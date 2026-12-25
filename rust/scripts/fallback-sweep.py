@@ -50,7 +50,8 @@ timeline's "Show Older", the hovercards of the revision and its author,
 the remarkup previews and the transaction dialogs, then the view options a
 reviewer picks (highlighting, encoding, renderer, hiding) and the comment
 form's preview, which save the viewer's view state and comment draft: a
-copy only. These are posts with the viewer's CSRF token (from PHP's `/D1`), as
+copy only. Logged-out visitors (`anonymous`, `nobody`) ask the same of the
+revisions they see (PHP saves nothing for them). These are posts with the viewer's CSRF token (from PHP's `/D1`), as
 `JX.Request` sends them.
 
 `--feed` asks instead what feed and notifications draw for each viewer
