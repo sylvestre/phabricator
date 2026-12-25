@@ -675,7 +675,7 @@ pub(crate) async fn older_events<S: WebState>(
     let find = |id: i64| diffs.iter().find(|diff| diff.id == id).ok_or_else(unusual);
     let (left, right) = (find(left_id)?, find(right_id)?);
     let comparison = if left.id == right.id {
-        versus::Comparison::alone(contents::load_changesets(state, right.id).await?)
+        versus::Comparison::alone(contents::load_changesets_with_moves(state, right.id).await?)
     } else {
         versus::compare(
             state,
@@ -1356,6 +1356,16 @@ pub(crate) async fn render<S: WebState>(
     if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
         return Err(PageError::Fallback("the paths panel shown"));
     }
+    // Mozilla's merge conflict status (`DifferentialMergeConflictStatusField`
+    // in the details), which the worker stores on updated revisions.
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    if phab_app_differential::merge_conflict::property_view(&scope.request(), &revision)
+        .await
+        .map_err(crate::harbormaster::method_error)?
+        .is_some()
+    {
+        return Err(PageError::Fallback("merge conflict statuses"));
+    }
     // `newEditorURIEngine()`: in a repository, the changesets carry the
     // viewer's external editor links (`editorURITemplate`), from PHP's
     // settings cache.
@@ -1378,7 +1388,9 @@ pub(crate) async fn render<S: WebState>(
 
     // The changesets of the diff shown, and of the one it is compared with.
     let comparison = match &vs_diff {
-        None => versus::Comparison::alone(contents::load_changesets(state, target.id).await?),
+        None => {
+            versus::Comparison::alone(contents::load_changesets_with_moves(state, target.id).await?)
+        }
         Some(diff) => {
             versus::compare(
                 state,

@@ -1615,6 +1615,17 @@ PROJECTS_TAIL_2_PAGES = [
     for capability in ("view", "edit", "join")
 ] + ["/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/bogus/", "/project/view/3/",
      "/project/members/3/", "/project/manage/3/"]
+# `wip/differential-tail-3`: revisions with files moved and copied, to
+# other directories, renamed, copied with changes, moved to two places
+# (their table of contents), their diff pages and standalone changesets,
+# after `seed-differential-tail-3.py`: `--viewer-pages differential-tail-3
+# <phsid>`, as alice and admin. The comparison stays PHP's.
+DIFFERENTIAL_TAIL_3_PAGES = [
+    "/D9301", "/D9302", "/D9302?id=9302", "/D9303", "/differential/diff/9305/",
+    "/D9302?vs=9302&id=9303",
+    "/differential/revision/edit/9301/",
+] + [f"/differential/changeset/?ref={changeset}" for changeset in (
+    99001, 99002, 99004, 99006, 99009, 99010, 99011, 99012, 99013, 99022, 99023)]
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a
 # public install asks: the login page; the lock dialog allows them but
@@ -1721,7 +1732,8 @@ DASHBOARD_PAGES = [
 # The dump's home menu items left to PHP before `wip/dashboards-tail-2`
 # (as admin): the builtin home page item and the forms of the Diviner and
 # Pholio items.
-REALDATA_PAGES += ["/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/"]
+REALDATA_PAGES += [page for page in ("/home/menu/view/3/", "/home/menu/edit/17/",
+                                     "/home/menu/edit/20/") if page not in REALDATA_PAGES]
 
 # `wip/system-tail`: object names and the header's search box's jumps to
 # files, Herald rules, buildables and panels (and the monograms of types
@@ -1856,6 +1868,9 @@ VIEWER_PAGES = {
     # Not a viewer: policy explanations of hidden projects, as alice and
     # admin.
     "projects-tail-2": PROJECTS_TAIL_2_PAGES,
+    # Not a viewer: moved and copied files, after
+    # `seed-differential-tail-3.py`, as alice and admin.
+    "differential-tail-3": DIFFERENTIAL_TAIL_3_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
