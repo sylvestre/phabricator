@@ -1820,8 +1820,23 @@ SYSTEM_TAIL_2_PAGES = TYPEAHEAD_HELP_PAGES + TYPEAHEAD_CATALOG_HELP_PAGES + [
     "/applications/view/PhabricatorDifferentialApplication/",
     "/applications/view/PhabricatorFilesApplication/",
     "/applications/view/PhabricatorSearchApplication/"]
-# The same for a logged-out visitor of a public install.
-SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES
+# The same for a logged-out visitor of a public install, with the dialogs
+# of the applications' policies as pages (the policy edits of Differential
+# made its default view policy a user's).
+SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES + [
+    f"/policy/explain/PHID-APPS-{application}/{capability}/"
+    for application, capability in [
+        ("PhabricatorDifferentialApplication", "view"),
+        ("PhabricatorDifferentialApplication", "differential.default.view"),
+        ("PhabricatorFilesApplication", "view"),
+        ("PhabricatorFilesApplication", "files.default.view"),
+        ("PhabricatorHeraldApplication", "view"),
+        ("PhabricatorHeraldApplication", "herald.webhooks"),
+        ("PhabricatorProjectApplication", "view"),
+        ("PhabricatorTypeaheadApplication", "view"),
+        ("PhabricatorSearchApplication", "view"),
+        ("PhabricatorDaemonsApplication", "view"),
+    ]]
 # Pages whose remarkup PHP renders and caches on its first visit, as
 # production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
 # reads PHP's cache and goes to PHP without it): PHP draws them once
