@@ -6,10 +6,11 @@
 //! Ported edit types: `name` and the plan behaviors (`behavior.<key>`),
 //! once each, and new plans with a name ([`create()`]); unknown types and
 //! values the parameter types refuse get PHP's exception, before the
-//! editor's policy check. Left to PHP: the other types (policies,
-//! projects, subscribers), empty names of new plans, plans the viewer can't see or
-//! edit (PHP raises policy exceptions), and several validation errors at
-//! once. An edit without effect is saved all the same (the plan row and
+//! editor's policy check, whose exception viewers who can't edit the plan
+//! get when its edit policy is a global one. Left to PHP: the other types
+//! (policies, projects, subscribers), empty names of new plans, plans the
+//! viewer can't see, edit policies PHP would explain with other objects,
+//! and several validation errors at once. An edit without effect is saved all the same (the plan row and
 //! the publish task), as every editor of plans continues on no effect. Unknown plans get
 //! `newObjectFromIdentifier()`'s exception.
 //!
@@ -156,7 +157,8 @@ async fn load_visible_plan(
 async fn require_edit(request: &ApiRequest<'_>, plan: &Plan) -> Result<(), MethodError> {
     let can_edit = crate::web::can_edit_plans(request, std::slice::from_ref(plan)).await?;
     if !can_edit.first().copied().unwrap_or(false) {
-        return Err(unsupported("plans the viewer can't edit"));
+        // The editor's `requireCapabilities()`.
+        return Err(crate::writes::edit_rejection(request, plan)?);
     }
     Ok(())
 }

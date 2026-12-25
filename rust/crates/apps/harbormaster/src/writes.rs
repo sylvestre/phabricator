@@ -161,7 +161,10 @@ async fn check_run_capability(request: &ApiRequest<'_>, plan: &Plan) -> Result<(
 /// The policy exception `PhabricatorPolicyFilter::rejectObject()` raises
 /// when the viewer, who sees the plan, can't edit it. Only the global
 /// policies are explained without loading other objects.
-fn edit_rejection(request: &ApiRequest<'_>, plan: &Plan) -> Result<MethodError, MethodError> {
+pub(crate) fn edit_rejection(
+    request: &ApiRequest<'_>,
+    plan: &Plan,
+) -> Result<MethodError, MethodError> {
     let config = &request.context.config;
     let policy = plan.policies(crate::most_open(config)).edit;
     // `getOpaquePolicyExplanation()`.
@@ -181,13 +184,17 @@ fn edit_rejection(request: &ApiRequest<'_>, plan: &Plan) -> Result<MethodError, 
         "You Shall Not Pass"
     };
     // The handle's name, and the special rules of
-    // `HarbormasterBuildPlanPolicyCodex`, which apply to plans not runnable
-    // when viewable.
+    // `HarbormasterBuildPlanPolicyCodex`, active for plans not runnable
+    // when viewable (`getSpecialRules()` with `$active_only`).
+    let rules = if crate::plan::behavior(plan, "runnable")? == "view" {
+        ""
+    } else {
+        " You must have edit permission on this build plan to pause, abort, resume, or \
+         restart it. You must have edit permission on this build plan to run it manually."
+    };
     Ok(pager::core_error(format!(
         "[{denied}: Plan {} {}] (Can Edit) You do not have permission to edit this object. // \
-         {explanation} You must have edit permission on this build plan to pause, abort, \
-         resume, or restart it. You must have edit permission on this build plan to run it \
-         manually.",
+         {explanation}{rules}",
         plan.id,
         web::plan_name(plan),
     )))

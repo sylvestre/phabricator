@@ -303,5 +303,169 @@
     }
    ]
   }
+ },
+ {
+  "name": "diffusion.commit.edit on 999999: an unknown object (alice)",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"999999\": an unknown object (alice)",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-XXXX-nope\": an unknown object (alice)",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-CMIT-nope\": an unknown object (alice)",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-REPO-nope\": an unknown object (alice)",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on 999999: an unknown object (alice)",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"999999\": an unknown object (alice)",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-XXXX-nope\": an unknown object (alice)",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-CMIT-nope\": an unknown object (alice)",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-REPO-nope\": an unknown object (alice)",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: an empty list (alice)",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": []
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: a new name (alice)",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "Renamed"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on plan 1: a behavior (alice)",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": 1,
+   "transactions": [
+    {
+     "type": "behavior.arc-land",
+     "value": "always"
+    }
+   ]
+  }
  }
 ]

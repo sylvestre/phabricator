@@ -29,7 +29,8 @@
 //! nothing left still saves the commit (its audit status from its
 //! requests, `applyFinalEffects()`) and queues the publish task.
 //!
-//! Left to PHP: other identifiers, other transactions (inline comments,
+//! Unknown commits get `newObjectFromIdentifier()`'s exception. Left to
+//! PHP: other identifiers, other transactions (inline comments,
 //! policies...), comments mentioning objects or attaching files, mentions
 //! with subscriber edits or of inactive accounts,
 //! comments on commits whose inline comments have a draft state, auditors
@@ -405,14 +406,15 @@ async fn check_projects(database: &Database, projects: &[String]) -> Result<(), 
 async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Target, MethodError> {
     let context = request.context;
     let database = &context.database;
-    let commit = match identifier {
-        Identifier::Id(id) => Commit::load_by_id(database, id).await?,
+    let commit = match &identifier {
+        Identifier::Id(id) => Commit::load_by_id(database, *id).await?,
         Identifier::Phid(phid) if phid.starts_with("PHID-CMIT-") => {
-            Commit::load_by_phid(database, &phid).await?
+            Commit::load_by_phid(database, phid).await?
         }
         Identifier::Phid(_) => None,
     }
-    .ok_or_else(|| unsupported("unknown commits"))?;
+    // No commit has the ID or the PHID: PHP's query finds nothing either.
+    .ok_or_else(|| edit::missing_object(request, &identifier))?;
     let visible = differential_commit::load_visible_by_phids(
         database,
         &context.config,

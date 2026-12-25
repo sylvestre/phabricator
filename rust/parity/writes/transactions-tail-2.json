@@ -303,5 +303,135 @@
     }
    ]
   }
+ },
+ {
+  "name": "diffusion.commit.edit on 999999: an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"999999\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-XXXX-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-CMIT-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-REPO-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on 999999: an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"999999\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-XXXX-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-CMIT-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-REPO-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
  }
 ]

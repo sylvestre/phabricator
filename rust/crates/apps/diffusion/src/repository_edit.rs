@@ -144,14 +144,17 @@ struct Row {
 async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Row, MethodError> {
     let context = request.context;
     let database = &context.database;
-    let identifier = match identifier {
+    let original = identifier;
+    let identifier = match &original {
         Identifier::Id(id) => id.to_string(),
-        Identifier::Phid(phid) => phid,
+        Identifier::Phid(phid) => phid.clone(),
     };
     let found = repository::load_by_identifiers(database, std::slice::from_ref(&identifier))
         .await?
         .remove(&identifier)
-        .ok_or_else(|| unsupported("unknown repositories"))?;
+        // No repository has the ID or the PHID: PHP's query finds nothing
+        // either.
+        .ok_or_else(|| edit::missing_object(request, &original))?;
     let visible = repository::visible(
         database,
         &context.config,
