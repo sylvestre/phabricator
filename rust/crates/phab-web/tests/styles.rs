@@ -9643,9 +9643,14 @@ async fn method_and_application_pages_render_in_both_styles() {
         Some(ALICE),
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a method with documentation pages"
+    // The documentation pages of PHP's catalog, after the description.
+    assert_eq!(response.status(), 200);
+    let body = text(response).await;
+    assert!(
+        body.contains(r#"<a name="queries" id="queries" class="phabricator-anchor-view"></a>"#)
+    );
+    assert!(
+        body.contains(r##"<a href="#paging" class="phui-list-item-href phui-list-item-indented""##)
     );
     let response = get(&test_db, "/conduit/method/flag.edit/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");

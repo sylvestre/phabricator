@@ -9079,3 +9079,39 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
   `parity/ajax/shared-tail-2.json`, page-compare's `shared-tail-2` list.
 - **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1613 / 49 / 0 (1662), web-writes 2503 / 97 / 0 (2600: shared-tail-2-alice 22 / 3 / 0, shared-tail-2 24 / 3 / 0), verdicts == scenarios; page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 33 / 4, people-tail 9 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 alice 29 / 3 / 0 and admin 28 / 4 / 0, then realdata 475 / 42 / 4, alice 841 / 25 / 4, admin 907 / 27 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both); on a fresh public fab69: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed of 2227 announced, nginx routing ok, fmt and clippy clean.
 - **Checks after the independent review** and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.
+
+## `wip/transactions-tail-2`: transactions, edit engines and Conduit core, second pass (2026-12-25)
+
+Branch `wip/transactions-tail-2`, from `rust-port` 3d16671038. Census with `fallback-sweep.py
+--transactions` (alice, admin, mak, sthompson) and `--system` (alice, admin, mak) on fresh copies;
+details and the table in rust/FALLBACK_AUDIT.md.
+
+- **Ported**: the edit engines' form lists and builtin queries in the Phabricator style, for
+  users and visitors (`edit_engines/mod.rs` on `search_page.rs`, which gained the controller's
+  navigation items); PHP's policy exceptions of saved forms and of the sort pages, with each
+  engine's create policy (calendar events, projects' `project.create`, files: no one); the
+  Conduit console's documentation pages of the 46 methods which have them, PHP's HTML from the
+  new `catalog/conduitdocs.json` (`generate-catalogs.php conduitdocs`, with the configuration and
+  Spaces it was made with, checked on each request); `harbormaster.buildplan.edit` and
+  `diffusion.commit.edit`'s unknown types and refused values (`phab_conduit::edit::list_value()`),
+  unknown commits and repositories, and the editor's policy exception for plans the viewer
+  can't edit (autoplans included).
+- **Census**: `--transactions` 387 → 192 of 2,467 requests left to PHP (form lists 80, policy
+  exceptions 48, create policies 24, `*.edit` errors 43 → 0); `--system` 422 → 284 of 7,182
+  (documentation pages 138 → 0).
+- **Left to PHP**: the pages nginx sends to PHP (form previews, field defaults, `nocreate`, the
+  form of forms), the form lists' advanced search and saved queries, Conduit's console output
+  and `output=human`, the edit methods' documentation pages for visitors, `R1`-style identifiers,
+  objects the viewer can't see, `differential.revision.edit` list values (revision code).
+- New: `parity/writes/transactions-tail-2.json` (32, admin) and `-alice.json` (35), all same;
+  `parity/web-writes/transactions-tail-2-alice.json` (32), all same; page-compare's
+  `transactions-tail-2` list (67 pages: 67 / 0 / 0 as alice and admin).
+- **Checks** (release build of 1b7d35e8b3's code; later commits change only docs): full `parity-all.sh`
+  on two fresh copies (fab66, fab67): writes 1696 / 49 / 0 (1745), web-writes 2554 / 108 / 0 (2662),
+  verdicts == scenarios. page-compare on a fresh fab68: alice 862 / 4 / 4, admin 926 / 8 / 4,
+  common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 as alice and admin, after
+  `seed-herald-tail.py` realdata 485 / 32 / 4, after `seed-long-timelines.sh` timelines 3 / 0 / 0,
+  `system-tail` (admin) 7 / 32 / 0; on a fresh fab69 after `seed-public-install.sh`: anonymous
+  61 / 0 / 0, realdata-anonymous 784 / 14 / 5, the form lists and method pages as a visitor 35 / 19 / 0
+  (the 19 edit methods' pages PHP's); every DIFFERENT is D9115's. Workspace tests with MySQL 2234
+  passed / 0 failed (2234 announced), nginx routing ok, fmt and clippy clean.

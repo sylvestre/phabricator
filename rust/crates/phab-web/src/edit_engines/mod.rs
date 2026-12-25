@@ -290,20 +290,132 @@ async fn engines_phabricator<S: WebState>(
     )
 }
 
+/// `addActionToCrumbs()` of the engine which edits forms ("Create Form"):
+/// its create policy is the application's edit policy.
+async fn create_form_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    base: &str,
+    can_edit: bool,
+) -> Result<crate::phui::views::CrumbAction, PageError> {
+    use crate::phui::views::CrumbAction;
+    Ok(if can_edit {
+        let database = state.database();
+        let sql = format!(
+            "SELECT id FROM {} WHERE engineKey = ? LIMIT 1",
+            database.table("search", "search_editengineconfiguration")
+        );
+        if phab_db::sqlx::query(&sql)
+            .bind("transactions.editengine.config")
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .is_some()
+        {
+            return Err(PageError::Fallback("configured create forms"));
+        }
+        CrumbAction {
+            name: "Create Form".to_owned(),
+            href: format!("{base}edit/form/default/"),
+            icon: Some("fa-plus".to_owned()),
+            workflow: false,
+            disabled: false,
+        }
+    } else {
+        CrumbAction {
+            name: "Create Form".to_owned(),
+            href: format!("{base}edit/nocreate/"),
+            icon: Some("fa-plus-square".to_owned()),
+            workflow: true,
+            disabled: !viewer.is_anonymous(),
+        }
+    })
+}
+
+/// The controller's navigation: the "Form Order" links, disabled for
+/// viewers who can't edit the forms.
+fn form_navigation(base: &str, can_edit: bool) -> Vec<crate::phui::views::ListItem> {
+    use crate::phui::views::ListItem;
+    let mut navigation = vec![ListItem::label("Form Order")];
+    for (name, kind) in [
+        ("Reorder Create Forms", "create"),
+        ("Reorder Edit Forms", "edit"),
+    ] {
+        let mut item = ListItem::link(name, format!("{base}sort/{kind}/"));
+        item.view.sigils.push("workflow".to_owned());
+        item.disabled = !can_edit;
+        navigation.push(item);
+    }
+    navigation
+}
+
+/// The search form of `PhabricatorEditEngineConfigurationSearchEngine`.
+fn form_controls(
+    is_create: Option<bool>,
+    is_edit: Option<bool>,
+) -> Vec<crate::phui::form::Control> {
+    use crate::phui::form::Control;
+    let three_state =
+        |label: &str, name: &str, value: Option<bool>, options: [&str; 2]| Control::Select {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            value: Some(
+                match value {
+                    None => "",
+                    Some(true) => "true",
+                    Some(false) => "false",
+                }
+                .to_owned(),
+            ),
+            options: vec![
+                (String::new(), "Show All".to_owned()),
+                ("true".to_owned(), options[0].to_owned()),
+                ("false".to_owned(), options[1].to_owned()),
+            ],
+        };
+    vec![
+        three_state(
+            "Create",
+            "isCreate",
+            is_create,
+            ["Hide Create Forms", "Show Only Create Forms"],
+        ),
+        three_state(
+            "Edit",
+            "isEdit",
+            is_edit,
+            ["Hide Edit Forms", "Show Only Edit Forms"],
+        ),
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
 /// `GET /transactions/editengine/{engineKey}/`: the forms of an engine.
 pub(crate) async fn forms<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: crate::style::Style,
+    headers: HeaderMap,
     Path(engine): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    viewer.require_application(&*state, APPLICATION).await?;
-    forms_page(
+) -> Result<Response, PageError> {
+    forms_route(
         state.as_ref(),
         &viewer,
-        &engine,
-        "all",
+        (style, &headers),
+        (&engine, None),
         query.as_deref(),
         &uri,
     )
@@ -314,21 +426,43 @@ pub(crate) async fn forms<S: WebState>(
 /// query of its forms.
 pub(crate) async fn forms_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: crate::style::Style,
+    headers: HeaderMap,
     Path((engine, key)): Path<(String, String)>,
     RawQuery(query): RawQuery,
     uri: Uri,
-) -> Result<Page<SystemPage>, PageError> {
-    viewer.require_application(&*state, APPLICATION).await?;
-    forms_page(
+) -> Result<Response, PageError> {
+    forms_route(
         state.as_ref(),
         &viewer,
-        &engine,
-        &key,
+        (style, &headers),
+        (&engine, Some(&key)),
         query.as_deref(),
         &uri,
     )
     .await
+}
+
+/// The forms of an engine in the viewer's style: the Phabricator style
+/// for anyone (logged-out visitors of a public install included), the
+/// modern one for users.
+async fn forms_route<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (style, headers): (crate::style::Style, &HeaderMap),
+    (engine, key): (&str, Option<&str>),
+    query: Option<&str>,
+    uri: &Uri,
+) -> Result<Response, PageError> {
+    if style == crate::style::Style::Phabricator {
+        return forms_phabricator(state, viewer, headers, (engine, key), query).await;
+    }
+    viewer.require_logged_in()?;
+    viewer.require_application(state, APPLICATION).await?;
+    forms_page(state, viewer, engine, key.unwrap_or("all"), query, uri)
+        .await
+        .map(IntoResponse::into_response)
 }
 
 /// `GET /transactions/editengine/query/{key}/`.
@@ -707,6 +841,143 @@ fn form_item(engine: &Engine, form: &Form) -> Item {
         },
         attributes_html,
         disabled: form.is_disabled,
+    }
+}
+
+/// `/transactions/editengine/<engineKey>/[query/<key>/]` in the
+/// Phabricator style (`PhabricatorEditEngineConfigurationListController`):
+/// the search page of `PhabricatorEditEngineConfigurationSearchEngine`,
+/// with the "Form Order" links after the engine's navigation and the
+/// "Create Form" crumb of `PhabricatorEditEngineConfigurationEditEngine`.
+async fn forms_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (engine_key, key): (&str, Option<&str>),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::Resources;
+    use crate::phui::views::{ObjectItem, ObjectList};
+    use crate::search_page::{self, Frame};
+
+    // `getByKey()`: PHP fails on engines the viewer can't use.
+    let engine = ENGINES
+        .iter()
+        .find(|engine| engine.key == engine_key)
+        .ok_or(PageError::Fallback("an edit engine not ported"))?;
+    let base = format!("/transactions/editengine/{}/", engine.key);
+    let parent_crumbs = [
+        ("Edit Engines", "/transactions/editengine/"),
+        (engine.name, base.as_str()),
+    ];
+    let search = search_page::Engine {
+        class: "PhabricatorEditEngineConfigurationSearchEngine",
+        base: &base,
+        application_uri: "",
+        parent_crumbs: &parent_crumbs,
+        application: &TRANSACTIONS,
+        builtins: &FORM_QUERIES,
+        can_export: false,
+        can_use_in_panel: false,
+        menu_crumb_actions: false,
+        more_navigation: &[],
+        application_crumb: None,
+    };
+    let path = match key {
+        None => base.clone(),
+        Some(key) => format!("{base}query/{key}/"),
+    };
+    let (key, title) = search.check(state, viewer, key, query).await?;
+    if !harbormaster::can_use(state, viewer, engine.application).await? {
+        return Err(PageError::Fallback("an edit engine the viewer can't use"));
+    }
+    let can_edit = forms::can_edit(state, viewer, engine).await?;
+    let forms = load_forms(state, viewer, engine, can_edit).await?;
+    // `buildSavedQueryFromBuiltin()`.
+    let (is_create, is_edit) = match key {
+        "create" => (Some(true), None),
+        "modify" => (None, Some(true)),
+        _ => (None, None),
+    };
+    let items: Vec<ObjectItem> = forms
+        .iter()
+        .filter(|form| {
+            is_create.is_none_or(|wanted| form.is_default == wanted)
+                && is_edit.is_none_or(|wanted| form.is_edit == wanted)
+        })
+        .map(|form| form_object_item(engine, form))
+        .collect();
+    let crumb_action = create_form_action(state, viewer, &base, can_edit).await?;
+    let navigation = form_navigation(&base, can_edit);
+    let list = ObjectList {
+        items,
+        no_data: Some("No results found for this query.".to_owned()),
+        ..ObjectList::default()
+    };
+    let frame = Frame::load(state, viewer, headers).await?;
+    let page_query = search_page::Query {
+        key,
+        title,
+        controls: form_controls(is_create, is_edit),
+        crumb_actions: vec![crumb_action],
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| list.render(resources)),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        &path,
+        &search,
+        &frame,
+        Resources::new(0),
+        page_query,
+        search_page::Saved {
+            navigation,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+/// A form of the list in the Phabricator style (`renderResultList()`).
+fn form_object_item(engine: &Engine, form: &Form) -> crate::phui::views::ObjectItem {
+    use crate::phui::views::{Attribute, ObjectItem};
+    let mut attributes = Vec::new();
+    if form.is_default {
+        attributes.push(Attribute::Html("Default Create Form".to_owned()));
+    }
+    if form.is_edit {
+        attributes.push(Attribute::Html("Edit Form".to_owned()));
+    }
+    let (status, label) = if form.is_disabled {
+        ("fa-ban grey", "Disabled")
+    } else {
+        ("fa-file-text-o green", "Enabled")
+    };
+    let (object_name, icons, identifier) = match form.id {
+        Some(id) => (Some(format!("Form {id}")), Vec::new(), id.to_string()),
+        None => (
+            None,
+            vec![("fa-file-text bluegrey".to_owned(), "Builtin".to_owned())],
+            form.builtin_key.clone().unwrap_or_default(),
+        ),
+    };
+    ObjectItem {
+        header: form.display_name(),
+        object_name,
+        href: Some(format!(
+            "/transactions/editengine/{}/view/{identifier}/",
+            engine.key
+        )),
+        disabled: form.is_disabled,
+        attributes,
+        icons,
+        status_icon: Some((status.to_owned(), label.to_owned())),
+        ..ObjectItem::default()
     }
 }
 

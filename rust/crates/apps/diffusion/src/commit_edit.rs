@@ -29,7 +29,8 @@
 //! nothing left still saves the commit (its audit status from its
 //! requests, `applyFinalEffects()`) and queues the publish task.
 //!
-//! Left to PHP: other identifiers, other transactions (inline comments,
+//! Unknown commits get `newObjectFromIdentifier()`'s exception. Left to
+//! PHP: other identifiers, other transactions (inline comments,
 //! policies...), comments mentioning objects or attaching files, mentions
 //! with subscriber edits or of inactive accounts,
 //! comments on commits whose inline comments have a draft state, auditors
@@ -159,6 +160,47 @@ fn web_auditor_edit(value: &Value) -> Result<ListEdit, MethodError> {
         phids: list("+")?,
         removed: list("-")?,
     })
+}
+
+/// `getConduitEditTypesFromFields()` of `DiffusionCommitEditEngine`, in
+/// the order of its fields.
+const CONDUIT_TYPES: &[&str] = &[
+    "auditors.add",
+    "auditors.remove",
+    "auditors.set",
+    "accept",
+    "concern",
+    "verify",
+    "resign",
+    "projects.add",
+    "projects.remove",
+    "projects.set",
+    "subscribers.add",
+    "subscribers.remove",
+    "subscribers.set",
+    "comment",
+];
+
+/// What `getConduitTransactions()` raises once the commit is loaded: a
+/// type the engine doesn't have, then the first value its parameter type
+/// refuses, in order (lists which aren't lists of strings, comments which
+/// aren't strings, actions which aren't booleans).
+fn check_conduit_values(
+    request: &ApiRequest<'_>,
+    raw: &[RawTransaction],
+) -> Result<(), MethodError> {
+    edit::check_types(raw, CONDUIT_TYPES)?;
+    for xaction in raw {
+        let kind = xaction.kind.as_str();
+        if kind == "comment" {
+            edit::string(kind, &xaction.value)?;
+        } else if Action::of_conduit_type(kind).is_some() {
+            edit::boolean(kind, &xaction.value, request.strictly_typed)?;
+        } else {
+            edit::list_value(kind, &xaction.value)?;
+        }
+    }
+    Ok(())
 }
 
 /// The transactions of the request, as the edit types build them: one of
@@ -364,14 +406,15 @@ async fn check_projects(database: &Database, projects: &[String]) -> Result<(), 
 async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Target, MethodError> {
     let context = request.context;
     let database = &context.database;
-    let commit = match identifier {
-        Identifier::Id(id) => Commit::load_by_id(database, id).await?,
+    let commit = match &identifier {
+        Identifier::Id(id) => Commit::load_by_id(database, *id).await?,
         Identifier::Phid(phid) if phid.starts_with("PHID-CMIT-") => {
-            Commit::load_by_phid(database, &phid).await?
+            Commit::load_by_phid(database, phid).await?
         }
         Identifier::Phid(_) => None,
     }
-    .ok_or_else(|| unsupported("unknown commits"))?;
+    // No commit has the ID or the PHID: PHP's query finds nothing either.
+    .ok_or_else(|| edit::missing_object(request, &identifier))?;
     let visible = differential_commit::load_visible_by_phids(
         database,
         &context.config,
@@ -1662,8 +1705,11 @@ impl CommitEdit {
         let raw = edit::raw_transactions(request)?;
         // Commits can't be created (a "No One" creation policy).
         let identifier = edit::identifier(request)?.ok_or_else(|| unsupported("creations"))?;
-        let changes = changes(request, &raw, source)?;
         let target = load(request, identifier).await?;
+        if source == CONDUIT_SOURCE {
+            check_conduit_values(request, &raw)?;
+        }
+        let changes = changes(request, &raw, source)?;
         let plan = plan(request, &target, changes, (actor, source)).await?;
         write(request, &target, &plan).await?;
         Ok(json!({

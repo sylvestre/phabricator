@@ -1671,6 +1671,81 @@ PEOPLE_TAIL_PAGES = [
     "/people/picture/4/", "/people/picture/1/", "/settings/user/alice/page/ssh/",
     "/settings/user/admin/page/ssh/",
 ]
+# `wip/transactions-tail-2`: the form lists of every edit engine and their
+# builtin queries, the dialogs of saved forms and the sort pages (PHP's
+# policy exceptions for alice), and the Conduit console's pages of the
+# methods with documentation pages: `--viewer-pages transactions-tail-2
+# <phsid>`, as alice and admin.
+TRANSACTIONS_TAIL_2_PAGES = [
+    "/transactions/editengine/differential.revision/",
+    "/transactions/editengine/differential.revision/query/all/",
+    "/transactions/editengine/differential.revision/query/create/",
+    "/transactions/editengine/differential.revision/query/modify/",
+    "/transactions/editengine/calendar.event/",
+    "/transactions/editengine/files.file/query/create/",
+    "/transactions/editengine/projects.project/query/modify/",
+    "/transactions/editengine/transactions.editengine.config/",
+    "/transactions/editengine/differential.revision/defaultcreate/1/",
+    "/transactions/editengine/differential.revision/edit/2/",
+    "/transactions/editengine/differential.revision/lock/1/",
+    "/transactions/editengine/differential.revision/reorder/2/",
+    "/transactions/editengine/differential.revision/disable/1/",
+    "/transactions/editengine/differential.revision/sort/create/",
+    "/transactions/editengine/differential.revision/sort/edit/",
+    "/transactions/editengine/transactions.editengine.config/sort/create/",
+    "/transactions/editengine/calendar.event/sort/create/",
+    "/transactions/editengine/files.file/sort/create/",
+    "/transactions/editengine/files.file/sort/edit/",
+    "/transactions/editengine/projects.project/sort/create/",
+    "/transactions/editengine/projects.project/sort/edit/",
+] + [f"/conduit/method/{method}/" for method in (
+    "almanac.binding.edit",
+    "almanac.binding.search",
+    "almanac.device.edit",
+    "almanac.device.search",
+    "almanac.interface.edit",
+    "almanac.interface.search",
+    "almanac.namespace.edit",
+    "almanac.namespace.search",
+    "almanac.network.edit",
+    "almanac.network.search",
+    "almanac.service.edit",
+    "almanac.service.search",
+    "calendar.event.edit",
+    "calendar.event.search",
+    "dashboard.panel.edit",
+    "differential.changeset.search",
+    "differential.diff.search",
+    "differential.revision.edit",
+    "differential.revision.search",
+    "diffusion.commit.edit",
+    "diffusion.commit.search",
+    "diffusion.repository.edit",
+    "diffusion.repository.search",
+    "diffusion.uri.edit",
+    "edge.search",
+    "file.search",
+    "harbormaster.artifact.search",
+    "harbormaster.build.edit",
+    "harbormaster.build.search",
+    "harbormaster.buildable.edit",
+    "harbormaster.buildable.search",
+    "harbormaster.buildplan.edit",
+    "harbormaster.buildplan.search",
+    "harbormaster.log.search",
+    "harbormaster.sendmessage",
+    "harbormaster.step.edit",
+    "harbormaster.step.search",
+    "harbormaster.target.search",
+    "internal.commit.search",
+    "portal.edit",
+    "portal.search",
+    "project.edit",
+    "project.search",
+    "transaction.search",
+    "user.edit",
+    "user.search",
+)]
 # `wip/search-tail-2`: the mute dialogs of a file and of Herald rules
 # (global, alice's, one which doesn't exist), the flag dialogs of a file,
 # Herald rules, a commit, a build plan and a build log, as pages, and the
@@ -1909,6 +1984,9 @@ VIEWER_PAGES = {
     # Not a viewer: the pages naming the users `seed-shared-tail-2.py`
     # makes unreachable, as alice and admin.
     "shared-tail-2": SHARED_TAIL_2_PAGES,
+    # Not a viewer: edit engines' form lists and dialogs, the Conduit
+    # console's documentation pages, as alice and admin.
+    "transactions-tail-2": TRANSACTIONS_TAIL_2_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

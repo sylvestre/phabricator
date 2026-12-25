@@ -1,0 +1,453 @@
+[
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: an unknown type",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "nope",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: a known type, then an unknown one",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "subscribers.add",
+     "value": []
+    },
+    {
+     "type": "nope",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: subscribers as a string",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "subscribers.add",
+     "value": "PHID-USER-nope"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: subscribers as an object",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "subscribers.remove",
+     "value": {
+      "a": "PHID-USER-nope"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: subscribers as an object with list keys",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "subscribers.set",
+     "value": {
+      "0": 1
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: projects with a number",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "projects.add",
+     "value": [
+      "PHID-PROJ-nope",
+      3
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: projects as null",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "projects.remove",
+     "value": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: an unknown type",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "nope",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: a known type, then an unknown one",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "subscribers.add",
+     "value": []
+    },
+    {
+     "type": "nope",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: subscribers as a string",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "subscribers.add",
+     "value": "PHID-USER-nope"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: subscribers as an object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "subscribers.remove",
+     "value": {
+      "a": "PHID-USER-nope"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: subscribers as an object with list keys",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "subscribers.set",
+     "value": {
+      "0": 1
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: projects with a number",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "projects.add",
+     "value": [
+      "PHID-PROJ-nope",
+      3
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: projects as null",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "projects.remove",
+     "value": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: a name which is a number",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "name",
+     "value": 5
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: a behavior which is a list",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "behavior.arc-land",
+     "value": [
+      "always"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on PHID-HMCP-o4d7wsnufwwlxwvd7zjk: an unknown type after a name",
+  "method": "harbormaster.buildplan.edit",
+  "params": {
+   "objectIdentifier": "PHID-HMCP-o4d7wsnufwwlxwvd7zjk",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    },
+    {
+     "type": "behaviour.x",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: auditors as a string",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "auditors.add",
+     "value": "PHID-USER-nope"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: a comment which is a number",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": 5
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: an action which is a string",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "accept",
+     "value": "yes"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on PHID-CMIT-3eggks6trcbkxwbswzns: an unknown type after a comment",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    },
+    {
+     "type": "auditors.edit",
+     "value": []
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on 999999: an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"999999\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-XXXX-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-CMIT-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.commit.edit on \"PHID-REPO-nope\": an unknown object",
+  "method": "diffusion.commit.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "comment",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on 999999: an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": 999999,
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"999999\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "999999",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-XXXX-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-XXXX-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-CMIT-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-CMIT-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "diffusion.repository.edit on \"PHID-REPO-nope\": an unknown object",
+  "method": "diffusion.repository.edit",
+  "params": {
+   "objectIdentifier": "PHID-REPO-nope",
+   "transactions": [
+    {
+     "type": "name",
+     "value": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "harbormaster.buildplan.edit on an autoplan: a new name",
+  "method": "harbormaster.buildplan.edit",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (id, phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES (900, 'PHID-HMCP-autoplanparity0000', 'Autoplan', 'active', 1798215711, 1798215711, 'arcanist', 'users', 'users', '[]')"
+  ],
+  "params": {
+   "objectIdentifier": 900,
+   "transactions": [
+    {
+     "type": "name",
+     "value": "Renamed"
+    }
+   ]
+  }
+ }
+]

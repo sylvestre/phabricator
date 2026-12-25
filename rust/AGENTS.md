@@ -650,7 +650,11 @@ pages and `phab-cli` read instead of PHP's classes
 (`crates/apps/config/options.json`, `crates/phab-web/catalog/*.json`,
 `bins/phab-cli/patches.json`) come from `scripts/generate-catalogs.php`,
 run in the PHP container: regenerate them when PHP's options, applications,
-methods or patches change.
+methods or patches change. `generate-catalogs.php conduitdocs` renders
+the Conduit console's documentation pages (`catalog/conduitdocs.json`)
+with the install's custom fields, subtypes, applications and Spaces,
+which it records: the console leaves the pages to PHP when they differ,
+so regenerate it on the install when they change.
 
 `phab-worker --once [--id N]` leases and runs one task, prints the outcome
 as JSON and exits (3 when the task was left to PHP).
