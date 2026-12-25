@@ -47,7 +47,8 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{project_edit, web_edit};
 
-/// The fields of the revision adapter the Rust engine computes.
+/// The fields of the revision adapter the Rust engine computes: all of
+/// them but the spaces and custom fields Mozilla's install doesn't have.
 const FIELDS: &[&str] = &[
     "differential.revision.title",
     "differential.revision.summary",
@@ -68,6 +69,12 @@ const FIELDS: &[&str] = &[
     "contentsource",
     "always",
     "new-object",
+    // "Another Herald rule" (a select of the rules this one may depend
+    // upon) and the fields of the applied transactions.
+    "rule",
+    "projects.added",
+    "projects.removed",
+    "comment.content",
 ];
 
 /// The actions of the revision adapter the Rust engine applies, and
@@ -92,6 +99,11 @@ const ACTIONS: &[(&str, bool)] = &[
     // (`willSaveActionValue()` keeps the color as posted).
     ("flag", false),
     ("unflag", false),
+    // Global rules' actions: webhooks and build plans are PHID lists,
+    // Review Helper's request has no target.
+    ("webhook", true),
+    ("harbormaster.build", true),
+    ("reviewhelper.request", false),
 ];
 
 /// The conditions `willSaveCondition()` knows, but the bit tests.
@@ -788,7 +800,12 @@ fn form_page<S: WebState>(state: &S, viewer: &WebUser, uri: &Uri, edited: &Edite
             let personal = edited.rule_type == "personal";
             if key.contains(".self") || key.ends_with("flag") {
                 personal
-            } else if key.starts_with("projects.") {
+            } else if key.starts_with("projects.")
+                || matches!(
+                    *key,
+                    "webhook" | "harbormaster.build" | "reviewhelper.request"
+                )
+            {
                 !personal
             } else {
                 true

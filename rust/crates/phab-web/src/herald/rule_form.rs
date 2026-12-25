@@ -134,6 +134,13 @@ async fn wire_tokens<S: WebState>(
     if values.iter().any(|value| !value.starts_with("PHID-")) {
         return Err(PageError::Fallback("tokens which aren't PHIDs"));
     }
+    let hook_or_plan = |value: &String| matches!(value.get(5..9), Some("HWBH" | "HMCP"));
+    if values.iter().any(hook_or_plan) {
+        if !values.iter().all(hook_or_plan) {
+            return Err(PageError::Fallback("tokens of several kinds of objects"));
+        }
+        return hook_and_plan_tokens(state, viewer, values).await;
+    }
     let tokens: Vec<Token> = crate::revision_edit_page::tokens(state, viewer, values).await?;
     for token in tokens {
         let wire = wire_token(
@@ -144,6 +151,44 @@ async fn wire_tokens<S: WebState>(
             token.kind,
         );
         map.insert(token.key, wire);
+    }
+    Ok(Value::Object(map))
+}
+
+/// `getWireTokens()` of webhooks (`HeraldWebhookDatasource`) and build
+/// plans (`HarbormasterBuildPlanDatasource`), from their handles: "Webhook
+/// N name" (disabled ones without a color, of the disabled type), "Plan N
+/// name" (disabled plans aren't closed handles), or the handle of an
+/// object which doesn't exist; objects the viewer can't see go to PHP.
+async fn hook_and_plan_tokens<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    values: &[String],
+) -> Result<Value, PageError> {
+    let phids: Vec<Phid> = values
+        .iter()
+        .map(|value| Phid::new(value.as_str()))
+        .collect();
+    let scope = Scope::new(state, viewer);
+    let handles = super::load_handles(state, &scope, &phids).await?;
+    let mut map = Map::new();
+    for (value, phid) in values.iter().zip(&phids) {
+        let handle = handles
+            .get(phid)
+            .ok_or(PageError::Fallback("tokens of objects Rust can't describe"))?;
+        if handle.uri.is_none() && handle.name.starts_with("Restricted ") {
+            return Err(PageError::Fallback(
+                "tokens of objects the viewer can't see",
+            ));
+        }
+        let is_hook = value.get(5..9) == Some("HWBH");
+        let icon = if is_hook { "fa-bullhorn" } else { "fa-cubes" };
+        let wire = if is_hook && handle.uri.is_some() && handle.closed {
+            wire_token(value, &handle.full_name, Some(icon), None, "disabled")
+        } else {
+            wire_token(value, &handle.full_name, Some(icon), Some("blue"), "object")
+        };
+        map.insert(value.clone(), wire);
     }
     Ok(Value::Object(map))
 }
