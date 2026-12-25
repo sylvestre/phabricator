@@ -13,7 +13,9 @@
 use axum::response::Response;
 
 use super::form::{FieldView, FormView};
-use super::lists::{EmailsView, FactorsView, SessionsView, TemporaryTokensView, TokensView};
+use super::lists::{
+    EmailsView, FactorsView, SessionsView, SshKeysView, TemporaryTokensView, TokensView,
+};
 use super::mail::MailView;
 use super::{APPLICATION, Content, NavGroup, PanelRequest};
 use crate::diff_html::escape;
@@ -514,6 +516,81 @@ fn conduit_tokens(resources: &mut Resources, chrome: &Chrome, tokens: &TokensVie
     )
 }
 
+/// `PhabricatorSSHKeysSettingsPanel`'s box: the menu of
+/// `newKeyActionsMenu()` (rendered first, into the metadata), then the
+/// header with its button and `PhabricatorAuthSSHKeyTableView`.
+fn ssh_keys(resources: &mut Resources, chrome: &Chrome, keys: &SshKeysView) -> String {
+    use crate::phui::views::Action;
+
+    let phid = &keys.user_phid;
+    let action = |name: &str, href: String, icon: &str| Action {
+        icon: Some(icon.to_owned()),
+        ..Action::link(name, href)
+    };
+    let actions = [
+        Action {
+            workflow: true,
+            ..action(
+                "Upload Public Key",
+                format!("/auth/sshkey/upload/?objectPHID={phid}"),
+                "fa-upload",
+            )
+        },
+        // `assertCanGenerateKeypair()` fails without `ssh-keygen`.
+        Action {
+            workflow: true,
+            disabled: true,
+            ..action(
+                "Generate Keypair",
+                format!("/auth/sshkey/generate/?objectPHID={phid}"),
+                "fa-lock",
+            )
+        },
+        action(
+            "View History",
+            format!("/auth/sshkey/for/{phid}/"),
+            "fa-list-ul",
+        ),
+    ];
+    let button = Button {
+        text: Some("SSH Key Actions".to_owned()),
+        icon: Some(Icon::new("fa-gear")),
+        ..Button::link("#")
+    }
+    .dropdown_menu(resources, &actions);
+    let rows = keys
+        .keys
+        .iter()
+        .map(|key| {
+            vec![
+                Some(key.id.to_string()),
+                Some(phutil_tag(
+                    "a",
+                    &Attrs::new().with("href", format!("/auth/sshkey/view/{}/", key.id)),
+                    Some(&escape(&key.name)),
+                )),
+                None,
+                Some(escape(&key.comment)),
+                Some(escape(&key.key_type)),
+                Some(escape(&chrome.datetime(key.created))),
+            ]
+        })
+        .collect();
+    let table = Table {
+        headers: ["ID", "Name", "Trusted", "Comment", "Type", "Added"]
+            .map(str::to_owned)
+            .to_vec(),
+        column_classes: vec!["", "wide pri", "center", "", "", "right"],
+        visible: vec![false, true, false],
+        rows,
+        zebra: true,
+        no_data: Some("You haven't added any SSH Public Keys.".to_owned()),
+        ..Table::default()
+    };
+    let table = table.render(resources);
+    panel_box(resources, "SSH Public Keys", vec![button], &table)
+}
+
 /// `PhabricatorSessionsSettingsPanel`'s list.
 fn sessions(resources: &mut Resources, chrome: &Chrome, sessions: &SessionsView) -> String {
     let mut rows = Vec::new();
@@ -730,6 +807,8 @@ pub(super) async fn render<S: WebState>(
         email_addresses(&mut resources, emails)
     } else if let Some(list) = &content.factors {
         factors(&mut resources, list)?
+    } else if let Some(keys) = &content.ssh_keys {
+        ssh_keys(&mut resources, &chrome, keys)
     } else if let Some(tokens) = &content.tokens {
         conduit_tokens(&mut resources, &chrome, tokens)
     } else if let Some(list) = &content.sessions {

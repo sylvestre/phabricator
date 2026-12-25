@@ -75,6 +75,8 @@ enum Kind {
     EmailAddresses,
     /// `PhabricatorMultiFactorSettingsPanel`.
     Factors,
+    /// `PhabricatorSSHKeysSettingsPanel`, in the Phabricator style.
+    SshKeys,
     /// `PhabricatorConduitTokensSettingsPanel`.
     ConduitTokens,
     /// `PhabricatorSessionsSettingsPanel`.
@@ -122,7 +124,12 @@ fn panel_groups(facts: &PanelFacts) -> Vec<(&'static str, Vec<Panel>)> {
     if facts.has_password_provider {
         authentication.push(panel("password", "Password", "fa-key", Kind::Php));
     }
-    authentication.push(panel("ssh", "SSH Public Keys", "fa-file-text-o", Kind::Php));
+    authentication.push(panel(
+        "ssh",
+        "SSH Public Keys",
+        "fa-file-text-o",
+        Kind::SshKeys,
+    ));
     let mut email = vec![
         panel("email", "Email Addresses", "fa-at", Kind::EmailAddresses),
         panel(
@@ -203,6 +210,7 @@ pub(crate) struct Content {
     emails: Option<lists::EmailsView>,
     factors: Option<lists::FactorsView>,
     tokens: Option<lists::TokensView>,
+    ssh_keys: Option<lists::SshKeysView>,
     sessions: Option<lists::SessionsView>,
     temporary_tokens: Option<lists::TemporaryTokensView>,
     activity: Option<crate::people_logs::RelatedLogs>,
@@ -519,13 +527,19 @@ async fn show<S: WebState>(
         mails_each_recipient: state.config().truthy("metamta.one-mail-per-recipient"),
     };
     let groups = panel_groups(&facts);
-    // `selectFilter()`: an unknown key shows the first panel.
+    // `selectFilter()` shows the first panel for an unknown key, but PHP
+    // answers some of those otherwise (`search`, a template panel, is
+    // drawn; others are a 404): they are PHP's.
     let panels = || groups.iter().flat_map(|(_, panels)| panels);
-    let selected = key
-        .and_then(|key| panels().find(|panel| panel.key == key))
-        .or_else(|| panels().next())
-        .copied()
-        .ok_or(PageError::NotFound)?;
+    let selected = match key {
+        Some(key) => panels()
+            .find(|panel| panel.key == key)
+            .ok_or(PageError::Fallback(
+                "a settings panel key Rust doesn't know",
+            ))?,
+        None => panels().next().ok_or(PageError::NotFound)?,
+    };
+    let selected = *selected;
     if selected.kind == Kind::Php {
         return Err(PageError::Fallback("this settings panel"));
     }
@@ -568,6 +582,7 @@ async fn show<S: WebState>(
         Kind::MailTags => mail::handle(panel_request).await,
         Kind::EmailAddresses => lists::email_addresses(panel_request).await,
         Kind::Factors => lists::factors(panel_request).await,
+        Kind::SshKeys => lists::ssh_keys(panel_request).await,
         Kind::ConduitTokens => lists::conduit_tokens(panel_request).await,
         Kind::Sessions => lists::sessions(panel_request).await,
         Kind::TemporaryTokens => lists::temporary_tokens(panel_request).await,
