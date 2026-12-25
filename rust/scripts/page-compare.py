@@ -1600,10 +1600,14 @@ PROJECTS_TAIL_PAGES = [
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
+# `wip/people-tail-2`: the picture forms of alice and admin, the SSH keys
+# panels of alice and admin.
 PEOPLE_TAIL_PAGES = [
     "/people/editprofile/4/", "/people/editprofile/1/", "/people/editprofile/87/",
     "/people/editprofile/83/", "/people/query/advanced/", "/people/?query=alice",
     "/people/?query=bob&isDisabled=false", "/people/manage/4/", "/people/manage/1/",
+    "/people/picture/4/", "/people/picture/1/", "/settings/user/alice/page/ssh/",
+    "/settings/user/admin/page/ssh/",
 ]
 # `wip/search-tail-2`: the mute dialogs of a file and of Herald rules
 # (global, alice's, one which doesn't exist), the flag dialogs of a file,
