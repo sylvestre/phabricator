@@ -594,6 +594,123 @@ async fn leaves_revision_publishing_to_php() {
     fixture.finish().await;
 }
 
+/// The variables of targets of a diff whose revision has a repository
+/// (`DifferentialDiff::getBuildVariables()` before the defaults): its
+/// callsign, PHID, version control system and remote URI, Git's staging
+/// URI (none for Mercurial) and the diff's staging ref; a remote URI
+/// `PhutilURI` may rewrite is left to PHP.
+#[tokio::test]
+async fn sets_the_variables_of_repositories() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, repositorySlug, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-git', 'Git', NULL, NULL, 'git', \
+               '{\"remote-uri\":\"https:\\\\/\\\\/github.com\\\\/mozilla\\\\/x.git\",\
+               \"staging-uri\":\"https:\\\\/\\\\/stage.test\\\\/x.git\"}', 1, 1, 'users', \
+               'admin', 'admin'), \
+             (2, 'PHID-REPO-hg', 'Mercurial', 'MC', 'mc', 'hg', \
+               '{\"remote-uri\":\"\\\\/srv\\\\/mc\",\"staging-uri\":\"https:\\\\/\\\\/s.test\"}', \
+               1, 1, 'users', 'admin', 'admin'), \
+             (3, 'PHID-REPO-odd', 'Odd', NULL, NULL, 'git', \
+               '{\"remote-uri\":\"https:\\\\/\\\\/u:p@x.test\\\\/r\"}', 1, 1, 'users', 'admin', \
+               'admin'); \
+             UPDATE `{ns}_differential`.differential_revision SET repositoryPHID = 'PHID-REPO-git'",
+        )
+        .await;
+    let expected = [
+        (
+            "PHID-REPO-git",
+            json!({
+                "repository.callsign": null,
+                "repository.phid": "PHID-REPO-git",
+                "repository.vcs": "git",
+                "repository.uri": "https://github.com/mozilla/x.git",
+                "repository.staging.uri": "https://stage.test/x.git",
+                "repository.staging.ref": "refs/tags/phabricator/diff/1",
+            }),
+        ),
+        (
+            "PHID-REPO-hg",
+            json!({
+                "repository.callsign": "MC",
+                "repository.phid": "PHID-REPO-hg",
+                "repository.vcs": "hg",
+                "repository.uri": "file:///srv/mc",
+                "repository.staging.uri": null,
+                "repository.staging.ref": "refs/tags/phabricator/diff/1",
+            }),
+        ),
+    ];
+    for (repository, values) in expected {
+        fixture
+            .execute(&format!(
+                "UPDATE `{{ns}}_differential`.differential_revision SET repositoryPHID = \
+                 '{repository}'; DELETE FROM `{{ns}}_harbormaster`.harbormaster_buildtarget \
+                 WHERE buildGeneration > 0; UPDATE `{{ns}}_harbormaster`.harbormaster_build SET \
+                 buildGeneration = 0, buildStatus = 'building'"
+            ))
+            .await;
+        fixture.message("PHID-HMBD-1", "restart").await;
+        let id = fixture
+            .schedule("HarbormasterBuildWorker", &json!({"buildID": "1"}))
+            .await;
+        succeeded(fixture.run(id).await);
+        let raw = fixture
+            .value(
+                "SELECT variables FROM `{ns}_harbormaster`.harbormaster_buildtarget WHERE \
+                 buildGeneration = 1",
+            )
+            .await;
+        let variables: Map<String, Value> = serde_json::from_str(raw.as_str().unwrap()).unwrap();
+        let keys: Vec<&str> = variables.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "buildable.diff",
+                "buildable.revision",
+                "repository.callsign",
+                "repository.phid",
+                "repository.vcs",
+                "repository.uri",
+                "repository.staging.uri",
+                "repository.staging.ref",
+                "buildable.commit",
+                "step.timestamp",
+                "build.id",
+                "initiator.phid",
+                "buildable.phid",
+                "buildable.object.phid",
+                "buildable.container.phid",
+                "build.phid",
+            ],
+            "{repository}"
+        );
+        for (key, value) in values.as_object().unwrap() {
+            assert_eq!(&variables[key], value, "{repository} {key}");
+        }
+    }
+    // A remote URI with a password: PhutilURI may write it back otherwise.
+    fixture
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET repositoryPHID = \
+             'PHID-REPO-odd'; DELETE FROM `{ns}_harbormaster`.harbormaster_buildtarget WHERE \
+             buildGeneration > 0; UPDATE `{ns}_harbormaster`.harbormaster_build SET \
+             buildGeneration = 0, buildStatus = 'building'",
+        )
+        .await;
+    fixture.message("PHID-HMBD-1", "restart").await;
+    let id = fixture
+        .schedule("HarbormasterBuildWorker", &json!({"buildID": "1"}))
+        .await;
+    assert!(fixture.run(id).await.is_none());
+    fixture.finish().await;
+}
+
 /// A build which doesn't exist fails permanently, as `loadBuild()` does.
 #[tokio::test]
 async fn fails_on_missing_builds() {

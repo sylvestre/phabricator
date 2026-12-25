@@ -1,6 +1,8 @@
 //! The rows the engine reads, as Lisk loads them for the omnipotent viewer
 //! (`HarbormasterBuildQuery` and the queries it attaches objects with).
 
+use phab_app_differential::repository::Repository;
+use phab_core::Phid;
 use phab_db::sqlx::mysql::MySqlRow;
 use phab_db::{Database, DbError, rows};
 use serde_json::Value;
@@ -130,7 +132,7 @@ pub(super) struct RevisionRow {
     pub(super) id: i64,
     pub(super) phid: String,
     /// The repository, if it is attached (it exists).
-    pub(super) repository_phid: Option<String>,
+    pub(super) repository: Option<Repository>,
     /// `properties`, decoded.
     pub(super) properties: Value,
     /// `activeDiffPHID`.
@@ -374,26 +376,20 @@ async fn load_revision(database: &Database, id: i64) -> Result<Option<RevisionRo
     else {
         return Ok(None);
     };
-    let mut repository_phid =
-        rows::opt_text(&row, "repositoryPHID")?.filter(|phid| !phid.is_empty());
-    if let Some(repository) = &repository_phid {
-        let exists = phab_db::sqlx::query(&format!(
-            "SELECT 1 FROM {} WHERE phid = ?",
-            database.table("repository", "repository")
-        ))
-        .bind(repository)
-        .fetch_optional(database.pool())
-        .await?;
-        // The omnipotent viewer loads the revision anyway, without it.
-        if exists.is_none() {
-            repository_phid = None;
-        }
-    }
+    let repository_phid = rows::opt_text(&row, "repositoryPHID")?.filter(|phid| !phid.is_empty());
+    // The omnipotent viewer loads the revision anyway, without a
+    // repository which is gone.
+    let repository = match repository_phid {
+        Some(phid) => phab_app_differential::repository::load(database, &[Phid::new(phid)])
+            .await?
+            .pop(),
+        None => None,
+    };
     let properties = rows::text(&row, "properties")?;
     Ok(Some(RevisionRow {
         id: rows::int(&row, "id")?,
         phid: rows::text(&row, "phid")?,
-        repository_phid,
+        repository,
         properties: serde_json::from_str(&properties).unwrap_or(Value::Null),
         active_diff_phid: rows::opt_text(&row, "activeDiffPHID")?,
     }))

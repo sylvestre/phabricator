@@ -1001,6 +1001,12 @@ fn target_box(
             list
         });
         let configuration: crate::phui::views::Render<'_> = Box::new(move |resources| {
+            // Without details (the Arcanist steps' targets) the list has
+            // no part: PHP renders its section empty.
+            if details.is_empty() {
+                resources.require("phui-property-list-view-css");
+                return crate::phui::div("phui-property-list-section", "");
+            }
             let details: Vec<(&str, String)> = details
                 .iter()
                 .map(|(key, value)| (key.as_str(), escape(value)))

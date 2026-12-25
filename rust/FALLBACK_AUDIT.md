@@ -1130,6 +1130,51 @@ What stays PHP's, and why:
 - The Jupyter engine, D9124's view states (PHP saves then throws), previews on draft revisions, changeset lists of diffs without a revision (PHP fails), empty raw diffs, `?order=created` and `?limit=`.
 - Visitors: the edit forms (PHP's login page), the search pages with saved queries (shared search code).
 
+## Harbormaster's tail 2: what CI bots send (`wip/harbormaster-tail-2`)
+
+From `rust-port` 539ea83612, on fresh copies of the dump. Mozilla's Harbormaster traffic is its CI bots' (libmozdata's `PhabricatorAPI`, the code review bot, Treeherder's links): `harbormaster.queryautotargets` of the `arcanist.lint` and `arcanist.unit` targets of every new diff, `harbormaster.sendmessage` with lint and unit results (`work`, `pass`, `fail`, coverage), `harbormaster.createartifact` (URI artifacts, `ui.external`), and the reads `buildable.search` (by object, container, PHID), `build.search`, `target.search`, `artifact.search`; then the build, buildable and revision pages showing their results. `fallback-sweep.py --harbormaster` asks all of it (`ask_harbormaster()`: the pages of `harbormaster()`, the buildables' and revisions' pages, the bots' reads in JSON and form encoding, then the bots' writes on every diff, as its author and as the bot, then everything again), as alice, admin and emilio.
+
+Before (`rust-port` 539ea83612, 40 diffs, writes and one pass of reads):
+
+| Reason | Requests |
+|---|---|
+| `queryautotargets` whose autoplan, steps, buildable or build don't exist yet (every new diff: "autotargets which must be created") | 120 |
+| log views with a line range, plan and step edit lists (nginx doesn't route them) | 25 |
+| log renderings and behavior dialogs asked as pages | 13 |
+| `createartifact` with a key the build already has ("artifact keys already used") | 6 |
+| the plan creation form for viewers who can't create plans, its edit action, a saved query name (census artefact) | 8 |
+| total (alice 15, admin 26, emilio 11; writes 126 of 164) | 172 of 1,544 |
+
+A second finding came from the worker: every build of a revision in a repository (all of Mozilla's) went to PHP, because the build variables `repository.*` were not ported.
+
+Ported:
+
+1. **`queryautotargets` creates what it returns** (`apps/harbormaster/src/autotargets.rs`, `engine/autobuild.rs`): `HarbormasterTargetEngine::buildTargets()` when something is missing: the `arcanist` autoplan with the application's default policies, its missing steps (lint, unit), the diff's automatic buildable, its CAN_EDIT check (the revision's most open policy, or the diff's author), then `applyPlan()`'s build with its worker run in process as PHP's `setRunAllTasksInProcess(true)` does (`Sim::run_in_process()`): `continueBuild()`, the new targets' `HarbormasterTargetWorker` run where they are queued (Arcanist targets wait for their results), the buildable updated, each task row written then archived as a success. Rust plans the whole run before writing anything, and writes it in one transaction.
+2. **Build variables of revisions in a repository** (`engine/sim.rs`, `differential/src/repository.rs`): `repository.callsign`, `.phid`, `.vcs`, `.uri` (the public clone URI: the remote URI, or `file://` for a local path), `.staging.uri` and `.staging.ref` for Git: builds started, restarted and run by the worker on Mozilla's revisions are Rust's.
+3. **Duplicate artifact keys**: the unique key's error as PHP shows it (`#1062: Duplicate entry '…' for key 'key_artifact'`), from MySQL's own message.
+4. **Build pages of Arcanist targets**: their empty configuration renders PHP's empty property list.
+
+After (fresh copy, the same 40 diffs, then every page and read again on the 42 new buildables: 7,938 requests):
+
+| Reason | Requests |
+|---|---|
+| log views with a line range, plan and step edit lists (not routed) | 53 |
+| log renderings and behavior dialogs asked as pages | 26 |
+| the plan creation form for non-creators, its edit action, the saved query name | 16 |
+| `queryautotargets` racing another for the new autoplan (MySQL's duplicate key: Rust's transaction rolls back and PHP answers; census artefact of concurrent writes) | 6 |
+| the autoplan's page | 3 |
+| total (alice 32, admin 42, emilio 24; writes 6 of 254) | 104 of 7,938 |
+
+Every bot write and read but those six is Rust's. Sites in `fallback-sites.py`: Harbormaster 197 → 200 (the broad "autotargets which must be created" replaced by narrow guards).
+
+What stays PHP's, and why:
+
+- `queryautotargets` adding a step to an autoplan whose build exists (PHP adds targets to a running build), of a diff without revision by another author (the diff's view policy decides who edits its buildable), by monogram or of other objects, and runs which would edit the revision (a build which changes the buildable's status publishes to the revision: its tasks would run in process; Rust's first run on a new diff doesn't).
+- Repositories whose remote URI `PhutilURI` may rewrite (no round trip).
+- The autoplan's page (its policies are computed, its name is the autoplan's: a page few visit), log views with a line range, log renderings and dialogs asked as pages.
+
+Evidence: `parity/writes/harbormaster-tail-2.json` (admin, 14: duplicate artifact keys on a target, a sibling target, a later generation, markup; `queryautotargets` of a Git diff, of both keys on a failed buildable, with the autoplan there, without its unit step, with its build there, on a passed buildable which becomes building; a diff without revision of another author, a monogram and a run editing the revision left to PHP; an unknown key): 11 same, 3 left to PHP; `harbormaster-tail-2-alice.json` (3: alice initiating a build of admin's diff, her diff without revision, B2's diff with the autoplan): 3 same; `worker-parity.py --harbormaster` gained the start and restart of builds 1 and 2 with the revision in R1 (hg), R2 and R3 (git): 49 same; page-compare's `harbormaster-tail-2` list after `seed-harbormaster-tail-2.py` (PHP creates the autotargets of D1 and D9104 and sends their lint, unit and coverage results; the bot's results and URI artifacts on builds 1 and 2): 29 same as admin and as alice.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

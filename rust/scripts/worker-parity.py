@@ -43,6 +43,8 @@ stores it), then the build worker of the build, as `sendmessage` queues it
 
 - `restart`, `abort` (as the build is, and building), `pause` (building)
   and `resume` (paused), and a pending build without message (its start);
+- the start and a restart with the build's revision in each repository
+  (the targets' `repository.*` variables);
 - `pass` and `fail` to each target of the build's generation, made to wait
   for them, the build building: as the revision is (the buildable's new
   status is published to the revision, a `harbormaster:buildable`
@@ -912,6 +914,23 @@ def harbormaster_scenarios():
                        setup + [harbormaster_message(build_phid, kind, admin)])
         build_task(f"start {label} (pending)", build_id, build_phid,
                    [status("pending")])
+        # Targets of a revision with a repository: their variables name it
+        # (`DifferentialDiff::getBuildVariables()`), Git's staging URI too.
+        for repository_id, repository_phid, vcs in query(
+                "SELECT id, phid, versionControlSystem FROM "
+                "phabricator_repository.repository ORDER BY id"):
+            revision_repository = [
+                "UPDATE phabricator_differential.differential_revision revision "
+                "JOIN phabricator_differential.differential_diff diff ON "
+                f"diff.revisionID = revision.id JOIN {HM}.harbormaster_buildable "
+                "buildable ON buildable.buildablePHID = diff.phid SET "
+                f"revision.repositoryPHID = {quote(repository_phid)} WHERE "
+                f"buildable.phid = {quote(buildable_phid)}"]
+            build_task(f"start {label} (pending), revision in R{repository_id} ({vcs})",
+                       build_id, build_phid, [status("pending")] + revision_repository)
+            build_task(f"restart {label}, revision in R{repository_id} ({vcs})",
+                       build_id, build_phid, revision_repository
+                       + [harbormaster_message(build_phid, "restart", admin)])
 
         # The revision of the buildable's diff, to give it the buildable's
         # status already.

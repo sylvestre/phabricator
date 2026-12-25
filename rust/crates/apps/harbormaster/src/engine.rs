@@ -36,14 +36,15 @@
 //! of Mozilla's plans) and of the Arcanist lint and unit autotargets.
 //!
 //! Left to PHP: buildables of commits and other objects; targets for diffs
-//! of revisions with a repository (their variables need the repository's
-//! clone URIs); a buildable status change whose revision edit Differential's
+//! of revisions whose repository's remote URI `PhutilURI` may write back
+//! differently (the `repository.uri` variable); a buildable status change whose revision edit Differential's
 //! editor leaves to PHP; restarts of plans
 //! restartable only if failed (PHP fails with an `Error` there); builds
 //! whose plan is gone; step implementations which are not installed; rows
 //! whose JSON PHP would encode differently on save; and lock logs
 //! (`daemon.lock-log` retention).
 
+pub mod autobuild;
 pub mod finalize;
 mod http;
 mod lock;
