@@ -329,7 +329,10 @@ mod tests {
             keys(&|_| true),
             ["any", "not", "null", "only", "projects", "viewerprojects"]
         );
-        assert!(keys(&|app| app != "PhabricatorProjectApplication").is_empty());
+        assert_eq!(
+            keys(&|app| app != "PhabricatorProjectApplication"),
+            Vec::<&str>::new()
+        );
         // The first function of a key wins: the owner datasource's viewer()
         // is `PhabricatorViewerDatasource`'s.
         let owner = datasource("PhabricatorPeopleOwnerDatasource").unwrap();

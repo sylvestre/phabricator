@@ -9079,3 +9079,26 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
   `parity/ajax/shared-tail-2.json`, page-compare's `shared-tail-2` list.
 - **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1613 / 49 / 0 (1662), web-writes 2503 / 97 / 0 (2600: shared-tail-2-alice 22 / 3 / 0, shared-tail-2 24 / 3 / 0), verdicts == scenarios; page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 33 / 4, people-tail 9 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 alice 29 / 3 / 0 and admin 28 / 4 / 0, then realdata 475 / 42 / 4, alice 841 / 25 / 4, admin 907 / 27 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both); on a fresh public fab69: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed of 2227 announced, nginx routing ok, fmt and clippy clean.
 - **Checks after the independent review** and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (System, other applications and workers, second pass)
+Branch `wip/system-tail-2`, from `rust-port` db0b997da1: a second pass on "System and other apps"
+and "Workers" (`fallback-sweep.py --system`); rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copies, alice, admin, emilio and valentin, then visitors of a public install):
+  users 564 of 9,523 requests fell back, 544 after (412 once PHP drew each typeahead help page
+  once, as production has); visitors 452 of 4,768, 368 after (302 warm).
+- **Ported**: the typeahead help of every datasource from a catalog PHP generates
+  (`catalog/typeahead.json`, `generate-typeahead-catalog.php`; composites filtered by their
+  components' application view policies); `/search/` (the default query's results) and the
+  advanced fulltext form (saving PHP's empty query); PHP's 400 for keyboard shortcuts without
+  keys; bulk job lists and applications' policy dialogs for visitors of public installs;
+  application pages with policy edits (their timeline, PHP's policy names) and Files' storage
+  engines panel.
+- **Bug fixed**: visitors got "Save Query" on saved fulltext results.
+- **Workers**: nothing to port (the dump's queue only holds file indexing, Rust's already).
+- **Left to PHP**: method documentation pages (`wip/transactions-tail-2`), fulltext searches from
+  `GET /search/?query=`, commit-name jumps, daemon status writes, Search's configuration panel,
+  mail to lists, the file domain on private installs, pagers' next URIs, the test datasource;
+  `/status/` and `/res/` by design.
+- New: page-compare lists `system-tail-2` and `system-tail-2-anonymous` (PHP draws the pages
+  whose one-off markup it caches once first).

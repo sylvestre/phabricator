@@ -9616,6 +9616,62 @@ async fn the_application_and_method_lists_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// Files' storage engines panel and an application's policy edits.
+async fn application_panels_and_policy_edits(test_db: &TestDatabase) {
+    // Files' storage engines panel, from the configuration: the MySQL
+    // engine writes.
+    assert_page_contains(
+        test_db,
+        "/applications/view/PhabricatorFilesApplication/",
+        &[
+            r#"<span class="phui-header-header">Storage Engines</span>"#,
+            r#"<tr><th>Key</th><th class="wide">Class</th><th>Writable</th><th class="n">Limit</th></tr><tr class="highlighted"><td>blob</td><td class="wide">PhabricatorMySQLFileStorageEngine</td><td>Yes</td>"#,
+            r#"<tr class="alt"><td>local-disk</td><td class="wide">PhabricatorLocalDiskFileStorageEngine</td><td>No</td><td class="n">8 MB</td></tr>"#,
+            r#"<td>chunks</td><td class="wide">PhabricatorChunkedFileStorageEngine</td>"#,
+            r#"<td class="n">Unlimited</td></tr></table>"#,
+        ],
+    )
+    .await;
+    let response = get(
+        test_db,
+        "/applications/view/PhabricatorSearchApplication/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "an application configuration panel"
+    );
+    // The policy edits of an application: its timeline, with PHP's
+    // policy names.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_application`.application_applicationtransaction (id, phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (1, 'PHID-XACT-APPS-policy01', '{ALICE_PHID}', \
+               'PHID-APPS-PhabricatorHeraldApplication', 'public', '{ALICE_PHID}', NULL, 0, \
+               'application.policy', '\"users\"', '\"{ALICE_PHID}\"', '{{\"source\":\"web\"}}', \
+               '{{\"capability.name\":\"herald.webhooks\"}}', 1, 1), \
+             (2, 'PHID-XACT-APPS-policy02', '{ALICE_PHID}', \
+               'PHID-APPS-PhabricatorHeraldApplication', 'public', '{ALICE_PHID}', NULL, 0, \
+               'application.policy', '\"{ALICE_PHID}\"', '\"PHID-PLCY-custom\"', \
+               '{{\"source\":\"web\"}}', '{{\"capability.name\":\"herald.webhooks\"}}', \
+               1000, 1000)"
+        ))
+        .await;
+    assert_page_contains(
+        test_db,
+        "/applications/view/PhabricatorHeraldApplication/",
+        &[
+            r#">alice</a> changed the <span class="phui-timeline-value">Can Create Webhooks</span> policy from <span class="phui-timeline-value">All Users</span> to <span class="phui-timeline-value"><a href="/p/alice/">alice (Alice Liddell)</a></span>."#,
+            r#"policy from <span class="phui-timeline-value"><a href="/p/alice/">alice (Alice Liddell)</a></span> to <span class="phui-timeline-value"><a href="/transactions/new/PHID-XACT-APPS-policy02/" data-sigil="workflow">Custom Policy</a></span>."#,
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn method_and_application_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
@@ -9699,58 +9755,7 @@ async fn method_and_application_pages_render_in_both_styles() {
         ],
     )
     .await;
-    // Files' storage engines panel, from the configuration: the MySQL
-    // engine writes.
-    assert_page_contains(
-        &test_db,
-        "/applications/view/PhabricatorFilesApplication/",
-        &[
-            r#"<span class="phui-header-header">Storage Engines</span>"#,
-            r#"<tr><th>Key</th><th class="wide">Class</th><th>Writable</th><th class="n">Limit</th></tr><tr class="highlighted"><td>blob</td><td class="wide">PhabricatorMySQLFileStorageEngine</td><td>Yes</td>"#,
-            r#"<tr class="alt"><td>local-disk</td><td class="wide">PhabricatorLocalDiskFileStorageEngine</td><td>No</td><td class="n">8 MB</td></tr>"#,
-            r#"<td>chunks</td><td class="wide">PhabricatorChunkedFileStorageEngine</td>"#,
-            r#"<td class="n">Unlimited</td></tr></table>"#,
-        ],
-    )
-    .await;
-    let response = get(
-        &test_db,
-        "/applications/view/PhabricatorSearchApplication/",
-        Some(ALICE),
-    )
-    .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "an application configuration panel"
-    );
-    // The policy edits of an application: its timeline, with PHP's
-    // policy names.
-    test_db
-        .execute(&format!(
-            "INSERT INTO `{{ns}}_application`.application_applicationtransaction (id, phid, \
-               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
-               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
-               dateModified) VALUES \
-             (1, 'PHID-XACT-APPS-policy01', '{ALICE_PHID}', \
-               'PHID-APPS-PhabricatorHeraldApplication', 'public', '{ALICE_PHID}', NULL, 0, \
-               'application.policy', '\"users\"', '\"{ALICE_PHID}\"', '{{\"source\":\"web\"}}', \
-               '{{\"capability.name\":\"herald.webhooks\"}}', 1, 1), \
-             (2, 'PHID-XACT-APPS-policy02', '{ALICE_PHID}', \
-               'PHID-APPS-PhabricatorHeraldApplication', 'public', '{ALICE_PHID}', NULL, 0, \
-               'application.policy', '\"{ALICE_PHID}\"', '\"PHID-PLCY-custom\"', \
-               '{{\"source\":\"web\"}}', '{{\"capability.name\":\"herald.webhooks\"}}', \
-               1000, 1000)"
-        ))
-        .await;
-    assert_page_contains(
-        &test_db,
-        "/applications/view/PhabricatorHeraldApplication/",
-        &[
-            r#">alice</a> changed the <span class="phui-timeline-value">Can Create Webhooks</span> policy from <span class="phui-timeline-value">All Users</span> to <span class="phui-timeline-value"><a href="/p/alice/">alice (Alice Liddell)</a></span>."#,
-            r#"policy from <span class="phui-timeline-value"><a href="/p/alice/">alice (Alice Liddell)</a></span> to <span class="phui-timeline-value"><a href="/transactions/new/PHID-XACT-APPS-policy02/" data-sigil="workflow">Custom Policy</a></span>."#,
-        ],
-    )
-    .await;
+    application_panels_and_policy_edits(&test_db).await;
     test_db.drop_databases().await;
 }
 
