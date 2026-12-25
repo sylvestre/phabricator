@@ -19,7 +19,8 @@
 //! are away or whose availability comes from calendar events, cached
 //! profile images PHP must rebuild, profile icons PHP doesn't know,
 //! reviewers and authors which aren't users and projects the viewer can
-//! see, or users who can't be reached (PHP marks their links), projects
+//! see (disabled users and users who can't be reached are Rust's, with
+//! their availability), projects
 //! whose view policy isn't "All Users" or whose icon PHP doesn't know,
 //! installs
 //! with Spaces, developer mode or translation overrides, viewers with
@@ -457,6 +458,45 @@ async fn load_projects<S: WebState>(
     Ok(facts)
 }
 
+/// The availability of a user's handle (`PhabricatorObjectHandle`'s
+/// `AVAILABILITY_*`, as `PhabricatorPeopleUserPHIDType::loadHandles()`
+/// sets it): disabled users, then users who can't be reached (not
+/// approved, or whose address isn't verified: `!isResponsive()`). Users
+/// who are away (`AVAILABILITY_NONE` and `AVAILABILITY_PARTIAL`, from
+/// calendar events) stay PHP's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Availability {
+    #[default]
+    Full,
+    /// `AVAILABILITY_NOEMAIL`.
+    NoEmail,
+    /// `AVAILABILITY_DISABLED`.
+    Disabled,
+}
+
+impl Availability {
+    /// The availability `loadHandles()` gives `user`, away aside.
+    pub(crate) fn of(user: &User) -> Self {
+        if user.is_disabled {
+            Self::Disabled
+        } else if !user.is_approved || !user.is_email_verified {
+            Self::NoEmail
+        } else {
+            Self::Full
+        }
+    }
+
+    /// The handle's value, as its link's class names it
+    /// (`handle-availability-<value>`), or `None` for a full one.
+    pub(crate) fn value(self) -> Option<&'static str> {
+        match self {
+            Self::Full => None,
+            Self::NoEmail => Some("no-email"),
+            Self::Disabled => Some("disabled"),
+        }
+    }
+}
+
 /// A handle a revision card links to: a user or a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Handle {
@@ -467,29 +507,64 @@ pub(crate) struct Handle {
     /// Archived projects and closed revisions.
     pub(crate) closed: bool,
     pub(crate) is_user: bool,
+    /// A user's availability; [`Availability::Full`] for other objects.
+    pub(crate) availability: Availability,
+}
+
+impl Handle {
+    /// The classes of `renderLinkWithAttributes()`: the status, the
+    /// availability, then the person's.
+    pub(crate) fn classes(&self) -> String {
+        let mut classes = String::from("phui-handle");
+        if self.closed {
+            classes.push_str(" handle-status-closed");
+        }
+        if let Some(availability) = self.availability.value() {
+            classes.push_str(" handle-availability-");
+            classes.push_str(availability);
+        }
+        if self.is_user {
+            classes.push_str(" phui-link-person");
+        }
+        classes
+    }
+
+    /// The content of the link: the availability's circle (a bullet and
+    /// a space) of a user who isn't fully available, then the escaped
+    /// name.
+    pub(crate) fn content(&self) -> String {
+        let circle = if self.availability == Availability::Full {
+            ""
+        } else {
+            "<span class=\"perfect-circle\">\u{2022}</span> "
+        };
+        format!("{circle}{}", escape(&self.name))
+    }
+
+    /// `renderLink()`: [`handle_link()`] without a hovercard.
+    pub(crate) fn plain_link(&self) -> String {
+        format!(
+            r#"<a href="{}" class="{}">{}</a>"#,
+            escape(&self.uri),
+            self.classes(),
+            self.content()
+        )
+    }
 }
 
 /// `PhabricatorObjectHandle::renderLink()`, or `renderHovercardLink()`.
 pub(crate) fn handle_link(resources: &mut Resources, handle: &Handle, hovercard: bool) -> String {
-    let mut classes = String::from("phui-handle");
-    if handle.closed {
-        classes.push_str(" handle-status-closed");
+    if !hovercard {
+        return handle.plain_link();
     }
-    if handle.is_user {
-        classes.push_str(" phui-link-person");
-    }
-    let javelin = if hovercard {
-        resources.init_behavior("phui-hovercards");
-        let meta =
-            resources.add_metadata(json!({"hovercardSpec": {"objectPHID": handle.phid.as_str()}}));
-        format!(r#" data-sigil="hovercard" data-meta="{meta}""#)
-    } else {
-        String::new()
-    };
+    resources.init_behavior("phui-hovercards");
+    let meta =
+        resources.add_metadata(json!({"hovercardSpec": {"objectPHID": handle.phid.as_str()}}));
     format!(
-        r#"<a href="{}" class="{classes}"{javelin}>{}</a>"#,
+        r#"<a href="{}" class="{}" data-sigil="hovercard" data-meta="{meta}">{}</a>"#,
         escape(&handle.uri),
-        escape(&handle.name)
+        handle.classes(),
+        handle.content()
     )
 }
 
@@ -572,13 +647,10 @@ pub(crate) async fn load_handles<S: WebState>(
         .partition(|phid| phid.phid_type() == PhidType::USER);
     let users = phab_auth::user::load_users_by_phid(database, &users).await?;
     let user_phids: Vec<Phid> = users.iter().map(|user| user.phid.clone()).collect();
-    // `getAvailability()`: PHP marks disabled, unreachable and away users.
-    if users
-        .iter()
-        .any(|user| user.is_disabled || !user.is_approved || !user.is_email_verified)
-    {
-        return Err(PageError::Fallback("users who can't be reached"));
-    }
+    // `getAvailability()`: PHP marks disabled and unreachable users, as
+    // Rust does, and away users, whose handles stay PHP's (any of them,
+    // disabled ones included: their availability cache is PHP's to
+    // rebuild).
     if phab_auth::user::any_away(database, &user_phids, state.now()).await? != Some(false) {
         return Err(PageError::Fallback("users who are away"));
     }
@@ -586,8 +658,9 @@ pub(crate) async fn load_handles<S: WebState>(
         handles.insert(
             user.phid.clone(),
             Handle {
-                phid: user.phid,
+                phid: user.phid.clone(),
                 uri: format!("/p/{}/", user.user_name),
+                availability: Availability::of(&user),
                 name: user.user_name,
                 closed: false,
                 is_user: true,
@@ -617,6 +690,7 @@ pub(crate) async fn load_handles<S: WebState>(
                 uri,
                 closed: project.is_archived(),
                 is_user: false,
+                availability: crate::hovercard::Availability::Full,
             },
         );
     }
@@ -1187,6 +1261,45 @@ mod tests {
                 r#"<span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-user" "#,
                 r#"data-meta="0_0" aria-hidden="true"></span>User</span></span>"#,
             )
+        );
+    }
+
+    #[test]
+    fn handles_of_users_who_cant_be_reached_render_like_php() {
+        let user = |availability| Handle {
+            phid: Phid::new("PHID-USER-bob"),
+            name: "bob".to_owned(),
+            uri: "/p/bob/".to_owned(),
+            closed: false,
+            is_user: true,
+            availability,
+        };
+        let mut resources = Resources::new(0);
+        assert_eq!(
+            handle_link(&mut resources, &user(Availability::Full), false),
+            r#"<a href="/p/bob/" class="phui-handle phui-link-person">bob</a>"#
+        );
+        assert_eq!(
+            handle_link(&mut resources, &user(Availability::Disabled), false),
+            concat!(
+                r#"<a href="/p/bob/" class="phui-handle handle-availability-disabled phui-link-person">"#,
+                "<span class=\"perfect-circle\">\u{2022}</span> bob</a>",
+            )
+        );
+        assert_eq!(
+            handle_link(&mut resources, &user(Availability::NoEmail), true),
+            concat!(
+                r#"<a href="/p/bob/" class="phui-handle handle-availability-no-email phui-link-person" "#,
+                r#"data-sigil="hovercard" data-meta="0_0">"#,
+                "<span class=\"perfect-circle\">\u{2022}</span> bob</a>",
+            )
+        );
+        let mut project = user(Availability::Full);
+        project.is_user = false;
+        project.closed = true;
+        assert_eq!(
+            project.plain_link(),
+            r#"<a href="/p/bob/" class="phui-handle handle-status-closed">bob</a>"#
         );
     }
 }

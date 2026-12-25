@@ -213,15 +213,22 @@ async fn author_handles<S: WebState>(
     phids: &[Phid],
 ) -> Result<HashMap<Phid, Handle>, PageError> {
     let users = phab_auth::user::load_users_by_phid(state.database(), phids).await?;
+    // Users who are away: `crate::hovercard::load_handles()`'s.
+    if phab_auth::user::any_away(state.database(), phids, state.now()).await? != Some(false) {
+        return Err(PageError::Fallback("users who are away"));
+    }
     let handles: HashMap<Phid, Handle> = users
         .into_iter()
         .map(|user| {
+            // A user's handle is never closed: PHP marks a disabled
+            // author by its availability.
             let handle = Handle {
                 phid: user.phid.clone(),
                 name: user.user_name.clone(),
                 uri: format!("/p/{}/", user.user_name),
-                closed: user.is_disabled,
+                closed: false,
                 is_user: true,
+                availability: crate::hovercard::Availability::of(&user),
             };
             (user.phid, handle)
         })

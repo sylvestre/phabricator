@@ -823,6 +823,7 @@ impl StoryHandles {
                     uri: format!("/D{}", revision.id),
                     closed: revision.is_closed(),
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -850,6 +851,7 @@ impl StoryHandles {
                     uri: commit.uri(),
                     closed: commit.is_unreachable,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -884,6 +886,7 @@ impl StoryHandles {
                         uri,
                         closed: false,
                         is_user: false,
+                        availability: crate::hovercard::Availability::Full,
                     },
                 );
             }
@@ -914,6 +917,7 @@ impl StoryHandles {
                         uri: uri.clone(),
                         closed: false,
                         is_user: false,
+                        availability: crate::hovercard::Availability::Full,
                     },
                 );
             }
@@ -935,6 +939,7 @@ impl StoryHandles {
                         uri,
                         closed: handle.closed,
                         is_user: false,
+                        availability: crate::hovercard::Availability::Full,
                     },
                 );
             }
@@ -1320,6 +1325,7 @@ mod tests {
             uri: uri.to_owned(),
             closed: false,
             is_user,
+            availability: crate::hovercard::Availability::Full,
         };
         (phid, handle)
     }

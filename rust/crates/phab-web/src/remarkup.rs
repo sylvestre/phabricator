@@ -130,7 +130,7 @@ fn names_unported_objects(text: &str) -> bool {
 /// for the Phabricator style, or a fallback for what Rust's engine draws
 /// otherwise: references to objects that exist (PHP draws tags with
 /// hovercards), code blocks (Pygments), images, icons and embeds, and
-/// mentions of users PHP marks with a dot. Mentions render as PHP's tags;
+/// mentions of users who are away (PHP's red or orange dot). Mentions render as PHP's tags;
 /// their hovercards are numbered marks ([`phab_remarkup::storage::META_MARK`])
 /// for the caller to replace with the metadata IDs.
 pub(crate) async fn render_phui<S: WebState>(
@@ -542,14 +542,10 @@ async fn render_phui_with<S: WebState>(
         .values()
         .map(|user| Phid::new(user.phid.as_str()))
         .collect();
-    let users = phab_auth::user::load_users_by_phid(state.database(), &mentioned).await?;
-    if users
-        .iter()
-        .any(|user| !user.is_disabled && (!user.is_approved || !user.is_email_verified))
-        || phab_auth::user::any_away(state.database(), &mentioned, state.now()).await?
-            != Some(false)
-    {
-        return Err(PageError::Fallback("mentions of users PHP marks"));
+    // Disabled users and users who can't be reached have their dots
+    // (`MentionedUser`); users who are away are PHP's.
+    if phab_auth::user::any_away(state.database(), &mentioned, state.now()).await? != Some(false) {
+        return Err(PageError::Fallback("mentions of users who are away"));
     }
     let mut finished: Vec<Markup> = prepared
         .into_iter()
@@ -1328,6 +1324,7 @@ async fn resolve_users<S: WebState>(
                 phid: user.phid.as_str().to_owned(),
                 user_name: user.user_name.clone().into_bytes(),
                 is_disabled: user.is_disabled,
+                is_unresponsive: !user.is_approved || !user.is_email_verified,
                 can_view_context: true,
             },
         );

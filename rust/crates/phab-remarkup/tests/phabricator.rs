@@ -50,6 +50,7 @@ fn resolved() -> Resolved {
             phid: "PHID-USER-alice".to_owned(),
             user_name: b"Alice".to_vec(),
             is_disabled: false,
+            is_unresponsive: false,
             can_view_context: false,
         },
     );
@@ -543,9 +544,10 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
         ..config()
     });
     let mut resolved = Resolved::default();
-    for (name, phid, is_disabled) in [
-        ("alice", "PHID-USER-alice", false),
-        ("bob", "PHID-USER-bob", true),
+    for (name, phid, is_disabled, is_unresponsive) in [
+        ("alice", "PHID-USER-alice", false, false),
+        ("bob", "PHID-USER-bob", true, true),
+        ("carol", "PHID-USER-carol", false, true),
     ] {
         resolved.users.insert(
             name.as_bytes().to_vec(),
@@ -553,6 +555,7 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
                 phid: phid.to_owned(),
                 user_name: name.as_bytes().to_vec(),
                 is_disabled,
+                is_unresponsive,
                 can_view_context: true,
             },
         );
@@ -560,7 +563,7 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
     let text =
         ">>! In D1#1, @alice wrote:\n> >>! In D1#2, @bob wrote:\n> > Inner.\n>\n> Outer @alice.";
     let prepared = engine.prepare(text.as_bytes(), Mode::Html);
-    let output = engine.finish(prepared, resolved).output;
+    let output = engine.finish(prepared, resolved.clone()).output;
     let output = String::from_utf8(output.into_bytes()).unwrap();
     assert!(
         output.contains(
@@ -575,6 +578,17 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
     assert_eq!(
         marks,
         ["3:PHID-USER-alice", "1:PHID-USER-bob", "2:PHID-USER-alice"],
+        "{output:?}"
+    );
+    // A user who can't be reached (`!isResponsive()`) has a violet dot.
+    let prepared = engine.prepare(b"Ask @carol.", Mode::Html);
+    let output = engine.finish(prepared, resolved).output;
+    let output = String::from_utf8(output.into_bytes()).unwrap();
+    assert!(
+        output.contains(
+            "<span class=\"phui-tag-core phui-tag-color-person\">\
+             <span class=\"phui-tag-dot phui-tag-color-violet\"></span>@carol</span></a>"
+        ),
         "{output:?}"
     );
 }

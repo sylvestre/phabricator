@@ -70,6 +70,37 @@ pub(crate) async fn load_user_refs<S: WebState>(
     Ok(refs)
 }
 
+/// `PhabricatorTypeaheadResult::getWireFormat()` of a user's token, as
+/// `getWireTokens()` makes it from `newFromHandle()`: a disabled user's
+/// has no color and the type `disabled`.
+pub(crate) fn user_token(user: &phab_auth::User) -> serde_json::Value {
+    let name = if user.real_name.is_empty() {
+        user.user_name.clone()
+    } else {
+        format!("{} ({})", user.user_name, user.real_name)
+    };
+    let (color, kind) = if user.is_disabled {
+        (None, "disabled")
+    } else {
+        (Some("blue"), "object")
+    };
+    serde_json::json!([
+        null,
+        null,
+        user.phid.as_str(),
+        null,
+        name,
+        null,
+        null,
+        null,
+        "fa-user",
+        null,
+        null,
+        color,
+        kind
+    ])
+}
+
 /// `PHUICurtainObjectRefView` of a user, highlighted for the viewer, with
 /// the rendered date of `setEpoch()` under the name.
 pub(crate) fn user_ref(

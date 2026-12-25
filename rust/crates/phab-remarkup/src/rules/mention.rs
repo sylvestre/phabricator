@@ -115,13 +115,21 @@ fn user_tag(cx: &Context<'_>, user: &MentionedUser) -> Markup {
 
 /// `PHUITagView` of type `person`, as PHP renders it without a context
 /// object (users who can't see the context are the caller's to refuse):
-/// a disabled user has a grey dot. The hovercard's metadata is the PHID
-/// between [`META_MARK`]s, which the caller numbers.
+/// a disabled user has a grey dot, one who can't be reached a violet one
+/// (users who are away are the caller's to refuse). The hovercard's
+/// metadata is the PHID between [`META_MARK`]s, which the caller numbers.
 fn phui_tag(href: &[u8], user: &MentionedUser, name: Markup) -> Markup {
-    let dot = user.is_disabled.then(|| {
+    let color: Option<&[u8]> = if user.is_disabled {
+        Some(b"phui-tag-dot phui-tag-color-grey")
+    } else if user.is_unresponsive {
+        Some(b"phui-tag-dot phui-tag-color-violet")
+    } else {
+        None
+    };
+    let dot = color.map(|class| {
         markup::tag(
             "span",
-            &[("class", Some(b"phui-tag-dot phui-tag-color-grey"))],
+            &[("class", Some(class))],
             Content::One(&Markup::default()),
         )
     });

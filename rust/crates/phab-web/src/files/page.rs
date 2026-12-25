@@ -179,26 +179,7 @@ fn dimensions(file: &File) -> Result<Option<String>, PageError> {
 
 /// `PhabricatorTypeaheadTokenView::getWireFormat()` of a user's token.
 fn user_token(user: &phab_auth::User) -> Value {
-    let name = if user.real_name.is_empty() {
-        user.user_name.clone()
-    } else {
-        format!("{} ({})", user.user_name, user.real_name)
-    };
-    json!([
-        null,
-        null,
-        user.phid.as_str(),
-        null,
-        name,
-        null,
-        null,
-        null,
-        "fa-user",
-        null,
-        null,
-        "blue",
-        "object"
-    ])
+    crate::object_curtain::user_token(user)
 }
 
 /// A row of the "Attached" tab: the object's handle and the attachment's
@@ -263,6 +244,7 @@ async fn load_attachments<S: WebState>(
                     uri,
                     closed: handle.closed,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
                 object,
                 mode,

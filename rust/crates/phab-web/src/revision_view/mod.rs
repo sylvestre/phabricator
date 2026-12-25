@@ -570,21 +570,15 @@ impl Handles {
             None => crate::hovercard::handle_link(resources, handle, true),
             Some(context) => {
                 resources.init_behavior("phui-hovercards");
-                let mut classes = String::from("phui-handle");
-                if handle.closed {
-                    classes.push_str(" handle-status-closed");
-                }
-                if handle.is_user {
-                    classes.push_str(" phui-link-person");
-                }
                 let meta = resources.add_metadata(json!({"hovercardSpec": {
                     "objectPHID": handle.phid.as_str(),
                     "contextPHID": context.as_str(),
                 }}));
                 format!(
-                    r#"<a href="{}" class="{classes}" data-sigil="hovercard" data-meta="{meta}">{}</a>"#,
+                    r#"<a href="{}" class="{}" data-sigil="hovercard" data-meta="{meta}">{}</a>"#,
                     escape(&handle.uri),
-                    escape(&handle.name)
+                    handle.classes(),
+                    handle.content()
                 )
             }
         })
@@ -781,6 +775,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri: uri.to_owned(),
                     closed: false,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 }
             }
             _ => continue,
@@ -811,6 +806,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri,
                     closed: handle.closed,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -843,6 +839,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri: format!("/differential/diff/{id}/"),
                     closed: false,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -872,6 +869,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri: format!("/D{}", revision.id),
                     closed: revision.is_closed(),
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -905,6 +903,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri: commit.uri(),
                     closed: commit.is_unreachable,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -955,6 +954,7 @@ pub(crate) async fn load_handles<S: WebState>(
                     uri,
                     closed: false,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }
@@ -2275,6 +2275,7 @@ async fn load_repository<S: WebState>(
         uri: repository.uri(),
         closed: !repository.is_tracked(),
         is_user: false,
+        availability: crate::hovercard::Availability::Full,
     };
     Ok((repository, handle))
 }

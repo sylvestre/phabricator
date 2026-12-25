@@ -115,11 +115,7 @@ async fn author_handles<S: WebState>(
         .map(|(phid, user_ref)| {
             let item = HandleItem {
                 icon: Some(Icon::image(user_ref.image.clone(), None)),
-                link: format!(
-                    r#"<a href="{}" class="phui-handle phui-link-person">{}</a>"#,
-                    crate::diff_html::escape(&user_ref.handle.uri),
-                    crate::diff_html::escape(&user_ref.handle.name)
-                ),
+                link: user_ref.handle.plain_link(),
             };
             (phid, item)
         })
