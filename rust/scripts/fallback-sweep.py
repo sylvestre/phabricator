@@ -73,7 +73,9 @@ datasources and the settings Ajax; `user.search`, `user.query`,
 `user.whoami`, `user.find` and `bugzilla.account.search` as moz-phab,
 Lando, BMO and the bots call them; then every preference panel posted
 unchanged, then with a value changed and back, Email Preferences, the
-profile form and a saved people search (writes: a copy only). Requests
+profile form and a saved people search (writes: a copy only). PHP draws
+the first viewer's profile picture form first, which writes the builtin
+images it offers, as real installs have them. Requests
 nginx sends to PHP (`rust/nginx/`'s locations don't match them) count as
 "(nginx sends it to PHP)".
 
@@ -1342,6 +1344,13 @@ def ask_people(viewers, minted, jobs):
         found = query("SELECT id, phid FROM phabricator_user.user WHERE userName = '%s'"
                       % viewer.replace("'", ""))
         ids[viewer] = found[0]
+    # PHP writes the builtin images of the profile picture form the first
+    # time it draws one (`loadBuiltin()`), as it did long ago on real
+    # installs: it draws the first viewer's form first.
+    if users:
+        subprocess.run(["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                        "-b", f"phsid={minted[users[0]]}",
+                        f"{STACK}/people/picture/{ids[users[0]][0]}/"], check=False)
     results = []
 
     def fill(text, viewer):
@@ -2954,7 +2963,53 @@ def differential_writes(rows, jobs):
             created = call(author, "creatediff", "differential.creatediff", params)
             if isinstance(created, dict) and created.get("phid"):
                 edit(author, "update with the diff", ("update", created["phid"]))
+            # A new revision as moz-phab creates one (`edit_revision()`):
+            # texts, the bug, reviewers, the diff, the parent, "--wip".
+            created = call(author, "creatediff new revision", "differential.creatediff", params)
+            if isinstance(created, dict) and created.get("phid"):
+                call(author, "create", "differential.revision.edit", {"transactions": [
+                    {"type": "title", "value": "Bug 1002 - A new change"},
+                    {"type": "summary", "value": "Summary."},
+                    {"type": "testPlan", "value": "Tested."},
+                    {"type": "bugzilla.bug-id", "value": "1002"},
+                    {"type": "reviewers.set", "value": [f"blocking({bob})", alice]},
+                    {"type": "update", "value": created["phid"]},
+                    {"type": "parents.add", "value": [phid]}]})
+        # moz-phab's other edits (`reorganise.py`, `submit`, `abandon`,
+        # `uplift`) and the remaining revision actions.
+        other = others.get(rev)
+        edit(author, "reviewers.set", ("reviewers.set", [f"blocking({bob})", alice]))
+        edit(author, "testPlan", ("testPlan", "Tested again."))
+        edit(author, "projects.remove", ("projects.remove", [project]))
+        if other:
+            edit(author, "parents.add", ("parents.add", [other]))
+            edit(author, "children.set", ("children.set", [other]))
+            edit(author, "children.set twice (reorg)", ("children.set", []),
+                 ("children.set", [other]))
+            edit(author, "children.remove", ("children.remove", [other]))
+        edit(author, "children.set empty", ("children.set", []))
+        edit(reviewer, "resign", ("resign", True))
+        edit(reviewer, "reviewers.remove", ("reviewers.remove", [bob]))
+        edit(author, "abandon and children.set", ("abandon", True), ("children.set", []))
+        edit(author, "reclaim and request-review", ("reclaim", True), ("request-review", True))
+        edit(reviewer, "accept again", ("accept", True))
+        edit(author, "close", ("close", True))
+        edit(author, "reopen", ("reopen", True))
+        edit(reviewer, "commandeer", ("commandeer", True))
+        edit(author, "commandeer back", ("commandeer", True))
+        edit(author, "update and request-review (submit)",
+             ("summary", "Summary 2."), ("request-review", True))
         return done
+
+    # The next revision of the same author, for stack edits.
+    by_author = {}
+    for revision in revisions:
+        by_author.setdefault(revision[2], []).append(revision)
+    others = {}
+    for same in by_author.values():
+        for one_rev, next_rev in zip(same, same[1:]):
+            others[one_rev[0]] = next_rev[1]
+    alice = query("SELECT phid FROM phabricator_user.user WHERE userName = 'alice'")[0][0]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for done in pool.map(one, revisions):
@@ -3578,8 +3633,10 @@ def files_real_use(viewer, minted, token, csrf, results):
 
 def files_census(viewers, minted, jobs):
     """`--files`: what real use writes, then every request of every file's
-    pages, as each viewer, and the Conduit reads of each file as alice and
-    admin. Returns `(viewer, kind, url, status, reason)` rows."""
+    pages (its edit and delete forms too), the list (its queries, the
+    parameters of links, the search form's posts) and the detach dialogs
+    of attachments, as each viewer, and the Conduit reads of each file as
+    alice and admin. Returns `(viewer, kind, url, status, reason)` rows."""
     results = []
     users = [viewer for viewer in viewers if viewer != "anonymous"]
     tokens = {"alice": os.environ.get("PARITY_ALICE_TOKEN"),
@@ -3609,6 +3666,19 @@ def files_census(viewers, minted, jobs):
     urls += [("attachments", f"/file/ui/curtain/list/{phid}/") for phid in attached]
     urls += [("upload", "/file/upload/"), ("upload", "/file/uploaddialog/"),
              ("upload", "/file/uploaddialog/single/"), ("icons", "/file/iconset/project/select/")]
+    # The list, its builtin queries, the advanced search, the parameters
+    # of links and its pager.
+    urls += [("file list", url) for url in (
+        "/file/", "/file/query/all/", "/file/query/authored/", "/file/query/advanced/",
+        "/file/?order=oldest", "/file/?explicit=true", "/file/?authors=alice",
+        "/file/?name=notes", "/file/?createdStart=7%20days%20ago")]
+    # The edit and delete forms, and the detach dialogs of attached files
+    # (as pages: those of others' files are PHP's policy exceptions).
+    for fid, phid in files:
+        urls += [("file edit", f"/file/edit/{fid}/"), ("file delete", f"/file/delete/{fid}/")]
+    urls += [("detach", f"/file/ui/detach/{obj}/{phid}/") for obj, phid in query(
+        "SELECT objectPHID, filePHID FROM phabricator_file.file_attachment "
+        "WHERE attachmentMode = 'attach' ORDER BY id")]
     # The thumbnails pages and embeds ask (`getURIForTransform()`).
     for phid, key in query(
             "SELECT phid, secretKey FROM phabricator_file.file "
@@ -3619,8 +3689,20 @@ def files_census(viewers, minted, jobs):
         [url for kind, url in urls if kind == "file page"], minted[users[0]]) if users else {}
     for kind, found in linked.items():
         urls += [(kind, url) for url in found]
+    # The search form's posts (each saves a query), as the form sends its
+    # fields.
+    searches = [{"authorPHIDs": "", "explicit": "", "name": "", "subscriberPHIDs": "",
+                 "order": "newest", "createdStart": "", "createdEnd": ""},
+                {"authorPHIDs": "viewer()", "explicit": "true", "name": "", "subscriberPHIDs": "",
+                 "order": "oldest", "createdStart": "", "createdEnd": ""},
+                {"authorPHIDs": "", "explicit": "", "name": "log", "subscriberPHIDs": "",
+                 "order": "newest", "createdStart": "30 days ago", "createdEnd": ""}]
     requests = []
     for viewer in viewers:
+        if viewer in csrfs:
+            for fields in searches:
+                requests.append((viewer, "search post", "/file/", urllib.parse.urlencode(
+                    dict(fields, __csrf__=csrfs[viewer], __form__="1")), None))
         for kind, url in urls:
             if kind == "download post":
                 if viewer in csrfs:
@@ -4453,7 +4535,8 @@ def main():
     parser.add_argument("--files", action="store_true",
                         help="what real use writes in Files (moz-phab's and arc's uploads, "
                         "drops, raw diffs), then every file's pages, data, transforms, "
-                        "documents and Conduit reads instead")
+                        "documents, forms and Conduit reads, the list and its search "
+                        "form's posts instead")
     parser.add_argument("--system", action="store_true",
                         help="the pages, dialogs, search box posts and Conduit calls of the "
                         "administration and infrastructure applications instead")

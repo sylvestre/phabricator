@@ -51,7 +51,15 @@ pub(crate) async fn document<S: WebState>(
         .ok_or(PageError::Fallback("document requests without a file"))?;
     crate::hovercard::viewer_time_zone(state, viewer).await?;
     let block = crate::hovercard::metadata_block(parameters.get("__metablock__"))?;
-    let file = crate::files::load_for_render(state, viewer, phid).await?;
+    // A file the viewer can't see: `executeOne()`'s policy exception,
+    // which an Ajax request without a workflow gets as PHP's Ajax error;
+    // the dialog of a workflow request (Diffusion's controller) is PHP's.
+    let file = match crate::files::load_for_render(state, viewer, phid).await {
+        Err(PageError::Rejected(_)) if present("__wflow__") => {
+            return Err(PageError::Fallback("files the viewer can't see"));
+        }
+        file => file?,
+    };
     // `willRenderRef()`: the symbols, and coverage, which the source view
     // would show.
     let symbols = super::file_page::symbols(context)?;

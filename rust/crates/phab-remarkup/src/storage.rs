@@ -29,8 +29,9 @@ static META: Pattern = Pattern::new(r"\x02((?:PHID-|icon)[^\x02:]*)\x02");
 /// (`PHUITagView::getTagContent()` before `javelin_tag()` numbers the
 /// tag's metadata): `\x02~PHID-...\x02`, numbered after the other marks
 /// of the same stored value, without the engine's context object (handle
-/// tags: project tags, links to objects).
-static LATE_META: Pattern = Pattern::new(r"\x02(~PHID-[^\x02:]*)\x02");
+/// tags: project tags, links to objects), and `\x02^PHID-...\x02`, with
+/// it (mentions of users who can't see the context object).
+static LATE_META: Pattern = Pattern::new(r"\x02([~^]PHID-[^\x02:]*)\x02");
 
 /// The stored values, in the order they were stored.
 #[derive(Debug, Default, Clone)]

@@ -941,6 +941,45 @@ What stays PHP's, and why: thumbnails not made yet (GD's bytes), partial uploads
 
 Evidence: `parity/web-writes/files-tail.json` (23 scenarios, admin: 22 same / 1 PHP) and `files-tail-alice.json` (8 same), `parity/writes/files.json` (4 new policy-exception scenarios, same), tests in `phab-web/tests/files.rs`, `apps/files/tests/{upload,search}.rs`, `phui/page.rs`.
 
+## Files' tail, second pass (`wip/files-tail-2`)
+
+From `rust-port` 256c205819. `fallback-sweep.py --files` as `wip/files-tail` left it (real uploads, drops and raw diffs, then every file's pages, data, transforms, documents and Conduit reads as alice, admin, emilio and valentin), then, from this branch on, the list too (its builtin queries, the advanced search, links' parameters, three search form posts per viewer), every file's edit and delete forms and the detach dialogs of attachments. The other modes (default and `--system` on one copy, `--search-actions`, `--remarkup` and `--transactions` on another), tallied with `fallback-tally.py --area Files`, add "edits without effect" (subscriptions posted to files and Herald rules: PHP still saves the object), "muting files, which PHP fails", policy explanations of hidden objects and the empty raw diffs again; those stay PHP's.
+
+| Reason (requests left to PHP) | before (fab70, `rust-port`) | after (fresh fab70, release build of 9c7a3ba643) |
+|---|---|---|
+| a transform not made yet (thumbnails: GD) | 1,416 | 1,416 |
+| a file the viewer can't see (documents of hidden files) | 421 | 0 |
+| JSON Rust didn't format, Remarkup Rust didn't render (engines on file pages) | 148 | 0 |
+| JSON documents PHP formats with a message (text which isn't JSON: JsonLint's message) | 72 | 144 |
+| files attached to other objects (`file.info`, `file.download`, `file.search` of F42 and F43, build logs' files) | 12 | 0 |
+| the upload dialog's page | 8 | 0 |
+| empty raw diffs (PHP answers 500) | 2 | 2 |
+| total on the requests both runs make | 2,079 of 10,025 | 1,562 of 10,025 |
+| new requests: detach dialogs of files visible through their repositories | - | 28 |
+| new requests: the list with `?name=` or `?createdStart=` (ngrams, PHP's date parser) | - | 8 |
+| total | 2,079 | 1,598 of 11,689 |
+
+The JSON files which went to PHP as "JSON Rust didn't format" are the text files the census asks the JSON engine of; Rust now reaches the parse and leaves PHP's message to it, hence 72 → 144 under that reason. Search form posts (12) and the advanced search (4) are all Rust's. Fallback sites of the area: 218 → 225 (the new handlers' own refusals).
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 2,340 | 479 | 2,796 | 439 |
+| admin | 2,266 | 512 | 2,781 | 413 |
+| emilio | 1,670 | 544 | 2,257 | 373 |
+| valentin | 1,670 | 544 | 2,257 | 373 |
+
+Ported:
+
+1. **Policy exceptions of Ajax requests** (`error_pages.rs`): a rejected Ajax request outside a workflow gets PHP's Ajax error (`PhabricatorAjaxRequestExceptionHandler`, ahead of the policy handler): `{"code": "PhabricatorPolicyException", "info": "[<title>] (<capability>) <rejection> // <details>"}`, the message `rejectObject()` builds. Documents of hidden files (`files/document.rs`) are now that error to the file page's Ajax and the 403 page otherwise; Diffusion's workflow dialog over them stays PHP's.
+2. **Build logs' files in Conduit** (`apps/files/src/search.rs`, `apps/harbormaster`): `file.info`, `file.download` and `file.search` check files attached to build logs through `HarbormasterBuildLogQuery`, which Harbormaster registers (`set_object_checker`).
+3. **The JSON and Remarkup engines on file pages** (`files/page.rs`): the engines' first view when selected, as the documents already drew them.
+4. **The upload dialog as a page** (`files/upload.rs`): outside a workflow, the dialog in `newPage()` under Files' crumb, and its post without files.
+5. **The search form's posts and the advanced search** (`files/search.rs`): every field read as `buildSavedQueryFromRequest()` reads it, the query saved, then the redirect to `/file/query/<key>/#R`; `/file/query/advanced/` saves the empty query or shows the form of the unnamed query `?query=` names.
+
+What stays PHP's, and why: thumbnails not made yet (GD's bytes), JSON PHP rejects with JsonLint's message (an L port for files nobody opens as JSON), the `name` constraint (ngrams) and dates PHP parses in searches, detach dialogs of files seen through repositories, the advanced search of builtin and named queries, the saved queries' editor, invalid CSRF tokens of search posts (PHP's exception page with the list's chrome), subscriptions without effect and mutes (PHP's writes and its failure), empty raw diffs (PHP's 500), storage engines other than MySQL and profile pictures (`wip/people-tail-2`).
+
+Evidence: `parity/web-writes/files-tail-2.json` (30 scenarios, admin: 28 same / 2 PHP) and `files-tail-2-alice.json` (23: 20 same / 3 PHP), `parity/writes/files-tail-2.json` and `files-tail-2-alice.json` (8 + 8 same); tests in `phab-web/tests/styles.rs` (`file_documents_dialogs_and_engines_render_in_the_phabricator_style`, `file_search_posts_and_the_advanced_search_render_in_the_phabricator_style`, the Ajax errors of projects), `apps/harbormaster/tests/harbormaster.rs` (`files_of_build_logs_follow_their_logs`).
+
 ## People and settings' tail (`wip/people-tail`)
 
 From `rust-port` 0f98da75e7. Authentication stays PHP's by rule (MFA, passwords, OAuth, one-time links, sessions, `conduit.connect`, SSH keys, API tokens, registration, login, logout); the rest of "People, settings and auth" is profiles, people lists and searches, typeaheads, `user.*` Conduit calls and the pure preference panels.
@@ -1273,6 +1312,94 @@ Evidence: `parity/ajax/projects-tail-2.json` (159 requests: the six datasources 
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1573 / 42 / 0 (1615), web-writes 2401 / 83 / 0 (2484), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 468 / 33 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, `projects-tail-2` 13 / 0 / 0 (both); on a fresh public copy anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `projects-tail-2-anonymous` 21 / 5 / 0 (every DIFFERENT is D9115's).
 
+## People and settings' tail, second pass (`wip/people-tail-2`)
+
+From `rust-port` 1e9ad0cbd9. Authentication stays PHP's by rule (MFA, passwords, OAuth, one-time links, sessions, `conduit.connect`, SSH key upload and generation, API token creation and revealing, email addresses, registration, login, logout, recovery).
+
+Census: `fallback-sweep.py --people` as alice, admin, emilio and valentin on a fresh copy, which now draws PHP's own picture form once first (so the builtin images exist, as on any install where someone opened it). The default sweep shows no People reason (`fallback-tally.py --area People`).
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| the profile picture form | 368 | 0 |
+| nginx sends it to PHP (Owner/AnyOwner/NoOwner datasources 144, browse dialogs 48, `/settings/builtin/global/`, `/settings/query/*`, `/people/invite/`, the panels nginx doesn't route: vcspassword, search, password, notifications, external, conpherence; ssh before) | 284 | 276 |
+| a workflow request (settings panels; the ssh panel's now reach Rust) | 56 | 60 |
+| people search posts which aren't form posts, `createdStart` dates, the relevance order, the logs' advanced search | 13 | 13 |
+| total (URLs) | 721 (274) | 349 (178) |
+
+A second census with seeded roles (a disabled, an unapproved user, a bot, a mailing list) found "users who can't be reached" on the profiles of disabled and unapproved users (the shared handle loader, `hovercard::load_handles` and `page_handles.rs`, 124 call sites: Shared code, not taken) and administrators' settings of bots and mailing lists.
+
+Ported:
+
+1. **The profile picture form** (`GET /people/picture/<id>/`, `people_picture.rs`) in the Phabricator style, byte for byte: the current picture, the builtin images, the default picture and the upload form, for the viewer who may edit the user (themself, administrators for bots and lists; PHP's policy exception otherwise). Left to PHP: an install where the builtin images were never written (`loadBuiltin()` writes them), external accounts with pictures, files whose visibility Rust can't tell (custom policies, transforms of files the viewer may not plainly see), workflow requests and `__` parameters. Choosing a picture other than the default and uploading stay PHP's (its image library).
+2. **"SSH Public Keys"** (`/settings/user/<name>/page/ssh/`, nginx now routes it): the list, its actions menu ("Generate Keypair" disabled as on PHP's host without `ssh-keygen`; Rust falls back if its own host has the binary) in the Phabricator style. Uploading, generating, revoking keys stay PHP's.
+3. **Administrators' settings of bots**: the SSH keys and Conduit API tokens panels in the Phabricator style, the menu as `isManagementPanel()` lists it and the username crumb; other panels of bots and mailing lists, and posts, stay PHP's. Refusals for non-administrators now name PHP's policy ("Administrators").
+4. **Panel keys Rust doesn't know** go to PHP (Rust drew the first panel; PHP draws `search` and answers 404 for others).
+
+What stays PHP's, and why: authentication (by rule); the picture choices and uploads (PHP's image library); the Owner datasources and browse dialogs (shared typeahead code, unused on Mozilla's install); settings panels as workflow requests (no page sends them); global default settings; preference panels of bots and lists for administrators (rare); dates and the relevance order in people searches (shared code); "users who can't be reached" (Shared).
+
+Evidence: `parity/web-writes/people-tail-2-alice.json` (17 scenarios: 11 same, 6 left to PHP, among them the form before PHP wrote the builtin images) and `people-tail-2.json` (admin, 12: 6 same, 6 left to PHP), 0 DIFFERENT; full `parity-all.sh` on two fresh copies: writes 1598 / 47 / 0, web-writes 2428 / 97 / 0; page-compare's `people-tail` list 13 / 0 / 0 as alice and admin, 5 / 8 / 0 as a visitor of a public install.
+
+## Differential's tail 3: what moz-phab, previews and table of contents still sent to PHP (`wip/differential-tail-3`)
+
+From `rust-port` 76f4edf1aa, on fresh copies of the dump (`cebu-20261216.sql`). `fallback-sweep.py --differential` (alice, admin, emilio, valentin) gained the calls `moz-phab submit` and `moz-phab reorg` make that the sweep didn't: a new revision (a diff, then `differential.revision.edit` with the title, summary, test plan, bug, `reviewers.set` with a `blocking()` reviewer, `update` and `parents.add`), and on existing revisions `reviewers.set`, `testPlan`, `projects.remove`, the reorganisation (`children.set` twice, `children.remove`, `parents.add`, an empty `children.set`), resign, `reviewers.remove`, abandon with `children.set`, reclaim with request review, accept, close, reopen, commandeer and back. `--ajax` and the visitors' sweep (`--viewers anonymous --no-writes` on a public copy) as before; the authors' web writes (`--write-corpus mayankleoboy1:author`, `emilio:author`) were already clean (145 and 87 same, 0 left to PHP).
+
+Before (`rust-port` 76f4edf1aa), 31,944 page requests and the writes:
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact: no page links them) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` (saved query tokens Rust doesn't evaluate) | 120 |
+| Bugzilla bug IDs of users without a BMO account (the new revisions of dump users, who have no BMO account; production users have one) | 54 |
+| "transactions not ported": moz-phab's reorganisation (`children.set` twice, `children.remove` then `children.set`) | 29 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| reviewers PHP refuses (the creations' `blocking()` reviewers with a bug BMO refuses) | 16 |
+| others (diffs without a revision 9, empty raw diffs 7, `?order=created` 4, `?limit=10` 4, abandon with a reorganisation 1, a deadlock between the census's own writes 1) | 26 |
+| total | 1,479 |
+
+Ajax (12,429 requests): 38 (D9124's inline contexts PHP fails on 32, previews of comments on drafts 6). Visitors (4,818): 586 (the forms PHP asks visitors to log in for 302, the census's view options 250, `?reviewers=` 30, others 4).
+
+What real data doesn't show: the dump has no changeset moved or copied to another directory (change types: 107 added, 801 changed, 4 deleted, one moved away, one moved here, in the same directory), while moz-phab sends renames and copies (`git diff -M -C`): every revision of Mozilla's with a file moved to another directory, a copy or a file moved to two places went to PHP ("moved and copied files"). And the revision page drew revisions with a merge conflict status (moz-extensions' `DifferentialMergeConflictStatusField`, which the worker stores on every revision updated in a checked repository) without the status row: the census's seeded revisions showed it (no dump revision has a status yet).
+
+Ported:
+
+1. **moz-phab's repeated stack transactions** (`apps/differential/src/edit.rs`, `edit/stack.rs`): later `parents` or `children` transactions of the first's edge type merge into it as `combineTransactions()` and `mergePHIDOrEdgeTransactions()` do (per operation, an empty list replaced by the next, otherwise the next's new PHIDs appended; old edges kept by the set, then the set, the adds, the removals); merged with the texts' dependencies, values which aren't PHIDs and two edge types stay PHP's.
+2. **Creation refusals with stacks and blocking reviewers** (`edit/refusals.rs`): parents and children named by revision PHIDs add no validation error (a cycle is the edge editor's exception, after validation) and `blocking(PHID-USER-…)` reviewers are users, so a creation whose bug BMO refuses gets PHP's validation errors from Rust.
+3. **Previews of comments on drafts** (`web_edit.rs`): the draft's author (the only viewer who sees it, which the revision query checks first) gets PHP's preview.
+4. **Mentions of users who can't see the revision** (`phab-remarkup/src/rules/mention.rs`, `phab-web/src/remarkup.rs`): `didMarkupText()` exiles them (`phui-tag-exiled`, the red crossed eye, its metadata before the hovercard's), checked with each user's own policy filter, in revision timelines and previews; the editor's markups and the comment history (no context object) keep the plain tag. Rust drew none before: a secure revision's comment mentioning a non-member was drawn without PHP's warning.
+5. **Files moved and copied in the table of contents** (`revision_view/contents.rs`): `newTreeVector()`, the old and new path vectors paired along `PhutilEditDistanceMatrix`'s edit string (deletions moved after the replacements which follow them), components with a missing side (`diff-path-component-old`, `-new`), the old path row; copy sources, multicopies and moves to other directories, on the revision page without a comparison and on the diff page. Comparisons stay PHP's.
+6. **Merge conflict statuses** (`revision_view/mod.rs`): a revision page with a status to show (`merge_conflict::property_view()`, PHP's conditions) goes to PHP instead of being drawn without it.
+
+Evidence: `parity/writes/differential-tail-3-alice.json` (27, 23 same and 4 left to PHP: creations refused for bugs 1003 to 1005 with blocking reviewers, parents, hidden parents and children, unknown reviewers, the valid bug; merges of `children.set`, `children.remove`, `parents.set`, adds, cycles, hidden children, with a comment and an abandon; the dependencies, monograms and two edge types PHP keeps); `parity/web-writes/draft-previews-alice.json` (9: previews on D54, a draft, with "Request Review", empty, with an inline draft, mentioning bob who can't see it, twice, an unknown name; on the secure D51) and `draft-previews.json` (admin, 2): 11 same; `seed-differential-tail-3.py` and page-compare's `differential-tail-3` list (D9301 to D9303 with files moved to other directories, deeper, shallower, renamed, copied with changes, moved to two places, a second diff; diff 9305 without a revision; their changesets and edit form).
+
+After (fresh copy, release build of the branch):
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` | 120 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| others (diffs without a revision 9, empty raw diffs 7, `?order=created` 4, `?limit=10` 4, a deadlock between the census's own writes 1) | 25 |
+| total (alice 369, admin 373, emilio 318, valentin 318, a write as carol 1) | 1,379 |
+
+The creations whose bug BMO refuses (54 and their 16 blocking reviewers), moz-phab's reorganisations (29) and the abandon with a reorganisation (1) are Rust's. Ajax: 38 → 32 (D9124's inline contexts PHP fails on). Visitors: 586, unchanged (by design or census artefacts).
+
+Sites in `fallback-sites.py`: Differential 900 → 903 ("comments on drafts" gone; new: "merge conflict statuses", which replaces a page drawn wrong, "unusual moves and copies", "edge lists PHP refuses" and "transactions not ported" for the merges PHP keeps).
+
+What stays PHP's, and why:
+
+- `?reviewers=<username>`, `?order=created`, `?limit=`: hand-made list URLs (saved raw tokens, PHP's invalid token rendering).
+- The census's view options on a GET of `/differential/changeset/`: no page sends them so.
+- Bug IDs of users without a BMO account: what BMO answers for them isn't Rust's to guess; production users have accounts.
+- `changeset.search` of diffs with a source control path, changesets of diffs without a revision, empty raw diffs: seeded or PHP failing.
+- D9124's inline contexts (PHP saves then throws).
+- Comparisons of diffs with moves (`?vs=`): the versus matching of moved changesets.
+- The merge conflict status row (`renderPropertyViewValue()`: viewer-safe values, staleness, hints): its own port.
+- Visitors: the edit forms (PHP's login page) and the search pages with saved queries.
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1636 / 53 / 0 (1689: differential-tail-3-alice 23 / 4 / 0), web-writes 2468 / 91 / 0 (2559: draft-previews-alice 9 / 0 / 0, draft-previews 2 / 0 / 0), verdicts == scenarios; page-compare on a fresh fab74: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4 (one duplicate page fewer), timelines 3 / 0 / 0, after `seed-differential-tail-3.py` differential-tail-3 alice and admin: every revision, diff and changeset page same, comparisons left to PHP; on a fresh public fab74: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229 passed / 0 failed of 2229 announced, nginx routing ok, fmt and clippy clean.
+
 ## Shared rendering, second pass: users who can't be reached (`wip/shared-tail-2`)
 
 From `rust-port` 76f4edf1aa. `wip/people-tail-2` found the top real-use fallback left in its area in shared code: "users who can't be reached", the shared handle loader (`hovercard::load_handles`, behind `PageHandles`, curtains, feeds, timelines, lists, hovercards) sending to PHP every page naming a disabled, unapproved or unverified user. The dump has none (92 users, none disabled, unapproved or unverified, no calendar invitee), so the census seeds them: `seed-shared-tail-2.py` (new) disables bob through PHP's `user.disable` (a blocking reviewer of most revisions, D3's author, a member of Build Reviewers), unapproves carol (D4, D5 and D50's author) and unverifies dave (D6 and D7's author), and mentions all three in a comment on D5.
@@ -1295,7 +1422,9 @@ Ported:
 3. **Mentions** of users who can't be reached: the violet dot (`PhabricatorMentionRemarkupRule`), beside the disabled users' grey one; users who are away stay PHP's.
 4. **Manual user links which ignored the user's state**: dashboards' and panels' authors (drawn as closed, which a user's handle never is), personal menu items' owners (disabled ones went to PHP), Diffusion identities (unapproved or unverified users drawn without their availability: a DIFFERENT once seeded), Conduit call logs' callers, and the picture item of a disabled user's profile menu (`phui-list-item-disabled`).
 
-What stays PHP's, and why: comments, fields and feed stories mentioning a disabled user ("mentions of disabled users in a context", as one-offs already were: PHP marks the mention exiled, a disabled user seeing nothing, as its markup cache holds it; before this branch the user's handle sent those pages to PHP, and a seeded D5 showed the difference); users who are away (no calendar data in the dump; their hovercards name the event, under its policy; tokens and mentions would need the availability colors); `/search/handle/` of commits, files, diffs and Herald rules (a debugging page no page links to); the edit engine's configuration pages and their policy exceptions (administrators', Transactions'); comments mentioning inactive users (Differential's editor); the settings' sessions panel's own link (`settings/`, not this branch's: an unverified viewer's sessions).
+Exiled mentions: a seeded D5 showed PHP exiling a mentioned user who can't see the revision, which Rust didn't (older than the branch: bob's handle sent the page to PHP before). `wip/differential-tail-3`, merged in, ports it for revisions' timelines and previews (`mark_exiled_users()`); the branch first sent such texts to PHP, then dropped that for differential-tail-3's port. Texts whose context object isn't a revision are already PHP's when they mention someone and the object isn't seen by every user: text panels ("mentions in a panel not everyone sees", and mentions of disabled users), and the timelines of people, projects, commits, files, Herald rules and Harbormaster objects refuse comments.
+
+What stays PHP's, and why: users who are away (no calendar data in the dump; their hovercards name the event, under its policy; tokens and mentions would need the availability colors); `/search/handle/` of commits, files, diffs and Herald rules (a debugging page no page links to); the edit engine's configuration pages and their policy exceptions (administrators', Transactions'); comments mentioning inactive users (Differential's editor); the settings' sessions panel's own link (`settings/`, not this branch's: an unverified viewer's sessions).
 
 Evidence: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (admin): the pages naming the three users (profiles, revisions, lists, the feed, Build Reviewers' members and profile, the people and commit lists, edit forms with their tokens, a search by bob, identities), their hovercards, a preview mentioning them and a comment on D2, each with `sql` making them unreachable; `parity/ajax/shared-tail-2.json` (hovercards after the seed); page-compare's `shared-tail-2` list after `seed-shared-tail-2.py`; unit tests (`hovercard.rs`, `phab-remarkup`'s mentions).
 
@@ -1362,6 +1491,8 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | csrf | 1 | a request with an invalid CSRF token (1) |
 
 ### People, settings and auth (339 sites)
+
+`wip/people-tail-2`: the profile picture form, the SSH keys panel and administrators' SSH keys and API token panels of bots are Rust's in the Phabricator style; unknown panel keys go to PHP (see its section).
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|

@@ -614,9 +614,12 @@ fn phui_tags_render_revision_references_as_object_tags() {
          phui-tag-type-object \" data-sigil=\"hovercard\" \
          data-meta=\"\x02object2:PHID-DREV-12\x02\"><span class=\"phui-tag-core-closed\"><span \
          class=\"phui-tag-core phui-tag-color-object\">D12#3</span></span></a>, <a \
-         href=\"/p/Alice/\" class=\"phui-tag-view phui-tag-type-person \" \
-         data-sigil=\"hovercard\" data-meta=\"\x021:PHID-USER-alice\x02\"><span \
-         class=\"phui-tag-core phui-tag-color-person\">@Alice</span></a>.</p>"
+         href=\"/p/Alice/\" class=\"phui-tag-view phui-tag-type-person phui-tag-icon-view \
+         phui-tag-exiled \" data-sigil=\"hovercard\" data-meta=\"\x022:^PHID-USER-alice\x02\">\
+         <span class=\"phui-tag-core phui-tag-color-person\"><span class=\"visual-only \
+         phui-icon-view phui-font-fa fa-eye-slash red\" data-meta=\"\x021:icon\x02\" \
+         aria-hidden=\"true\"></span>@Alice</span></a>.</p>",
+        "alice can't see the context object: exiled, the icon's metadata first"
     );
 }
 

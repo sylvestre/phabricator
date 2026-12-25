@@ -251,18 +251,22 @@ pub(crate) async fn document<S: WebState>(
     }
     let database = state.database();
     let candidates = files::load_by_phids(database, &[Phid::new(phid.as_str())]).await?;
-    let file = if candidates.is_empty() {
-        None
-    } else {
-        let scope = Scope::new(state, &viewer);
-        Some(
-            files::search::visible_files(&scope.request(), candidates)
+    let file = match candidates.first().cloned() {
+        None => None,
+        Some(candidate) => {
+            let scope = Scope::new(state, &viewer);
+            // `executeOne()`'s policy exception for a file the viewer
+            // can't see.
+            match files::search::visible_files(&scope.request(), candidates)
                 .await
                 .map_err(method_error)?
                 .into_iter()
                 .next()
-                .ok_or(PageError::Fallback("a file the viewer can't see"))?,
-        )
+            {
+                Some(file) => Some(file),
+                None => return Err(super::view_rejection(state, &candidate).await),
+            }
+        }
     };
     let rendered = match &file {
         None => Rendered::Error(format!(
@@ -385,7 +389,7 @@ async fn phabricator_page<S: WebState>(
 
 /// The file a rendering engine's controller loads (`PhabricatorFileQuery`
 /// with the viewer, `executeOne()`): `None` when there is none (PHP's
-/// error); files the viewer can't see (PHP's policy exception), deleted
+/// error), PHP's policy exception for a file the viewer can't see; deleted
 /// files and viewers who can't see Files are left to PHP.
 pub(crate) async fn load_for_render<S: WebState>(
     state: &S,
@@ -413,11 +417,17 @@ pub(crate) async fn load_for_render<S: WebState>(
     {
         return Err(PageError::Fallback("deleted files"));
     }
-    Ok(Some(
-        super::visible_with_logs(state, viewer, candidates)
-            .await?
-            .ok_or(PageError::Fallback("a file the viewer can't see"))?,
-    ))
+    let candidate = candidates.first().cloned();
+    match (
+        super::visible_with_logs(state, viewer, candidates).await?,
+        candidate,
+    ) {
+        (Some(file), _) => Ok(Some(file)),
+        // `executeOne()`'s policy exception: PHP's dialog, or its Ajax
+        // error to an Ajax request without a workflow.
+        (None, Some(hidden)) => Err(super::view_rejection(state, &hidden).await),
+        (None, None) => Ok(None),
+    }
 }
 
 /// `newRenderResponse()` of a file the viewer can see.

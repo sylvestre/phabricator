@@ -113,11 +113,13 @@ fn user_tag(cx: &Context<'_>, user: &MentionedUser) -> Markup {
     )
 }
 
-/// `PHUITagView` of type `person`, as PHP renders it without a context
-/// object (users who can't see the context are the caller's to refuse):
-/// a disabled user has a grey dot, one who can't be reached a violet one
-/// (users who are away are the caller's to refuse). The hovercard's
-/// metadata is the PHID between [`META_MARK`]s, which the caller numbers.
+/// `PHUITagView` of type `person`, as PHP renders it: a disabled user has
+/// a grey dot, one who can't be reached a violet one (users who are away
+/// are the caller's to refuse); a user who can't see the engine's context
+/// object (`can_view_context`) is exiled, with a red crossed eye whose
+/// `PHUIIconView` takes its metadata before the tag's. The hovercard's
+/// metadata is the PHID between [`META_MARK`]s, which the caller numbers:
+/// after the icon's (`^`, a late mark) when the tag has one.
 fn phui_tag(href: &[u8], user: &MentionedUser, name: Markup) -> Markup {
     let color: Option<&[u8]> = if user.is_disabled {
         Some(b"phui-tag-dot phui-tag-color-grey")
@@ -133,17 +135,29 @@ fn phui_tag(href: &[u8], user: &MentionedUser, name: Markup) -> Markup {
             Content::One(&Markup::default()),
         )
     });
+    let exiled = !user.can_view_context;
+    let icon = exiled.then(|| crate::rules::icon::render_phui(b"eye-slash", Some(b"red"), false));
     let core = markup::tag(
         "span",
         &[("class", Some(b"phui-tag-core phui-tag-color-person"))],
-        Content::List(&[dot, Some(name)]),
+        Content::List(&[dot, icon, Some(name)]),
     );
-    let meta = [&[META_MARK], user.phid.as_bytes(), &[META_MARK]].concat();
+    let (class, meta): (&[u8], Vec<u8>) = if exiled {
+        (
+            b"phui-tag-view phui-tag-type-person phui-tag-icon-view phui-tag-exiled ",
+            [&[META_MARK], &b"^"[..], user.phid.as_bytes(), &[META_MARK]].concat(),
+        )
+    } else {
+        (
+            b"phui-tag-view phui-tag-type-person ",
+            [&[META_MARK], user.phid.as_bytes(), &[META_MARK]].concat(),
+        )
+    };
     markup::tag(
         "a",
         &[
             ("href", Some(href)),
-            ("class", Some(b"phui-tag-view phui-tag-type-person ")),
+            ("class", Some(class)),
             ("data-sigil", Some(b"hovercard")),
             ("data-meta", Some(&meta)),
         ],

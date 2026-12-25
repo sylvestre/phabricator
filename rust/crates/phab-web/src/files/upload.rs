@@ -20,10 +20,11 @@
 //! JPEG files only, `phab_app_files::image`) and storage other than MySQL; posts
 //! of the upload form without a file, with an empty file or one larger
 //! than PHP's `upload_max_filesize` (2 MB), or which aren't plain
-//! multipart forms; the upload dialog's page outside a workflow, and
-//! files of the dialog the viewer can't see (PHP's policy exception). The
-//! dialog's form, which a workflow shows, and its error when no file was
-//! chosen are Rust's.
+//! multipart forms; the upload dialog's page in the modern style or with
+//! a query string, and files of the dialog the viewer can't see (PHP's
+//! policy exception). The dialog's form, which a workflow shows or which
+//! is a page of its own outside one (in the Phabricator style), and its
+//! error when no file was chosen are Rust's.
 //!
 //! In the Phabricator style, the upload form is PHP's page byte for byte
 //! (the file control marked "Required", the name, the view policy of a
@@ -258,6 +259,7 @@ pub(crate) async fn drop_upload<S: WebState>(
 pub(crate) async fn upload_dialog<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: crate::style::Style,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -266,16 +268,17 @@ pub(crate) async fn upload_dialog<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let path = uri.path().to_owned();
+    let page = (style, uri.query().is_some());
     let request = LoginRequest::new(method, uri, headers.clone(), &body);
     let is_form_post =
         request.is_post() && request.exists("__form__") && !request.exists("__getmethod__");
     if !is_form_post {
         // The dialog, which the remarkup toolbar's "Upload File" opens
-        // with a workflow; its page is PHP's.
-        if !crate::workflow::is_workflow(&request) {
-            return Err(PageError::Fallback("the upload dialog's page"));
-        }
+        // with a workflow, or as a page of its own.
         let dialog = upload_form_dialog(state, &path, None)?;
+        if !crate::workflow::is_workflow(&request) {
+            return dialog_page(state, &viewer, &request, page, &dialog).await;
+        }
         return crate::workflow::dialog(state, &viewer, &request, &dialog).await;
     }
     if request.nonempty_str("__dialog__").is_none() {
@@ -294,12 +297,12 @@ pub(crate) async fn upload_dialog<S: WebState>(
         .map(Phid::new)
         .collect();
     if phids.is_empty() {
-        return missing_file(state, &viewer, &request, &path).await;
+        return missing_file(state, &viewer, &request, (&path, page)).await;
     }
     let candidates = files::load_by_phids(state.database(), &phids).await?;
     let found = candidates.len();
     if found == 0 {
-        return missing_file(state, &viewer, &request, &path).await;
+        return missing_file(state, &viewer, &request, (&path, page)).await;
     }
     let scope = Scope::new(state, &viewer);
     let visible = files::search::visible_files(&scope.request(), candidates)
@@ -362,18 +365,48 @@ fn upload_form_dialog<S: WebState>(
 }
 
 /// The dialog with its error, after a post which chose no file (or files
-/// which don't exist), to a workflow; its page is PHP's.
+/// which don't exist), to a workflow or as a page.
 async fn missing_file<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
-    path: &str,
+    (path, page): (&str, (crate::style::Style, bool)),
 ) -> Result<Response, PageError> {
-    if !crate::workflow::is_ajax(request) || crate::workflow::is_quicksand(request) {
+    if crate::workflow::is_quicksand(request) {
         return Err(PageError::Fallback("the upload dialog's page"));
     }
     let dialog = upload_form_dialog(state, path, Some("You must choose a file to upload."))?;
+    if !crate::workflow::is_ajax(request) {
+        return dialog_page(state, viewer, request, page, &dialog).await;
+    }
     crate::workflow::dialog(state, viewer, request, &dialog).await
+}
+
+/// `newDialog()` outside a workflow: the dialog as a page of Files, in
+/// the Phabricator style (`page`: the style, and whether the request has a
+/// query string). The modern style, query strings and Quicksand requests
+/// are PHP's.
+async fn dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    (style, has_query): (crate::style::Style, bool),
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    if style != crate::style::Style::Phabricator
+        || has_query
+        || crate::workflow::is_quicksand(request)
+    {
+        return Err(PageError::Fallback("the upload dialog's page"));
+    }
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        request.headers(),
+        dialog,
+        (&super::FILES_DIALOG, super::files_crumbs()),
+    )
+    .await
 }
 
 /// PHP's `upload_max_filesize` on Mozilla's install: larger files are

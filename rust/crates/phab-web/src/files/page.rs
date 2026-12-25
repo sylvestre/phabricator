@@ -453,16 +453,42 @@ pub(crate) async fn render<S: WebState>(
     };
 
     let kind = Kind::of(&file, config, &data[..data.len().min(SNIPPET_LENGTH)])?;
-    // The source engine highlights text with Pygments, when it shows.
-    let source = if selected_engine(&kind, selection.engine)? == Engine::Source {
-        let (name, config, data) = (file.name.clone(), config.clone(), data.clone());
-        Some(
-            tokio::task::spawn_blocking(move || SourceText::new(&name, &data, &config, None))
-                .await
-                .map_err(|error| PageError::Internal(Box::new(error)))??,
-        )
-    } else {
-        None
+    // The source engine highlights text with Pygments, when it shows; the
+    // JSON engine formats the document and the Remarkup engine renders it
+    // when they show and the file isn't too large for them (else their
+    // message, drawn without the text).
+    let engine = selected_engine(&kind, selection.engine)?;
+    let source = match engine {
+        Engine::Source => {
+            let (name, config, data) = (file.name.clone(), config.clone(), data.clone());
+            Some(
+                tokio::task::spawn_blocking(move || SourceText::new(&name, &data, &config, None))
+                    .await
+                    .map_err(|error| PageError::Internal(Box::new(error)))??,
+            )
+        }
+        Engine::Json if engine.can_render_complete(&kind) => {
+            // `loadTextData()`, without an encoding setting.
+            let (text, message) = super::engines::text_data(&data, None)?;
+            let config = config.clone();
+            Some(
+                tokio::task::spawn_blocking(move || SourceText::json(&text, &config))
+                    .await
+                    .map_err(|error| PageError::Internal(Box::new(error)))??
+                    .with_encoding(message.as_deref()),
+            )
+        }
+        Engine::Remarkup if engine.can_render_complete(&kind) => {
+            // `phutil_utf8ize()` replaces what isn't UTF-8.
+            let text = std::str::from_utf8(&data)
+                .map_err(|_| PageError::Fallback("text which is not UTF-8"))?;
+            let html = crate::remarkup::render_phui_views(state, &viewer.user.viewer(), &[text])
+                .await?
+                .pop()
+                .unwrap_or_default();
+            Some(SourceText::remarkup(html))
+        }
+        _ => None,
     };
     let policy = view_policy(state, &file).await?;
     let dimensions = dimensions(&file)?;

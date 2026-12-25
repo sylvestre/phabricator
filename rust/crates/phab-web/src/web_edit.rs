@@ -1596,9 +1596,6 @@ async fn preview<S: WebState>(
         .await?
         .pop();
     let revision = load_revision(state, viewer, found).await?;
-    if revision.status == "draft" {
-        return Err(PageError::Fallback("comments on drafts"));
-    }
     if has_configured_forms(state).await? {
         return Err(PageError::Fallback("configured revision forms"));
     }

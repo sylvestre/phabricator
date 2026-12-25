@@ -8967,6 +8967,91 @@ members see) make users and clients still send to PHP.
   typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
   2223 announced, nginx routing ok, fmt and clippy clean.
 
+## 2026-12-25 (People and settings' tail, second pass)
+Branch `wip/people-tail-2`, from `rust-port` 1e9ad0cbd9. Census `fallback-sweep.py --people`
+(alice, admin, emilio, valentin; it now draws PHP's own picture form once first, so the builtin
+images exist as on real installs): 9152 requests, 721 left to PHP (274 URLs) → 349 (178 URLs);
+rust/FALLBACK_AUDIT.md has the table.
+
+- **The profile picture form** (`GET /people/picture/<id>/`, `people_picture.rs`) in the
+  Phabricator style: current picture, builtin images, default picture, upload form; for the user
+  themself and administrators of bots and lists. Census 368 → 0. Left to PHP: builtin images PHP
+  never wrote, external accounts with pictures, files whose visibility Rust can't tell, workflow
+  requests; choosing another picture and uploading (PHP's image library).
+- **"SSH Public Keys"** settings panel (list and actions menu, routed by nginx); upload,
+  generation and revocation stay PHP's.
+- **Administrators' settings of bots**: the SSH keys and Conduit API tokens panels, with the menu
+  of `isManagementPanel()` and the username crumb; other panels of bots and lists, posts, to PHP.
+  Non-administrators' refusal names PHP's "Administrators" policy.
+- **Unknown panel keys** go to PHP (Rust drew the first panel).
+- **Parity**: `people-tail-2-alice.json` 11 / 6 / 0 (17), `people-tail-2.json` (admin) 6 / 6 / 0
+  (12); page-compare's `people-tail` list (4 new pages) 13 / 0 / 0 as alice and admin, 5 / 8 / 0 as a
+  visitor of a public install.
+- Left to PHP: authentication (by rule), picture choices and uploads, the Owner datasources and
+  browse dialogs, settings panels as workflow requests, global default settings, preference
+  panels of bots and lists, dates and the relevance order in people searches, "users who can't
+  be reached" on disabled and unapproved users' profiles (the shared handle loader: the top real-use
+  item left, Shared code).
+- **Checks** (release build of the branch's tip): full `parity-all.sh` on two fresh copies (fab66, fab67):
+  writes 1598 / 47 / 0 (1645), web-writes 2428 / 97 / 0 (2525), verdicts == scenarios.
+  page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` `realdata` 476 / 33 / 4, `people-tail` 13 / 0 / 0 (alice and admin); on a
+  fresh public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `people-tail` as a
+  visitor 5 / 8 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed
+  (2227 announced), nginx routing ok, fmt and clippy clean.
+
+## `wip/files-tail-2`: Files, second pass (2026-12-25)
+
+Branch `wip/files-tail-2`, from `rust-port` 256c205819. `fallback-sweep.py --files` now also asks the list (builtin queries, advanced search, links' parameters, search form posts), every file's edit and delete forms and the detach dialogs. Details and tables in rust/FALLBACK_AUDIT.md, "Files' tail, second pass".
+
+- **Ported**: policy exceptions of Ajax requests outside a workflow as PHP's Ajax error (`PhabricatorAjaxRequestExceptionHandler`, `rejectObject()`'s message), so documents of hidden files are PHP's exception (Ajax error or 403 page); `file.info`, `file.download` and `file.search` of files attached to build logs (through `HarbormasterBuildLogQuery`, `set_object_checker`); the JSON and Remarkup engines on file pages; the upload dialog as a page; the file search form's posts (the query saved, then `/file/query/<key>/#R`) and `/file/query/advanced/`.
+- **Census** (on the 10,025 requests of the earlier sweep): 2,079 → 1,562 left to PHP (hidden documents 421 → 0, engines 148 → 0, build logs' files in Conduit 12 → 0, the upload dialog's page 8 → 0); with the new requests, 1,598 of 11,689. What remains: thumbnails not made yet (1,416, GD), JSON PHP rejects with JsonLint's message (144), detach dialogs of files seen through repositories (28), `?name=` and dates in searches (8), empty raw diffs (2, PHP's 500).
+- **Left to PHP**: as above, plus subscriptions without effect and mutes on files, storage other than MySQL, profile pictures.
+- New: `parity/web-writes/files-tail-2.json` (30: 28 same, 2 left to PHP), `files-tail-2-alice.json` (23: 20 same, 3 left to PHP), `parity/writes/files-tail-2.json` and `files-tail-2-alice.json` (8 + 8 same).
+- **Checks** (release build of 9c7a3ba643; later commits change only tests and docs): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1622 / 49 / 0 (1671), web-writes 2504 / 97 / 0 (2601), verdicts == scenarios. page-compare on a fresh fab70: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 484 / 33 / 4; on a fresh fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229 passed / 0 failed (2229 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Differential's tail 3: moz-phab's reorganisations, previews, moves)
+
+Branch `wip/differential-tail-3`, from `rust-port` 76f4edf1aa: a third pass on Differential, ranked
+by what moz-phab, reviewers and the revision pages still send to PHP.
+
+- **Census before** (fresh copies; `fallback-sweep.py --differential` as alice, admin, emilio and
+  valentin, now with moz-phab's creation and reorganisation, resign, commandeer, close and reopen):
+  1,479 fall back, of which the census's changeset view options 1,190, `?reviewers=<username>`
+  120, bug IDs of dump users without a BMO account 54, moz-phab's reorganisation ("transactions not
+  ported") 29, seeded diffs with a source control path 44, blocking reviewers of refused creations
+  16; Ajax 38 (D9124's contexts 32, previews on drafts 6); visitors 586 (login pages by design 302,
+  view options 250). The dump has no file moved to another directory; Mozilla's revisions have many.
+- **Ported**: later `parents`/`children` transactions of the same edge type merged as
+  `mergePHIDOrEdgeTransactions()` (moz-phab's `children.set` twice, `children.remove` then
+  `children.set`); creation refusals with stack edges and `blocking()` reviewers; previews of
+  comments on drafts; mentions of users who can't see the revision exiled as `didMarkupText()`
+  does (the crossed eye, each user's own policy check); files moved and copied to other
+  directories, copy sources and multicopies in the table of contents (`newTreeVector()` with
+  `PhutilEditDistanceMatrix`). Revision pages with a merge conflict status to show go to PHP
+  (Rust drew them without the row).
+- **Census after** (fresh copies, release build): 1,379 (the census's view options 1,190,
+  `?reviewers=` 120, seeded diffs 44, others 25: the creations, reorganisations and blocking
+  reviewers are Rust's); Ajax 32 (D9124's contexts); visitors 586, unchanged. Sites in
+  `fallback-sites.py`: Differential 900 → 903 ("comments on drafts" gone; the merge conflict
+  statuses, unusual moves and the merges PHP keeps added).
+- **Left to PHP**: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's changeset view
+  options; bug IDs of users without a BMO account; comparisons of diffs with moves; the merge
+  conflict status row; D9124's contexts; visitors' edit forms.
+- New: `parity/writes/differential-tail-3-alice.json` (27), `parity/web-writes/draft-previews-alice.json`
+  (9) and `draft-previews.json` (2), `seed-differential-tail-3.py` and page-compare's
+  `differential-tail-3` list. Fixed on the way: page-compare's `realdata` listed
+  `/home/menu/view/3/` twice.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab72,
+  fab73): writes 1636 / 53 / 0 (1689: differential-tail-3-alice 23 / 4 / 0), web-writes 2468 / 91 / 0
+  (2559: draft-previews-alice 9 / 0 / 0, draft-previews 2 / 0 / 0), verdicts == scenarios;
+  page-compare on a fresh fab74: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` realdata 484 / 32 / 4 (one duplicate page fewer), timelines 3 / 0 / 0, after
+  `seed-differential-tail-3.py` differential-tail-3 alice and admin: every revision, diff and
+  changeset page same, comparisons left to PHP; on a fresh public fab74: anonymous 61 / 0 / 0,
+  realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229
+  passed / 0 failed of 2229 announced, nginx routing ok, fmt and clippy clean.
+
 ## 2026-12-25 (Shared rendering, second pass: users who can't be reached)
 Branch `wip/shared-tail-2`, from `rust-port` 76f4edf1aa. The top real-use fallback `wip/people-tail-2`
 left in Shared code: the shared handle loader sent to PHP every page naming a disabled, unapproved
@@ -8985,7 +9070,8 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
   function tokens; the violet dot of mentions of users who can't be reached; manual user links
   which ignored the state (dashboards' authors, menu owners, the commit graph, identities, Conduit
   logs) and a disabled user's profile menu picture item.
-- **Left to PHP**: texts mentioning a disabled user (PHP marks the mention exiled), users who are away (calendar; none in the dump), `/search/handle/` of commits,
+- **After the independent review**: "no-email" kept as PHP's `isResponsive()` (the address counts whatever the configuration); exiled mentions on revisions are `wip/differential-tail-3`'s (merged in); texts with another context object are PHP's when they mention someone the object may hide from.
+- **Left to PHP**: users who are away (calendar; none in the dump), `/search/handle/` of commits,
   files, diffs and Herald rules, the edit engine's configuration pages, comments mentioning inactive
   users.
 - New: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (pages, hovercards,

@@ -1,0 +1,794 @@
+[
+ {
+  "name": "moz-phab: alice creates on top of D1 for bug 1003 (BMO: not visible, PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a blocking reviewer for bug 1003 (PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a blocking reviewer on top of D1 for bug 1004 (BMO: 404, PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1004 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1004"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab --wip: alice creates on top of D1 for bug 1005 (BMO: 500, PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1005 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1005"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    },
+    {
+     "type": "plan-changes",
+     "value": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with herself as a blocking reviewer for bug 1003 (two errors)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-smtgbo5evsea6efnaz7m)",
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a blocking reviewer who doesn't exist for bug 1003",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-doesnotexist0000000)",
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with bob blocking twice for bug 1003",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates on top of D1 and D4, hidden, for bug 1003 (PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk",
+      "PHID-DREV-jdmyrhgge3owijdnl6yr"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a child for bug 1003 (PHP refuses)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-orbemvi5xp6tosip2pss"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a blocking reviewer on top of D1 for bug 1002 (BMO: visible)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1002 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1002"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates with a monogram parent for bug 1003 (left to PHP: edge exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": "Bug 1003 - Alice change r?bob!"
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "D1"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab: alice creates without a title for bug 1003 (three errors)",
+  "method": "differential.revision.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "title",
+     "value": ""
+    },
+    {
+     "type": "summary",
+     "value": ""
+    },
+    {
+     "type": "testPlan",
+     "value": "Ran the contract."
+    },
+    {
+     "type": "reviewers.set",
+     "value": [
+      "blocking(PHID-USER-gjsswwcaxvzc2p3qhkkk)",
+      "PHID-USER-qtho2qargwhzuh5wzjaj"
+     ]
+    },
+    {
+     "type": "bugzilla.bug-id",
+     "value": "1003"
+    },
+    {
+     "type": "update",
+     "value": "PHID-DIFF-paritymozphab11"
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab reorg: D1's children set to none then to D2, which it has (no effect)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab reorg: D1's children set to none then to D52",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-orbemvi5xp6tosip2pss"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab reorg: D1 loses its child D2 then gets the child D53",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "transactions": [
+    {
+     "type": "children.remove",
+     "value": [
+      "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+     ]
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's children set to D53 then to none (the first set stays)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    },
+    {
+     "type": "children.set",
+     "value": []
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's children set to D53 then to D54 (both)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-6jeocacn4a5nmaiqtulz",
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's parents set to D1 then to D53 (both)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "parents.set",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    },
+    {
+     "type": "parents.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab reorg --force: abandon D52, unlink then link its child D53",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "abandon",
+     "value": true
+    },
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "moz-phab reorg: D2's children set to none then to its parent D1: a cycle",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-pw4eh5zhfr66pkgngvgf",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52 gets the child D53 then the child D54",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.add",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    },
+    {
+     "type": "children.add",
+     "value": [
+      "PHID-DREV-6jeocacn4a5nmaiqtulz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52 gets the parent D1 then loses it (no effect)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    },
+    {
+     "type": "parents.remove",
+     "value": [
+      "PHID-DREV-edjtusnk22iepdwjfktk"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's children set to D53 then to D4, hidden from alice",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-jdmyrhgge3owijdnl6yr"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D1's children set to none then to D52, with a comment",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-edjtusnk22iepdwjfktk",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "PHID-DREV-orbemvi5xp6tosip2pss"
+     ]
+    },
+    {
+     "type": "comment",
+     "value": "Reorganised the stack."
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's parents added twice while its summary depends on D1 (left to PHP)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "summary",
+     "value": "Depends on D1."
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-5a5mfyntpvcrnjmw25bz"
+     ]
+    },
+    {
+     "type": "parents.add",
+     "value": [
+      "PHID-DREV-6jeocacn4a5nmaiqtulz"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's children set to none then to D53 by monogram (left to PHP: edge exception)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "children.set",
+     "value": [
+      "D53"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "D52's children and parents set to none (left to PHP: two edge types)",
+  "method": "differential.revision.edit",
+  "params": {
+   "objectIdentifier": "PHID-DREV-orbemvi5xp6tosip2pss",
+   "transactions": [
+    {
+     "type": "children.set",
+     "value": []
+    },
+    {
+     "type": "parents.set",
+     "value": []
+    }
+   ]
+  }
+ }
+]

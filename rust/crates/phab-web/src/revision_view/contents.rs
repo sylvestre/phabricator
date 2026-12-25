@@ -33,19 +33,20 @@ pub(crate) async fn load_changesets<S: WebState>(
 }
 
 /// [`load_changesets`] for a page that shows moves within a directory
-/// (`/differential/diff/<id>/`): see [`is_simple_move`].
+/// (`/differential/diff/<id>/` and the revision page without a comparison):
+/// see [`is_drawn_move`].
 pub(crate) async fn load_changesets_with_moves<S: WebState>(
     state: &S,
     diff: i64,
 ) -> Result<Vec<Changeset>, PageError> {
-    load_changesets_with(state, diff, Moves::WithinDirectory).await
+    load_changesets_with(state, diff, Moves::Drawn).await
 }
 
 /// Which moves a page draws like PHP.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Moves {
     Refused,
-    WithinDirectory,
+    Drawn,
 }
 
 async fn load_changesets_with<S: WebState>(
@@ -64,9 +65,11 @@ async fn load_changesets_with<S: WebState>(
             changeset.change_type,
             ChangeType::Add | ChangeType::Change | ChangeType::Delete
         ) && renamed_from(changeset).is_none();
-        let drawn = moves == Moves::WithinDirectory && is_simple_move(changeset);
-        if !simple && !drawn {
+        if !simple && moves == Moves::Refused {
             return Err(PageError::Fallback("moved and copied files"));
+        }
+        if !simple && !is_drawn_move(changeset) {
+            return Err(PageError::Fallback("unusual moves and copies"));
         }
     }
     Ok(changesets)
@@ -80,57 +83,121 @@ fn renamed_from(changeset: &Changeset) -> Option<&str> {
         .filter(|old| !old.is_empty() && *old != changeset.filename)
 }
 
-/// A move's old location, or a move or copy's new location in the old
-/// path's directory: the table of contents' path vector pairs only the
-/// file names (`newTreeVector()`, whose edit string is then a single
-/// substitution at the end). Moves across directories, the sources of
-/// copies and multiple copies go to PHP.
-fn is_simple_move(changeset: &Changeset) -> bool {
-    match changeset.change_type {
-        ChangeType::MoveAway => renamed_from(changeset).is_none(),
-        ChangeType::MoveHere | ChangeType::CopyHere => renamed_from(changeset).is_some_and(|old| {
-            let old = old.trim_matches('/');
-            let new = changeset.filename.trim_matches('/');
-            match (old.rsplit_once('/'), new.rsplit_once('/')) {
-                (None, None) => true,
-                (Some((old_dir, _)), Some((new_dir, _))) => old_dir == new_dir,
-                _ => false,
-            }
-        }),
-        _ => false,
-    }
+/// A move or a copy as the table of contents draws it: the sources
+/// (moved away, copied away, copied then deleted) and the destinations
+/// (moved or copied here) of a path. Other change types with an old path
+/// go to PHP.
+fn is_drawn_move(changeset: &Changeset) -> bool {
+    matches!(
+        changeset.change_type,
+        ChangeType::MoveAway
+            | ChangeType::CopyAway
+            | ChangeType::Multicopy
+            | ChangeType::MoveHere
+            | ChangeType::CopyHere
+    )
 }
 
 /// A path component of the table of contents (`newScalarComponent()`,
-/// `newPairComponent()`): a name, or a file's old and new names.
+/// `newPairComponent()`): a name, or a component's old and new names,
+/// either of which may be missing.
 #[derive(Clone)]
 enum Component {
     Scalar(String),
-    Pair(String, String),
+    Pair(Option<String>, Option<String>),
+}
+
+/// `explode('/', trim($path, '/'))`.
+fn path_vector(path: &str) -> Vec<String> {
+    path.trim_matches('/')
+        .split('/')
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The path vector of a changeset in the table of contents
-/// (`newTreeVector()`), for the moves [`is_simple_move`] accepts.
+/// (`newTreeVector()` of `getOldStatePathVector()` and
+/// `getNewStatePathVector()`): its path's components, or, when its old
+/// and new paths differ, their edit sequence (`PhutilEditDistanceMatrix`,
+/// deletions moved after the replacements which follow them), as pairs.
 fn tree_vector(changeset: &Changeset) -> Vec<Component> {
-    let new: Vec<&str> = changeset.filename.trim_matches('/').split('/').collect();
-    let Some(old) = renamed_from(changeset).filter(|_| changeset.has_new_state()) else {
-        return new
-            .into_iter()
-            .map(|part| Component::Scalar(part.to_owned()))
-            .collect();
+    let old_path = changeset
+        .old_file
+        .as_deref()
+        .filter(|old| !old.is_empty())
+        .unwrap_or(&changeset.filename);
+    let old = (!old_path.is_empty()).then(|| path_vector(old_path));
+    let new = changeset
+        .has_new_state()
+        .then(|| path_vector(&changeset.filename));
+    let scalars = |vector: Vec<String>| vector.into_iter().map(Component::Scalar).collect();
+    let (old, new) = match (old, new) {
+        (None, None) => return Vec::new(),
+        (None, Some(vector)) | (Some(vector), None) => return scalars(vector),
+        (Some(old), Some(new)) if old == new => return scalars(new),
+        (Some(old), Some(new)) => (old, new),
     };
-    let old: Vec<&str> = old.trim_matches('/').split('/').collect();
-    let last = new.len() - 1;
-    new.iter()
-        .enumerate()
-        .map(|(index, part)| {
-            if index == last && old[index] != *part {
-                Component::Pair(old[index].to_owned(), (*part).to_owned())
-            } else {
-                Component::Scalar((*part).to_owned())
+    let edits = phab_diff::edit_distance::EditDistance::new(
+        phab_diff::edit_distance::Costs::default(),
+        &old,
+        &new,
+    )
+    .edit_string();
+    // `preg_replace('/(d+)(x+)/', '\2\1', $edits)`.
+    let edits = move_deletions(&edits);
+    let pair = |u: Option<&String>, v: Option<&String>| match (u, v) {
+        (Some(u), Some(v)) if u == v => Component::Scalar(u.clone()),
+        (u, v) => Component::Pair(u.cloned(), v.cloned()),
+    };
+    let (mut old_cursor, mut new_cursor) = (0, 0);
+    let mut vector = Vec::new();
+    for operation in edits.bytes() {
+        match operation {
+            b'i' => {
+                vector.push(pair(None, new.get(new_cursor)));
+                new_cursor += 1;
             }
-        })
-        .collect()
+            b'd' => {
+                vector.push(pair(old.get(old_cursor), None));
+                old_cursor += 1;
+            }
+            _ => {
+                vector.push(pair(old.get(old_cursor), new.get(new_cursor)));
+                old_cursor += 1;
+                new_cursor += 1;
+            }
+        }
+    }
+    vector
+}
+
+/// `preg_replace('/(d+)(x+)/', '\2\1', $edits)`: each run of deletions
+/// directly followed by replacements moves after them, left to right.
+fn move_deletions(edits: &str) -> String {
+    let bytes = edits.as_bytes();
+    let mut out = String::with_capacity(edits.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'd' {
+            let deletions = bytes[at..].iter().take_while(|byte| **byte == b'd').count();
+            let replacements = bytes[at + deletions..]
+                .iter()
+                .take_while(|byte| **byte == b'x')
+                .count();
+            if replacements > 0 {
+                out.push_str(&"x".repeat(replacements));
+                out.push_str(&"d".repeat(deletions));
+                at += deletions + replacements;
+                continue;
+            }
+            out.push_str(&"d".repeat(deletions));
+            at += deletions;
+            continue;
+        }
+        out.push(char::from(bytes[at]));
+        at += 1;
+    }
+    out
 }
 
 impl Component {
@@ -138,7 +205,19 @@ impl Component {
     fn key(&self) -> String {
         match self {
             Self::Scalar(name) => format!("path({name})"),
-            Self::Pair(old, new) => format!("pair({old} > {new})"),
+            Self::Pair(old, new) => format!(
+                "pair({} > {})",
+                old.as_deref().unwrap_or_default(),
+                new.as_deref().unwrap_or_default()
+            ),
+        }
+    }
+
+    /// The old and new names.
+    fn sides(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Scalar(name) => (Some(name), Some(name)),
+            Self::Pair(old, new) => (old.as_deref(), new.as_deref()),
         }
     }
 }
@@ -386,11 +465,12 @@ pub(crate) fn table_of_contents(
     let mut tree = Tree::new(&vectors);
     let mut list = Vec::new();
     tree.display_list(0, &mut list);
-    // The nodes of the changesets.
+    // The nodes of the changesets (`$item_map`: the last changeset of a
+    // vector).
     let item_of = |tree: &Tree, node: usize| -> Option<usize> {
         vectors
             .iter()
-            .position(|vector| *vector == tree.nodes[node].vector)
+            .rposition(|vector| *vector == tree.nodes[node].vector)
     };
     for node in list.clone() {
         if let Some(item) = item_of(&tree, node)
@@ -417,38 +497,41 @@ pub(crate) fn table_of_contents(
         };
         let mut cells = phutil_tag("td", &Attrs::new(), Some(&icon));
         let mut old_cells = phutil_tag("td", &Attrs::new(), Some(&move_icon));
-        let mut is_simple = true;
-        let final_index = display.len().saturating_sub(1);
-        for (index, key) in display.iter().enumerate() {
-            let (name, class) = match components.get(key) {
-                Some(Component::Pair(old, new)) => {
-                    is_simple = false;
-                    // Both names are set: the old one is a file's.
-                    let old = if index == final_index && !is_dir {
-                        escape(old)
-                    } else {
-                        escape(&format!("{old}/"))
-                    };
-                    old_cells.push_str(&phutil_tag(
-                        "td",
-                        &Attrs::new(),
-                        Some(&div("diff-path-component-old", &old)),
-                    ));
-                    (new.as_str(), "diff-path-component-new")
-                }
-                Some(Component::Scalar(name)) => (name.as_str(), ""),
-                None => (key.as_str(), ""),
+        let sides: Vec<(Option<&str>, Option<&str>)> = display
+            .iter()
+            .map(|key| match components.get(key) {
+                Some(component) => component.sides(),
+                None => (Some(key.as_str()), Some(key.as_str())),
+            })
+            .collect();
+        let is_simple = display
+            .iter()
+            .all(|key| !matches!(components.get(key), Some(Component::Pair(..))));
+        // The last components with an old name and with a new one.
+        let last_old = sides.iter().rposition(|(old, _)| old.is_some());
+        let last_new = sides.iter().rposition(|(_, new)| new.is_some());
+        for (index, (old, new)) in sides.iter().copied().enumerate() {
+            let (old_class, new_class) = match (old, new) {
+                (old, new) if old == new => ("", ""),
+                (None, _) => ("", "diff-path-component-new"),
+                (_, None) => ("diff-path-component-old", ""),
+                _ => ("diff-path-component-old", "diff-path-component-new"),
             };
-            if class.is_empty() {
-                let old = if index == final_index && !is_dir {
-                    escape(name)
+            let old_content = old.map_or_else(String::new, |old| {
+                if Some(index) == last_old && !is_dir {
+                    escape(old)
                 } else {
-                    escape(&format!("{name}/"))
-                };
-                old_cells.push_str(&phutil_tag("td", &Attrs::new(), Some(&div("", &old))));
-            }
-            let content = match item {
-                Some(item) if index == final_index => {
+                    escape(&format!("{old}/"))
+                }
+            });
+            old_cells.push_str(&phutil_tag(
+                "td",
+                &Attrs::new(),
+                Some(&div(old_class, &old_content)),
+            ));
+            let new_content = match (new, item) {
+                (None, _) => String::new(),
+                (Some(_), Some(item)) if Some(index) == last_new => {
                     let anchor = anchor_name(&changesets[item]);
                     // `basename()`: a directory's trailing slash goes.
                     let base = php_basename(&changesets[item].display_filename()).to_owned();
@@ -462,13 +545,13 @@ pub(crate) fn table_of_contents(
                         Some(&escape(&base)),
                     )
                 }
-                _ if index == final_index && !is_dir => escape(name),
-                _ => escape(&format!("{name}/")),
+                (Some(new), _) if Some(index) == last_new && !is_dir => escape(new),
+                (Some(new), _) => escape(&format!("{new}/")),
             };
             cells.push_str(&phutil_tag(
                 "td",
                 &Attrs::new(),
-                Some(&div(class, &content)),
+                Some(&div(new_class, &new_content)),
             ));
         }
         let mut row = phutil_tag(
@@ -1704,24 +1787,69 @@ mod tests {
     }
 
     #[test]
-    fn only_moves_within_a_directory_are_simple() {
-        for (change, old, new, simple) in [
+    fn moves_and_copies_are_drawn() {
+        for (change, old, new, drawn) in [
             (ChangeType::MoveAway, None, "old.txt", true),
             (ChangeType::MoveHere, Some("old.txt"), "renamed.txt", true),
             (ChangeType::CopyHere, Some("src/a.c"), "src/b.c", true),
-            (ChangeType::MoveHere, Some("lib/a.c"), "src/a.c", false),
-            (ChangeType::MoveHere, Some("a.c"), "src/a.c", false),
-            (ChangeType::MoveHere, None, "a.c", false),
-            (ChangeType::CopyAway, None, "a.c", false),
-            (ChangeType::Multicopy, None, "a.c", false),
+            (ChangeType::MoveHere, Some("lib/a.c"), "src/a.c", true),
+            (ChangeType::CopyAway, None, "a.c", true),
+            (ChangeType::Multicopy, None, "a.c", true),
             (ChangeType::Change, Some("a.c"), "b.c", false),
         ] {
             assert_eq!(
-                is_simple_move(&changeset(1, (change, old), new)),
-                simple,
+                is_drawn_move(&changeset(1, (change, old), new)),
+                drawn,
                 "{change:?} {old:?} {new}"
             );
         }
+    }
+
+    fn keys(changeset: &Changeset) -> Vec<String> {
+        tree_vector(changeset).iter().map(Component::key).collect()
+    }
+
+    #[test]
+    fn tree_vectors_pair_the_edit_sequence() {
+        // A move to another directory: the directory is replaced.
+        let moved = changeset(
+            1,
+            (ChangeType::MoveHere, Some("dom/old/a.cpp")),
+            "dom/new/a.cpp",
+        );
+        assert_eq!(
+            keys(&moved),
+            ["path(dom)", "pair(old > new)", "path(a.cpp)"]
+        );
+        // Deeper: an inserted directory.
+        let deeper = changeset(
+            1,
+            (ChangeType::MoveHere, Some("dom/a.cpp")),
+            "dom/base/a.cpp",
+        );
+        assert_eq!(keys(&deeper), ["path(dom)", "pair( > base)", "path(a.cpp)"]);
+        // Shallower: a deleted directory.
+        let shallower = changeset(
+            1,
+            (ChangeType::CopyHere, Some("dom/base/a.cpp")),
+            "dom/a.cpp",
+        );
+        assert_eq!(
+            keys(&shallower),
+            ["path(dom)", "pair(base > )", "path(a.cpp)"]
+        );
+        // Deletions before replacements move after them.
+        let renamed = changeset(1, (ChangeType::MoveHere, Some("a/b/c/x.h")), "a/y.h");
+        assert_eq!(
+            keys(&renamed),
+            ["path(a)", "pair(b > y.h)", "pair(c > )", "pair(x.h > )"]
+        );
+        assert_eq!(move_deletions("sddxxsdi"), "sxxddsdi");
+        // Sources: the old path alone.
+        let away = changeset(1, (ChangeType::MoveAway, None), "src/old.txt");
+        assert_eq!(keys(&away), ["path(src)", "path(old.txt)"]);
+        let copied = changeset(1, (ChangeType::CopyAway, None), "src/old.txt");
+        assert_eq!(keys(&copied), ["path(src)", "path(old.txt)"]);
     }
 
     #[test]

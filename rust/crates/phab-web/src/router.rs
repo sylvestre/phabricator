@@ -471,8 +471,14 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
 /// Files: pages, lists and data.
 fn file_routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
-        .route("/file/", routing::get(files::list::<S>))
-        .route("/file/query/{key}/", routing::get(files::query::<S>))
+        .route(
+            "/file/",
+            routing::get(files::list::<S>).post(files::list_post::<S>),
+        )
+        .route(
+            "/file/query/{key}/",
+            routing::get(files::query::<S>).post(files::query_post::<S>),
+        )
         .route("/file/info/{phid}/", routing::get(files::info::<S>))
         .route("/file/view/{id}/", routing::get(files::view::<S>))
         .route(
