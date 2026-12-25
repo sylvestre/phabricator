@@ -408,6 +408,26 @@ async fn error_pages_render_in_both_styles() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
+    // Its policy explanations: the same exception, which
+    // `PhabricatorObjectQuery` raises in the policy controller, whatever
+    // the capability (`wip/projects-tail-2`).
+    for capability in ["view", "edit", "join", "nope"] {
+        let path = format!("/policy/explain/PHID-PROJ-secret/{capability}/");
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        for expected in [
+            "<title>You Shall Not Pass: Restricted Project</title>",
+            r#"<li class="remarkup-list-item">By default, no one can take this action.</li>"#,
+            r#"<li class="remarkup-list-item">Members of a project can always view it.</li></ul></div>"#,
+        ] {
+            assert!(page.contains(expected), "{path}: {expected}\n{page}");
+        }
+        assert!(
+            !page.contains(r#"<a href="/project/" class="phui-crumb-view"#),
+            "{page}"
+        );
+    }
     // `phabricator.serious-business`.
     let response = get_configured(
         &test_db,
@@ -11650,6 +11670,27 @@ async fn logged_out_visitors_get_the_login_page() {
             "/project/members/1/",
             Some("1700000000%2C%2Fproject%2Fmembers%2F1%2F"),
         ),
+        // The project forms and dialogs (`wip/projects-tail-2`).
+        (
+            "/project/edit/1/",
+            Some("1700000000%2C%2Fproject%2Fedit%2F1%2F"),
+        ),
+        (
+            "/project/members/1/add/",
+            Some("1700000000%2C%2Fproject%2Fmembers%2F1%2Fadd%2F"),
+        ),
+        (
+            "/project/update/1/join/",
+            Some("1700000000%2C%2Fproject%2Fupdate%2F1%2Fjoin%2F"),
+        ),
+        (
+            "/project/watch/9/",
+            Some("1700000000%2C%2Fproject%2Fwatch%2F9%2F"),
+        ),
+        (
+            "/project/archive/1/",
+            Some("1700000000%2C%2Fproject%2Farchive%2F1%2F"),
+        ),
         ("/mail/", Some("1700000000%2C%2Fmail%2F")),
         (
             "/diffusion/identity/",
@@ -11728,6 +11769,9 @@ async fn logged_out_visitors_get_the_login_page() {
         "/project/view/1/",
         "/feed/123/",
         "/people/",
+        // Public, but its capability's exception is a login page without
+        // `next_uri`: PHP's.
+        "/project/lock/1/",
     ] {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");

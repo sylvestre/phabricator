@@ -11,6 +11,6 @@
   {"name": "the hovercard of project secure-revision", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-ny4vv46ou3q6czrebiig"}}}},
   {"name": "the hovercards of two reviewer groups, in metadata block 7", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "__metablock__": "7", "cards": {"0": {"objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek"}, "1": {"objectPHID": "PHID-PROJ-xypkujtain6izjysyiha"}}}},
   {"name": "the hovercards of bob, D1 and project bmo-core-security", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}"}, "1": {"objectPHID": "{D1}"}, "2": {"objectPHID": "PHID-PROJ-cvurjiwfvh756mv2vhvi"}}}},
-  {"name": "the hovercard of a project only its members see (left to PHP: its view policy)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-j3yuddryzkdl7b777uln"}}}},
+  {"name": "the hovercard of a project only the members of secure-revision see (its view policy names that project, wip/projects-tail-2)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-j3yuddryzkdl7b777uln"}}}},
   {"name": "the hovercard of an unknown project (left to PHP)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-PROJ-doesnotexist00000000"}}}}
 ]

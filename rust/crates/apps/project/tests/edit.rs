@@ -633,11 +633,7 @@ async fn leaves_the_rest_to_php() {
                 ]),
             ),
         ),
-        // Projects the viewer can't see, or edit.
-        (
-            "project.edit",
-            edit(json!(3), json!([{"type": "name", "value": "Seen"}])),
-        ),
+        // Projects the viewer can't edit.
         (
             "project.edit",
             edit(json!(2), json!([{"type": "color", "value": "blue"}])),
@@ -681,6 +677,21 @@ async fn leaves_the_rest_to_php() {
                 Response::Fallback(_)
             ),
             "{method} {params}"
+        );
+    }
+    // A project the viewer can't see: the policy exception
+    // `executeOne()` raises, before any transaction is read, by ID or PHID.
+    for identifier in [json!(3), json!("PHID-PROJ-hidden")] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                edit(identifier, json!([{"type": "name", "value": "Seen"}]))
+            )
+            .await,
+            "[You Shall Not Pass: Restricted Project] (Can View) You do not have permission to \
+             view this object. // Administrators can take this action. Members of a project can \
+             always view it."
         );
     }
     // Taken and invalid hashtags, values of other types: PHP's errors.

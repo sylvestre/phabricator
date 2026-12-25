@@ -344,10 +344,13 @@ struct ProjectFacts {
     /// The icon and its name (`getDisplayIconIcon()`, `getDisplayIconName()`).
     icon: (String, String),
     image_uri: String,
+    /// The view policy's icon and short name (`renderPolicyProperty()`):
+    /// a global policy's, or the project's of a project policy.
+    policy: (String, String),
 }
 
 /// `PhabricatorProjectCardView` in its hovercard.
-fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<String, PageError> {
+fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> String {
     use crate::phui::TagView;
     use crate::phui::views::{Header, Tag};
 
@@ -355,10 +358,7 @@ fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<Strin
     resources.require("phui-hovercard-view-css");
     resources.require("project-card-view-css");
     // `PHUIHeaderView::setPolicyObject()`: the view policy's icon and name.
-    let (policy_icon, policy_name) = match project.view_policy.as_str() {
-        "users" => ("fa-users", "All Users"),
-        _ => return Err(PageError::Fallback("view policies Rust can't describe")),
-    };
+    let (policy_icon, policy_name) = &facts.policy;
     let (status_icon, status_color, status_name) = if project.is_archived() {
         ("fa-ban", "red", "Archived")
     } else {
@@ -384,21 +384,21 @@ fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<Strin
         }),
         policy: Some((
             project.phid.as_str().to_owned(),
-            policy_icon.to_owned(),
-            policy_name.to_owned(),
+            policy_icon.clone(),
+            policy_name.clone(),
         )),
         image: Some((facts.image_uri.clone(), None)),
         ..Header::new(facts.name.clone())
     }
     .render(resources);
-    Ok(format!(
+    format!(
         concat!(
             r#"<div class="phui-hovercard-wrapper "><div class="project-card-view project-card-{color} ">"#,
             r#"<div class="project-card-inner">{header}</div></div></div>"#,
         ),
         color = escape(&project.color),
         header = header,
-    ))
+    )
 }
 
 /// The projects of `phids` the viewer sees, with what their cards show;
@@ -438,12 +438,18 @@ async fn load_projects<S: WebState>(
             .get(&project.phid)
             .cloned()
             .ok_or(PageError::Fallback("a project image Rust can't find"))?;
+        // A project policy names a project the viewer sees, with its icon,
+        // as the profile's header does.
+        let policy = crate::project_profile::project_policy(state, viewer, &project.view_policy)
+            .await?
+            .ok_or(PageError::Fallback("view policies Rust can't describe"))?;
         facts.insert(
             project.phid.clone(),
             ProjectFacts {
                 name: project.display_name(graph.parent(project)),
                 icon: (icon, icon_name),
                 image_uri,
+                policy: (policy.icon, policy.name),
                 project: project.clone(),
             },
         );
@@ -1101,7 +1107,7 @@ pub(crate) async fn hovercards<S: WebState>(
         } else if let Some(facts) = revisions.get(&card.phid) {
             revision_card(&mut resources, facts, &handles)?
         } else if let Some(facts) = projects.get(&card.phid) {
-            project_card(&mut resources, facts)?
+            project_card(&mut resources, facts)
         } else if let Some(handle) = plain.get(&card.phid) {
             plain_card(&mut resources, handle)
         } else {

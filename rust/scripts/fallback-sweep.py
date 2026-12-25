@@ -823,9 +823,16 @@ def project_requests():
     configuration), phase `write` their posts, in an order which leaves
     each viewer's memberships as they were (join then leave, watch then
     unwatch, silence twice, archive then activate, the edit form posted
-    unchanged), and phase `conduit` the `project.search`, `project.query`
-    and `project.edit` calls of arc, moz-phab, Lando and BMO."""
+    unchanged, a user who is no viewer added and removed as a member, as
+    a form and as a dialog, the viewer's own watch removed, the
+    membership locked then unlocked), and phase `conduit` the
+    `project.search`, `project.query` and `project.edit` calls of arc,
+    moz-phab, Lando and BMO, with orders, cursors and builtin queries."""
     requests = []
+    # A user who is no viewer's: added to each project and removed again.
+    (outsider,) = query(
+        "SELECT phid FROM phabricator_user.user WHERE isDisabled = 0 AND isSystemAgent = 0 "
+        "AND userName NOT IN ('alice', 'admin', 'emilio', 'valentin') ORDER BY id LIMIT 1")[0]
     projects = query(
         "SELECT p.id, p.phid, p.name, p.icon, p.color, p.viewPolicy, p.editPolicy, "
         "p.joinPolicy, p.status, "
@@ -903,6 +910,22 @@ def project_requests():
             ("edit description", f"/project/edit/{pid}/", {
                 **edited, "std:project:internal:description": text.replace("\n", "\r\n")}),
         ]
+        # Members added and removed, a watcher removed, the membership
+        # locked and unlocked (`wip/projects-tail-2`).
+        writes += [
+            ("add member", f"/project/members/{pid}/add/",
+             {"__form__": "1", "memberPHIDs[0]": outsider}),
+            ("remove member", f"/project/members/{pid}/remove/",
+             {"__form__": "1", "phid": outsider}),
+            ("add member", f"/project/members/{pid}/add/",
+             {**dialog, "memberPHIDs[0]": outsider}),
+            ("remove member", f"/project/members/{pid}/remove/",
+             {**dialog, "phid": outsider}),
+            ("watch", f"/project/watch/{pid}/", dialog),
+            ("remove watcher", f"/project/watchers/{pid}/remove/", "self"),
+            ("lock", f"/project/lock/{pid}/", dialog),
+            ("lock", f"/project/lock/{pid}/", dialog),
+        ]
         requests += [("write", f"{kind} post", path, data) for kind, path, data in writes]
     requests = [("read", kind, path, data) for kind, path, data in read] + requests
     slugs = [slug for (slug,) in query(
@@ -933,6 +956,24 @@ def project_requests():
         ("project.query phids", "project.query", {"phids": phids[:5]}),
         ("project.query names", "project.query", {"names": ["secure-revision"]}),
         ("project.query members", "project.query", {"members": ["PHID-USER-none"]}),
+        ("project.search ids", "project.search", {"constraints": {"ids": [1, 2, 3]}}),
+        ("project.search order name", "project.search", {"order": "name"}),
+        ("project.search order newest", "project.search", {"order": "newest"}),
+        ("project.search order oldest", "project.search", {"order": "oldest"}),
+        ("project.search order vector", "project.search", {"order": ["name"]}),
+        ("project.search after", "project.search", {"limit": 5, "after": "5"}),
+        ("project.search before", "project.search", {"limit": 5, "before": "30"}),
+        ("project.search all key", "project.search", {"queryKey": "all"}),
+        ("project.search watching", "project.search", {"queryKey": "watching"}),
+        ("project.search depth", "project.search", {"constraints": {"maxDepth": 0}}),
+        ("project.search parents", "project.search", {"constraints": {"parents": phids[:2]}}),
+        ("project.search ancestors c", "project.search",
+         {"constraints": {"ancestors": phids[:2]}}),
+        ("project.search slug and member", "project.search",
+         {"constraints": {"slugs": slugs[:2]}, "attachments": {"members": True,
+                                                              "watchers": True}}),
+        ("project.query status", "project.query", {"status": "status-active"}),
+        ("project.query limit", "project.query", {"limit": 5, "offset": 5}),
     ]
     users = [u for (u,) in query(
         "SELECT phid FROM phabricator_user.user WHERE isDisabled = 0 AND isSystemAgent = 0 "
@@ -976,6 +1017,8 @@ def ask_projects(viewers, minted, jobs):
               for viewer in viewers}
     listed = project_requests()
     results = []
+    # The viewers' PHIDs, for the removal of their own watch (`"self"`).
+    phids = dict(query("SELECT userName, phid FROM phabricator_user.user"))
 
     def run(batch, jobs):
         asks, shown = [], []
@@ -994,6 +1037,9 @@ def ask_projects(viewers, minted, jobs):
                 asks.append((path, minted[viewer]))
                 shown.append((viewer, kind, path))
                 continue
+            if data == "self":
+                data = {"__wflow__": "true", "__dialog__": "1", "ajax": True,
+                        "phid": phids.get(viewer, "")}
             fields = {"__wflow__": "true", "ajax": True} if data == "workflow" else dict(data)
             ajax = fields.pop("ajax", False)
             body = {**({"__ajax__": "true", "__metablock__": "1"} if ajax else {}), **fields,

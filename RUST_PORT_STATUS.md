@@ -8924,3 +8924,45 @@ Branch `wip/feed-tail-2`, from `rust-port` c9d7051941. The dump alone leaves 21 
 - New: `parity/web-writes/feed-tail-2-alice.json` (52 scenarios: 45 same, 7 left to PHP), `parity/writes/feed-tail-2-text-alice.json` (10: 8 same, 2 left to PHP), page-compare `realdata` gains 8 pages (`FEED_TAIL_2_PAGES`).
 - **Checks** (release build of 586d78cc0e; later commits change only tests, scripts and docs): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1560 / 41 / 0 (1601), web-writes 2445 / 91 / 0 (2536), verdicts == scenarios. A first run had one DIFFERENT in `herald-actions` ("Herald tags D50 while the edit tags it too", the publish task's data, a path this branch does not touch) while page-compare ran on another copy; that corpus was 48 / 48 same three times on a fresh copy, and the whole second run is clean. page-compare on a fresh fab67: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, then `seed-herald-tail.py` and realdata 474 / 32 / 4 (8 pages more, all same); on fab68 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2222 passed / 0 failed (2222 announced), nginx routing ok, fmt and clippy clean.
 - **After the merge of `rust-port` f4cab270f3** (release build of 50aa17e99b): `parity-all.sh` on two fresh copies writes 1574 / 44 / 0 (1618), web-writes 2445 / 91 / 0 (2536), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 477 / 32 / 4, after `seed-harbormaster-tail.py` and `seed-wide-dashboards.php` dashboards 206 / 2 / 0 as admin and 202 / 6 / 0 as alice; on a public copy anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests 2224 passed / 0 failed (2224 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Projects' tail 2: search forms, security groups' cards, visitors)
+
+Branch `wip/projects-tail-2`, from `rust-port` f4cab270f3: a second pass on Projects, ranked by what
+the copy's real projects (reviewer groups, `secure-revision`, the BMO security groups only its
+members see) make users and clients still send to PHP.
+
+- **Census before** (fresh copy; alice, admin, emilio, valentin): project pages 1,288 requests, 0
+  fall back; `fallback-sweep.py --projects` (now with member adds and removals, watcher removals,
+  locks, more `project.search`/`project.query` calls) 6,706, 158 (the picture form 143,
+  `project.edit` of hidden projects 7, policies excluding the actor 4, `project.query`'s offset 2,
+  new projects with policies 2); `--search` 8,345, 1,223, of which 288 about projects (the
+  datasources of search forms 240, policy explanations of hidden projects 36, the security groups'
+  hovercards 6, handles of hidden projects 6); visitors of the public copy: 845 of 923 project
+  requests "logged out".
+- **Ported**: the typeaheads of search forms (`PhabricatorProjectLogicalDatasource`, project-or-user
+  functions, revision reviewers and responsible users, Diffusion's auditors); hovercards of projects
+  whose view policy is a project the viewer sees; policy explanations and `project.edit` of projects
+  the viewer can't see (PHP's policy exception); visitors get PHP's login page on the project forms
+  and dialogs PHP shows only to users. `viewer()` is no longer offered to visitors in typeaheads
+  (PHP doesn't).
+- **Census after** (fresh copy, release build): `--projects` 6,698, 151 (the picture form 143,
+  policies excluding the actor 4, `project.query`'s offset 2, new projects with policies 2);
+  `--search` 8,345, 941 (projects: handles of hidden projects 6); visitors 465 of 923 (workflow
+  posts, the profile menus' configuration, the lock dialog, removal dialogs with a query string).
+- **Left to PHP**: the picture form (GD, builtins in `find`'s order), policies excluding the actor,
+  new projects with policies, `project.query` offsets, typed typeahead functions, handles of hidden
+  projects, the lock dialog for visitors, visitors' Ajax posts, the profiles' feed stories after
+  writes (`wip/feed-tail-2`).
+- New: `parity/ajax/projects-tail-2.json` (159: same as alice and as admin),
+  `parity/writes/projects-tail-2-alice.json` (7), page-compare's `projects-tail-2` (13 / 0 / 0 as
+  alice and as admin) and `projects-tail-2-anonymous` (21 / 5 / 0) lists.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab72,
+  fab73): writes 1573 / 42 / 0 (1615: projects-tail-2-alice 7 / 0 / 0), web-writes 2401 / 83 / 0
+  (2484), verdicts == scenarios;
+  page-compare on a fresh fab74: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` realdata 468 / 33 / 4, after `seed-projects-tail.py` projects-tail admin
+  12 / 1 / 0 and alice 13 / 0 / 0, projects-tail-2 13 / 0 / 0 (both); on a fresh public fab74:
+  anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5, projects-tail-2-anonymous 21 / 5 / 0;
+  every DIFFERENT is D9115's. Ajax corpora (typeaheads, hovercards, policy dialogs, search
+  typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
+  2223 announced, nginx routing ok, fmt and clippy clean.

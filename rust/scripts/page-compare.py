@@ -1603,6 +1603,34 @@ PROJECTS_TAIL_PAGES = [
     "/project/edit/6/", "/project/members/7/", "/project/query/advanced/", "/project/",
     "/project/query/all/",
 ]
+# `wip/projects-tail-2`: the policy explanations of the three projects
+# only the members of #secure-revision see (alice is no member: the policy
+# exception `PhabricatorObjectQuery` raises, whatever the capability;
+# admin is: their explanations), and a capability which doesn't exist:
+# `--viewer-pages projects-tail-2 <phsid>`, as alice and admin, on any copy.
+PROJECTS_TAIL_2_PAGES = [
+    f"/policy/explain/{phid}/{capability}/"
+    for phid in ("PHID-PROJ-j3yuddryzkdl7b777uln", "PHID-PROJ-3kt2nmhl44vlb2qkxazd",
+                 "PHID-PROJ-c4buil3zjvfypggcn24f")
+    for capability in ("view", "edit", "join")
+] + ["/policy/explain/PHID-PROJ-j3yuddryzkdl7b777uln/bogus/", "/project/view/3/",
+     "/project/members/3/", "/project/manage/3/"]
+# `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
+# users (`shouldAllowPublic()` false), which a logged-out visitor of a
+# public install asks: the login page; the lock dialog allows them but
+# requires a capability, whose exception (a login page without the
+# `next_uri` cookie) stays PHP's. After
+# `seed-public-install.sh`: `--viewer-pages projects-tail-2-anonymous`.
+PROJECTS_TAIL_2_VISITOR_PAGES = [
+    f"/project/{page}/{pid}/{rest}"
+    for pid in (2, 6)
+    for page, rest in (("edit", ""), ("members", "add/"), ("update", "join/"),
+                       ("update", "leave/"), ("watch", ""), ("unwatch", ""),
+                       ("silence", ""), ("archive", ""), ("lock", ""), ("warning", ""),
+                       ("picture", ""))
+] + ["/project/members/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
+     "/project/watchers/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
+     "/project/edit/3/", "/project/lock/3/"]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -1825,6 +1853,11 @@ VIEWER_PAGES = {
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,
+    # Not a viewer: policy explanations of hidden projects, as alice and
+    # admin.
+    "projects-tail-2": PROJECTS_TAIL_2_PAGES,
+    # The project forms of `wip/projects-tail-2` for a logged-out visitor.
+    "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.
@@ -1995,7 +2028,8 @@ def listed_pages(args):
         args[:1] == ["--viewer-pages"] and args[1:2] and args[1] in NEW_FILE_LISTS)
     pages = PHABRICATOR_PAGES
     if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"],
-                                                      ["system-tail-anonymous"]):
+                                                      ["system-tail-anonymous"],
+                                                      ["projects-tail-2-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]

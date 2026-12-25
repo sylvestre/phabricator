@@ -101,6 +101,22 @@ pub(crate) async fn view_rejection<S: WebState>(
     viewer: &Viewer,
     project: &Project,
 ) -> PageError {
+    let controller = crate::error_pages::Controller::new(
+        &crate::project_edit_page::PROJECTS_DIALOG,
+        "/project/",
+    );
+    view_rejection_by(state, viewer, project, controller).await
+}
+
+/// [`view_rejection()`] as another controller raises it (its application
+/// and crumbs): `PhabricatorObjectQuery::executeOne()` of the policy
+/// controllers.
+pub(crate) async fn view_rejection_by<S: WebState>(
+    state: &S,
+    viewer: &Viewer,
+    project: &Project,
+    controller: crate::error_pages::Controller,
+) -> PageError {
     if project.parent_phid.is_some() {
         return PageError::Fallback("policy exceptions of subprojects");
     }
@@ -110,10 +126,7 @@ pub(crate) async fn view_rejection<S: WebState>(
         project.space_phid.as_ref(),
         ("Project", &project.view_policy),
         &["Members of a project can always view it."],
-        crate::error_pages::Controller::new(
-            &crate::project_edit_page::PROJECTS_DIALOG,
-            "/project/",
-        ),
+        controller,
     )
     .await
 }

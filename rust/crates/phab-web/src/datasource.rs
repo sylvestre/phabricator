@@ -63,6 +63,12 @@ const VIEWER: &str = "PhabricatorViewerDatasource";
 const EMOJI: &str = "PhabricatorEmojiDatasource";
 const REPOSITORIES: &str = "DiffusionRepositoryDatasource";
 const SYMBOLS: &str = "DiffusionSymbolDatasource";
+const LOGICAL: &str = "PhabricatorProjectLogicalDatasource";
+const PROJECT_OR_USER_FUNCTIONS: &str = "PhabricatorProjectOrUserFunctionDatasource";
+const PROJECT_USER_FUNCTIONS: &str = "PhabricatorProjectUserFunctionDatasource";
+const REVIEWER_FUNCTIONS: &str = "DifferentialReviewerFunctionDatasource";
+const AUDITOR_FUNCTIONS: &str = "DiffusionAuditorFunctionDatasource";
+const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
@@ -110,6 +116,73 @@ enum Transform {
     Blocking,
     /// `PhabricatorProjectMembersDatasource`: `members(...)`.
     Members,
+    /// `PhabricatorProjectLogicalOrNotDatasource`: `any(...)` and
+    /// `not(...)` of each project (no function typed: both).
+    AnyNot,
+    /// `PhabricatorProjectLogicalUserDatasource`: `projects(...)`.
+    UserProjects,
+    /// `DifferentialExactUserFunctionDatasource`: `exact(...)`.
+    Exact,
+}
+
+/// The function sources whose one result is a fixed token, which
+/// `filterResultsAgainstTokens()` keeps when its name matches what was
+/// typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Function {
+    /// `PhabricatorProjectNoProjectsDatasource`: `null()`.
+    NoProjects,
+    /// `PhabricatorProjectLogicalViewerDatasource`: `viewerprojects()`,
+    /// for users only.
+    ViewerProjects,
+    /// `PhabricatorProjectLogicalOnlyDatasource`: `only()`.
+    Only,
+    /// `DifferentialNoReviewersDatasource`: `none()`.
+    NoReviewers,
+}
+
+impl Function {
+    /// `getDatasourceApplicationClass()`.
+    fn application(self) -> &'static str {
+        match self {
+            Self::NoProjects | Self::ViewerProjects | Self::Only => "PhabricatorProjectApplication",
+            Self::NoReviewers => "PhabricatorDifferentialApplication",
+        }
+    }
+
+    /// The source's result (`newFunctionResult()`, then its own setters).
+    fn item(self) -> Item {
+        let (name, display_name, phid, icon) = match self {
+            Self::NoProjects => (
+                "null Not Tagged With Any Projects",
+                Some("Not Tagged With Any Projects"),
+                "null()",
+                "fa-ban",
+            ),
+            Self::ViewerProjects => (
+                "Current Viewer's Projects",
+                None,
+                "viewerprojects()",
+                "fa-asterisk",
+            ),
+            Self::Only => ("Only", None, "only()", "fa-asterisk"),
+            Self::NoReviewers => (
+                "No Reviewers none",
+                Some("No Reviewers"),
+                "none()",
+                "fa-ban",
+            ),
+        };
+        Item {
+            name: name.to_owned(),
+            display_name: display_name.map(str::to_owned),
+            phid: phid.to_owned(),
+            icon: Some(json!(icon)),
+            token_type: Some("function"),
+            unique: true,
+            ..Item::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +200,8 @@ enum Source {
     Monogram,
     /// `PhabricatorViewerDatasource`: `viewer()`.
     Viewer,
+    /// A source of one fixed function token.
+    Function(Function),
     /// `PhabricatorEmojiDatasource`: the emoji of `resources/emoji/manifest.json`
     /// (copied as `catalog/emoji.json`), for remarkup's autocomplete.
     Emoji,
@@ -153,6 +228,7 @@ impl Source {
             Self::Repositories | Self::Symbols => Some("PhabricatorDiffusionApplication"),
             Self::Applications => Some("PhabricatorApplicationsApplication"),
             Self::Monogram | Self::Emoji => None,
+            Self::Function(function) => Some(function.application()),
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
             Self::Composite { application, .. } => *application,
         }
@@ -203,6 +279,69 @@ impl Source {
         }
     }
 
+    /// `PhabricatorProjectLogicalUserDatasource`: `projects(<user>)`.
+    fn user_projects() -> Self {
+        Self::Composite {
+            transform: Transform::UserProjects,
+            application: Some("PhabricatorProjectApplication"),
+            children: vec![Self::people()],
+        }
+    }
+
+    /// `PhabricatorProjectLogicalDatasource`: the project fields of
+    /// search forms.
+    fn logical() -> Self {
+        let project_application = Some("PhabricatorProjectApplication");
+        Self::Composite {
+            transform: Transform::None,
+            application: project_application,
+            children: vec![
+                Self::Function(Function::NoProjects),
+                // `PhabricatorProjectLogicalAncestorDatasource`: its
+                // projects as they are (it only changes how tokens
+                // evaluate).
+                Self::Composite {
+                    transform: Transform::None,
+                    application: project_application,
+                    children: vec![Self::projects()],
+                },
+                // `PhabricatorProjectLogicalOrNotDatasource`.
+                Self::Composite {
+                    transform: Transform::AnyNot,
+                    application: project_application,
+                    children: vec![Self::projects()],
+                },
+                Self::Function(Function::ViewerProjects),
+                Self::Function(Function::Only),
+                Self::user_projects(),
+            ],
+        }
+    }
+
+    /// `PhabricatorProjectUserFunctionDatasource`.
+    fn project_user_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: Some("PhabricatorProjectApplication"),
+            children: vec![Self::user_projects()],
+        }
+    }
+
+    /// `PhabricatorProjectOrUserFunctionDatasource`.
+    fn project_or_user_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Viewer,
+                Self::people(),
+                Self::projects(),
+                Self::members(),
+                Self::project_user_functions(),
+            ],
+        }
+    }
+
     /// The datasource of a class, with its parameters.
     fn for_class(class: &str, parameters: &serde_json::Map<String, Value>) -> Option<Self> {
         let parameter = |name: &str| parameters.get(name).is_some_and(phab_core::php::is_truthy);
@@ -248,6 +387,45 @@ impl Source {
                 transform: Transform::None,
                 application: None,
                 children: vec![Self::people(), Self::projects()],
+            },
+            LOGICAL => Self::logical(),
+            PROJECT_USER_FUNCTIONS => Self::project_user_functions(),
+            PROJECT_OR_USER_FUNCTIONS => Self::project_or_user_functions(),
+            REVIEWER_FUNCTIONS => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorDifferentialApplication"),
+                children: vec![
+                    Self::project_or_user_functions(),
+                    Self::Function(Function::NoReviewers),
+                ],
+            },
+            AUDITOR_FUNCTIONS => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorDiffusionApplication"),
+                children: vec![Self::project_or_user_functions()],
+            },
+            RESPONSIBLE => Self::Composite {
+                transform: Transform::None,
+                application: Some("PhabricatorDifferentialApplication"),
+                children: vec![
+                    // `DifferentialResponsibleUserDatasource`.
+                    Self::Composite {
+                        transform: Transform::None,
+                        application: Some("PhabricatorDifferentialApplication"),
+                        children: vec![Self::people()],
+                    },
+                    // `DifferentialResponsibleViewerFunctionDatasource`:
+                    // `viewer()`, as `PhabricatorViewerDatasource` (its
+                    // application, name, icon and PHID).
+                    Self::Viewer,
+                    // `DifferentialExactUserFunctionDatasource`.
+                    Self::Composite {
+                        transform: Transform::Exact,
+                        application: Some("PhabricatorPeopleApplication"),
+                        children: vec![Self::people()],
+                    },
+                    Self::projects(),
+                ],
             },
             _ => return None,
         })
@@ -423,6 +601,7 @@ impl<S: WebState> Run<'_, S> {
                 Source::Applications => self.applications_source().await,
                 Source::Monogram => self.monogram().await,
                 Source::Viewer => Ok(self.viewer_function()),
+                Source::Function(function) => Ok(self.function(*function)),
                 Source::Emoji => Ok(self.filter_against_tokens(emoji())),
                 Source::Projects {
                     for_policy,
@@ -471,6 +650,10 @@ impl<S: WebState> Run<'_, S> {
     /// `PhabricatorViewerDatasource::loadResults()`: `viewer()`, when its
     /// name matches what was typed (`filterResultsAgainstTokens()`).
     fn viewer_function(&self) -> Vec<Item> {
+        // Only for users (`getPHID()`).
+        if self.viewer.is_anonymous() {
+            return Vec::new();
+        }
         let item = Item {
             name: "Current Viewer".to_owned(),
             phid: "viewer()".to_owned(),
@@ -484,6 +667,16 @@ impl<S: WebState> Run<'_, S> {
             .iter()
             .all(|token| names.iter().any(|name| name.starts_with(token.as_str())));
         if matches { vec![item] } else { Vec::new() }
+    }
+
+    /// The `loadResults()` of a function source: its token, when its name
+    /// matches what was typed (`filterResultsAgainstTokens()`);
+    /// `viewerprojects()` only for users (`getPHID()`).
+    fn function(&self, function: Function) -> Vec<Item> {
+        if function == Function::ViewerProjects && self.viewer.is_anonymous() {
+            return Vec::new();
+        }
+        self.filter_against_tokens(vec![function.item()])
     }
 
     /// `PhabricatorPeopleDatasource::loadResults()`.
@@ -1411,12 +1604,21 @@ fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
     }
     items
         .into_iter()
-        .map(|item| {
+        .flat_map(|item| {
             let display = item
                 .display_name
                 .clone()
                 .unwrap_or_else(|| item.name.clone());
-            match transform {
+            let function = |prefix: &str, display_prefix: &str, item: &Item| Item {
+                color: None,
+                token_type: Some("function"),
+                icon: Some(json!("fa-asterisk")),
+                phid: format!("{prefix}({})", item.phid),
+                display_name: Some(format!("{display_prefix}: {display}")),
+                name: format!("{prefix} {}", item.name),
+                ..item.clone()
+            };
+            let one = match transform {
                 Transform::Blocking => Item {
                     color: Some("red".to_owned()),
                     token_type: Some("function"),
@@ -1435,7 +1637,26 @@ fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
                     name: format!("{} members", item.name),
                     ..item
                 },
-            }
+                // `any(...)` then `not(...)`, clones of the project's
+                // result.
+                Transform::AnyNot => {
+                    return vec![
+                        function("any", "In Any", &item),
+                        function("not", "Not In", &item),
+                    ];
+                }
+                Transform::UserProjects => function("projects", "User's Projects", &item),
+                Transform::Exact => Item {
+                    color: None,
+                    token_type: Some("function"),
+                    icon: Some(json!("fa-asterisk")),
+                    phid: format!("exact({})", item.phid),
+                    display_name: Some(format!("Exact User: {display}")),
+                    name: format!("{} exact", item.name),
+                    ..item
+                },
+            };
+            vec![one]
         })
         .collect()
 }

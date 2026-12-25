@@ -647,6 +647,41 @@ async fn explain_phabricator<S: WebState>(
     answer.dialog(state, viewer, resources, &dialog).await
 }
 
+/// The project `PhabricatorObjectQuery::executeOne()` loads for a policy
+/// explanation, with its ancestors: 404 for none, and for one the viewer
+/// can't see its policy exception, whatever the capability.
+async fn explained_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<(phab_app_project::Project, phab_app_project::policy::Graph), PageError> {
+    use phab_app_project::{policy as project_policy, storage as project_storage};
+    let database = state.database();
+    let project = project_storage::load_by_phid(database, &[Phid::new(phid)])
+        .await?
+        .pop()
+        .ok_or(PageError::NotFound)?;
+    let (mut visible, graph) = project_policy::visible_projects(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        vec![project.clone()],
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    match visible.pop() {
+        Some(project) => Ok((project, graph)),
+        None => Err(crate::projects::view_rejection_by(
+            state,
+            &viewer.user.viewer(),
+            &project,
+            controller(),
+        )
+        .await),
+    }
+}
+
 /// `PhabricatorPolicyExplainController` for a project
 /// (`/policy/explain/PHID-PROJ-.../{view|edit|join}/`): its special rules
 /// (`describeAutomaticCapability()`) and the object section, with the
@@ -661,27 +696,10 @@ async fn explain_project<S: WebState>(
     (phid, capability): (&str, &str),
 ) -> Result<axum::response::Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml};
-    use phab_app_project::{policy as project_policy, storage as project_storage};
     viewer
         .require_application(state, "PhabricatorProjectApplication")
         .await?;
-    let database = state.database();
-    let project = project_storage::load_by_phid(database, &[Phid::new(phid)])
-        .await?
-        .pop()
-        .ok_or(PageError::NotFound)?;
-    let (mut visible, graph) = project_policy::visible_projects(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        vec![project],
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?;
-    let project = visible.pop().ok_or(PageError::Fallback(
-        "the policies of a project the viewer can't see",
-    ))?;
+    let (project, graph) = explained_project(state, viewer, phid).await?;
     if project.parent_phid.is_some() {
         return Err(PageError::Fallback(
             "the extended policies of subprojects and milestones",

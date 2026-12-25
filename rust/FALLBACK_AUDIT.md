@@ -1233,6 +1233,46 @@ What stays PHP's, and why: the test console for projects, commits and rules (the
 
 Evidence: `parity/writes/herald-diffs.json` (34 scenarios, rules H301–H326 inserted per scenario: every field, block messages, several rules, rule dependencies, repetition, personal rules, broken regexps, raw diffs with policies) and `herald-diffs-alice.json` (3): 32 same, 5 left to PHP, 0 DIFFERENT; `parity/web-writes/herald-rule-forms.json` (12: creating and editing rules with the new fields and actions, H2): 11 same, 1 left to PHP (the comment action), 0 DIFFERENT; page-compare: H2's form, rules with webhooks, plans, the new fields and unknown objects, the disable and enable dialogs as admin and alice, all same; `HERALD_TAIL_2_PAGES` in `realdata`.
 
+## Projects' tail 2: what search forms, cards and visitors still sent to PHP (`wip/projects-tail-2`)
+
+From `rust-port` f4cab270f3, on fresh copies of the dump (38 projects: Mozilla's reviewer groups, `secure-revision`, four BMO security groups of which three only `secure-revision`'s members see; no subproject, milestone, space or custom field). `wip/projects-tail` had left the project pages and writes clean; this pass looked at what else real use asks about projects: the typeaheads of search forms, hovercards and policy explanations of security groups, `project.edit` from BMO's sync on a group the bot can't see, member writes, and logged-out visitors of the public install.
+
+`fallback-sweep.py --projects` gained the member writes (a user who is no viewer's added and removed, as a form and as a dialog; the viewer's own watch removed; the membership locked and unlocked) and more Conduit calls (`project.search` by IDs, orders, vector orders, cursors, `all` and `watching`, depths, parents and ancestors, slugs with members and watchers; `project.query` by status, with a limit and offset).
+
+Before (alice, admin, emilio and valentin; `--search` as alice, admin and emilio):
+
+| Census | Requests | Fall back | Project reasons |
+|---|---|---|---|
+| project pages (`--only '/(project\|tag)/'`) | 1,288 | 0 (143 once the writes below are made: profiles' feed stories, `wip/feed-tail-2`'s) | none |
+| `--projects` | 6,706 | 158 | the picture form 143, `project.edit` of projects the viewer can't see 7, policies which exclude the actor 4, `project.query`'s offset 2, policies of new projects 2; the member, watcher and lock writes all Rust's |
+| `--search` | 8,345 | 1,223 | 288: the datasources of search forms 240 (`PhabricatorProjectLogicalDatasource` 60, `DifferentialReviewerFunctionDatasource` 60, `DifferentialResponsibleDatasource` 60, `PhabricatorProjectOrUserFunctionDatasource` 45, `DiffusionAuditorFunctionDatasource` 15), policy explanations of projects the viewer can't see 36, hovercards of the security groups (their view policy is a project) 6, handles of projects the viewer can't see 6 |
+| visitors (`anonymous`, public copy): `--projects` | 923 | 845 | every form and dialog: "logged out" |
+
+Ported:
+
+1. **The typeaheads of search forms** (`datasource.rs`): `PhabricatorProjectLogicalDatasource`, the "Tags" field of every search form (`null()`, the projects, `any()` and `not()` of each, `viewerprojects()` for users, `only()`, `projects(<user>)`), `PhabricatorProjectOrUserFunctionDatasource` and `PhabricatorProjectUserFunctionDatasource`, the revision searches' "Reviewers" (`DifferentialReviewerFunctionDatasource`, with `none()`) and "Responsible Users" (`DifferentialResponsibleDatasource`, with `exact(<user>)`), Diffusion's auditors (`DiffusionAuditorFunctionDatasource`), as composites of the sources Rust had, each child's `didLoadResults()` and PHP's phases and order. `viewer()` is no longer offered to logged-out visitors (PHP's `getPHID()` check). A typed function (`any(sec`) stays PHP's.
+2. **Hovercards of projects whose view policy is a project** the viewer sees (the BMO security groups for `secure-revision`'s members), or "Public": the policy's icon and name as the profile's header has them.
+3. **Policy explanations of projects the viewer can't see**: the policy exception `PhabricatorObjectQuery::executeOne()` raises, whatever the capability, in the policy controller's chrome.
+4. **`project.edit` of projects the viewer can't see**: PHP's exception message (`[You Shall Not Pass: Restricted Project] (Can View) …`), by ID or PHID, before any transaction.
+5. **Visitors of a public install**: the project forms and dialogs PHP shows only to users get PHP's login page (`UsersOnly`): edit, join, leave, watch, unwatch, add members, silence, archive, the subproject warning and the picture form. The lock dialog is public in PHP and rejects visitors for its capability (a login page without the `next_uri` cookie): it stays PHP's.
+
+After (fresh copy, release build of the branch):
+
+| Census | Requests | Fall back | Project reasons |
+|---|---|---|---|
+| project pages | 1,288 | 0 (143 after the writes: the feed stories) | none |
+| `--projects` | 6,698 | 151 | the picture form 143, policies which exclude the actor 4, `project.query`'s offset 2, policies of new projects 2 |
+| `--search` | 8,345 | 941 | handles of projects the viewer can't see 6 |
+| visitors: `--projects` | 923 | 465 | the dialogs' workflow posts 346 (Rust serves visitors only `GET`s), the menu configuration 76 (profile menus), the lock dialog 38, removal dialogs with a query string 4 ("a next URI Rust can't write"), the advanced search 1 |
+
+Sites in `fallback-sites.py`: 3,676 → 3,675 (Projects 128 → 128: the guards of hidden projects narrowed to subprojects, milestones and spaces; the policy explanations' "the policies of a project the viewer can't see" gone).
+
+What stays PHP's, and why: the picture form (builtin images in `find`'s order and GD, as before); policies which would exclude the actor and new projects with policies (PHP's validation and BMO's rare group creation); `project.query` with an offset (cursor pagers with offsets, which no client sends); typed functions in typeaheads (`any(`, `projects(`: the function parser); handles of projects the viewer can't see (`/search/handle/`, a debugging dialog, whose Javelin metadata order needs the restricted link rendered before the dialog); the lock dialog for visitors; visitors' Ajax posts (hovercards, typeaheads: Rust serves visitors only `GET`s); the profiles' feed stories after writes (`wip/feed-tail-2`).
+
+Evidence: `parity/ajax/projects-tail-2.json` (159 requests: the six datasources with 24 prefixes, the hovercards and policy dialogs of the three hidden projects; same as alice and as admin), `parity/writes/projects-tail-2-alice.json` (7: `project.edit` of hidden projects by PHID, ID and hashtag, with view policies of a user, administrators and no one: 7 same), page-compare's `projects-tail-2` list (policy explanations of the hidden projects and their pages: 13 same as alice and as admin) and `projects-tail-2-anonymous` (the visitors' login pages, after `seed-public-install.sh`: 21 same, 5 left to PHP: the lock dialog and the removal dialogs with a query string).
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1573 / 42 / 0 (1615), web-writes 2401 / 83 / 0 (2484), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 468 / 33 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, `projects-tail-2` 13 / 0 / 0 (both); on a fresh public copy anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `projects-tail-2-anonymous` 21 / 5 / 0 (every DIFFERENT is D9115's).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
