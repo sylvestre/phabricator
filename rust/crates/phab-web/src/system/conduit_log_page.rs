@@ -24,10 +24,10 @@ use super::phabricator_lists::{CONDUIT, CONDUIT_ENGINE};
 use super::thousands;
 use crate::diff_html::escape;
 use crate::error::PageError;
+use crate::phui::Resources;
 use crate::phui::form::{CheckboxLabel, Control, Token};
 use crate::phui::layout::Table;
 use crate::phui::views::Icon;
-use crate::phui::{Attrs, Resources, phutil_tag};
 use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -185,22 +185,26 @@ async fn caller_links<S: WebState>(
     }
     let database = state.database();
     let users = phab_auth::user::load_users_by_phid(database, &phids).await?;
-    if users.len() != phids.len() || users.iter().any(|user| user.is_disabled) {
+    if users.len() != phids.len() {
         return Err(PageError::Fallback("callers PHP marks"));
     }
+    // Disabled callers and callers who can't be reached have their
+    // availability (`renderLink()`); callers who are away are PHP's.
     if phab_auth::user::any_away(database, &phids, state.now()).await? != Some(false) {
         return Err(PageError::Fallback("callers PHP marks"));
     }
     Ok(users
         .into_iter()
         .map(|user| {
-            let link = phutil_tag(
-                "a",
-                &Attrs::new()
-                    .with("href", format!("/p/{}/", user.user_name))
-                    .with("class", "phui-handle phui-link-person"),
-                Some(&escape(&user.user_name)),
-            );
+            let link = crate::hovercard::Handle {
+                phid: user.phid.clone(),
+                uri: format!("/p/{}/", user.user_name),
+                availability: crate::hovercard::Availability::of(&user),
+                name: user.user_name.clone(),
+                closed: false,
+                is_user: true,
+            }
+            .plain_link();
             (user.phid.as_str().to_owned(), link)
         })
         .collect())

@@ -1594,6 +1594,7 @@ SHARED_TAIL_2_PAGES = [
     "/differential/revision/edit/4/",
     "/differential/?authors=PHID-USER-gjsswwcaxvzc2p3qhkkk",
     "/differential/?reviewers=PHID-USER-qtho2qargwhzuh5wzjaj",
+    "/diffusion/identity/view/3/", "/diffusion/identity/view/5/",
 ]
 # `wip/differential-tail-2`: the revision history form's "Show Diff" with
 # the Base radio, which has no value (`vs=on`), on real revisions, for

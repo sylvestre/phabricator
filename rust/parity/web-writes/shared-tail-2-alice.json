@@ -200,6 +200,26 @@
   ]
  },
  {
+  "name": "shared tail 2 (alice): carol's identity, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/identity/view/3/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (alice): dave's identity, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/identity/view/5/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
   "name": "shared tail 2 (alice): the hovercards of bob, carol, dave, D1 and D5, bob disabled, carol unapproved, dave unverified",
   "path": "/search/hovercard/",
   "omit": [

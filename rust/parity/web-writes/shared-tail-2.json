@@ -200,6 +200,26 @@
   ]
  },
  {
+  "name": "shared tail 2 (admin): carol's identity, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/identity/view/3/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): dave's identity, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/identity/view/5/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
   "name": "shared tail 2 (admin): carol's manage page, bob disabled, carol unapproved, dave unverified",
   "path": "/people/manage/6/",
   "method": "GET",
