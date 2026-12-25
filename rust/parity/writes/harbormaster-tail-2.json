@@ -1,0 +1,61 @@
+[
+ {
+  "name": "create a URI artifact whose key the target already has (MySQL's duplicate key)",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-bq7ptcz2nqzfrxfyeg2f",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try",
+    "name": "Treeherder Jobs",
+    "ui.external": true
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact whose key another target of the build has",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-nbz4l7k2vltdfxjvop7d",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://example.com/other",
+    "name": "Other"
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact whose key the build has, in a later generation",
+  "method": "harbormaster.createartifact",
+  "sql": [
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET buildGeneration = 1 WHERE id = 2",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildGeneration = 1 WHERE id = 1"
+  ],
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-rcd554fht33evwaugst4",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try",
+    "name": "Treeherder Jobs",
+    "ui.external": false
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact with markup whose key the target already has",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-vjkk3mvpigqsth2djxrv",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try&revision=<b>",
+    "name": "Jobs <b>&amp;",
+    "ui.external": true
+   }
+  }
+ }
+]

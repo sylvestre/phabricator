@@ -713,10 +713,34 @@ impl Sim {
                 "buildable.revision".to_owned(),
                 json!(revision.id.to_string()),
             );
-            if revision.repository_phid.is_some() {
-                return Err(unsupported(
-                    "targets of revisions with a repository (clone URI variables)",
-                ));
+            if let Some(repository) = &revision.repository {
+                variables.insert(
+                    "repository.callsign".to_owned(),
+                    json!(repository.callsign),
+                );
+                variables.insert(
+                    "repository.phid".to_owned(),
+                    json!(repository.phid.as_str()),
+                );
+                variables.insert("repository.vcs".to_owned(), json!(repository.vcs));
+                // `getPublicCloneURI()`.
+                let uri = repository.remote_uri().map_err(unsupported)?;
+                variables.insert("repository.uri".to_owned(), json!(uri));
+                // `getStagingURI()`: Git's only.
+                let staging = if repository.vcs == "git" {
+                    repository
+                        .detail("staging-uri")
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                } else {
+                    Value::Null
+                };
+                variables.insert("repository.staging.uri".to_owned(), staging);
+                // `DifferentialDiff::getStagingRef()`.
+                variables.insert(
+                    "repository.staging.ref".to_owned(),
+                    json!(format!("refs/tags/phabricator/diff/{}", self.diff.id)),
+                );
             }
         }
         for key in [

@@ -2919,6 +2919,244 @@ def ask_differential(viewers, minted, jobs, writes=True):
     return rows
 
 
+def harbormaster_conduit_calls():
+    """The `harbormaster.*` reads of the bots (libmozdata's
+    `find_diff_build()`, `find_target_buildable()`, `search_buildable()`,
+    `search_build()`, `search_build_target()`; Lando's and moz-phab's
+    lookups of a diff's build status) on every object of the copy, with
+    their parameters, `(kind, method, params)`."""
+    hm = "phabricator_harbormaster"
+    calls = [("buildable.search", "harbormaster.buildable.search", {}),
+             ("build.search", "harbormaster.build.search", {}),
+             ("target.search", "harbormaster.target.search", {}),
+             ("buildplan.search", "harbormaster.buildplan.search", {}),
+             ("step.search", "harbormaster.step.search", {}),
+             ("log.search", "harbormaster.log.search", {}),
+             ("querybuildables", "harbormaster.querybuildables", {}),
+             ("querybuilds", "harbormaster.querybuilds", {})]
+    for (diff,) in query("SELECT phid FROM phabricator_differential.differential_diff "
+                         "ORDER BY id DESC LIMIT 60"):
+        calls += [("buildable.search objectPHIDs", "harbormaster.buildable.search",
+                   {"constraints": {"objectPHIDs": [diff]}}),
+                  ("querybuildables buildablePHIDs", "harbormaster.querybuildables",
+                   {"buildablePHIDs": [diff]})]
+    for (rev,) in query("SELECT phid FROM phabricator_differential.differential_revision "
+                        "ORDER BY id DESC LIMIT 30"):
+        calls.append(("buildable.search containerPHIDs", "harbormaster.buildable.search",
+                      {"constraints": {"containerPHIDs": [rev]}}))
+    for (buildable,) in query(f"SELECT phid FROM {hm}.harbormaster_buildable ORDER BY id"):
+        calls += [("buildable.search phids", "harbormaster.buildable.search",
+                   {"constraints": {"phids": [buildable]}}),
+                  ("build.search buildables", "harbormaster.build.search",
+                   {"constraints": {"buildables": [buildable]}})]
+    plans = [p for (p,) in query(f"SELECT phid FROM {hm}.harbormaster_buildplan ORDER BY id")]
+    for build, buildable in query(
+            f"SELECT phid, buildablePHID FROM {hm}.harbormaster_build ORDER BY id"):
+        calls += [("build.search phids", "harbormaster.build.search",
+                   {"constraints": {"phids": [build]}}),
+                  ("build.search buildables plans", "harbormaster.build.search",
+                   {"constraints": {"buildables": [buildable], "plans": plans[:1]}}),
+                  ("target.search buildPHIDs", "harbormaster.target.search",
+                   {"constraints": {"buildPHIDs": [build]}}),
+                  ("querybuilds buildablePHIDs", "harbormaster.querybuilds",
+                   {"buildablePHIDs": [buildable]})]
+    for (target,) in query(f"SELECT phid FROM {hm}.harbormaster_buildtarget ORDER BY id"):
+        calls += [("target.search phids", "harbormaster.target.search",
+                   {"constraints": {"phids": [target]}}),
+                  ("artifact.search buildTargetPHIDs", "harbormaster.artifact.search",
+                   {"constraints": {"buildTargetPHIDs": [target]}}),
+                  ("log.search buildTargetPHIDs", "harbormaster.log.search",
+                   {"constraints": {"buildTargetPHIDs": [target]}})]
+    for plan in plans:
+        calls += [("buildplan.search phids", "harbormaster.buildplan.search",
+                   {"constraints": {"phids": [plan]}}),
+                  ("step.search plans", "harbormaster.step.search",
+                   {"constraints": {"buildPlanPHIDs": [plan]}})]
+    return calls
+
+
+def libmozdata_lint(index):
+    """A lint result as libmozdata's `LintResult` sends it (`None`s
+    left out)."""
+    lint = {"name": f"Lint issue {index}", "code": f"rule-{index}",
+            "severity": ("error", "warning", "advice")[index % 3],
+            "path": f"dom/base/File{index}.cpp"}
+    if index % 4:
+        lint["line"] = 10 + index
+    if index % 4 > 1:
+        lint["char"] = index
+    if index % 2:
+        lint["description"] = f"Issue {index}: **bold**, `code`."
+    return lint
+
+
+def libmozdata_unit(index, coverage=False):
+    """A unit result as libmozdata's `UnitResult` and the code review bot
+    send them."""
+    unit = {"name": f"Test {index}", "result": ("fail", "pass", "skip", "broken")[index % 4]}
+    if coverage:
+        unit.update(name="Aggregate coverage information", result="pass",
+                    coverage={f"dom/base/File{index}.cpp": "NNCCUUC",
+                              f"dom/base/Other{index}.h": "CCN"})
+        return unit
+    unit.update(namespace="code-review", engine="clang-tidy", duration=index * 1.5,
+                path=f"dom/base/File{index}.cpp",
+                details=f"Build error {index}:\n```\nerror: x\n```", format="remarkup")
+    return unit
+
+
+def harbormaster_writes(rows, bot, jobs):
+    """`harbormaster.*` writes as the bots make them, on the copy: for
+    each diff, `queryautotargets` of the Arcanist lint and unit targets as
+    the diff's author (libmozdata's `upload_lint_results()` and
+    `upload_coverage_results()`), then the results sent to them; for each
+    target Herald's HTTP steps created, the code review bot's results
+    (`work` with lint and unit, then `pass`), a URI artifact
+    (`create_harbormaster_uri()`, external or not), as `bot`; then the
+    reads of the same objects again. Appends `(viewer, kind, url, status,
+    reason)` to `rows`."""
+    import concurrent.futures
+    hm = "phabricator_harbormaster"
+    diffs = query(
+        "SELECT d.id, d.phid, u.userName FROM phabricator_differential.differential_diff d "
+        "JOIN phabricator_user.user u ON u.phid = d.authorPHID "
+        "WHERE d.revisionID IS NOT NULL ORDER BY d.id DESC LIMIT 40")
+    targets = [t for (t,) in query(
+        f"SELECT t.phid FROM {hm}.harbormaster_buildtarget t "
+        f"JOIN {hm}.harbormaster_build b ON b.phid = t.buildPHID "
+        f"JOIN {hm}.harbormaster_buildplan p ON p.phid = b.buildPlanPHID "
+        f"WHERE p.planAutoKey IS NULL ORDER BY t.id")]
+    keys = api_tokens(sorted({author for _, _, author in diffs} | {bot}))
+
+    def call(user, kind, method, params, label):
+        status, reason, result = conduit_rust(method, params, keys[user])
+        return (user, f"conduit write {kind}", f"{method} {label}", status, reason), result
+
+    def one_diff(diff):
+        did, phid, author = diff
+        done = []
+        for key in ("arcanist.lint", "arcanist.unit"):
+            row, result = call(author, f"queryautotargets {key}",
+                               "harbormaster.queryautotargets",
+                               {"objectPHID": phid, "targetKeys": [key]}, f"diff {did}")
+            done.append(row)
+            target = ((result or {}).get("targetMap") or {}) if isinstance(result, dict) else {}
+            target = target.get(key) if isinstance(target, dict) else None
+            if not target:
+                continue
+            if key == "arcanist.lint":
+                lint = [libmozdata_lint(i) for i in range(int(did) % 5 + 1)]
+                done.append(call(author, "sendmessage lint", "harbormaster.sendmessage",
+                                 {"receiver": target, "type": "fail" if lint else "pass",
+                                  "unit": [], "lint": lint}, f"diff {did}")[0])
+            else:
+                done.append(call(author, "sendmessage coverage", "harbormaster.sendmessage",
+                                 {"receiver": target, "type": "pass",
+                                  "unit": [libmozdata_unit(int(did), True)], "lint": []},
+                                 f"diff {did}")[0])
+        # Both again, as libmozdata asks on every upload.
+        row, _ = call(author, "queryautotargets both", "harbormaster.queryautotargets",
+                      {"objectPHID": phid, "targetKeys": ["arcanist.lint", "arcanist.unit"]},
+                      f"diff {did}")
+        done.append(row)
+        return done
+
+    def one_target(target):
+        done = []
+        lint = [libmozdata_lint(i) for i in range(3)]
+        unit = [libmozdata_unit(i) for i in range(2)]
+        done.append(call(bot, "sendmessage work", "harbormaster.sendmessage",
+                         {"receiver": target, "type": "work", "unit": unit, "lint": lint},
+                         target)[0])
+        done.append(call(bot, "createartifact uri", "harbormaster.createartifact",
+                         {"buildTargetPHID": target, "artifactType": "uri",
+                          "artifactKey": "treeherder", "artifactData": {
+                              "uri": "https://treeherder.mozilla.org/#/jobs?repo=try",
+                              "name": "Treeherder Jobs", "ui.external": True}}, target)[0])
+        done.append(call(bot, "createartifact uri internal", "harbormaster.createartifact",
+                         {"buildTargetPHID": target, "artifactType": "uri",
+                          "artifactKey": "report", "artifactData": {
+                              "uri": "https://example.com/report?a=1&b=<2>",
+                              "name": "Report <html>", "ui.external": False}}, target)[0])
+        done.append(call(bot, "sendmessage pass", "harbormaster.sendmessage",
+                         {"receiver": target, "type": "pass", "unit": [], "lint": []},
+                         target)[0])
+        done.append(call(bot, "sendmessage deprecated buildTargetPHID",
+                         "harbormaster.sendmessage",
+                         {"buildTargetPHID": target, "type": "work"}, target)[0])
+        return done
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for done in pool.map(one_diff, diffs):
+            rows += done
+    # Targets one at a time: their messages are processed in order.
+    for target in targets:
+        rows += one_target(target)
+
+
+def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
+    """`--harbormaster`: asks every viewer Harbormaster's pages
+    (`harbormaster()`) and the revision pages which show build results,
+    the bots' `harbormaster.*` reads (`harbormaster_conduit_calls()`, as
+    JSON and as form fields), then the bots' writes
+    (`harbormaster_writes()`, a copy only) and everything again on the
+    objects they created. Returns `(viewer, kind, url, status, reason)`
+    rows."""
+    patterns = nginx_locations()
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
+    keys = api_tokens(users)
+
+    def listed():
+        kinds = collections.OrderedDict()
+        harbormaster(kinds)
+        hm = "phabricator_harbormaster"
+        kinds["harbormaster buildable page"] = [f"/B{b}" for (b,) in query(
+            f"SELECT id FROM {hm}.harbormaster_buildable ORDER BY id")]
+        kinds["revision with builds"] = sorted({page for rev, diff in query(
+            "SELECT r.id, d.id FROM phabricator_differential.differential_revision r "
+            "JOIN phabricator_differential.differential_diff d ON d.revisionID = r.id "
+            f"JOIN {hm}.harbormaster_buildable b ON b.buildablePHID = d.phid")
+            for page in (f"/D{rev}", f"/D{rev}?id={diff}",
+                         f"/differential/diff/{diff}/")}, key=natural)
+        return [(kind, url) for kind, urls in kinds.items() for url in urls]
+
+    def ask(phase, pages, calls):
+        asked, shown = [], []
+        for viewer in viewers:
+            for kind, url in pages:
+                asked.append((url, minted[viewer]))
+                shown.append((viewer, f"{phase}{kind}", url))
+        for viewer in users:
+            for kind, method, params in calls:
+                for encoding in ("json", "form"):
+                    asked.append((f"/api/{method}", None,
+                                  conduit_body(encoding, params, keys[viewer]), None))
+                    shown.append((viewer, f"{phase}conduit {kind} {encoding}",
+                                  f"{method} {encoding} "
+                                  + json.dumps(params, separators=(",", ":"))))
+        print(f"{len(asked)} requests", file=sys.stderr)
+        answers = ask_rust(asked, jobs)
+        found = []
+        for (viewer, kind, url), (status, reason) in zip(shown, answers):
+            path = "/api/" + url.split(" ")[0] if " conduit " in f" {kind}" else url
+            if not routed(path.split("?")[0], patterns):
+                reason = "(not routed) " + (reason or "Rust's")
+            found.append((viewer, kind, url, status, reason))
+        return found
+
+    rows = ask("", listed(), harbormaster_conduit_calls())
+    if writes and users:
+        if DB == "phabricator-phabdb-1":
+            raise SystemExit("--harbormaster writes only run on a parity copy")
+        harbormaster_writes(rows, bot, jobs)
+        before = {url for _, _, url, _, _ in rows}
+        again = [(kind, url) for kind, url in listed() if url not in before]
+        calls = [c for c in harbormaster_conduit_calls()
+                 if f"{c[1]} json " + json.dumps(c[2], separators=(",", ":")) not in before]
+        rows += ask("after writes: ", again, calls)
+    return rows
+
+
 def csrf_token(phsid):
     """A CSRF token of the session, from PHP's `/D1` (as `web-write-parity.py`)."""
     done = subprocess.run(
@@ -3692,8 +3930,15 @@ def main():
                         help="Differential's pages, lists and forms, the clients' "
                         "differential.* Conduit reads, then their writes on every real revision "
                         "instead (writes: a copy only)")
+    parser.add_argument("--harbormaster", action="store_true",
+                        help="Harbormaster's pages, the revision pages showing builds, the "
+                        "bots' harbormaster.* reads, then their writes (autotargets, lint, "
+                        "unit and coverage results, URI artifacts) and everything again "
+                        "instead (writes: a copy only)")
+    parser.add_argument("--bot", default="admin",
+                        help="with --harbormaster, the user the CI bot's calls are made as")
     parser.add_argument("--no-writes", action="store_true",
-                        help="with --differential, leave the writes out")
+                        help="with --differential or --harbormaster, leave the writes out")
     parser.add_argument("--unread", type=int, metavar="N",
                         help="first mark each viewer's N newest notifications unread")
     parser.add_argument("--files", action="store_true",
@@ -3780,6 +4025,11 @@ def main():
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)
         results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.harbormaster:
+        results = ask_harbormaster(viewers, minted, args.jobs, args.bot, not args.no_writes)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
     elif args.differential:
         results = ask_differential(viewers, minted, args.jobs, not args.no_writes)

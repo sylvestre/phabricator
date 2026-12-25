@@ -7,9 +7,10 @@
 //! Left to PHP: parameters which are not strings, data PHP's type checks
 //! refuse (their messages are `PhutilTypeSpec`'s), raw HTTP parameters
 //! (cast by `readArtifactHTTPParameter()`), URIs `PhutilURI` refuses to
-//! parse, keys already used in the build's generation (MySQL refuses the
-//! row) or longer than their column, and run capability checks on plans
-//! editable by policies other than the global ones.
+//! parse, keys longer than their column, and run capability checks on
+//! plans editable by policies other than the global ones. A key already
+//! used in the build's generation is PHP's error: MySQL refuses the row
+//! (and its `AUTO_INCREMENT` value is spent, as PHP's insert spends it).
 
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture, pager};
 use phab_core::{Phid, PhidType, hash, php};
@@ -103,22 +104,6 @@ async fn check_file(request: &ApiRequest<'_>, file_phid: &str) -> Result<(), Met
     Ok(())
 }
 
-/// Whether the build's generation already has an artifact of this type
-/// and index (the `key_artifact` unique key).
-async fn exists(request: &ApiRequest<'_>, kind: &str, index: &str) -> Result<bool, MethodError> {
-    let database = &request.context.database;
-    let sql = format!(
-        "SELECT id FROM {} WHERE artifactType = ? AND artifactIndex = ?",
-        database.table("harbormaster", "harbormaster_buildartifact")
-    );
-    Ok(phab_db::sqlx::query(&sql)
-        .bind(kind)
-        .bind(index)
-        .fetch_optional(database.pool())
-        .await?
-        .is_some())
-}
-
 /// `createArtifact()`: checks the data, then saves the row. Returns its
 /// PHID.
 async fn create(
@@ -155,13 +140,10 @@ async fn create(
     if !fits(key, 255) {
         return Err(unsupported("artifact keys longer than their column"));
     }
-    if exists(request, kind, &index).await? {
-        return Err(unsupported("artifact keys already used"));
-    }
     writes::actor(request)?;
     let phid = Phid::generate(ARTIFACT, None).into_string();
     let database = &request.context.database;
-    phab_db::sqlx::query(&format!(
+    let inserted = phab_db::sqlx::query(&format!(
         "INSERT INTO {} (phid, buildTargetPHID, artifactType, artifactIndex, artifactKey, \
          artifactData, isReleased, dateCreated, dateModified) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
         database.table("harbormaster", "harbormaster_buildartifact")
@@ -177,8 +159,17 @@ async fn create(
     .bind(request.now)
     .bind(request.now)
     .execute(database.pool())
-    .await?;
-    Ok(phid)
+    .await;
+    match inserted {
+        Ok(_) => Ok(phid),
+        // A key already used in the build's generation: the unique key
+        // refuses the row, and PHP's `AphrontDuplicateKeyQueryException`
+        // escapes with MySQL's message.
+        Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
+            pager::core_error(format!("#1062: {}", error.message())),
+        ),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// `harbormaster.createartifact`.
