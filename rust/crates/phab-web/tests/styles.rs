@@ -12015,6 +12015,17 @@ async fn file_documents_dialogs_and_engines_render_in_the_phabricator_style() {
         "JSON documents PHP formats with a message"
     );
 
+    test_db.drop_databases().await;
+}
+
+/// Files' search form posts save the query and redirect to its results;
+/// the advanced search saves the empty query and shows its form alone.
+#[tokio::test]
+async fn file_search_posts_and_the_advanced_search_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let token = alice_csrf_token(&test_db).await;
     // The search form's post saves the query, names included, and
     // redirects to its results.
     let search = [
