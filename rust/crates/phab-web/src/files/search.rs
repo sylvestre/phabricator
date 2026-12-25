@@ -375,6 +375,23 @@ async fn save_from_get<S: WebState>(
     viewer: &WebUser,
     query: Option<&str>,
 ) -> Result<String, PageError> {
+    let parameters = parameters_from_request(state, query).await?;
+    // What Rust runs and shows like PHP, before saving.
+    let saved = crate::search_form::SavedQuery {
+        key: String::new(),
+        parameters: parameters.clone(),
+    };
+    saved_params(&saved, viewer)?;
+    save(state, &parameters).await
+}
+
+/// `buildSavedQueryFromRequest()` of the request's parameters (`query`,
+/// as a query string): every field of the engine, in its order. User
+/// functions but `viewer()` are PHP's.
+async fn parameters_from_request<S: WebState>(
+    state: &S,
+    query: Option<&str>,
+) -> Result<serde_json::Map<String, Value>, PageError> {
     let request = crate::search_form::RequestQuery::parse_with_lists(query, REQUEST_LISTS)?;
     let mut parameters = serde_json::Map::new();
     let mut put = |key: &str, value: Value| {
@@ -406,23 +423,70 @@ async fn save_from_get<S: WebState>(
             .await?,
     );
     put("order", request.text(&["order"], Value::Null));
+    Ok(parameters)
+}
+
+/// `saveQuery()` of a query nobody named: its key.
+async fn save<S: WebState>(
+    state: &S,
+    parameters: &serde_json::Map<String, Value>,
+) -> Result<String, PageError> {
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    // What Rust runs and shows like PHP, before saving.
-    let saved = crate::search_form::SavedQuery {
-        key: String::new(),
-        parameters: parameters.clone(),
-    };
-    saved_params(&saved, viewer)?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE.class,
-        &parameters,
+        parameters,
         None,
         state.now(),
     )
     .await
+}
+
+/// The search form's post to `/file/` or `/file/query/<key>/`
+/// (`isFormPost()` in `processSearchRequest()`): the query built from
+/// the form's fields is saved, whatever Rust can run of it, and the
+/// answer redirects to its results (`/file/query/<key>/#R`), which PHP
+/// draws when Rust can't. Invalid CSRF tokens (PHP's exception), query
+/// strings, logged-out visitors and what the fields' parsing leaves to
+/// PHP are PHP's, before anything is written.
+pub(crate) async fn post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: crate::login::request::LoginRequest,
+    body: &[u8],
+) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
+    }
+    viewer
+        .require_application(state, super::APPLICATION)
+        .await?;
+    if !request.exists("__form__") {
+        return Err(PageError::Fallback("requests which aren't form posts"));
+    }
+    if request.uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a query string"));
+    }
+    // PHP's exception page for an invalid token is drawn by the list's
+    // controller, with its global upload target: PHP's.
+    crate::web_edit::check_form_post(state, viewer, &request).map_err(|error| match error {
+        PageError::InvalidCsrf(_) => PageError::Fallback("invalid CSRF tokens"),
+        other => other,
+    })?;
+    let body = std::str::from_utf8(body)
+        .map_err(|_| PageError::Fallback("parameters which aren't UTF-8"))?;
+    // The form's own inputs aren't search fields.
+    let fields: String = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(
+            form_urlencoded::parse(body.as_bytes())
+                .filter(|(key, _)| !matches!(key.as_ref(), "__csrf__" | "__form__")),
+        )
+        .finish();
+    let parameters = parameters_from_request(state, Some(&fields)).await?;
+    let key = save(state, &parameters).await?;
+    Ok(request.redirect(state.config(), &format!("/file/query/{key}/#R")))
 }
 
 /// `file.search`'s parameters of a saved query, as

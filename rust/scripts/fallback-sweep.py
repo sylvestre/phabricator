@@ -3532,8 +3532,10 @@ def files_real_use(viewer, minted, token, csrf, results):
 
 def files_census(viewers, minted, jobs):
     """`--files`: what real use writes, then every request of every file's
-    pages, as each viewer, and the Conduit reads of each file as alice and
-    admin. Returns `(viewer, kind, url, status, reason)` rows."""
+    pages (its edit and delete forms too), the list (its queries, the
+    parameters of links, the search form's posts) and the detach dialogs
+    of attachments, as each viewer, and the Conduit reads of each file as
+    alice and admin. Returns `(viewer, kind, url, status, reason)` rows."""
     results = []
     users = [viewer for viewer in viewers if viewer != "anonymous"]
     tokens = {"alice": os.environ.get("PARITY_ALICE_TOKEN"),
@@ -3563,6 +3565,19 @@ def files_census(viewers, minted, jobs):
     urls += [("attachments", f"/file/ui/curtain/list/{phid}/") for phid in attached]
     urls += [("upload", "/file/upload/"), ("upload", "/file/uploaddialog/"),
              ("upload", "/file/uploaddialog/single/"), ("icons", "/file/iconset/project/select/")]
+    # The list, its builtin queries, the advanced search, the parameters
+    # of links and its pager.
+    urls += [("file list", url) for url in (
+        "/file/", "/file/query/all/", "/file/query/authored/", "/file/query/advanced/",
+        "/file/?order=oldest", "/file/?explicit=true", "/file/?authors=alice",
+        "/file/?name=notes", "/file/?createdStart=7%20days%20ago")]
+    # The edit and delete forms, and the detach dialogs of attached files
+    # (as pages: those of others' files are PHP's policy exceptions).
+    for fid, phid in files:
+        urls += [("file edit", f"/file/edit/{fid}/"), ("file delete", f"/file/delete/{fid}/")]
+    urls += [("detach", f"/file/ui/detach/{obj}/{phid}/") for obj, phid in query(
+        "SELECT objectPHID, filePHID FROM phabricator_file.file_attachment "
+        "WHERE attachmentMode = 'attach' ORDER BY id")]
     # The thumbnails pages and embeds ask (`getURIForTransform()`).
     for phid, key in query(
             "SELECT phid, secretKey FROM phabricator_file.file "
@@ -3573,8 +3588,20 @@ def files_census(viewers, minted, jobs):
         [url for kind, url in urls if kind == "file page"], minted[users[0]]) if users else {}
     for kind, found in linked.items():
         urls += [(kind, url) for url in found]
+    # The search form's posts (each saves a query), as the form sends its
+    # fields.
+    searches = [{"authorPHIDs": "", "explicit": "", "name": "", "subscriberPHIDs": "",
+                 "order": "newest", "createdStart": "", "createdEnd": ""},
+                {"authorPHIDs": "viewer()", "explicit": "true", "name": "", "subscriberPHIDs": "",
+                 "order": "oldest", "createdStart": "", "createdEnd": ""},
+                {"authorPHIDs": "", "explicit": "", "name": "log", "subscriberPHIDs": "",
+                 "order": "newest", "createdStart": "30 days ago", "createdEnd": ""}]
     requests = []
     for viewer in viewers:
+        if viewer in csrfs:
+            for fields in searches:
+                requests.append((viewer, "search post", "/file/", urllib.parse.urlencode(
+                    dict(fields, __csrf__=csrfs[viewer], __form__="1")), None))
         for kind, url in urls:
             if kind == "download post":
                 if viewer in csrfs:
@@ -4407,7 +4434,8 @@ def main():
     parser.add_argument("--files", action="store_true",
                         help="what real use writes in Files (moz-phab's and arc's uploads, "
                         "drops, raw diffs), then every file's pages, data, transforms, "
-                        "documents and Conduit reads instead")
+                        "documents, forms and Conduit reads, the list and its search "
+                        "form's posts instead")
     parser.add_argument("--system", action="store_true",
                         help="the pages, dialogs, search box posts and Conduit calls of the "
                         "administration and infrastructure applications instead")

@@ -786,6 +786,35 @@ pub(crate) async fn list<S: WebState>(
         .into_response())
 }
 
+/// `POST /file/`: the search form's post ([`search::post()`]).
+pub(crate) async fn list_post<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    method: axum::http::Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: axum::body::Bytes,
+) -> Result<Response, PageError> {
+    let request = crate::login::request::LoginRequest::new(method, uri, headers, &body);
+    search::post(state.as_ref(), &viewer, request, &body).await
+}
+
+/// `POST /file/query/<key>/`: the search form's post, as on `/file/`;
+/// `edit` (the saved queries' editor) is PHP's.
+pub(crate) async fn query_post<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    Path(key): Path<String>,
+    method: axum::http::Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: axum::body::Bytes,
+) -> Result<Response, PageError> {
+    if key == "edit" {
+        return Err(PageError::Fallback("the saved queries' editor"));
+    }
+    let request = crate::login::request::LoginRequest::new(method, uri, headers, &body);
+    search::post(state.as_ref(), &viewer, request, &body).await
+}
+
 /// `GET /file/query/<key>/`: the builtin queries.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,

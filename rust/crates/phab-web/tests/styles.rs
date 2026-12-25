@@ -12014,6 +12014,51 @@ async fn file_documents_dialogs_and_engines_render_in_the_phabricator_style() {
         fallback_reason(&response),
         "JSON documents PHP formats with a message"
     );
+
+    // The search form's post saves the query, names included, and
+    // redirects to its results.
+    let search = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("authorPHIDs", ""),
+        ("explicit", "true"),
+        ("name", "notes"),
+        ("order", "oldest"),
+    ];
+    for path in ["/file/", "/file/query/all/"] {
+        let response = post(&test_db, path, &search, None).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{path}");
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        let key = location
+            .strip_prefix(&format!("{BASE}file/query/"))
+            .and_then(|rest| rest.strip_suffix("/#R"))
+            .unwrap_or_else(|| panic!("{location}"));
+        let saved = rows(
+            &test_db,
+            &format!(
+                "SELECT CONCAT(engineClassName, ' ', parameters) AS line \
+                 FROM `{{ns}}_search`.search_savedquery WHERE queryKey = '{key}'"
+            ),
+        )
+        .await;
+        assert_eq!(
+            saved,
+            [concat!(
+                r#"PhabricatorFileSearchEngine {"authorPHIDs":[],"explicit":true,"#,
+                r#""createdStart":null,"createdEnd":null,"name":"notes","ids":[],"phids":[],"#,
+                r#""subscriberPHIDs":[],"order":"oldest"}"#
+            )]
+        );
+    }
+    // Without a valid token, the editor of saved queries, or with a query
+    // string: PHP's.
+    let bad = [("__form__", "1"), ("__csrf__", "nope"), ("name", "x")];
+    let response = post(&test_db, "/file/", &bad, None).await;
+    assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+    let response = post(&test_db, "/file/query/edit/", &search, None).await;
+    assert_eq!(fallback_reason(&response), "the saved queries' editor");
+    let response = post(&test_db, "/file/?x=1", &search, None).await;
+    assert_eq!(fallback_reason(&response), "a query string");
     test_db.drop_databases().await;
 }
 
