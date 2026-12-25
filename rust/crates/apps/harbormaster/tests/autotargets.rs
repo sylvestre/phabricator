@@ -213,7 +213,10 @@ async fn creates_autotargets() {
     )
     .await;
     let variables: Value = serde_json::from_str(&variables[0]).expect("variables");
-    assert_eq!(variables["repository.uri"], json!("https://example.test/git"));
+    assert_eq!(
+        variables["repository.uri"],
+        json!("https://example.test/git")
+    );
     assert_eq!(variables["build.id"], json!("2"));
     assert_eq!(variables["initiator.phid"], json!("PHID-USER-alice"));
     assert_eq!(
@@ -226,9 +229,7 @@ async fn creates_autotargets() {
         )
         .await,
         [
-            format!(
-                "1 HarbormasterTargetWorker 2000 {lint} - 0 0 1700000000 {{\"targetID\":1}}"
-            ),
+            format!("1 HarbormasterTargetWorker 2000 {lint} - 0 0 1700000000 {{\"targetID\":1}}"),
             format!(
                 "2 HarbormasterBuildWorker 2000 {} - 0 0 1700000000 {{\"buildID\":2}}",
                 lines(
@@ -306,7 +307,10 @@ async fn creates_autotargets() {
              FROM `{ns}_harbormaster`.harbormaster_buildtarget WHERE id > 1 ORDER BY id",
         )
         .await,
-        ["arcanist.unit target/waiting", "arcanist.lint target/waiting"]
+        [
+            "arcanist.unit target/waiting",
+            "arcanist.lint target/waiting"
+        ]
     );
 
     // Bob's diff without revision: the buildable's edit policy is his.

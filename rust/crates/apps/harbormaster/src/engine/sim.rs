@@ -714,10 +714,7 @@ impl Sim {
                 json!(revision.id.to_string()),
             );
             if let Some(repository) = &revision.repository {
-                variables.insert(
-                    "repository.callsign".to_owned(),
-                    json!(repository.callsign),
-                );
+                variables.insert("repository.callsign".to_owned(), json!(repository.callsign));
                 variables.insert(
                     "repository.phid".to_owned(),
                     json!(repository.phid.as_str()),

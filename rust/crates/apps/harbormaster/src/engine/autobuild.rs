@@ -97,7 +97,12 @@ fn new_plan(spec: &Autobuild<'_>, phid: Phid, now: i64) -> Plan {
 }
 
 /// `initializeNewBuild()` as `applyPlan()` saves it.
-fn new_build(spec: &Autobuild<'_>, (id, phid): (i64, &str), buildable: &str, plan: &Plan) -> BuildRow {
+fn new_build(
+    spec: &Autobuild<'_>,
+    (id, phid): (i64, &str),
+    buildable: &str,
+    plan: &Plan,
+) -> BuildRow {
     BuildRow {
         id,
         phid: phid.to_owned(),
@@ -283,4 +288,3 @@ pub async fn create(
         .collect::<Result<_, phab_db::DbError>>()
         .map_err(EngineError::from)
 }
-

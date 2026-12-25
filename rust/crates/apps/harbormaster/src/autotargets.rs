@@ -34,7 +34,6 @@ pub const UNIT_KEY: &str = "arcanist.unit";
 /// `HarbormasterBuildArcanistAutoplan::PLANKEY`, the plan of both.
 const PLAN_KEY: &str = "arcanist";
 
-
 /// `PhabricatorObjectQuery::withNames(array($phid))->executeOne()` for a
 /// diff PHID: `Ok(None)` when it doesn't exist.
 async fn load_diff(request: &ApiRequest<'_>, phid: &str) -> Result<Option<Phid>, MethodError> {
@@ -125,7 +124,10 @@ fn implementation(key: &str) -> &'static str {
 
 /// `HarbormasterBuildable::createOrLoadExisting()` when it exists: the
 /// newest automatic buildable of the diff.
-async fn buildable(request: &ApiRequest<'_>, diff: &Phid) -> Result<Option<Buildable>, MethodError> {
+async fn buildable(
+    request: &ApiRequest<'_>,
+    diff: &Phid,
+) -> Result<Option<Buildable>, MethodError> {
     let mut clauses = Clauses::default();
     clauses.condition("buildable.buildablePHID = ?", [json!(diff.as_str())]);
     clauses.condition("buildable.isManualBuildable = ?", [json!(0)]);

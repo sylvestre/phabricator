@@ -165,9 +165,9 @@ async fn create(
         // A key already used in the build's generation: the unique key
         // refuses the row, and PHP's `AphrontDuplicateKeyQueryException`
         // escapes with MySQL's message.
-        Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
-            pager::core_error(format!("#1062: {}", error.message())),
-        ),
+        Err(phab_db::sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            Err(pager::core_error(format!("#1062: {}", error.message())))
+        }
         Err(error) => Err(error.into()),
     }
 }
