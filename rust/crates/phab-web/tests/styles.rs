@@ -8876,28 +8876,42 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Notification panels: the viewer's own notifications (none here).
-    test_db
-        .execute(
-            "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
-               '{\"class\":\"PhabricatorNotificationSearchEngine\",\"key\":\"all\"}' \
-             WHERE id = 2",
-        )
-        .await;
-    assert_page_contains(
-        &test_db,
-        "/W2",
-        &[
-            "You have no notifications.",
-            "phabricator-notification-list",
-        ],
-    )
-    .await;
+    // The builtin queries of Herald, notifications, identities and
+    // portals, with and without a limit.
+    for (class, key, shown) in [
+        ("HeraldRuleSearchEngine", "authored", "No rules found."),
+        ("HeraldWebhookSearchEngine", "active", "No webhooks found."),
+        (
+            "PhabricatorNotificationSearchEngine",
+            "unread",
+            "You have no unread notifications.",
+        ),
+        (
+            "DiffusionRepositoryIdentitySearchEngine",
+            "all",
+            "No Identities found.",
+        ),
+        (
+            "PhabricatorDashboardPortalSearchEngine",
+            "all",
+            "Team Portal",
+        ),
+    ] {
+        for limit in ["", ",\"limit\":\"3\""] {
+            test_db
+                .execute(&format!(
+                    "UPDATE `{{ns}}_dashboard`.dashboard_panel SET properties = \
+                       '{{\"class\":\"{class}\",\"key\":\"{key}\"{limit}}}' WHERE id = 2"
+                ))
+                .await;
+            assert_page_contains(&test_db, "/W2", &[shown]).await;
+        }
+    }
     // Panels of engines Rust doesn't list are PHP's.
     test_db
         .execute(
             "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
-               '{\"class\":\"HeraldRuleSearchEngine\",\"key\":\"all\"}' \
+               '{\"class\":\"PhabricatorFileSearchEngine\",\"key\":\"all\"}' \
              WHERE id = 2",
         )
         .await;

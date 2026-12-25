@@ -72,6 +72,22 @@ pub(super) enum Op {
         priority: i64,
         object_phid: Option<String>,
     },
+    /// A task run in process where it was queued: its row saved, then
+    /// archived as a success (`scheduleTask()` with
+    /// `setRunAllTasksInProcess(true)`).
+    RanTask {
+        class: &'static str,
+        data: TaskData,
+        priority: i64,
+        object_phid: Option<String>,
+    },
+    /// `HarbormasterBuildTarget::save()` of the `position`-th new target.
+    NewTargetSaved {
+        position: usize,
+        status: String,
+        started: Option<i64>,
+        completed: Option<i64>,
+    },
     /// `DifferentialBuildableEngine::publishBuildable()` changing the
     /// revision's status of the buildable: the revision's editor.
     Publish {
@@ -278,15 +294,7 @@ async fn apply_one(
             priority,
             object_phid,
         } => {
-            let data = match data {
-                TaskData::Json(data) => data.clone(),
-                TaskData::Target(position) => {
-                    let id = new_targets.get(*position).ok_or_else(|| {
-                        EngineError::Failed("a target task without its target".to_owned())
-                    })?;
-                    format!("{{\"targetID\":{id}}}")
-                }
-            };
+            let data = task_data(data, new_targets)?;
             worker::schedule_task(
                 connection,
                 database,
@@ -298,6 +306,49 @@ async fn apply_one(
                 },
                 now,
             )
+            .await?;
+        }
+        Op::RanTask {
+            class,
+            data,
+            priority,
+            object_phid,
+        } => {
+            let data = task_data(data, new_targets)?;
+            let id = worker::schedule_task(
+                connection,
+                database,
+                Task {
+                    class,
+                    data: &data,
+                    priority: *priority,
+                    object_phid: object_phid.as_deref(),
+                },
+                now,
+            )
+            .await?;
+            archive_task(connection, database, id, now).await?;
+        }
+        Op::NewTargetSaved {
+            position,
+            status,
+            started,
+            completed,
+        } => {
+            let id = new_targets.get(*position).ok_or_else(|| {
+                EngineError::Failed("a target saved without its target".to_owned())
+            })?;
+            phab_db::sqlx::query(&format!(
+                "UPDATE {} SET targetStatus = ?, dateStarted = ?, dateCompleted = ?, \
+                 dateModified = ? WHERE id = ?",
+                table(database, "harbormaster_buildtarget")
+            ))
+            .bind(status)
+            .bind(started)
+            .bind(completed)
+            .bind(now)
+            .bind(id)
+            .execute(&mut *connection)
             .await?;
         }
         // The editor's, in `apply()`.
@@ -320,6 +371,51 @@ async fn apply_one(
             .await?;
         }
     }
+    Ok(())
+}
+
+/// The data of a task, as PHP's `json_encode()` writes it.
+fn task_data(data: &TaskData, new_targets: &[u64]) -> Result<String, EngineError> {
+    Ok(match data {
+        TaskData::Json(data) => data.clone(),
+        TaskData::Target(position) => {
+            let id = new_targets.get(*position).ok_or_else(|| {
+                EngineError::Failed("a target task without its target".to_owned())
+            })?;
+            format!("{{\"targetID\":{id}}}")
+        }
+    })
+}
+
+/// `archiveTask(RESULT_SUCCESS, 0)` of the task `id` just saved:
+/// `PhabricatorWorkerArchiveTask::save()` deletes the active row and
+/// inserts the archived one, with the same ID and data.
+async fn archive_task(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    id: u64,
+    now: i64,
+) -> Result<(), EngineError> {
+    phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (id, taskClass, leaseOwner, leaseExpires, failureCount, dataID, \
+         priority, objectPHID, containerPHID, result, duration, dateCreated, dateModified, \
+         archivedEpoch) SELECT id, taskClass, leaseOwner, leaseExpires, failureCount, dataID, \
+         priority, objectPHID, containerPHID, 0, 0, dateCreated, ?, ? FROM {} WHERE id = ?",
+        database.table("worker", "worker_archivetask"),
+        database.table("worker", "worker_activetask")
+    ))
+    .bind(now)
+    .bind(now)
+    .bind(id)
+    .execute(&mut *connection)
+    .await?;
+    phab_db::sqlx::query(&format!(
+        "DELETE FROM {} WHERE id = ?",
+        database.table("worker", "worker_activetask")
+    ))
+    .bind(id)
+    .execute(&mut *connection)
+    .await?;
     Ok(())
 }
 

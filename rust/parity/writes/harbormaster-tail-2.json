@@ -1,0 +1,186 @@
+[
+ {
+  "name": "create a URI artifact whose key the target already has (MySQL's duplicate key)",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-bq7ptcz2nqzfrxfyeg2f",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try",
+    "name": "Treeherder Jobs",
+    "ui.external": true
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact whose key another target of the build has",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-nbz4l7k2vltdfxjvop7d",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://example.com/other",
+    "name": "Other"
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact whose key the build has, in a later generation",
+  "method": "harbormaster.createartifact",
+  "sql": [
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET buildGeneration = 1 WHERE id = 2",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildGeneration = 1 WHERE id = 1"
+  ],
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-rcd554fht33evwaugst4",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try",
+    "name": "Treeherder Jobs",
+    "ui.external": false
+   }
+  }
+ },
+ {
+  "name": "create a URI artifact with markup whose key the target already has",
+  "method": "harbormaster.createartifact",
+  "params": {
+   "buildTargetPHID": "PHID-HMBT-vjkk3mvpigqsth2djxrv",
+   "artifactKey": "treeherder",
+   "artifactType": "uri",
+   "artifactData": {
+    "uri": "https://treeherder.mozilla.org/#/jobs?repo=try&revision=<b>",
+    "name": "Jobs <b>&amp;",
+    "ui.external": true
+   }
+  }
+ },
+ {
+  "name": "queryautotargets of a diff in a Git repository: the autoplan, its lint step, the buildable and the build, run in process",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-paritymozphab06",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets of both keys on B1's diff, whose buildable failed (it stays failed)",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.unit",
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets with the autoplan and its steps there, of alice's diff",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES ('PHID-HMCP-parityarcanist0', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'admin', '[]')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist1', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', '', 'arcanist.lint')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist2', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcUnitBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.unit', '', 'arcanist.unit')"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3",
+   "targetKeys": [
+    "arcanist.lint",
+    "arcanist.unit"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets with the autoplan there without its unit step",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES ('PHID-HMCP-parityarcanist0', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'admin', '[]')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist1', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', '', 'arcanist.lint')"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-paritymozphab05",
+   "targetKeys": [
+    "arcanist.unit",
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets with the autoplan, a lint step and its build there (no write)",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES ('PHID-HMCP-parityarcanist0', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'admin', '[]')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist1', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', '', 'arcanist.lint')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_build (phid, buildablePHID, buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, planAutoKey, buildParameters, initiatorPHID) VALUES ('PHID-HMBD-parityarcanist0', 'PHID-HMBB-gb3hmgwxms3gclfmnwml', 'PHID-HMCP-parityarcanist0', 'building', 1, 1, 1, 'arcanist', '[]', NULL)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildtarget (phid, buildPHID, buildStepPHID, className, details, variables, dateCreated, dateModified, targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES ('PHID-HMBT-parityarcanist0', 'PHID-HMBD-parityarcanist0', 'PHID-HMCS-parityarcanist1', 'HarbormasterArcLintBuildStepImplementation', '[]', '[]', 1, 1, 'target/waiting', 'arcanist.lint', 1, NULL, 1)"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets of a diff without revision by another author (its view policy decides: left to PHP)",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-4zrni7x2txdw4qts4ocn",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets of a revision by monogram (left to PHP)",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "D52",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets of an unknown key",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-paritymozphab06",
+   "targetKeys": [
+    "arcanist.nope"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets on B1's diff, B1 and its build passed: the buildable becomes building (no revision edit)",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "UPDATE phabricator_harbormaster.harbormaster_buildable SET buildableStatus = 'passed' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'passed' WHERE id = 1"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets on B1's diff, the revision without B1's status: the run would edit the revision (left to PHP)",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET properties = '{}' WHERE id = 52"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ }
+]

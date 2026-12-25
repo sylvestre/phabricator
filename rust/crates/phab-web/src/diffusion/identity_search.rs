@@ -113,13 +113,13 @@ struct Listed {
 
 /// The identities of the first page, newest first, and whether there are
 /// more.
-async fn load<S: WebState>(state: &S) -> Result<(Vec<Listed>, bool), PageError> {
+async fn load<S: WebState>(state: &S, size: usize) -> Result<(Vec<Listed>, bool), PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id, identityNameRaw, identityNameEncoding, manuallySetUserPHID, \
          currentEffectiveUserPHID FROM {} ORDER BY id DESC LIMIT {}",
         database.table("repository", "repository_identity"),
-        PAGE_SIZE + 1
+        size + 1
     );
     let rows = phab_db::sqlx::query(&sql)
         .fetch_all(database.pool())
@@ -140,8 +140,8 @@ async fn load<S: WebState>(state: &S) -> Result<(Vec<Listed>, bool), PageError> 
             effective: phab_db::rows::opt_text(row, "currentEffectiveUserPHID")?,
         });
     }
-    let has_more = listed.len() > PAGE_SIZE;
-    listed.truncate(PAGE_SIZE);
+    let has_more = listed.len() > size;
+    listed.truncate(size);
     Ok((listed, has_more))
 }
 
@@ -175,10 +175,50 @@ pub(crate) async fn render<S: WebState>(
     if has_form_configurations(state).await? {
         return Err(PageError::Fallback("configured identity forms"));
     }
-    let (identities, has_more) = load(state).await?;
+    let (identities, has_more) = load(state, PAGE_SIZE).await?;
     if has_more {
         return Err(PageError::Fallback("more than a page of identities"));
     }
+    let items = items(state, viewer, &identities).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let resources = Resources::new(0);
+    let query = search_page::Query {
+        key,
+        title,
+        controls: controls(),
+        crumb_actions: vec![CrumbAction {
+            name: "Create Identity".to_owned(),
+            href: "/diffusion/identity/edit/form/default/".to_owned(),
+            icon: Some("fa-plus".to_owned()),
+            workflow: false,
+            disabled: false,
+        }],
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(move |resources: &mut Resources| {
+            ObjectList {
+                items,
+                no_data: Some("No Identities found.".to_owned()),
+                ..ObjectList::default()
+            }
+            .render(resources)
+        }),
+    };
+    search_page::render(
+        state, viewer, headers, path, &ENGINE, &frame, resources, query,
+    )
+}
+
+/// The identities of `renderResultList()`, with the names of the users
+/// they match or are assigned to.
+async fn items<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    identities: &[Listed],
+) -> Result<Vec<ObjectItem>, PageError> {
     // `loadHandles()` of the users the identities match or are assigned
     // to.
     let phids: Vec<Phid> = identities
@@ -198,9 +238,7 @@ pub(crate) async fn render<S: WebState>(
             .name
             .clone()
     };
-    let frame = search_page::Frame::load(state, viewer, headers).await?;
-    let resources = Resources::new(0);
-    let items: Vec<ObjectItem> = identities
+    Ok(identities
         .iter()
         .map(|identity| {
             let mut icons = Vec::new();
@@ -240,33 +278,17 @@ pub(crate) async fn render<S: WebState>(
                 ..ObjectItem::default()
             }
         })
-        .collect();
-    let query = search_page::Query {
-        key,
-        title,
-        controls: controls(),
-        crumb_actions: vec![CrumbAction {
-            name: "Create Identity".to_owned(),
-            href: "/diffusion/identity/edit/form/default/".to_owned(),
-            icon: Some("fa-plus".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
-        result_actions: Vec::new(),
-        table: false,
-        new_user: false,
-        application_menu: None,
-        pager: None,
-        results: Box::new(move |resources: &mut Resources| {
-            ObjectList {
-                items,
-                no_data: Some("No Identities found.".to_owned()),
-                ..ObjectList::default()
-            }
-            .render(resources)
-        }),
-    };
-    search_page::render(
-        state, viewer, headers, path, &ENGINE, &frame, resources, query,
-    )
+        .collect())
+}
+
+/// The results of a query panel of `DiffusionRepositoryIdentitySearchEngine`
+/// (its builtin query, `all`): the first page of the panel's limit, and
+/// whether there are more.
+pub(crate) async fn panel_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    limit: Option<usize>,
+) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    let (identities, has_more) = load(state, limit.unwrap_or(PAGE_SIZE)).await?;
+    Ok((items(state, viewer, &identities).await?, has_more))
 }

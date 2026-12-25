@@ -121,6 +121,8 @@ def rust(path, data, phsid):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--dump", metavar="DIR",
+                        help="write both answers of each DIFFERENT scenario to DIR")
     # Asks Rust before PHP: PHP fills caches (markup, parse) as it
     # answers, which Rust then reads.
     parser.add_argument("--rust-first", action="store_true")
@@ -149,6 +151,12 @@ def main():
                     verdict = "DIFFERENT"
                 totals[verdict] += 1
                 print(f"{verdict:12} {scenario['name']}")
+                if verdict == "DIFFERENT" and args.dump:
+                    os.makedirs(args.dump, exist_ok=True)
+                    stem = os.path.join(args.dump, re.sub(r"[^\w.-]+", "_", scenario["name"]))
+                    for side, answer in (("php", expected), ("rust", actual)):
+                        with open(f"{stem}.{side}", "w") as out:
+                            out.write(f"{answer[1:]}\n{answer[0]}")
                 if verdict == "DIFFERENT" and args.show:
                     print(f"    php:  {expected[1]} {expected[0][:2000]}")
                     print(f"    rust: {actual[1]} {actual[0][:2000]}")

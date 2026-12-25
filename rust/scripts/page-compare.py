@@ -1639,13 +1639,32 @@ HARBORMASTER_TAIL_PAGES = [
     "/harbormaster/step/delete/4/",
 ]
 
+# `wip/harbormaster-tail-2`: after `seed-harbormaster-tail.py` then
+# `seed-harbormaster-tail-2.py` on a fresh copy, the CI results of the
+# autotargets PHP created (B3 on D1, B4 on D9104: Arcanist lint and unit
+# targets, without configuration, with repository variables), and the
+# bots' results on B1 and B2's builds: `--viewer-pages harbormaster-tail-2
+# <phsid>`, as admin and alice. The autoplan's page (plan 3) is PHP's.
+HARBORMASTER_TAIL_2_PAGES = [
+    "/B1", "/B2", "/B3", "/B4", "/harbormaster/build/1/", "/harbormaster/build/2/",
+    "/harbormaster/build/3/", "/harbormaster/build/4/", "/harbormaster/build/3/?l=0",
+    "/harbormaster/unit/1/", "/harbormaster/unit/3/", "/harbormaster/unit/4/",
+    "/harbormaster/lint/1/", "/harbormaster/lint/3/", "/harbormaster/lint/4/",
+    "/harbormaster/unit/view/13/", "/harbormaster/unit/view/14/",
+    "/harbormaster/unit/view/16/", "/harbormaster/unit/view/17/",
+    "/harbormaster/step/view/5/", "/harbormaster/step/view/6/",
+    "/harbormaster/", "/harbormaster/build/", "/harbormaster/plan/",
+    "/D1", "/D9104", "/D52", "/D53", "/D1?id=1",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
 # fresh copy, as admin, alice or emilio: the menus' configuration and item
 # pages, the dashboards of every engine's query panels (W1-W80, with and
 # without limits), the text and tab panels (W81, W82) and alice's personal
-# home dashboard and favorites form.
+# home dashboard and favorites form; since `wip/dashboards-tail-2`, the
+# panels edited after their creation (W83-W85).
 DASHBOARD_PAGES = [
     "/", "/home/", "/favorites/",
     "/home/menu/configure/", "/home/menu/configure/custom/", "/home/menu/configure/global/",
@@ -1655,10 +1674,19 @@ DASHBOARD_PAGES = [
     "/project/2/item/configure/global/", "/project/3/item/configure/global/",
     "/home/menu/view/21/", "/home/menu/view/22/", "/home/menu/view/23/",
     "/project/2/item/view/24/", "/project/2/item/view/25/",
+    # `wip/dashboards-tail-2`: the builtin home page item of the dump's
+    # home menu, and the edit forms of its items of applications Mozilla's
+    # install lacks (Diviner, Pholio).
+    "/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/",
+    "/favorites/menu/edit/25/",
 ] + [f"/dashboard/view/{id}/" for id in range(1, 17)] + [
-    f"/W{id}" for id in range(1, 83)
-] + [f"/dashboard/panel/render/{id}/" for id in range(1, 83)]
+    f"/W{id}" for id in range(1, 86)
+] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)]
 
+# The dump's home menu items left to PHP before `wip/dashboards-tail-2`
+# (as admin): the builtin home page item and the forms of the Diviner and
+# Pholio items.
+REALDATA_PAGES += ["/home/menu/view/3/", "/home/menu/edit/17/", "/home/menu/edit/20/"]
 
 # `wip/system-tail`: object names and the header's search box's jumps to
 # files, Herald rules, buildables and panels (and the monograms of types
@@ -1784,6 +1812,9 @@ VIEWER_PAGES = {
     # Not a viewer: Harbormaster's histories, after
     # `seed-harbormaster-tail.py`, as admin and alice.
     "harbormaster-tail": HARBORMASTER_TAIL_PAGES,
+    # Not a viewer: the CI results of `seed-harbormaster-tail-2.py`, as
+    # admin and alice.
+    "harbormaster-tail-2": HARBORMASTER_TAIL_2_PAGES,
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,

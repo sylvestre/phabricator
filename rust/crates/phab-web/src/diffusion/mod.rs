@@ -38,7 +38,7 @@ mod home;
 mod home_page;
 mod identity;
 mod identity_edit;
-mod identity_search;
+pub(crate) mod identity_search;
 pub(crate) mod inline_edit;
 pub(crate) mod list;
 pub(crate) mod manage;

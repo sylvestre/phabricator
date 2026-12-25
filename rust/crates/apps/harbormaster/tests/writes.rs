@@ -636,10 +636,19 @@ async fn artifacts(test_db: &TestDatabase, context: &Context) {
     ] {
         assert_eq!(error_info(context, method, params).await, expected);
     }
+    // The same key in the same generation: MySQL refuses the row, and its
+    // message is PHP's error.
+    assert_eq!(
+        error_info(
+            context,
+            method,
+            json!({"buildTargetPHID": "PHID-HMBT-1", "artifactKey": "treeherder",
+                "artifactType": "uri", "artifactData": {"uri": "https://x"}}),
+        )
+        .await,
+        format!("#1062: Duplicate entry 'uri-{index}' for key 'key_artifact'")
+    );
     for params in [
-        // The same key in the same generation.
-        json!({"buildTargetPHID": "PHID-HMBT-1", "artifactKey": "treeherder",
-            "artifactType": "uri", "artifactData": {"uri": "https://x"}}),
         json!({"buildTargetPHID": "PHID-HMBT-1", "artifactKey": "k", "artifactType": "uri",
             "artifactData": {"uri": "https://x", "ui.external": 1}}),
         json!({"buildTargetPHID": "PHID-HMBT-1", "artifactKey": "k", "artifactType": "uri",

@@ -55,6 +55,33 @@ impl Repository {
         })
     }
 
+    /// `getRemoteURI()` and `getPublicCloneURI()`: `(string)` of the
+    /// `PhutilURI` of the `remote-uri` detail, a local path becoming a
+    /// `file://` URI. URIs `PhutilURI` may write back differently are an
+    /// error, its reason.
+    ///
+    /// # Errors
+    ///
+    /// A detail which is not a string, or a URI which doesn't round-trip.
+    pub fn remote_uri(&self) -> Result<String, &'static str> {
+        let raw = match self.detail("remote-uri") {
+            None | Some(serde_json::Value::Null) => return Ok(String::new()),
+            Some(serde_json::Value::String(raw)) if raw.is_empty() => return Ok(String::new()),
+            Some(serde_json::Value::String(raw)) => raw,
+            Some(_) => return Err("an unusual remote URI"),
+        };
+        let uri = if raw.starts_with('/') {
+            format!("file://{raw}")
+        } else {
+            raw.clone()
+        };
+        if round_trips(&uri) {
+            Ok(uri)
+        } else {
+            Err("remote URIs PhutilURI rewrites")
+        }
+    }
+
     /// `getDetail()`: a value of the `details` column.
     pub fn detail(&self, key: &str) -> Option<&serde_json::Value> {
         self.details.get(key)
@@ -137,6 +164,52 @@ impl Repository {
     pub fn display_name(&self) -> String {
         self.slug.clone().unwrap_or_else(|| self.monogram())
     }
+}
+
+/// Whether `PhutilURI` keeps `uri` as it is: a scheme, maybe a user whom
+/// `rawurlencode()` keeps, a host, maybe a port and a plain path, without
+/// password, query or fragment.
+pub fn round_trips(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let mut scheme_chars = scheme.chars();
+    if !scheme_chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        || !scheme_chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    {
+        return false;
+    }
+    let (authority, path) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+    let plain_path = path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._~+-".contains(c));
+    let authority = match authority.split_once('@') {
+        Some((user, host)) => {
+            if user.is_empty()
+                || host.is_empty()
+                || !user
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._~-".contains(c))
+            {
+                return false;
+            }
+            host
+        }
+        None => authority,
+    };
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let host_ok = host.is_empty()
+        || (host.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)));
+    let port_ok = port.is_none_or(|port| {
+        !host.is_empty() && !port.starts_with('0') && port.parse::<u16>().is_ok_and(|port| port > 0)
+    });
+    plain_path && host_ok && port_ok && (!host.is_empty() || !path.is_empty())
 }
 
 /// The repositories with these PHIDs; unknown PHIDs are skipped.

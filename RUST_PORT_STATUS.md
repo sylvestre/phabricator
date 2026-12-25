@@ -8809,13 +8809,86 @@ subscriptions, policies" family of the audit, ranked by the action links real pa
   Workspace tests with MySQL 2216 passed / 0 failed (2216 announced), nginx routing ok, fmt and
   clippy clean.
 
+## 2026-12-24 (Dashboards, panels and menus, second pass)
+Branch `wip/dashboards-tail-2`, from `rust-port` 989fc4875a. The dump still has no dashboard,
+panel or portal: real users reach the home menu's 20 global items. The census
+(`fallback-sweep.py --dashboards`) ran on fresh copies as they are and after
+`seed-wide-dashboards.php`; rust/FALLBACK_AUDIT.md has the tables.
+
+- **Query panels of five more engines**: Herald rules and webhooks, notifications (the builder's
+  box, without "Mark All Read"), repository identities and portals (builtin queries, with and
+  without limits, logged-in viewers who can use the application); saved commit queries.
+- **The builtin home page item** (`/home/menu/view/<id>/`): `PHUIHomeView`, shared with `/`.
+- **Item forms' tokens**: application items whose class PHP doesn't have (the dump's Diviner and
+  Pholio items, "Unknown Object (Application)"), form items whose key names no datasource result
+  ("Unknown Object (????)").
+- **Panel timelines with edits** of query, text and tab panel properties ("edited this Panel.").
+- **Census**: real data 6 requests left to PHP → 0; seeded 247 → 0.
+- **Parity**: `dashboard-query-panels.json` 164 / 0 / 0 as admin and alice (124 same before);
+  the dashboard and menu write corpora 358 / 1 / 0 on a fresh copy.
+- New: `seed-wide-dashboards.php` seeds panels edited after their creation (W83-W85);
+  page-compare's `dashboards` list adds `/home/menu/view/3/`, the Diviner and Pholio item forms,
+  alice's favorites form item and W83-W85, `realdata` the three home menu pages;
+  `ajax-compare.py --dump DIR`.
+- Left to PHP: dashboards with tags, panels of engines whose lists Rust doesn't draw (files,
+  dashboards, panels...), saved queries of other engines, logged-out visitors' panels of most
+  engines, overheated panel queries, "Manage Portal", tokens of real forms.
+- **Checks** (release build of 09cae8cadc): full `parity-all.sh` on two fresh copies (fab66,
+  fab67): writes 1454 / 28 / 0 (1482), web-writes 2340 / 73 / 0 (2413), verdicts == scenarios.
+  page-compare on a fresh fab68: alice 861 / 5 /
+  4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` 457 / 33 / 4
+  (three home menu pages added: the item forms same, the builtin home item PHP's because the
+  Herald seed's feed stories are, as `/` is), after `seed-wide-dashboards.php` dashboards as
+  admin 199 / 9 / 0 and as alice 193 / 15 / 0 (was 156 / 42 / 0 and 148 / 50 / 0); on a fresh
+  public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2213 passed / 0 failed (2213 announced), nginx routing ok,
+  fmt and clippy clean.
+
+## 2026-12-25 (Harbormaster's tail 2: CI bots)
+Branch `wip/harbormaster-tail-2`, from `rust-port` 539ea83612. Census with the new `fallback-sweep.py
+--harbormaster` (Harbormaster's pages, buildables and revisions with builds, the bots' reads in JSON
+and form encoding as libmozdata sends them, then their writes on 40 diffs: `queryautotargets` of
+`arcanist.lint`/`arcanist.unit`, lint, unit and coverage messages, `work`/`pass`, URI artifacts;
+then everything again), as alice, admin and emilio; rust/FALLBACK_AUDIT.md has the tables.
+
+- **`harbormaster.queryautotargets` creates what it returns** (`engine/autobuild.rs`): the
+  `arcanist` autoplan, its steps, the diff's buildable and the build, whose worker tasks run in
+  process as PHP's `setRunAllTasksInProcess(true)` (`Sim::run_in_process()`: the build worker, the
+  new Arcanist targets' worker, each task saved then archived). Before, every new diff's first call
+  went to PHP.
+- **Build variables of revisions in a repository** (`repository.*`): builds of Mozilla's revisions
+  (all in a repository) were PHP's in the worker; now Rust's, but for remote URIs `PhutilURI` would
+  rewrite.
+- **Duplicate artifact keys**: MySQL's error as PHP shows it (`#1062: ...`).
+- **Build pages of Arcanist targets**: their empty configuration as PHP renders it.
+- **Census**: 172 of 1,544 requests → 104 of 7,938 (the second pass of reads on the 42 new
+  buildables included); autotargets 120 → 0 (6 racing calls on the new autoplan: Rust rolls back,
+  PHP answers); what's left is log views with line ranges and pages nginx doesn't route, log
+  renderings and dialogs asked as pages, the autoplan's page. `fallback-sites.py`: Harbormaster
+  197 → 200 (narrow guards replace the broad one).
+- **Parity**: `parity/writes/harbormaster-tail-2.json` (admin, 14: 11 same, 3 left to PHP),
+  `harbormaster-tail-2-alice.json` (3 same); `worker-parity.py --harbormaster` 49 same (the new
+  repository scenarios included); page-compare's new `harbormaster-tail-2` list after
+  `seed-harbormaster-tail-2.py`: 29 / 0 / 0 as admin and alice.
+- Shared files touched: `scripts/fallback-sweep.py`, `scripts/page-compare.py`,
+  `scripts/worker-parity.py`, `apps/differential/src/repository.rs` (`remote_uri()`,
+  `round_trips()` moved from Diffusion).
+- Checks (release build of de4aba3a9c): parity-all.sh on fresh fab72 and fab73, writes 1566 / 42 / 0
+  of 1608, web-writes 2353 / 75 / 0 of 2428, verdicts == scenarios. page-compare on a fresh fab74: alice
+  861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata
+  466 / 32 / 4, after `seed-harbormaster-tail.py` harbormaster-tail 32 / 1 / 0 (admin) and
+  33 / 0 / 0 (alice), after `seed-harbormaster-tail-2.py` harbormaster-tail-2 29 / 0 / 0 (both); on
+  fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5;
+  every DIFFERENT is D9115's. Workspace tests with MySQL 2220 passed / 0 failed of 2220 announced,
+  nginx routing ok, fmt and clippy clean.
+
 ## `wip/feed-tail-2`: feed and notifications, second pass (2026-12-25)
 
 Branch `wip/feed-tail-2`, from `rust-port` c9d7051941. The dump alone leaves 21 of 938 feed URLs to PHP; what users write sends far more: after the Herald seed, `/`, `/home/` and the wide dashboards fell back ("feed stories Rust can't render"); after alice's subscriptions every file and Herald rule page (149 / 592 requests); after the project census writes 443 feed URLs (1,733 requests, project descriptions); after the Differential census writes 202 (773, reviewer changes). Details and tables in FALLBACK_AUDIT.md, "Feed and notifications 2".
 
-- **Ported**: revision stories' retitles, reviewer changes (an inline `PHUIHandleListView`), edges and view and edit policies; project description stories (pages, notification menu, `feed.query` text); `core:subscribers` in file and Herald rule timelines (up to four subscribers, `PieceTimeline`); the home menu's Home item; notification query panels (`all`, `unread`).
+- **Ported**: revision stories' retitles, reviewer changes (an inline `PHUIHandleListView`), edges and view and edit policies; project description stories (pages, notification menu, `feed.query` text); `core:subscribers` in file and Herald rule timelines (up to four subscribers, `PieceTimeline`). Its own Home item and notification panels were dropped at the merge of `rust-port` f4cab270f3 for `wip/dashboards-tail-2`'s.
 - **Bug fixed**: story tags merged every round's projects into one edge query, whose plan ordered edges of the same second unlike PHP's per-round queries.
-- **After**: `--feed` after the project writes 19 / 73 (the dump's), after the Differential writes 40 / 153 (`feed.for_email` without `lando.url`, `html` views, project tokens, a cursor); files and rules 0; `--dashboards` 65 → 53 (Herald, identity and portal query panels, saved queries).
-- **Left to PHP**: edge metadata not starting with `edge:type`, more than four subscribers in a title, project custom fields other than the description, Harbormaster story titles, the `html` views, query panels of other engines, `/feed/transactions/`.
+- **After**: `--feed` after the project writes 19 / 73 (the dump's), after the Differential writes 40 / 153 (`feed.for_email` without `lando.url`, `html` views, project tokens, a cursor); files and rules 0; `--dashboards` 65 → 53 before the merge.
+- **Left to PHP**: edge metadata not starting with `edge:type`, more than four subscribers in a title, project custom fields other than the description, Harbormaster story titles, the `html` views, `/feed/transactions/`.
 - New: `parity/web-writes/feed-tail-2-alice.json` (52 scenarios: 45 same, 7 left to PHP), `parity/writes/feed-tail-2-text-alice.json` (10: 8 same, 2 left to PHP), page-compare `realdata` gains 8 pages (`FEED_TAIL_2_PAGES`).
 - **Checks** (release build of 586d78cc0e; later commits change only tests, scripts and docs): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1560 / 41 / 0 (1601), web-writes 2445 / 91 / 0 (2536), verdicts == scenarios. A first run had one DIFFERENT in `herald-actions` ("Herald tags D50 while the edit tags it too", the publish task's data, a path this branch does not touch) while page-compare ran on another copy; that corpus was 48 / 48 same three times on a fresh copy, and the whole second run is clean. page-compare on a fresh fab67: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, then `seed-herald-tail.py` and realdata 474 / 32 / 4 (8 pages more, all same); on fab68 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2222 passed / 0 failed (2222 announced), nginx routing ok, fmt and clippy clean.
