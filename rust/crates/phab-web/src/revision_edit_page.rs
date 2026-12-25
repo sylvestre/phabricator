@@ -174,10 +174,9 @@ pub(crate) async fn tokens<S: WebState>(
             _ => return Err(PageError::Fallback("tokens of objects Rust can't describe")),
         };
         tokens.push(if value.starts_with("blocking(") {
-            if disabled {
-                return Err(PageError::Fallback("blocking reviewers who are disabled"));
-            }
-            // `DifferentialBlockingReviewerDatasource::renderFunctionTokens()`.
+            // `DifferentialBlockingReviewerDatasource::renderFunctionTokens()`:
+            // a function token, whatever the reviewer's handle (disabled
+            // reviewers too).
             Token {
                 key: value.clone(),
                 value: format!("Blocking: {name}"),

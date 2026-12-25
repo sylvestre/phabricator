@@ -335,6 +335,8 @@ impl ProfileFrame {
                     None,
                 ),
             ),
+            // `PhabricatorPeoplePictureProfileMenuItem`: `setDisabled()`.
+            disabled: user.is_disabled,
             ..ListItem::default()
         }];
         let id = user.id;

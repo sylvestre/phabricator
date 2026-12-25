@@ -1587,11 +1587,11 @@ SHARED_TAIL_PAGES = ["/D53", "/D53/new/", "/D52"]
 SHARED_TAIL_2_PAGES = [
     "/p/bob/", "/p/carol/", "/p/dave/", "/people/revisions/5/", "/people/revisions/6/",
     "/people/commits/5/", "/people/manage/5/", "/people/manage/6/", "/people/manage/7/",
-    "/D1", "/D3", "/D4", "/D5", "/D6", "/D7", "/D50", "/D9102", "/D9103",
+    "/D2", "/D3", "/D4", "/D5", "/D6", "/D50", "/D9112", "/D9130",
     "/differential/", "/differential/query/all/", "/feed/", "/project/members/6/",
-    "/project/view/6/", "/people/", "/people/query/all/", "/rVCT504eed9cbfad",
-    "/rVCTb50ab917138e", "/diffusion/VCT/history/", "/diffusion/commit/query/all/",
-    "/differential/revision/edit/3/", "/differential/revision/edit/4/",
+    "/project/view/6/", "/people/", "/people/query/all/", "/diffusion/commit/query/all/",
+    "/differential/revision/edit/1/", "/differential/revision/edit/3/",
+    "/differential/revision/edit/4/",
     "/differential/?authors=PHID-USER-gjsswwcaxvzc2p3qhkkk",
     "/differential/?reviewers=PHID-USER-qtho2qargwhzuh5wzjaj",
 ]

@@ -50,6 +50,16 @@
   ]
  },
  {
+  "name": "shared tail 2 (alice): D2 (bob a blocking reviewer), bob disabled, carol unapproved, dave unverified",
+  "path": "/D2",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
   "name": "shared tail 2 (alice): D3 (bob's), bob disabled, carol unapproved, dave unverified",
   "path": "/D3",
   "method": "GET",
@@ -82,16 +92,6 @@
  {
   "name": "shared tail 2 (alice): D50 (carol's), bob disabled, carol unapproved, dave unverified",
   "path": "/D50",
-  "method": "GET",
-  "sql": [
-   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
-   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
-   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
-  ]
- },
- {
-  "name": "shared tail 2 (alice): D9102 (carol a reviewer), bob disabled, carol unapproved, dave unverified",
-  "path": "/D9102",
   "method": "GET",
   "sql": [
    "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
@@ -160,18 +160,8 @@
   ]
  },
  {
-  "name": "shared tail 2 (alice): a commit of theirs, bob disabled, carol unapproved, dave unverified",
-  "path": "/rVCT504eed9cbfad",
-  "method": "GET",
-  "sql": [
-   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
-   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
-   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
-  ]
- },
- {
-  "name": "shared tail 2 (alice): VCT's history, bob disabled, carol unapproved, dave unverified",
-  "path": "/diffusion/VCT/history/",
+  "name": "shared tail 2 (alice): the commit list, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/commit/query/all/",
   "method": "GET",
   "sql": [
    "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
