@@ -1203,6 +1203,33 @@ What stays PHP's, and why: the test console for projects, commits and rules (the
 
 Evidence: `parity/writes/herald-diffs.json` (34 scenarios, rules H301–H326 inserted per scenario: every field, block messages, several rules, rule dependencies, repetition, personal rules, broken regexps, raw diffs with policies) and `herald-diffs-alice.json` (3): 32 same, 5 left to PHP, 0 DIFFERENT; `parity/web-writes/herald-rule-forms.json` (12: creating and editing rules with the new fields and actions, H2): 11 same, 1 left to PHP (the comment action), 0 DIFFERENT; page-compare: H2's form, rules with webhooks, plans, the new fields and unknown objects, the disable and enable dialogs as admin and alice, all same; `HERALD_TAIL_2_PAGES` in `realdata`.
 
+## People and settings' tail, second pass (`wip/people-tail-2`)
+
+From `rust-port` 1e9ad0cbd9. Authentication stays PHP's by rule (MFA, passwords, OAuth, one-time links, sessions, `conduit.connect`, SSH key upload and generation, API token creation and revealing, email addresses, registration, login, logout, recovery).
+
+Census: `fallback-sweep.py --people` as alice, admin, emilio and valentin on a fresh copy, which now draws PHP's own picture form once first (so the builtin images exist, as on any install where someone opened it). The default sweep shows no People reason (`fallback-tally.py --area People`).
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| the profile picture form | 368 | 0 |
+| nginx sends it to PHP (Owner/AnyOwner/NoOwner datasources 144, browse dialogs 48, `/settings/builtin/global/`, `/settings/query/*`, `/people/invite/`, the panels nginx doesn't route: vcspassword, search, password, notifications, external, conpherence; ssh before) | 284 | 276 |
+| a workflow request (settings panels; the ssh panel's now reach Rust) | 56 | 60 |
+| people search posts which aren't form posts, `createdStart` dates, the relevance order, the logs' advanced search | 13 | 13 |
+| total (URLs) | 721 (274) | 349 (178) |
+
+A second census with seeded roles (a disabled, an unapproved user, a bot, a mailing list) found "users who can't be reached" on the profiles of disabled and unapproved users (the shared handle loader, `hovercard::load_handles` and `page_handles.rs`, 124 call sites: Shared code, not taken) and administrators' settings of bots and mailing lists.
+
+Ported:
+
+1. **The profile picture form** (`GET /people/picture/<id>/`, `people_picture.rs`) in the Phabricator style, byte for byte: the current picture, the builtin images, the default picture and the upload form, for the viewer who may edit the user (themself, administrators for bots and lists; PHP's policy exception otherwise). Left to PHP: an install where the builtin images were never written (`loadBuiltin()` writes them), external accounts with pictures, files whose visibility Rust can't tell (custom policies, transforms of files the viewer may not plainly see), workflow requests and `__` parameters. Choosing a picture other than the default and uploading stay PHP's (its image library).
+2. **"SSH Public Keys"** (`/settings/user/<name>/page/ssh/`, nginx now routes it): the list, its actions menu ("Generate Keypair" disabled as on PHP's host without `ssh-keygen`; Rust falls back if its own host has the binary) in the Phabricator style. Uploading, generating, revoking keys stay PHP's.
+3. **Administrators' settings of bots**: the SSH keys and Conduit API tokens panels in the Phabricator style, the menu as `isManagementPanel()` lists it and the username crumb; other panels of bots and mailing lists, and posts, stay PHP's. Refusals for non-administrators now name PHP's policy ("Administrators").
+4. **Panel keys Rust doesn't know** go to PHP (Rust drew the first panel; PHP draws `search` and answers 404 for others).
+
+What stays PHP's, and why: authentication (by rule); the picture choices and uploads (PHP's image library); the Owner datasources and browse dialogs (shared typeahead code, unused on Mozilla's install); settings panels as workflow requests (no page sends them); global default settings; preference panels of bots and lists for administrators (rare); dates and the relevance order in people searches (shared code); "users who can't be reached" (Shared).
+
+Evidence: `parity/web-writes/people-tail-2-alice.json` (17 scenarios: 11 same, 6 left to PHP, among them the form before PHP wrote the builtin images) and `people-tail-2.json` (admin, 12: 6 same, 6 left to PHP), 0 DIFFERENT; full `parity-all.sh` on two fresh copies: writes 1598 / 47 / 0, web-writes 2428 / 97 / 0; page-compare's `people-tail` list 13 / 0 / 0 as alice and admin, 5 / 8 / 0 as a visitor of a public install.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
@@ -1264,6 +1291,8 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | csrf | 1 | a request with an invalid CSRF token (1) |
 
 ### People, settings and auth (339 sites)
+
+`wip/people-tail-2`: the profile picture form, the SSH keys panel and administrators' SSH keys and API token panels of bots are Rust's in the Phabricator style; unknown panel keys go to PHP (see its section).
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|
