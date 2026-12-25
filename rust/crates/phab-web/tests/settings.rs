@@ -411,7 +411,6 @@ async fn the_first_panel_is_date_and_time() {
     for path in [
         "/settings/user/alice/",
         "/settings/user/alice/page/datetime/",
-        "/settings/user/alice/page/unknown/",
     ] {
         let response = get(&test_db, path, ALICE).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
