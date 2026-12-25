@@ -1,0 +1,32 @@
+[
+ {
+  "name": "web: preview of the author's comment on the draft D9101 (real data)",
+  "path": "/differential/revision/edit/9101/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9102\", \"right\": \"9102\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "Looks fine, see D9101."
+  }
+ },
+ {
+  "name": "web: preview of the author's Request Review of the draft D9101 (real data)",
+  "path": "/differential/revision/edit/9101/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[{\"type\": \"request-review\", \"value\": true, \"initialValue\": null}]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9102\", \"right\": \"9102\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "Please review."
+  }
+ }
+]

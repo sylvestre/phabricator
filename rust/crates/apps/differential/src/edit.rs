@@ -545,6 +545,11 @@ struct Wanted {
     projects: Option<lists::Wanted>,
     /// Parent or child revisions added, removed or set, with the edge type.
     stack: Option<(i64, lists::Wanted)>,
+    /// Later Conduit transactions of the same edge type, which
+    /// `combineTransactions()` merges into the first (moz-phab's
+    /// `reorganise` sends `children.set` twice, or `children.remove` then
+    /// `children.set`).
+    stack_more: Vec<lists::Wanted>,
     /// The edge editor's exception for a parent or child which isn't a
     /// PHID (`checkEdgeList()`).
     stack_refused: Option<MethodError>,
@@ -748,7 +753,11 @@ fn wanted(
     // validation (which a new revision needs), before the capability checks:
     // Rust answers it when the edge is the only transaction.
     if let Some(error) = wanted.stack_refused.take() {
-        if is_new || wanted.order != [Action::Stack] || *source != Source::Conduit {
+        if is_new
+            || wanted.order != [Action::Stack]
+            || *source != Source::Conduit
+            || !wanted.stack_more.is_empty()
+        {
             return Err(MethodError::Unsupported("edge lists PHP refuses"));
         }
         return Err(error);
@@ -868,6 +877,7 @@ fn check_creation(wanted: &Wanted) -> Result<(), MethodError> {
     // Inline comments "can not be added while creating a revision", nor
     // marked as done.
     if wanted.comment.is_some()
+        || !wanted.stack_more.is_empty()
         || !wanted.inlines.is_empty()
         || !wanted.inline_done.is_empty()
         || !order.iter().all(ported)
@@ -1037,16 +1047,27 @@ fn wanted_list(
             wanted.projects = Some(lists::parse(kind, value, &["PHID-PROJ-"])?);
             wanted.order.push(Action::Projects);
         }
+        // A later transaction of the edge type of the first, which PHP
+        // merges into it; a value the edge editor would refuse is left to
+        // PHP (`checkEdgeList()` reads the merged lists).
+        "parents" | "children"
+            if typing.is_some()
+                && wanted.stack_refused.is_none()
+                && matches!(&wanted.stack, Some((edge_type, _)) if *edge_type == stack_edge_type(list)) =>
+        {
+            match stack::parse(kind, value, stack_edge_type(list), typing)? {
+                stack::Parsed::List(list) => wanted.stack_more.push(list),
+                stack::Parsed::NotPhids(_) => {
+                    return Err(MethodError::Unsupported("edge lists PHP refuses"));
+                }
+            }
+        }
         // The relationship dialog's commits: not a Conduit transaction
         // (`typing` is only known for Conduit calls).
         "parents" | "children" | "commits"
             if wanted.stack.is_none() && (list != "commits" || typing.is_none()) =>
         {
-            let edge_type = match list {
-                "parents" => edges::REVISION_DEPENDS_ON_REVISION,
-                "children" => edges::REVISION_DEPENDED_ON_BY_REVISION,
-                _ => edges::REVISION_HAS_COMMIT,
-            };
+            let edge_type = stack_edge_type(list);
             let list = match stack::parse(kind, value, edge_type, typing)? {
                 stack::Parsed::List(list) => list,
                 stack::Parsed::NotPhids(error) => {
@@ -1063,6 +1084,16 @@ fn wanted_list(
         _ => return Err(unsupported()),
     }
     Ok(())
+}
+
+/// The edge type of the stack list `list`: `parents`, `children` or
+/// the relationship dialog's `commits`.
+fn stack_edge_type(list: &str) -> i64 {
+    match list {
+        "parents" => edges::REVISION_DEPENDS_ON_REVISION,
+        "children" => edges::REVISION_DEPENDED_ON_BY_REVISION,
+        _ => edges::REVISION_HAS_COMMIT,
+    }
 }
 
 /// Whether the call creates a revision: it names none.
@@ -3526,7 +3557,13 @@ async fn plan_links(
         Some((edge_type, edit)) => {
             let parents = *edge_type == edges::REVISION_DEPENDS_ON_REVISION;
             let merged: &[String] = if parents { &unmentionable } else { &[] };
-            let planned = stack::plan(request, revision, *edge_type, (edit, merged)).await;
+            let planned = stack::plan(
+                request,
+                revision,
+                *edge_type,
+                (edit, &wanted.stack_more, merged),
+            )
+            .await;
             drop_no_effect((request, wanted.continues), revision, planned).await?
         }
         None => None,

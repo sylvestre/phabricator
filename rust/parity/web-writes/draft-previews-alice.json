@@ -1,0 +1,140 @@
+[
+ {
+  "name": "web: preview of the author's comment on her draft D54",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "Ready soon."
+  }
+ },
+ {
+  "name": "web: preview of the author's comment on her draft D54 with Request Review",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[{\"type\": \"request-review\", \"value\": true, \"initialValue\": null}]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "Ready."
+  }
+ },
+ {
+  "name": "web: preview of Request Review alone on the draft D54",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[{\"type\": \"request-review\", \"value\": true, \"initialValue\": null}]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: preview of the author's comment on her draft D54 mentioning bob and D1",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "cc @bob, see D1."
+  }
+ },
+ {
+  "name": "web: preview of an empty comment on the draft D54",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: preview on the draft D54 with an inline draft",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "With a draft."
+  },
+  "sql": [
+   "INSERT INTO phabricator_differential.differential_transaction_comment (id, phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, attributes) SELECT 990001, 'PHID-XCMT-parityinline0001', NULL, u.phid, 'public', u.phid, 1, 'Note to self.', '{\"source\":\"legacy\",\"params\":[]}', 0, 1, 1, 'PHID-DREV-6jeocacn4a5nmaiqtulz', c.id, 1, 1, 0, NULL, 0, NULL, '{\"editing\":false}' FROM phabricator_user.user u JOIN phabricator_differential.differential_changeset c ON c.diffID = 9001 WHERE u.userName = 'alice' ORDER BY c.id LIMIT 1"
+  ]
+ },
+ {
+  "name": "web: preview on the secure D51 mentioning bob, who can't see it, and carol",
+  "path": "/differential/revision/edit/51/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"951\", \"right\": \"951\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "cc @bob and @carol, see D1."
+  }
+ },
+ {
+  "name": "web: preview on the draft D54 mentioning bob twice and alice",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "@bob: ping @bob, from @alice."
+  }
+ },
+ {
+  "name": "web: preview on the draft D54 mentioning an unknown name and bob",
+  "path": "/differential/revision/edit/54/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__preview__": "1",
+   "__draft__": "",
+   "draft.version": "999999",
+   "editengine.actions": "[]",
+   "comment_metadata": "{}",
+   "viewData": "{\"left\": \"9001\", \"right\": \"9001\", \"old\": \"\", \"new\": \"\"}",
+   "comment": "cc @nobodyatall and @bob"
+  }
+ }
+]

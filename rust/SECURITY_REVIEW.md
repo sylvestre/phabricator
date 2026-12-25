@@ -1439,3 +1439,27 @@ Relecture indépendante des changements de la branche (base `256c205819`, jusqu'
 - **Moteurs JSON et Remarkup** : moteurs déjà en place, sortie échappée, remarkup rendu pour le lecteur de la requête ; limite de 8 Mio de PHP.
 - **Recherche de fichiers** : CSRF avant toute écriture, seuls les champs connus du moteur stockés en JSON par l'écrivain existant (clé hachée comme PHP), redirection vers `/file/query/<hash>/#R` ; visiteurs, chaînes de requête, installations en lecture seule à PHP.
 - **Dialogue d'envoi** : GET n'écrit rien, POST vérifie `__csrf__` d'abord et ne fait que lire ; visiteurs à PHP.
+
+## Ajouts du 25 décembre, Differential, troisième passe (`wip/differential-tail-3`)
+
+Fichiers : `rust/crates/apps/differential/src/edit.rs`, `edit/{stack,refusals}.rs`, `rust/crates/phab-remarkup/src/{rules/mention.rs,storage.rs}`, `rust/crates/phab-web/src/{remarkup.rs,web_edit.rs}`, `revision_view/{contents,mod,timeline}.rs` ; corpus `parity/writes/differential-tail-3-alice.json`, `parity/web-writes/draft-previews{,-alice}.json` ; script `seed-differential-tail-3.py`, liste `differential-tail-3` de `page-compare.py`.
+
+- **Transactions de pile répétées** (`children.set` deux fois, `children.remove` puis `children.set`, comme le `reorg` de moz-phab) : fusionnées comme `mergePHIDOrEdgeTransactions()`, puis la liste fusionnée passe par le même plan que la transaction seule : chaque révision nommée est chargée avec le lecteur (une révision invisible reste l'erreur de PHP), les cycles et la capacité d'édition sont vérifiés comme avant. Fusion avec les dépendances du résumé, valeurs qui ne sont pas des PHID, deux types d'arêtes : PHP. Rien n'est écrit avant la fin du plan.
+- **Refus de création** (le bug que BMO refuse, avec des réviseurs `blocking(…)` et des parents ou enfants par PHID) : Rust ne répond que le message d'erreur de PHP quand chaque transaction est expliquée ; les arêtes de pile n'ajoutent aucune erreur (celles de PHP, révision invisible ou cycle, ne sont pas expliquées et l'appel va à PHP) ; rien n'est écrit, aucun oracle nouveau (le même texte que PHP).
+- **Aperçu d'un commentaire sur un brouillon** : la révision est chargée avec le lecteur avant tout (un brouillon que le lecteur ne voit pas reste la page de PHP) ; l'aperçu n'écrit que le brouillon de commentaire du lecteur, comme PHP, avec le jeton CSRF vérifié comme pour les autres aperçus.
+- **Mentions exilées** (`didMarkupText()`) : un utilisateur mentionné qui ne voit pas la révision (filtre de politique de la révision avec cet utilisateur comme lecteur, `user.viewer()`, appartenances aux projets comprises) reçoit l'œil barré, comme PHP. C'est un oracle que PHP donne déjà à quiconque voit la révision (« bob ne voit pas cette révision ») ; Rust ne montre rien de plus. Avant cette branche, Rust ne marquait personne : une révision sécurisée mentionnant un non-membre était dessinée sans l'avertissement que PHP montre. Historique des commentaires (sans objet de contexte chez PHP) : aucune marque, comme PHP.
+- **Fichiers déplacés et copiés dans la table des matières** : uniquement les chemins des changesets que la page charge déjà (révision visible, diff visible) ; aucun accès nouveau.
+- **Statut de conflit de fusion** (`DifferentialMergeConflictStatusField`, écrit par le worker) : la page de révision au style Phabricator l'ignorait ; elle va désormais à PHP dès qu'un statut serait montré (le calcul de `property_view()`, qui filtre déjà le lecteur).
+
+Pas de question ouverte.
+
+## Relecture de `wip/differential-tail-3` (2026-12-25)
+
+Relecture indépendante de `git diff 76f4edf1aa...c1f7619202 -- rust/crates rust/bins rust/nginx` : rien, ni grave, ni moyen, ni faible.
+
+- **Arêtes de pile** : fusion comme `mergePHIDOrEdgeTransactions()` (même type d'arête seulement, place de la première transaction) ; tout le reste à PHP ; la liste fusionnée passe par le plan existant (`can_edit` sur la révision, cycles, révisions cibles chargées pour l'acteur), rien d'écrit avant ; PHP n'exige que CAN_EDIT sur la révision source ; aucun texte d'erreur ne dépend de la visibilité des cibles.
+- **Refus de création** : validation avant les capacités comme `applyTransactions()` ; arêtes expliquées seulement si tout est `PHID-DREV-…` ; doublons à PHP ; `blocking()` n'accepte que des PHID d'utilisateurs ; rien d'écrit.
+- **Mentions exilées** : `visible_revisions` avec chaque utilisateur mentionné comme lecteur (projets, groupes de sécurité, politique étendue du dépôt, administrateurs), capacité automatique de l'auteur seulement comme `DifferentialRevision::hasAutomaticCapability` ; la révision de contexte est celle déjà vérifiée pour le lecteur ; la marque ne dit à qui voit la révision que ce que PHP lui montre ; calculée à chaque rendu comme `didMarkupText` ; la nouvelle marque `^` ne peut être injectée (textes avec `\x02` refusés).
+- **Aperçus sur les brouillons** : révision chargée par le filtre du lecteur d'abord, seul le brouillon du lecteur écrit, rendu échappé.
+- **Table des matières** : composants et noms échappés, `.get()` au lieu de l'indexation ; une collision de clés possible dans le dessin d'un seul diff, cosmétique.
+- **Statut de conflit de fusion** : la page à PHP, sans écriture.
