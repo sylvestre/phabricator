@@ -908,7 +908,7 @@ async fn handle_phabricator<S: WebState>(
 /// `GET /search/handle/{phid}/`.
 pub(crate) async fn handle<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: crate::style::Style,
     Path(phid): Path<String>,
     (uri, headers): (Uri, axum::http::HeaderMap),

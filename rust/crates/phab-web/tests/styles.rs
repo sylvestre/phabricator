@@ -12246,8 +12246,7 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
         "{results}"
     );
     assert!(!results.contains("Save Query"), "{results}");
-    // The dialogs of the applications' policies, as pages; other objects'
-    // dialogs and workflow requests stay PHP's.
+    // The dialogs of the applications' policies, as pages.
     let response = get_logged_out(
         &test_db,
         "/policy/explain/PHID-APPS-PhabricatorHeraldApplication/herald.webhooks/",
@@ -12265,6 +12264,7 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
         explained.contains("<strong>Can Create Webhooks:</strong> Administrators"),
         "{explained}"
     );
+    // A project which doesn't exist: PHP's answer to visitors.
     let response = get_logged_out(&test_db, "/policy/explain/PHID-PROJ-nothing/view/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
     test_db.drop_databases().await;

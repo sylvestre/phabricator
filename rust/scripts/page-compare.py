@@ -1837,6 +1837,33 @@ SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES + [
         ("PhabricatorSearchApplication", "view"),
         ("PhabricatorDaemonsApplication", "view"),
     ]]
+# `wip/search-tail-3`: fulltext searches from the URI (`GET /search/?query=`,
+# which PHP saves before showing the results: PHP's page is fetched first,
+# so Rust finds the row), with the pager and its parameters, as alice and
+# admin.
+SEARCH_TAIL_3_PAGES = [
+    "/search/?query=tab", "/search/?query=crash", "/search/?query=%22reviewers%20tests%22",
+    "/search/?query=-test", "/search/?query=title%3Atest", "/search/?query=tes*",
+    "/search/?query=bug%201234567", "/search/?query=alice", "/search/?query=",
+    "/search/?query=D999999", "/search/?query=test&jump=no", "/search/?query=a+b",
+    "/search/?query=%7Ee", "/search/?query=%7Ee&offset=100", "/search/?offset=100&query=%7Es",
+    "/search/?jump=no&query=%7Ea&offset=100"]
+# The same for a logged-out visitor of a public install, with the pages of
+# the policy dialogs and subscriber lists of objects visitors see and the
+# handle pages (the workflow requests are `web-writes-public/search-tail-3-anonymous.json`'s).
+SEARCH_TAIL_3_VISITOR_PAGES = SEARCH_TAIL_3_PAGES + [
+    "/policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/view/",
+    "/policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/edit/",
+    "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/view/",
+    "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/edit/",
+    "/policy/explain/PHID-REPO-paritygit000000/view/",
+    "/policy/explain/PHID-FILE-wfc432ssxavtfxf3agq4/view/",
+    "/policy/explain/PHID-HRUL-qfiuh4wcceqot7c3zeoq/edit/",
+    "/subscriptions/list/PHID-DREV-47vmqwaqznndbhoczzhu/",
+    "/subscriptions/list/PHID-DREV-5fgap3ce554j55iyper7/",
+    "/search/handle/PHID-USER-p2ejxxxls4jnndhjs4qb/",
+    "/search/handle/PHID-DREV-hscfqol4k5fdjgiy6sel/",
+    "/search/handle/PHID-PROJ-ny4vv46ou3q6czrebiig/"]
 # Pages whose remarkup PHP renders and caches on its first visit, as
 # production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
 # reads PHP's cache and goes to PHP without it): PHP draws them once
@@ -1957,6 +1984,10 @@ VIEWER_PAGES = {
     "system-tail-2": SYSTEM_TAIL_2_PAGES,
     # The pages of `wip/system-tail-2` for a logged-out visitor.
     "system-tail-2-anonymous": SYSTEM_TAIL_2_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
+    "search-tail-3": SEARCH_TAIL_3_PAGES,
+    # The pages of `wip/search-tail-3` for a logged-out visitor.
+    "search-tail-3-anonymous": SEARCH_TAIL_3_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -2125,6 +2156,7 @@ def listed_pages(args):
     if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"],
                                                       ["system-tail-anonymous"],
                                                       ["system-tail-2-anonymous"],
+                                                      ["search-tail-3-anonymous"],
                                                       ["projects-tail-2-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
