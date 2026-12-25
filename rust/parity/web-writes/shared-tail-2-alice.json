@@ -252,8 +252,8 @@
   ]
  },
  {
-  "name": "shared tail 2 (alice): a comment on D5 mentioning bob, carol and dave, bob disabled, carol unapproved, dave unverified",
-  "path": "/differential/revision/edit/5/comment/",
+  "name": "shared tail 2 (alice): a comment on D2 mentioning bob, carol and dave, bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/revision/edit/2/comment/",
   "fields": {
    "editengine.actions": [],
    "comment": "Pinging @bob, @carol and @dave.",
