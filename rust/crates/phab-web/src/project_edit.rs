@@ -297,7 +297,7 @@ impl Page<DialogPage> {
 )]
 pub(crate) async fn update<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, action)): Path<(i64, String)>,
     method: Method,
     style: Style,
@@ -560,7 +560,7 @@ async fn watching_ancestor<S: WebState>(
 )]
 pub(crate) async fn watch_project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -585,7 +585,7 @@ pub(crate) async fn watch_project<S: WebState>(
 )]
 pub(crate) async fn unwatch_project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -1022,7 +1022,7 @@ async fn edit_form<S: WebState>(
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,

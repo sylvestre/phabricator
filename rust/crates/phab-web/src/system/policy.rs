@@ -647,24 +647,15 @@ async fn explain_phabricator<S: WebState>(
     answer.dialog(state, viewer, resources, &dialog).await
 }
 
-/// `PhabricatorPolicyExplainController` for a project
-/// (`/policy/explain/PHID-PROJ-.../{view|edit|join}/`): its special rules
-/// (`describeAutomaticCapability()`) and the object section, with the
-/// icon of the project's handle. Projects with a parent (their extended
-/// policy, the parent's handle as a tag), installs with Spaces, object
-/// policies and the exceptions of projects the viewer can't see go to
-/// PHP.
-async fn explain_project<S: WebState>(
+/// The project `PhabricatorObjectQuery::executeOne()` loads for a policy
+/// explanation, with its ancestors: 404 for none, and for one the viewer
+/// can't see its policy exception, whatever the capability.
+async fn explained_project<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    answer: &Answer<'_>,
-    (phid, capability): (&str, &str),
-) -> Result<axum::response::Response, PageError> {
-    use crate::phui::views::{Dialog, LazyHtml};
+    phid: &str,
+) -> Result<(phab_app_project::Project, phab_app_project::policy::Graph), PageError> {
     use phab_app_project::{policy as project_policy, storage as project_storage};
-    viewer
-        .require_application(state, "PhabricatorProjectApplication")
-        .await?;
     let database = state.database();
     let project = project_storage::load_by_phid(database, &[Phid::new(phid)])
         .await?
@@ -679,17 +670,36 @@ async fn explain_project<S: WebState>(
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
-    // The project exists: `PhabricatorObjectQuery::executeOne()` raises
-    // its policy exception, whatever the capability.
-    let Some(project) = visible.pop() else {
-        return Err(crate::projects::view_rejection_by(
+    match visible.pop() {
+        Some(project) => Ok((project, graph)),
+        None => Err(crate::projects::view_rejection_by(
             state,
             &viewer.user.viewer(),
             &project,
             controller(),
         )
-        .await);
-    };
+        .await),
+    }
+}
+
+/// `PhabricatorPolicyExplainController` for a project
+/// (`/policy/explain/PHID-PROJ-.../{view|edit|join}/`): its special rules
+/// (`describeAutomaticCapability()`) and the object section, with the
+/// icon of the project's handle. Projects with a parent (their extended
+/// policy, the parent's handle as a tag), installs with Spaces, object
+/// policies and the exceptions of projects the viewer can't see go to
+/// PHP.
+async fn explain_project<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml};
+    viewer
+        .require_application(state, "PhabricatorProjectApplication")
+        .await?;
+    let (project, graph) = explained_project(state, viewer, phid).await?;
     if project.parent_phid.is_some() {
         return Err(PageError::Fallback(
             "the extended policies of subprojects and milestones",

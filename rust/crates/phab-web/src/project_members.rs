@@ -179,7 +179,7 @@ async fn add_page<S: WebState>(
 )]
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -386,7 +386,7 @@ async fn remove_as<S: WebState>(
 )]
 pub(crate) async fn remove_member<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -411,7 +411,7 @@ pub(crate) async fn remove_member<S: WebState>(
 )]
 pub(crate) async fn remove_watcher<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -436,7 +436,7 @@ pub(crate) async fn remove_watcher<S: WebState>(
 )]
 pub(crate) async fn silence<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -560,7 +560,7 @@ async fn silence_as<S: WebState>(
 )]
 pub(crate) async fn archive<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -639,6 +639,9 @@ async fn archive_as<S: WebState>(
 )]
 pub(crate) async fn lock<S: WebState>(
     State(state): State<Arc<S>>,
+    // `PhabricatorProjectLockController` allows logged-out visitors: they
+    // get the policy exception of its capability (the login page without
+    // `next_uri`), which PHP draws.
     viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
@@ -756,7 +759,7 @@ async fn lock_as<S: WebState>(
 )]
 pub(crate) async fn warning<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -844,7 +847,7 @@ const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
 /// image library makes (`PhabricatorFileThumbnailTransform`).
 pub(crate) async fn picture<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,

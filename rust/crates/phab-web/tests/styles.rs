@@ -11647,6 +11647,27 @@ async fn logged_out_visitors_get_the_login_page() {
             "/project/members/1/",
             Some("1700000000%2C%2Fproject%2Fmembers%2F1%2F"),
         ),
+        // The project forms and dialogs (`wip/projects-tail-2`).
+        (
+            "/project/edit/1/",
+            Some("1700000000%2C%2Fproject%2Fedit%2F1%2F"),
+        ),
+        (
+            "/project/members/1/add/",
+            Some("1700000000%2C%2Fproject%2Fmembers%2F1%2Fadd%2F"),
+        ),
+        (
+            "/project/update/1/join/",
+            Some("1700000000%2C%2Fproject%2Fupdate%2F1%2Fjoin%2F"),
+        ),
+        (
+            "/project/watch/9/",
+            Some("1700000000%2C%2Fproject%2Fwatch%2F9%2F"),
+        ),
+        (
+            "/project/archive/1/",
+            Some("1700000000%2C%2Fproject%2Farchive%2F1%2F"),
+        ),
         ("/mail/", Some("1700000000%2C%2Fmail%2F")),
         (
             "/diffusion/identity/",
@@ -11725,6 +11746,9 @@ async fn logged_out_visitors_get_the_login_page() {
         "/project/view/1/",
         "/feed/123/",
         "/people/",
+        // Public, but its capability's exception is a login page without
+        // `next_uri`: PHP's.
+        "/project/lock/1/",
     ] {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");

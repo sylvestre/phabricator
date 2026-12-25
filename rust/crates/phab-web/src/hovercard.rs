@@ -350,7 +350,7 @@ struct ProjectFacts {
 }
 
 /// `PhabricatorProjectCardView` in its hovercard.
-fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<String, PageError> {
+fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> String {
     use crate::phui::TagView;
     use crate::phui::views::{Header, Tag};
 
@@ -391,14 +391,14 @@ fn project_card(resources: &mut Resources, facts: &ProjectFacts) -> Result<Strin
         ..Header::new(facts.name.clone())
     }
     .render(resources);
-    Ok(format!(
+    format!(
         concat!(
             r#"<div class="phui-hovercard-wrapper "><div class="project-card-view project-card-{color} ">"#,
             r#"<div class="project-card-inner">{header}</div></div></div>"#,
         ),
         color = escape(&project.color),
         header = header,
-    ))
+    )
 }
 
 /// The projects of `phids` the viewer sees, with what their cards show;
@@ -1107,7 +1107,7 @@ pub(crate) async fn hovercards<S: WebState>(
         } else if let Some(facts) = revisions.get(&card.phid) {
             revision_card(&mut resources, facts, &handles)?
         } else if let Some(facts) = projects.get(&card.phid) {
-            project_card(&mut resources, facts)?
+            project_card(&mut resources, facts)
         } else if let Some(handle) = plain.get(&card.phid) {
             plain_card(&mut resources, handle)
         } else {
