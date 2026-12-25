@@ -203,6 +203,25 @@ pub struct Rejection {
     pub(crate) crumbs: Vec<Crumb>,
     /// The resources the controller required before raising it.
     pub(crate) required: &'static [&'static str],
+    /// `getMessage()`: the text `PhabricatorAjaxRequestExceptionHandler`
+    /// sends an Ajax request without a workflow; none where Rust doesn't
+    /// write it (that answer is PHP's).
+    pub(crate) message: Option<String>,
+}
+
+/// `rejectObject()`'s message: `[title] (capability) rejection // details`,
+/// the details (the policy's explanation and the special rules, as text)
+/// without the empty ones, joined by spaces.
+fn exception_message(title: &str, capability_name: &str, reason: &str, texts: &[&str]) -> String {
+    let details: Vec<&str> = texts
+        .iter()
+        .copied()
+        .filter(|text| !text.is_empty())
+        .collect();
+    format!(
+        "[{title}] ({capability_name}) {reason} // {}",
+        details.join(" ")
+    )
 }
 
 /// A page of no application (`PhabricatorStandardPageView` without a
@@ -373,9 +392,13 @@ async fn view_rejection_of<S: WebState>(
     let explanation = opaque_explanation(view_policy, |_| full_name)
         .ok_or(PageError::Fallback("policy exceptions of unusual policies"))?;
     let title = format!("{}: {object_name}", access_denied(state));
+    let reason = "You do not have permission to view this object.";
+    let mut texts = vec![explanation.as_str()];
+    texts.extend_from_slice(special_rules);
+    let message = exception_message(&title, "Can View", reason, &texts);
     Ok(Rejection {
         title,
-        reason: "You do not have permission to view this object.".to_owned(),
+        reason: reason.to_owned(),
         capability_name: Some("Can View".to_owned()),
         details: [
             escape(&explanation),
@@ -386,6 +409,7 @@ async fn view_rejection_of<S: WebState>(
         application: controller.application,
         crumbs: controller.crumbs,
         required: controller.required,
+        message: Some(message),
     })
 }
 
@@ -431,6 +455,7 @@ pub(crate) async fn view_rejection_in_space<S: WebState>(
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
+            message: None,
         })),
         Err(error) => PageError::Internal(Box::new(error)),
     }
@@ -477,9 +502,14 @@ pub(crate) async fn capability_rejection<S: WebState>(
             edit_policy.to_owned()
         };
         let (explanation, rules) = explanation(state, viewer, &policy).await?;
+        let title = format!("{}: {object_name}", access_denied(state));
+        let reason = format!("You do not have permission to {verb} this object.");
+        let mut texts = vec![explanation.as_str()];
+        texts.extend_from_slice(special_rules);
+        let message = exception_message(&title, capability_name, &reason, &texts);
         Ok(Rejection {
-            title: format!("{}: {object_name}", access_denied(state)),
-            reason: format!("You do not have permission to {verb} this object."),
+            title,
+            reason,
             capability_name: Some(capability_name.to_owned()),
             details: [
                 escape(&explanation),
@@ -490,6 +520,7 @@ pub(crate) async fn capability_rejection<S: WebState>(
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
+            message: Some(message),
         })
     };
     match rejected.await {
@@ -520,8 +551,10 @@ pub(crate) async fn application_rejection<S: WebState>(
             .custom_policy(class, phab_policy::Capability(capability.0), capability.1)
             .to_owned();
         let (explanation, rules) = explanation(state, viewer, &policy).await?;
+        let title = format!("{}: {name}", access_denied(state));
+        let message = exception_message(&title, capability_name, rejection, &[&explanation]);
         Ok(Rejection {
-            title: format!("{}: {name}", access_denied(state)),
+            title,
             reason: rejection.to_owned(),
             capability_name: Some(capability_name.to_owned()),
             details: [escape(&explanation), String::new(), String::new()],
@@ -529,6 +562,7 @@ pub(crate) async fn application_rejection<S: WebState>(
             application: controller.application,
             crumbs: controller.crumbs,
             required: controller.required,
+            message: Some(message),
         })
     };
     match rejected.await {
@@ -921,9 +955,9 @@ async fn draw_for<S: WebState>(
         (ErrorPage::Rejected(rejection), RequestKind::Ajax { workflow: true }) => {
             rejected_dialog(state, &viewer, request, rejection).await
         }
-        (ErrorPage::Rejected(_), RequestKind::Ajax { workflow: false }) => Err(
-            PageError::Fallback("policy exceptions of Ajax requests (an Ajax error)"),
-        ),
+        (ErrorPage::Rejected(rejection), RequestKind::Ajax { workflow: false }) => {
+            rejected_ajax(state, &viewer, request, rejection).await
+        }
         _ => draw(state, headers, error_page, block).await,
     }
 }
@@ -1267,6 +1301,34 @@ async fn rejected_dialog<S: WebState>(
     let mut resources = crate::workflow::resources(state, viewer, form).await?;
     let dialog = rejection_dialog(state, &mut resources, rejection, "Close")?;
     crate::workflow::dialog_in(state, viewer, form, resources, &dialog)
+}
+
+/// `PhabricatorAjaxRequestExceptionHandler`'s answer to the policy
+/// exception of an Ajax request without a workflow: an Ajax error with the
+/// exception's class and message, with the resources the controller
+/// required. Exceptions whose message Rust doesn't write stay PHP's.
+async fn rejected_ajax<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &crate::login::request::LoginRequest,
+    rejection: &Rejection,
+) -> Result<Response, PageError> {
+    let message = rejection.message.as_deref().ok_or(PageError::Fallback(
+        "policy exceptions of Ajax requests (an Ajax error)",
+    ))?;
+    let mut resources = crate::workflow::resources(state, viewer, form).await?;
+    for name in rejection.required {
+        resources.require(name);
+    }
+    crate::workflow::error_in(
+        state,
+        form,
+        &resources,
+        serde_json::json!({
+            "code": "PhabricatorPolicyException",
+            "info": message,
+        }),
+    )
 }
 
 /// The dialog of `handleRequestThrowable()`, its cancel button labelled

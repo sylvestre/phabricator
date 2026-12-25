@@ -4,13 +4,18 @@
 //! Ported: the `authorPHIDs`, `explicit`, `createdStart`, `createdEnd`,
 //! `ids` and `phids` constraints, the `newest` and `oldest` orders, paging
 //! and the fields. Visibility follows `PhabricatorFileQuery::loadPage()`
-//! for files attached to revisions, diffs, repositories and projects, and thumbnails of
-//! visible files. Left to PHP: the `name` constraint (ngrams), files
-//! attached to other objects or thumbnails of thumbnails. Saved and
+//! for files attached to revisions, diffs, repositories and projects, the
+//! objects of applications which register an [`ObjectChecker`]
+//! (Harbormaster's build logs), and thumbnails of visible files. Left to
+//! PHP: the `name` constraint (ngrams), files attached to other objects or
+//! thumbnails of thumbnails. Saved and
 //! builtin queries and the vectors of the builtin orders are ported.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::OnceLock;
 
 use phab_app_differential::{repository, storage};
 use phab_conduit::pager::{self, Direction, Paging, PolicyAwareQuery};
@@ -153,6 +158,31 @@ impl OtherObjects {
     }
 }
 
+/// What an [`ObjectChecker`] returns: the objects the viewer can see.
+pub type VisibleFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<HashSet<Phid>, MethodError>> + Send + 'a>>;
+
+/// The objects of these PHIDs, all of the checker's PHID type, the
+/// request's viewer can see, as their application's query filters them.
+/// Applications which depend on this one register theirs (Harbormaster:
+/// the build logs archived into files), so `PhabricatorFileQuery`'s
+/// attached objects of their types are checked wherever files load.
+pub type ObjectChecker = for<'a> fn(&'a ApiRequest<'a>, Vec<Phid>) -> VisibleFuture<'a>;
+
+static CHECKER: OnceLock<(&'static str, ObjectChecker)> = OnceLock::new();
+
+/// Registers the checker of the objects of the PHID type `phid_type` (its
+/// four letters), once; later calls are ignored.
+pub fn set_object_checker(phid_type: &'static str, checker: ObjectChecker) {
+    let _ = CHECKER.set((phid_type, checker));
+}
+
+/// The registered checker of `phid`'s type, if any.
+fn checker_of(phid: &Phid) -> Option<ObjectChecker> {
+    let (phid_type, checker) = CHECKER.get()?;
+    (phid.as_str().get(5..9) == Some(*phid_type)).then_some(*checker)
+}
+
 /// The objects of these PHIDs the viewer can see: revisions, diffs,
 /// repositories and projects, and the `others` the caller checked; other
 /// objects are left to PHP.
@@ -175,6 +205,7 @@ async fn visible_objects(
             phid.phid_type(),
             PhidType::REVISION | PhidType::DIFF | PhidType::REPOSITORY | PhidType::PROJECT
         ) && !others.checks(phid)
+            && checker_of(phid).is_none()
     }) {
         return Err(MethodError::Unsupported("files attached to other objects"));
     }
@@ -183,6 +214,15 @@ async fn visible_objects(
         .filter(|phid| others.visible.contains(*phid))
         .cloned()
         .collect();
+    // The objects of a registered checker's type the caller didn't check.
+    let registered: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| !others.checks(phid) && checker_of(phid).is_some())
+        .cloned()
+        .collect();
+    if let Some(checker) = registered.first().and_then(checker_of) {
+        visible.extend(checker(request, registered).await?);
+    }
     let revisions = storage::load_revisions(database, &of_type(PhidType::REVISION)).await?;
     for revision in storage::visible_revisions(
         database,

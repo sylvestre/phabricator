@@ -1414,3 +1414,28 @@ Relecture indépendante de `git diff 1e9ad0cbd9...e76739a67d -- rust/crates rust
 - **Jetons Conduit des robots** : `getPublicTokenName()` (8 caractères et « ... »), jamais la valeur ; jetons non expirés comme `withExpired(false)`.
 - **Comptes gérés** : administrateur et robot ou liste seulement, les panneaux de `isManagementPanel()` ; seules les deux listes dessinées, tout le reste et tout POST à PHP ; clés de panneau inconnues à PHP.
 - **Hors de ce diff, à décider** : `/conduit/token/edit|terminate` (settings/tokens.rs, depuis `5941d8e7a2`) crée et montre des jetons d'API derrière la haute sécurité, comme PHP (AGENTS.md le documente) ; le panneau des jetons des robots y mène désormais. La règle du projet garde à PHP MFA, mots de passe, OAuth, jetons à usage unique et `conduit.connect` ; si les jetons d'API doivent aussi y rester, c'est une route nginx à retirer.
+
+## Ajouts du 25 décembre, Files, seconde passe (`wip/files-tail-2`)
+
+Fichiers : `rust/crates/phab-web/src/{error_pages,router}.rs`, `rust/crates/phab-web/src/files/{document,page,upload,search,mod}.rs`, `diffusion/document.rs`, `rust/crates/apps/files/src/search.rs`, `rust/crates/apps/harbormaster/src/lib.rs` ; corpus `parity/web-writes/files-tail-2{,-alice}.json`, `parity/writes/files-tail-2{,-alice}.json`.
+
+- **Exception de politique aux requêtes Ajax** : une requête Ajax hors workflow refusée reçoit l'erreur Ajax de PHP (`{"code": "PhabricatorPolicyException", "info": …}`), avec le message que `rejectObject()` construit : titre, capacité, texte de refus, explication de la politique et règles spéciales, déjà montrés par la page 403 de PHP pour la même requête. Rien de plus n'est révélé ; un refus dont Rust ne sait pas écrire le message (espaces) va à PHP. Les ressources requises par la page d'erreur restent vérifiées comme avant.
+- **Documents de fichiers cachés** : avant, PHP ; maintenant l'exception de politique de PHP (erreur Ajax ou page 403), après le même contrôle de visibilité (`visible_files_with`) ; aucune donnée du fichier n'est lue avant ce contrôle. La boîte de dialogue de Diffusion reste à PHP.
+- **Fichiers des journaux de build dans Conduit** : `file.info`, `file.download` et `file.search` voient un fichier attaché à un journal seulement si le lecteur voit ce journal (`logs_by_phid`, la requête de `HarbormasterBuildLogQuery` : build, buildable et objet). Un type d'objet sans vérificateur enregistré reste refusé (PHP).
+- **Moteurs JSON et Remarkup sur la page du fichier** : le texte du fichier, déjà visible par le lecteur, rendu comme les documents le rendaient (JSON échappé et coloré ; remarkup par le moteur partagé, donc mêmes règles d'échappement et de liens que les commentaires). Pas de nouvelle lecture de stockage : MySQL seulement, comme avant.
+- **Boîte d'upload comme page** : même contrôleur, même jeton CSRF à l'envoi qu'en workflow ; aucune écriture sans fichier (le message d'erreur est rendu).
+- **Recherche de fichiers** (POST du formulaire, recherche avancée) : seule écriture, une ligne `search_savedquery` comme PHP (clé aléatoire, paramètres du formulaire) ; jeton CSRF exigé (sinon PHP), visiteurs déconnectés et installations en lecture seule à PHP, rien n'est écrit avant les contrôles. Les résultats restent filtrés par `file.search` avec le lecteur.
+- Miniatures non encore créées, autres moteurs de stockage, chiffrement, images de profil : toujours PHP.
+
+Pas de question ouverte.
+
+## Relecture de `wip/files-tail-2` (2026-12-25)
+
+Relecture indépendante des changements de la branche (base `256c205819`, jusqu'à `38feacc708`) sous rust/crates et rust/bins : rien de grave ni de moyen, un point faible corrigé à la fusion.
+
+- **Erreur Ajax de politique** : message construit comme `rejectObject()` (`[%s] (%s) %s // %s`), titre du handle du lecteur (« Restricted File », « Restricted Application » pour l'objet caché), explication opaque pour Can View ; exactement le contenu du dialogue HTML ; espaces à PHP ; visiteurs comme PHP (le gestionnaire Ajax de PHP passe avant celui des politiques) ; JSON par serde.
+- **Fichiers des journaux de build** : PHP rend un fichier visible à qui voit un objet auquel il est attaché (`MODE_ATTACH`), quelle que soit sa politique ; Rust fait de même par `logs_by_phid` (journal → cible → build → buildable → révision ou commit visibles), déjà utilisé par les pages ; une révision cachée ou sécurisée cache le fichier ; seulement les PHID HMCL, les autres à PHP.
+- **Point faible (corrigé à la fusion)** : PHP (`applyApplicationChecks`) écarte aussi les objets attachés dont le lecteur ne peut voir l'application ; le vérificateur de Conduit ne demandait pas Harbormaster. Sans effet tant que Harbormaster a la politique par défaut ; il le demande désormais.
+- **Moteurs JSON et Remarkup** : moteurs déjà en place, sortie échappée, remarkup rendu pour le lecteur de la requête ; limite de 8 Mio de PHP.
+- **Recherche de fichiers** : CSRF avant toute écriture, seuls les champs connus du moteur stockés en JSON par l'écrivain existant (clé hachée comme PHP), redirection vers `/file/query/<hash>/#R` ; visiteurs, chaînes de requête, installations en lecture seule à PHP.
+- **Dialogue d'envoi** : GET n'écrit rien, POST vérifie `__csrf__` d'abord et ne fait que lire ; visiteurs à PHP.

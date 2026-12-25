@@ -941,6 +941,45 @@ What stays PHP's, and why: thumbnails not made yet (GD's bytes), partial uploads
 
 Evidence: `parity/web-writes/files-tail.json` (23 scenarios, admin: 22 same / 1 PHP) and `files-tail-alice.json` (8 same), `parity/writes/files.json` (4 new policy-exception scenarios, same), tests in `phab-web/tests/files.rs`, `apps/files/tests/{upload,search}.rs`, `phui/page.rs`.
 
+## Files' tail, second pass (`wip/files-tail-2`)
+
+From `rust-port` 256c205819. `fallback-sweep.py --files` as `wip/files-tail` left it (real uploads, drops and raw diffs, then every file's pages, data, transforms, documents and Conduit reads as alice, admin, emilio and valentin), then, from this branch on, the list too (its builtin queries, the advanced search, links' parameters, three search form posts per viewer), every file's edit and delete forms and the detach dialogs of attachments. The other modes (default and `--system` on one copy, `--search-actions`, `--remarkup` and `--transactions` on another), tallied with `fallback-tally.py --area Files`, add "edits without effect" (subscriptions posted to files and Herald rules: PHP still saves the object), "muting files, which PHP fails", policy explanations of hidden objects and the empty raw diffs again; those stay PHP's.
+
+| Reason (requests left to PHP) | before (fab70, `rust-port`) | after (fresh fab70, release build of 9c7a3ba643) |
+|---|---|---|
+| a transform not made yet (thumbnails: GD) | 1,416 | 1,416 |
+| a file the viewer can't see (documents of hidden files) | 421 | 0 |
+| JSON Rust didn't format, Remarkup Rust didn't render (engines on file pages) | 148 | 0 |
+| JSON documents PHP formats with a message (text which isn't JSON: JsonLint's message) | 72 | 144 |
+| files attached to other objects (`file.info`, `file.download`, `file.search` of F42 and F43, build logs' files) | 12 | 0 |
+| the upload dialog's page | 8 | 0 |
+| empty raw diffs (PHP answers 500) | 2 | 2 |
+| total on the requests both runs make | 2,079 of 10,025 | 1,562 of 10,025 |
+| new requests: detach dialogs of files visible through their repositories | - | 28 |
+| new requests: the list with `?name=` or `?createdStart=` (ngrams, PHP's date parser) | - | 8 |
+| total | 2,079 | 1,598 of 11,689 |
+
+The JSON files which went to PHP as "JSON Rust didn't format" are the text files the census asks the JSON engine of; Rust now reaches the parse and leaves PHP's message to it, hence 72 → 144 under that reason. Search form posts (12) and the advanced search (4) are all Rust's. Fallback sites of the area: 218 → 225 (the new handlers' own refusals).
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 2,340 | 479 | 2,796 | 439 |
+| admin | 2,266 | 512 | 2,781 | 413 |
+| emilio | 1,670 | 544 | 2,257 | 373 |
+| valentin | 1,670 | 544 | 2,257 | 373 |
+
+Ported:
+
+1. **Policy exceptions of Ajax requests** (`error_pages.rs`): a rejected Ajax request outside a workflow gets PHP's Ajax error (`PhabricatorAjaxRequestExceptionHandler`, ahead of the policy handler): `{"code": "PhabricatorPolicyException", "info": "[<title>] (<capability>) <rejection> // <details>"}`, the message `rejectObject()` builds. Documents of hidden files (`files/document.rs`) are now that error to the file page's Ajax and the 403 page otherwise; Diffusion's workflow dialog over them stays PHP's.
+2. **Build logs' files in Conduit** (`apps/files/src/search.rs`, `apps/harbormaster`): `file.info`, `file.download` and `file.search` check files attached to build logs through `HarbormasterBuildLogQuery`, which Harbormaster registers (`set_object_checker`).
+3. **The JSON and Remarkup engines on file pages** (`files/page.rs`): the engines' first view when selected, as the documents already drew them.
+4. **The upload dialog as a page** (`files/upload.rs`): outside a workflow, the dialog in `newPage()` under Files' crumb, and its post without files.
+5. **The search form's posts and the advanced search** (`files/search.rs`): every field read as `buildSavedQueryFromRequest()` reads it, the query saved, then the redirect to `/file/query/<key>/#R`; `/file/query/advanced/` saves the empty query or shows the form of the unnamed query `?query=` names.
+
+What stays PHP's, and why: thumbnails not made yet (GD's bytes), JSON PHP rejects with JsonLint's message (an L port for files nobody opens as JSON), the `name` constraint (ngrams) and dates PHP parses in searches, detach dialogs of files seen through repositories, the advanced search of builtin and named queries, the saved queries' editor, invalid CSRF tokens of search posts (PHP's exception page with the list's chrome), subscriptions without effect and mutes (PHP's writes and its failure), empty raw diffs (PHP's 500), storage engines other than MySQL and profile pictures (`wip/people-tail-2`).
+
+Evidence: `parity/web-writes/files-tail-2.json` (30 scenarios, admin: 28 same / 2 PHP) and `files-tail-2-alice.json` (23: 20 same / 3 PHP), `parity/writes/files-tail-2.json` and `files-tail-2-alice.json` (8 + 8 same); tests in `phab-web/tests/styles.rs` (`file_documents_dialogs_and_engines_render_in_the_phabricator_style`, `file_search_posts_and_the_advanced_search_render_in_the_phabricator_style`, the Ajax errors of projects), `apps/harbormaster/tests/harbormaster.rs` (`files_of_build_logs_follow_their_logs`).
+
 ## People and settings' tail (`wip/people-tail`)
 
 From `rust-port` 0f98da75e7. Authentication stays PHP's by rule (MFA, passwords, OAuth, one-time links, sessions, `conduit.connect`, SSH keys, API tokens, registration, login, logout); the rest of "People, settings and auth" is profiles, people lists and searches, typeaheads, `user.*` Conduit calls and the pure preference panels.

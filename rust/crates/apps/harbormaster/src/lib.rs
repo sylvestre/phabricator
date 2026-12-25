@@ -48,8 +48,25 @@ pub const APPLICATION: Application = Application {
     name: "Harbormaster",
 };
 
-/// Registers the Harbormaster methods.
+/// The build logs of these PHIDs the viewer can see, for the files their
+/// logs are archived into (`PhabricatorFileQuery`'s attached objects).
+fn visible_logs<'a>(
+    request: &'a phab_conduit::ApiRequest<'a>,
+    phids: Vec<phab_core::Phid>,
+) -> phab_app_files::search::VisibleFuture<'a> {
+    Box::pin(async move {
+        Ok(web::logs_by_phid(request, &phids)
+            .await?
+            .into_iter()
+            .map(|log| log.phid)
+            .collect())
+    })
+}
+
+/// Registers the Harbormaster methods, and the visibility of the build
+/// logs files are attached to.
 pub fn register(registry: &mut Registry) {
+    phab_app_files::search::set_object_checker("HMCL", visible_logs);
     registry.register(buildable::BuildableSearch);
     registry.register(buildable::QueryBuildables);
     registry.register(build::BuildSearch);

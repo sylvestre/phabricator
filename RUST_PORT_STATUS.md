@@ -8999,3 +8999,13 @@ rust/FALLBACK_AUDIT.md has the table.
   fresh public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `people-tail` as a
   visitor 5 / 8 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed
   (2227 announced), nginx routing ok, fmt and clippy clean.
+
+## `wip/files-tail-2`: Files, second pass (2026-12-25)
+
+Branch `wip/files-tail-2`, from `rust-port` 256c205819. `fallback-sweep.py --files` now also asks the list (builtin queries, advanced search, links' parameters, search form posts), every file's edit and delete forms and the detach dialogs. Details and tables in rust/FALLBACK_AUDIT.md, "Files' tail, second pass".
+
+- **Ported**: policy exceptions of Ajax requests outside a workflow as PHP's Ajax error (`PhabricatorAjaxRequestExceptionHandler`, `rejectObject()`'s message), so documents of hidden files are PHP's exception (Ajax error or 403 page); `file.info`, `file.download` and `file.search` of files attached to build logs (through `HarbormasterBuildLogQuery`, `set_object_checker`); the JSON and Remarkup engines on file pages; the upload dialog as a page; the file search form's posts (the query saved, then `/file/query/<key>/#R`) and `/file/query/advanced/`.
+- **Census** (on the 10,025 requests of the earlier sweep): 2,079 → 1,562 left to PHP (hidden documents 421 → 0, engines 148 → 0, build logs' files in Conduit 12 → 0, the upload dialog's page 8 → 0); with the new requests, 1,598 of 11,689. What remains: thumbnails not made yet (1,416, GD), JSON PHP rejects with JsonLint's message (144), detach dialogs of files seen through repositories (28), `?name=` and dates in searches (8), empty raw diffs (2, PHP's 500).
+- **Left to PHP**: as above, plus subscriptions without effect and mutes on files, storage other than MySQL, profile pictures.
+- New: `parity/web-writes/files-tail-2.json` (30: 28 same, 2 left to PHP), `files-tail-2-alice.json` (23: 20 same, 3 left to PHP), `parity/writes/files-tail-2.json` and `files-tail-2-alice.json` (8 + 8 same).
+- **Checks** (release build of 9c7a3ba643; later commits change only tests and docs): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1622 / 49 / 0 (1671), web-writes 2504 / 97 / 0 (2601), verdicts == scenarios. page-compare on a fresh fab70: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 484 / 33 / 4; on a fresh fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229 passed / 0 failed (2229 announced), nginx routing ok, fmt and clippy clean.
