@@ -1,0 +1,286 @@
+[
+ {
+  "name": "transactions tail 2: alice opens the create toggle of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/defaultcreate/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the create toggle of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/defaultcreate/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the create toggle of revision form 1 (page)",
+  "path": "/transactions/editengine/differential.revision/defaultcreate/1/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the edit toggle of revision form 2 (workflow)",
+  "path": "/transactions/editengine/differential.revision/defaultedit/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the edit toggle of revision form 2 (workflow)",
+  "path": "/transactions/editengine/differential.revision/defaultedit/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the edit toggle of revision form 2 (page)",
+  "path": "/transactions/editengine/differential.revision/defaultedit/2/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the disable toggle of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/disable/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the disable toggle of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/disable/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the disable toggle of revision form 1 (page)",
+  "path": "/transactions/editengine/differential.revision/disable/1/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the field locks of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/lock/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the field locks of revision form 1 (workflow)",
+  "path": "/transactions/editengine/differential.revision/lock/1/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the field locks of revision form 1 (page)",
+  "path": "/transactions/editengine/differential.revision/lock/1/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the field order of revision form 2 (workflow)",
+  "path": "/transactions/editengine/differential.revision/reorder/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the field order of revision form 2 (workflow)",
+  "path": "/transactions/editengine/differential.revision/reorder/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the field order of revision form 2 (page)",
+  "path": "/transactions/editengine/differential.revision/reorder/2/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the order of revision create forms (workflow)",
+  "path": "/transactions/editengine/differential.revision/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of revision create forms (workflow)",
+  "path": "/transactions/editengine/differential.revision/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of revision create forms (page)",
+  "path": "/transactions/editengine/differential.revision/sort/create/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the order of the forms of forms (workflow)",
+  "path": "/transactions/editengine/transactions.editengine.config/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of the forms of forms (workflow)",
+  "path": "/transactions/editengine/transactions.editengine.config/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of the forms of forms (page)",
+  "path": "/transactions/editengine/transactions.editengine.config/sort/edit/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the order of file create forms (workflow)",
+  "path": "/transactions/editengine/files.file/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of file create forms (workflow)",
+  "path": "/transactions/editengine/files.file/sort/create/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of file create forms (page)",
+  "path": "/transactions/editengine/files.file/sort/create/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the order of project edit forms (workflow)",
+  "path": "/transactions/editengine/projects.project/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of project edit forms (workflow)",
+  "path": "/transactions/editengine/projects.project/sort/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the order of project edit forms (page)",
+  "path": "/transactions/editengine/projects.project/sort/edit/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice posts the edit form of revision form 2 (workflow)",
+  "path": "/transactions/editengine/differential.revision/edit/2/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the edit form of revision form 2 (page)",
+  "path": "/transactions/editengine/differential.revision/edit/2/",
+  "fields": {}
+ },
+ {
+  "name": "transactions tail 2: alice opens the save dialog of the builtin file form (workflow)",
+  "path": "/transactions/editengine/files.file/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "transactions tail 2: alice posts the save dialog of the builtin file form (workflow)",
+  "path": "/transactions/editengine/files.file/save/default/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "transactions tail 2: alice posts the save dialog of the builtin file form (page)",
+  "path": "/transactions/editengine/files.file/save/default/",
+  "fields": {}
+ }
+]

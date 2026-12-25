@@ -91,6 +91,7 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorConduitSearchEngine", &[]),
     ("PhabricatorFlagSearchEngine", &[]),
     ("PhabricatorEditEngineSearchEngine", &[]),
+    ("PhabricatorEditEngineConfigurationSearchEngine", &[]),
     ("PhabricatorSpacesNamespaceSearchEngine", &[]),
 ];
 
@@ -1035,6 +1036,9 @@ pub(crate) struct Saved {
     /// and the like): PHP shows them as the box's "Query Errors", without
     /// results, result actions, "Use Results" or pager.
     pub(crate) query_errors: Vec<String>,
+    /// The controller's navigation items (`setNavigationItems()`), after
+    /// the engine's.
+    pub(crate) navigation: Vec<ListItem>,
 }
 
 /// The pager's cursor of a default page with query data, and the URI its
@@ -1423,7 +1427,10 @@ pub(crate) fn render_saved<S: WebState>(
     }
     match controller_menu {
         Some(menu) => application_menu.extend(menu),
-        None => application_menu.extend(engine.frame_navigation(frame, None)),
+        None => {
+            application_menu.extend(engine.frame_navigation(frame, None));
+            application_menu.extend(saved.navigation.iter().cloned());
+        }
     }
     let page = Page {
         title: format!("Query: {title}"),
@@ -1460,7 +1467,10 @@ pub(crate) fn render_saved<S: WebState>(
                 engine.navigation_advanced(frame)
             } else {
                 engine.frame_navigation(frame, Some(key))
-            },
+            }
+            .into_iter()
+            .chain(saved.navigation)
+            .collect(),
             profile_menu: false,
         }),
         application_menu,
