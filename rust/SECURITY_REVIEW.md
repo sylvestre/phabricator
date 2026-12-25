@@ -1277,3 +1277,16 @@ Relecture indépendante de `git diff 989fc4875a...5332506f1a -- rust/crates rust
 - **Drapeaux** : propriétaire toujours le lecteur, requêtes paramétrées, objet visible d'abord (fichiers, règles, commits, plans de build) ; caché ou absent : 404, comme le `isComplete()` de PHP ; notes en LF comme `getStr()`.
 - **Dialogue de politique personnalisée d'un projet** : PHP n'exige que CAN_VIEW sur l'objet ; Rust exige le projet existant (404) et visible (sinon exception de PHP) : aucune règle ni membre montré que PHP ne montrerait.
 - **Faible** : le `plan()` de l'éditeur de fichiers lit les abonnés hors transaction (antérieur à la branche) : au pire des valeurs anciennes/nouvelles périmées dans la transaction ou une erreur d'arête en double, aucun contrôle contourné.
+
+## Ajouts du 25 décembre, deuxième passe sur le fil (`wip/feed-tail-2`)
+
+Fichiers : `rust/crates/apps/differential/src/{feed,title}.rs`, `rust/crates/phab-web/src/{feed_builder,home_page,files/page,herald/rule_page,profile_menu/phabricator,dashboards/phui_panels}.rs` ; corpus `parity/web-writes/feed-tail-2-alice.json`, `parity/writes/feed-tail-2-text-alice.json`. Aucune écriture nouvelle : uniquement des lectures.
+
+- **Récits du fil** : les récits passent toujours par `story::load_visible()` avec le lecteur (politique de l'objet, puis `shouldHideForFeed()`) ; les titres nouveaux (changement de titre, relecteurs, arêtes, politiques, description de projet) ne nomment que des poignées chargées avec le lecteur : un projet secret parmi les arêtes ou un relecteur invisible est rendu comme PHP le rend (nom restreint), sans fuite du nom. La visibilité de la description de projet est celle de `shouldHide()` ; les autres champs personnalisés de projet restent à PHP (`Unknown`), donc aucun récit n'est montré que PHP cacherait. Le type d'arête n'est lu que si la première clé des métadonnées est `edge:type` (comme le `head()` de PHP) : sinon PHP, ce qui évite de montrer une arête de mention que PHP cacherait, ou l'inverse.
+- **Étiquettes des récits** : une requête par tournée de lignes, comme PHP ; seul l'ordre change, pas l'ensemble des projets (toujours filtré à l'affichage comme avant).
+- **Abonnés dans les chronologies de fichiers et de règles Herald** : poignées chargées avec le lecteur ; les arêtes cachées par PHP (mentions, sourdines) restent cachées ; au-delà de quatre abonnés, PHP (lien de dialogue). La chronologie elle-même garde les contrôles de la page (fichier ou règle visible, curseur `before` vérifié).
+- **Panneaux de notifications** : uniquement les notifications du lecteur (`notification_panel::load_paged` avec son PHID), requêtes `all`/`unread` seulement ; lecteur déconnecté et requêtes enregistrées à PHP ; aucun marquage comme lu.
+- **Élément Accueil du menu** : la page d'accueil intégrée, avec les mêmes contrôles que `/` ; le menu est résolu comme avant (éléments invisibles en « No Content »).
+- Visiteurs déconnectés d'une installation publique : comportement inchangé (vérifié par les listes `anonymous` et `realdata-anonymous`).
+
+Pas de question ouverte.

@@ -1329,7 +1329,7 @@ mod tests {
     #[test]
     fn titles_render_values() {
         let object = Phid::new("PHID-HRUL-test000000000001");
-        let pieces = title(
+        let (_, pieces) = title(
             &transaction("herald:name", json!("<a>"), json!("b"), json!({})),
             &object,
         )

@@ -1909,6 +1909,10 @@ async fn user_profiles_render_in_both_styles() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the home page in each style, then the menu's Home item"
+)]
 async fn the_home_page_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
