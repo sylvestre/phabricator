@@ -1432,6 +1432,38 @@ Checks (release build of the branch): full `parity-all.sh` on two fresh copies (
 
 Checks after the independent review and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.
 
+## System, other applications and workers, second pass (`wip/system-tail-2`)
+
+From `rust-port` db0b997da1 (`wip/system-tail` merged). Census on fresh copies with `fallback-sweep.py --system` (alice, admin, emilio, valentin; then, after `seed-public-install.sh`, a visitor with an anonymous session and one without any cookie), and the default sweep (24,804 requests, 112 fall back, none with a System or Workers reason).
+
+Before (release build of `rust-port`), users: 2,382 URLs, 9,523 requests, 564 fall back: Conduit method pages with documentation pages 184 (`wip/transactions-tail-2`'s area: left alone), fulltext searches from `GET /search/?query=` 163, typeahead help of datasources not ported 136, searches which might be jumps 28 (commit hashes, PHIDs: Diffusion's), application configuration panels 8 and policy edits 4, the file domain's robots.txt and favicon on a private install 8, mail to projects or lists 6 and naming objects not linked 2, daemon statuses PHP updates 5, compiler errors 8, keyboard shortcuts without keys 4, the fulltext form 4, `/search/` 4. Visitors: 4,768 requests, 452 fall back: fulltext searches 96, method documentation 92, the login page's next URI with a pager's query string 88, "logged out" 78 (applications' policy dialogs 70, bulk job lists 6, `/S1` 2), typeahead help 68, jumps 14, panels and policy edits 6, forms and compiler errors 8, keyboard shortcuts 2.
+
+Ported:
+
+1. **Typeahead help of every datasource** (`/typeahead/help/<class>/`) from a catalog PHP generates (`rust/scripts/generate-typeahead-catalog.php` → `catalog/typeahead.json`, 73 datasources: functions, application, components); composite datasources list their components' functions, filtered by the components' application view policies (`getUsableDatasources()`). The page renders PHP's one-off remarkup from PHP's markup cache, as before: on a fresh copy the sweep asks Rust before PHP ever drew the page, so these count as "one-off markup PHP hasn't cached" (132 / 66) until PHP's first visit, after which every one is Rust's (page-compare's `system-tail-2`, which has PHP draw them once first). The test and custom-field datasources stay PHP's.
+2. **`/search/`** as the default (`all`) fulltext query's results, and **the advanced search form** (`/search/query/advanced/` without a key), which saves the empty query exactly as PHP does (read-only installs, builtin and named queries go to PHP). Fixed: logged-out visitors got "Save Query" on a saved query's results.
+3. **Keyboard shortcuts without keys**: PHP's 400.
+4. **Bulk job lists for logged-out visitors** of public installs (the empty "All Jobs"; "Authored" refused as PHP).
+5. **Application pages with policy edits** (Differential's in the dump): the timeline of `application.policy` transactions, with PHP's policy names (global policies, users with their real names and projects the viewer sees, custom policies' dialog links); and **Files' storage engines panel** from the configuration. Search's panel stays PHP's.
+6. **Applications' policy dialogs for logged-out visitors** (`/policy/explain/PHID-APPS-…/<capability>/` as pages; custom policies, other objects and workflow requests stay PHP's).
+
+Workers: nothing to port. `phab-worker` has every worker class Mozilla's install queues; the dump's queue holds only `PhabricatorSearchWorker` tasks of files (already Rust's). The missing classes (`FeedPublisherHTTPWorker`, the bulk job workers, calendar imports, invites, `PhabricatorRebuildIndexesWorker`) have no data.
+
+After (release build of the branch, fresh copies fab65 and fab67): users 9,523 requests, 544 fall back (of which 132 are the typeahead help's cold cache above: 412 on a warm install); visitors 4,768 requests, 368 fall back (302 warm).
+
+| Viewer | PHP before | PHP after (cold) |
+|---|---|---|
+| alice | 138 | 133 |
+| admin | 142 | 137 |
+| emilio | 142 | 137 |
+| valentin | 142 | 137 |
+| visitor (anonymous session) | 226 | 184 |
+| visitor without cookie | 226 | 184 |
+
+What stays PHP's, and why: Conduit method pages with documentation pages (`wip/transactions-tail-2`); fulltext searches from `GET /search/?query=` (PHP saves a query from the request; nothing links it); commit-name jumps (Diffusion's); daemon statuses PHP downgrades and saves (the console's own write, rewriting the row); Search's configuration panel; mail to projects or lists; the file domain's robots.txt and favicon on private installs; the login page's next URI with a pager's query string; `/S1` and the authored bulk jobs for visitors; the test datasource (PHP fails); `/status/` (the health check) and `/res/` (Celerity) by design.
+
+Sites (`fallback-sites.py`): System and other apps 179 at the branch's base, 194 after: the new rendering's guards (application timelines: transactions not ported, policies Rust can't render; the storage panel's configuration; the advanced form's builtin and named queries, read-only installs); Workers 37, unchanged.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
