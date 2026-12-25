@@ -1464,6 +1464,8 @@ What stays PHP's, and why: Conduit method pages with documentation pages (`wip/t
 
 Sites (`fallback-sites.py`): System and other apps 179 at the branch's base, 194 after: the new rendering's guards (application timelines: transactions not ported, policies Rust can't render; the storage panel's configuration; the advanced form's builtin and named queries, read-only installs); Workers 37, unchanged.
 
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies: writes 1652 / 53 / 0, web-writes 2589 / 110 / 0, verdicts == scenarios; page-compare on a fresh copy: alice 864 / 2 / 4, admin 928 / 6 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, system-tail 7 / 32 / 0, system-tail-2 84 / 5 / 0 (admin and alice); public copy: anonymous 61 / 0 / 0, realdata-anonymous 785 / 13 / 5, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Workspace tests 2237 / 2237.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

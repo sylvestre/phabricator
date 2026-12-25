@@ -9102,3 +9102,10 @@ and "Workers" (`fallback-sweep.py --system`); rust/FALLBACK_AUDIT.md has the tab
   `/status/` and `/res/` by design.
 - New: page-compare lists `system-tail-2` and `system-tail-2-anonymous` (PHP draws the pages
   whose one-off markup it caches once first).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab65,
+  fab66): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699), verdicts == scenarios;
+  page-compare on a fresh fab67: alice 864 / 2 / 4, admin 928 / 6 / 4, common 65 / 14 / 0, after
+  `seed-herald-tail.py` realdata 484 / 32 / 4, system-tail 7 / 32 / 0, system-tail-2 84 / 5 / 0
+  (admin and alice); on a fresh public fab67: anonymous 61 / 0 / 0, realdata-anonymous
+  785 / 13 / 5, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Workspace tests
+  with MySQL 2237 passed / 0 failed of 2237 announced, nginx routing ok, fmt and clippy clean.
