@@ -128,6 +128,17 @@ flaggable object of the copy; each as the browser sends it (the workflow
 dialog, then its form's post: writes, a copy only). Requests nginx sends
 to PHP are marked `(nginx sends it to PHP)`.
 
+`--herald` prints a census of the copy's enabled Herald rules first
+(`rule_census()`: which content types they run on, what Rust can't
+evaluate of each, the fields, conditions and actions they use, read from
+the Rust sources), then asks what Herald's users ask (`ask_herald()`):
+the lists, every rule's page, edit form and disable dialogs, the creation
+steps of every adapter and rule type, every transcript in each view and
+the webhooks, then the test console about every revision, a commit of
+each repository, every project and a few rules (both steps: the object,
+then its event; the dry runs write transcripts) and, as admin, every
+global rule's edit form posted unchanged (writes: a copy only).
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -3823,6 +3834,267 @@ def ask_search_actions(viewers, minted, jobs):
     return results
 
 
+# The source files `rule_census()` reads Rust's lists from.
+RUST_SOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates")
+
+
+def rust_list(path, start, end="];"):
+    """The string literals between `start` and `end` in a Rust source."""
+    text = open(os.path.join(RUST_SOURCES, path), encoding="utf-8").read()
+    begin = text.index(start)
+    return re.findall(r'"([^"]+)"', text[begin:text.index(end, begin + len(start))])
+
+
+def herald_support():
+    """What Rust evaluates, read from its sources: the conditions of the
+    engine, and for each content type the fields and actions of its
+    adapter (`None`: any enabled rule of the type sends the write to
+    PHP)."""
+    conditions = set(rust_list("apps/herald/src/engine.rs", "const CONDITIONS"))
+    adapters = {
+        "differential": (
+            set(rust_list("apps/differential/src/edit/herald_fields.rs", "const FIELDS")),
+            set(rust_list("apps/differential/src/edit.rs", "fn has_action", "\n    }\n")),
+            {"global", "personal"}),
+    }
+    diff_fields = os.path.join(RUST_SOURCES, "apps/differential/src/diff_herald.rs")
+    if os.path.exists(diff_fields):
+        adapters["differential.diff"] = (
+            set(rust_list("apps/differential/src/diff_herald.rs", "const FIELDS")),
+            set(rust_list("apps/differential/src/diff_herald.rs", "const ACTIONS")),
+            {"global"})
+    return conditions, adapters
+
+
+# Where each content type's rules run, for the census.
+HERALD_WRITES = {
+    "differential": "revision edits",
+    "differential.diff": "diff creation (`creatediff`, `createrawdiff`, the web form)",
+    "commit": "commit imports",
+    "PhabricatorProjectHeraldAdapter": "project edits",
+    "HeraldRuleAdapter": "rule edits",
+    "PhabricatorMailOutboundMailHeraldAdapter": "outbound mail",
+    "PhabricatorCalendarEventHeraldAdapter": "calendar edits",
+}
+
+
+def rule_census():
+    """Every enabled rule of the copy, with what Rust can't evaluate of it
+    (the first reason), and the conditions and actions all rules use;
+    printed as Markdown."""
+    conditions, adapters = herald_support()
+    rules = query("SELECT id, contentType, ruleType, repetitionPolicy FROM "
+                  "phabricator_herald.herald_rule WHERE isDisabled = 0 ORDER BY id")
+    used = collections.Counter()
+    acts = collections.Counter()
+    for rule_id, field, condition in query(
+            "SELECT c.ruleID, c.fieldName, c.fieldCondition FROM "
+            "phabricator_herald.herald_condition c JOIN phabricator_herald.herald_rule r "
+            "ON r.id = c.ruleID WHERE r.isDisabled = 0"):
+        used[rule_id, field, condition] += 1
+    for rule_id, action in query(
+            "SELECT a.ruleID, a.action FROM phabricator_herald.herald_action a JOIN "
+            "phabricator_herald.herald_rule r ON r.id = a.ruleID WHERE r.isDisabled = 0"):
+        acts[rule_id, action] += 1
+    verdicts = collections.Counter()
+    by_type = collections.defaultdict(collections.Counter)
+    pairs = collections.Counter()
+    actions = collections.Counter()
+    for rule_id, content_type, rule_type, repetition in rules:
+        support = adapters.get(content_type)
+        reason = None
+        if support is None:
+            reason = f"no Rust adapter: {HERALD_WRITES.get(content_type, content_type)} go to PHP"
+        else:
+            fields, actions_ok, types = support
+            if rule_type not in types:
+                reason = f"{rule_type} rules"
+            elif repetition not in ("every", "first", "change"):
+                reason = "repetition policies"
+        for (rid, field, condition), count in used.items():
+            if rid != rule_id:
+                continue
+            ok = support is not None and field in support[0] and condition in conditions
+            pairs[content_type, field, condition, ok] += count
+            if reason is None and support is not None:
+                if field not in support[0]:
+                    reason = f"field {field}"
+                elif condition not in conditions:
+                    reason = f"condition {condition}"
+        for (rid, action), count in acts.items():
+            if rid != rule_id:
+                continue
+            ok = support is not None and action in support[1]
+            actions[content_type, action, ok] += count
+            if reason is None and support is not None and action not in support[1]:
+                reason = f"action {action}"
+        verdicts[reason or "Rust evaluates it"] += 1
+        by_type[content_type][rule_type] += 1
+    print("| Content type | Rules (by type) |")
+    print("|---|---|")
+    for content_type, types in sorted(by_type.items()):
+        print(f"| `{content_type}` | " + ", ".join(f"{t} {n}" for t, n in sorted(types.items()))
+              + " |")
+    print()
+    print("| Verdict | Rules |")
+    print("|---|---|")
+    for reason, count in verdicts.most_common():
+        print(f"| {reason} | {count} |")
+    print()
+    print("| Content type | Field | Condition | Conditions | Rust |")
+    print("|---|---|---|---|---|")
+    for (content_type, field, condition, ok), count in sorted(pairs.items()):
+        print(f"| `{content_type}` | `{field}` | `{condition}` | {count} | "
+              f"{'yes' if ok else 'no'} |")
+    print()
+    print("| Content type | Action | Actions | Rust |")
+    print("|---|---|---|---|")
+    for (content_type, action, ok), count in sorted(actions.items()):
+        print(f"| `{content_type}` | `{action}` | {count} | {'yes' if ok else 'no'} |")
+    print()
+
+
+def herald_pages():
+    """`(kind, url)` of Herald's pages: the lists and their builtin
+    queries, every rule (its page, edit form, history and disable dialog),
+    the creation steps of each adapter and rule type, every transcript in
+    each view, the test console and the webhooks."""
+    listed = [("herald list", url) for url in (
+        "/herald/", "/herald/query/all/", "/herald/query/active/",
+        "/herald/query/authored/", "/herald/transcript/", "/herald/transcript/query/all/",
+        "/herald/webhook/", "/herald/webhook/query/all/", "/herald/test/",
+        "/herald/create/", "/herald/new/")]
+    for (rule_id,) in query("SELECT id FROM phabricator_herald.herald_rule ORDER BY id"):
+        listed += [("herald rule", f"/H{rule_id}"),
+                   ("herald rule edit", f"/herald/edit/{rule_id}/"),
+                   ("herald rule disable", f"/herald/disable/{rule_id}/disable/"),
+                   ("herald rule disable", f"/herald/disable/{rule_id}/enable/")]
+    for content_type in HERALD_WRITES:
+        listed.append(("herald create", f"/herald/create/?adapter={content_type}"))
+        for rule_type in ("global", "personal", "object"):
+            listed += [
+                ("herald create", f"/herald/create/?adapter={content_type}&type={rule_type}"),
+                ("herald rule form",
+                 f"/herald/edit/?content_type={content_type}&rule_type={rule_type}")]
+    for (transcript,) in query("SELECT id FROM phabricator_herald.herald_transcript "
+                               "ORDER BY id"):
+        listed += [("herald transcript", f"/herald/transcript/{transcript}/{view}")
+                   for view in ("", "fields/", "xactions/", "profile/")]
+    for (hook,) in query("SELECT id FROM phabricator_herald.herald_webhook ORDER BY id"):
+        listed += [("herald webhook", f"/herald/webhook/view/{hook}/"),
+                   ("herald webhook", f"/herald/webhook/edit/{hook}/")]
+    return listed
+
+
+def herald_test_objects():
+    """The names the test console is asked about: every revision, a commit
+    of each repository, every project and rule."""
+    names = [("revision", f"D{rid}") for (rid,) in query(
+        "SELECT id FROM phabricator_differential.differential_revision ORDER BY id")]
+    names += [("commit", f"R{repo}:{ident}") for repo, ident in query(
+        "SELECT repositoryID, MAX(commitIdentifier) FROM "
+        "phabricator_repository.repository_commit GROUP BY repositoryID ORDER BY 1")]
+    names += [("project", f"#{slug}") for (slug,) in query(
+        "SELECT MIN(slug) FROM phabricator_project.project_slug GROUP BY projectPHID")]
+    names += [("rule", f"H{rid}") for (rid,) in query(
+        "SELECT id FROM phabricator_herald.herald_rule ORDER BY id LIMIT 5")]
+    return names
+
+
+# The test console's adapters, by the kind of object (the event a user
+# picks once the object is known).
+TEST_ADAPTERS = {"revision": "differential", "commit": "commit",
+                 "project": "PhabricatorProjectHeraldAdapter", "rule": "HeraldRuleAdapter"}
+
+
+def unescaped(value):
+    """A value of `mysql -B`'s output as stored (it escapes backslashes,
+    tabs, newlines and NULs)."""
+    return re.sub(r"\\(.)", lambda m: {"t": "\t", "n": "\n", "0": "\0"}.get(
+        m.group(1), m.group(1)), value)
+
+
+def herald_rule_body(rule_id):
+    """The edit form's post of rule `rule_id` unchanged, as the editor's
+    script fills its `rule` field (tokenizer values as maps)."""
+    name, must_match_all, repetition = query(
+        "SELECT name, mustMatchAll, repetitionPolicy FROM phabricator_herald.herald_rule "
+        f"WHERE id = {int(rule_id)}")[0]
+    conditions = []
+    for field, condition, value in query(
+            "SELECT fieldName, fieldCondition, value FROM phabricator_herald.herald_condition "
+            f"WHERE ruleID = {int(rule_id)} ORDER BY id"):
+        value = json.loads(unescaped(value))
+        if isinstance(value, list):
+            value = {item: item for item in value}
+        conditions.append([field, condition, value])
+    actions = []
+    for action, target in query(
+            "SELECT action, target FROM phabricator_herald.herald_action "
+            f"WHERE ruleID = {int(rule_id)} ORDER BY id"):
+        target = json.loads(unescaped(target))
+        if isinstance(target, list):
+            target = {item: item for item in target}
+        actions.append([action, target])
+    return {"name": name, "must_match": "all" if must_match_all == "1" else "any",
+            "repetition_policy": repetition, "save": "1",
+            "rule": json.dumps({"conditions": conditions, "actions": actions})}
+
+
+def ask_herald(viewers, minted, jobs):
+    """`--herald`: asks every viewer's Herald pages (`herald_pages()`),
+    then posts the test console about every object (`herald_test_objects()`,
+    both steps: the object, then its event; the dry runs write transcripts)
+    and each rule's edit form unchanged as admin (writes: a copy only).
+    Returns `(viewer, kind, url, status, reason)` rows."""
+    patterns = nginx_locations()
+    listed = herald_pages()
+    print(f"{len(listed)} Herald pages", file=sys.stderr)
+    asked, shown = [], []
+    for viewer in viewers:
+        for kind, url in listed:
+            asked.append((url, minted[viewer]))
+            shown.append((viewer, kind, url))
+    answers = ask_rust(asked, jobs)
+    rows = []
+    for (viewer, kind, url), (status, reason) in zip(shown, answers):
+        if not routed(url.split("?")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        rows.append((viewer, kind, url, status, reason))
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
+    if not users:
+        return rows
+    if DB == "phabricator-phabdb-1":
+        raise SystemExit("--herald posts only run on a parity copy")
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    asked, shown = [], []
+    for viewer in users:
+        for kind, name in herald_test_objects():
+            for step, fields in (("object", {"object_name": name}),
+                                 ("event", {"object_name": name,
+                                            "adapter": TEST_ADAPTERS[kind]})):
+                body = urllib.parse.urlencode({**fields, "__csrf__": tokens[viewer],
+                                               "__form__": "1"})
+                asked.append(("/herald/test/", minted[viewer], body, tokens[viewer]))
+                shown.append((viewer, f"test console {kind} {step}",
+                              f"POST /herald/test/ {name} ({step})"))
+    answers = ask_rust(asked, jobs)
+    rows += [(viewer, kind, url, status, reason)
+             for (viewer, kind, url), (status, reason) in zip(shown, answers)]
+    if "admin" in users:
+        asked, shown = [], []
+        for (rule_id,) in query("SELECT id FROM phabricator_herald.herald_rule "
+                                "WHERE ruleType = 'global' ORDER BY id"):
+            body = urllib.parse.urlencode({**herald_rule_body(rule_id),
+                                           "__csrf__": tokens["admin"], "__form__": "1"})
+            asked.append((f"/herald/edit/{rule_id}/", minted["admin"], body, tokens["admin"]))
+            shown.append(("admin", "rule save unchanged", f"POST /herald/edit/{rule_id}/"))
+        answers = ask_rust(asked, 1)
+        rows += [(viewer, kind, url, status, reason)
+                 for (viewer, kind, url), (status, reason) in zip(shown, answers)]
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--viewers", default="alice,admin,emilio,valentin")
@@ -3885,6 +4157,10 @@ def main():
     parser.add_argument("--remarkup", action="store_true",
                         help="the previews and remarkup.process of every revision text, "
                         "comment and inline comment, and of a text per construct, instead")
+    parser.add_argument("--herald", action="store_true",
+                        help="Herald's pages, the test console about every object and the "
+                        "rule forms posted unchanged instead (writes: a copy only), after a "
+                        "census of the copy's rules")
     parser.add_argument("--cold-caches", action="store_true",
                         help="delete the caches PHP fills as it draws pages first")
     args = parser.parse_args()
@@ -3969,6 +4245,12 @@ def main():
         urls = sorted({r[2] for r in results})
     elif args.differential:
         results = ask_differential(viewers, minted, args.jobs, not args.no_writes)
+        if args.only:
+            results = [r for r in results if re.search(args.only, r[2])]
+        urls = sorted({r[2] for r in results})
+    elif args.herald:
+        rule_census()
+        results = ask_herald(viewers, minted, args.jobs)
         if args.only:
             results = [r for r in results if re.search(args.only, r[2])]
         urls = sorted({r[2] for r in results})
