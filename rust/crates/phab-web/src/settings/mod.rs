@@ -246,6 +246,9 @@ fn panel_uri(user_name: &str, key: &str) -> String {
 struct PanelRequest<'a, S> {
     state: &'a S,
     viewer: &'a WebUser,
+    /// The user whose settings these are: the viewer, or a bot or mailing
+    /// list an administrator manages.
+    user: &'a User,
     request: LoginRequest,
     panel: Panel,
     page: SettingsPage,
@@ -264,7 +267,13 @@ impl<S: WebState> PanelRequest<'_, S> {
 
     /// The URI of the panel.
     fn uri(&self) -> String {
-        panel_uri(&self.viewer.user.user_name, self.panel.key)
+        panel_uri(&self.user.user_name, self.panel.key)
+    }
+
+    /// Whether an administrator manages the settings of a bot or mailing
+    /// list (`!isSelf()`).
+    fn is_managed(&self) -> bool {
+        self.user.phid != self.viewer.user.phid
     }
 
     /// The preferences of the viewer and the global defaults.
@@ -473,8 +482,9 @@ pub(crate) async fn user_panel<S: WebState>(
 }
 
 /// The user whose settings these are: PHP requires `CAN_VIEW` and
-/// `CAN_EDIT` on them, which only the user has (administrators also edit
-/// bots and mailing lists, which PHP handles).
+/// `CAN_EDIT` on them, which only the user has, and administrators for
+/// bots and mailing lists (`PhabricatorUser::getPolicy()`; their
+/// preferences' `hasManagedUser()`).
 async fn load_target<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -487,15 +497,19 @@ async fn load_target<S: WebState>(
         .ok_or(PageError::NotFound)?;
     if user.phid != viewer.user.phid {
         if viewer.user.is_admin && (user.is_system_agent || user.is_mailing_list) {
-            return Err(PageError::Fallback(
-                "administrators editing the settings of a bot or mailing list",
-            ));
+            return Ok(user);
         }
-        // `PhabricatorUser::getPolicy()`: no one edits other users.
+        // `PhabricatorUser::getPolicy()`: no one edits other users, and
+        // administrators edit bots and mailing lists.
+        let policy = if user.is_system_agent || user.is_mailing_list {
+            phab_policy::POLICY_ADMIN
+        } else {
+            phab_policy::POLICY_NOONE
+        };
         return Err(crate::error_pages::edit_rejection(
             state,
             viewer,
-            (&user.user_name, phab_policy::POLICY_NOONE),
+            (&user.user_name, policy),
             &["Only you can edit your information."],
             crate::error_pages::Controller::new(&phabricator::SETTINGS_DIALOG, "/settings/"),
         )
@@ -526,7 +540,26 @@ async fn show<S: WebState>(
             .await?,
         mails_each_recipient: state.config().truthy("metamta.one-mail-per-recipient"),
     };
-    let groups = panel_groups(&facts);
+    let mut groups = panel_groups(&facts);
+    let managed = user.phid != viewer.user.phid;
+    if managed {
+        // `isManagementPanel()`, for the panels a user has.
+        let keys: &[&str] = if user.is_mailing_list {
+            &[
+                "datetime",
+                "language",
+                "emaildelivery",
+                "emailpreferences",
+                "activity",
+            ]
+        } else {
+            &["datetime", "language", "ssh", "activity", "apitokens"]
+        };
+        for (_, panels) in &mut groups {
+            panels.retain(|panel| keys.contains(&panel.key));
+        }
+        groups.retain(|(_, panels)| !panels.is_empty());
+    }
     // `selectFilter()` shows the first panel for an unknown key, but PHP
     // answers some of those otherwise (`search`, a template panel, is
     // drawn; others are a 404): they are PHP's.
@@ -542,6 +575,17 @@ async fn show<S: WebState>(
     let selected = *selected;
     if selected.kind == Kind::Php {
         return Err(PageError::Fallback("this settings panel"));
+    }
+    // Of the panels of bots and mailing lists, only the lists of SSH keys
+    // and Conduit API tokens are Rust's: the forms save another user's
+    // preferences, and the activity logs are filtered for the viewer.
+    if managed
+        && (style != Style::Phabricator
+            || !matches!(selected.kind, Kind::SshKeys | Kind::ConduitTokens))
+    {
+        return Err(PageError::Fallback(
+            "administrators editing the settings of a bot or mailing list",
+        ));
     }
     let nav = groups
         .iter()
@@ -572,6 +616,7 @@ async fn show<S: WebState>(
     let panel_request = PanelRequest {
         state,
         viewer,
+        user: &user,
         request,
         panel: selected,
         page,

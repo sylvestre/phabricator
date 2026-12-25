@@ -43,5 +43,90 @@
   "sql": [
    "INSERT INTO phabricator_auth.auth_sshkey (phid, objectPHID, name, keyType, keyBody, keyComment, dateCreated, dateModified, keyIndex, isTrusted, isActive) SELECT 'PHID-AKEY-pt2key00000000000005', phid, 'admin key', 'ssh-ed25519', 'AAAAC3NzaC1lZDI1NTE55', 'admin@host', 1798118000, 1798118000, 'pt2keyindex5', 0, 1 FROM phabricator_user.user WHERE userName = 'admin'"
   ]
+ },
+ {
+  "name": "web: a bot's Conduit API tokens, as admin",
+  "path": "/settings/user/carol/page/apitokens/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'",
+   "INSERT INTO phabricator_conduit.conduit_token (objectPHID, tokenType, token, expires, dateCreated, dateModified) SELECT phid, 'api', 'api-pt2token000000000000000001', NULL, 1798000001, 1798000001 FROM phabricator_user.user WHERE userName = 'carol'",
+   "INSERT INTO phabricator_conduit.conduit_token (objectPHID, tokenType, token, expires, dateCreated, dateModified) SELECT phid, 'cli', 'api-pt2token000000000000000002', NULL, 1798000002, 1798000002 FROM phabricator_user.user WHERE userName = 'carol'",
+   "INSERT INTO phabricator_conduit.conduit_token (objectPHID, tokenType, token, expires, dateCreated, dateModified) SELECT phid, 'api', 'api-pt2token000000000000000003', 1, 1798000003, 1798000003 FROM phabricator_user.user WHERE userName = 'carol'",
+   "INSERT INTO phabricator_conduit.conduit_token (objectPHID, tokenType, token, expires, dateCreated, dateModified) SELECT phid, 'api', 'api-pt2token000000000000000004', NULL, 1798000004, 1798000004 FROM phabricator_user.user WHERE userName = 'alice'"
+  ]
+ },
+ {
+  "name": "web: a bot's SSH keys, as admin",
+  "path": "/settings/user/carol/page/ssh/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'",
+   "INSERT INTO phabricator_auth.auth_sshkey (phid, objectPHID, name, keyType, keyBody, keyComment, dateCreated, dateModified, keyIndex, isTrusted, isActive) SELECT 'PHID-AKEY-pt2key00000000000006', phid, 'ci', 'ssh-ed25519', 'AAAAC3NzaC1lZDI1NTE56', 'ci@bot', 1798121600, 1798121600, 'pt2keyindex6', 0, 1 FROM phabricator_user.user WHERE userName = 'carol'",
+   "INSERT INTO phabricator_auth.auth_sshkey (phid, objectPHID, name, keyType, keyBody, keyComment, dateCreated, dateModified, keyIndex, isTrusted, isActive) SELECT 'PHID-AKEY-pt2key00000000000007', phid, 'laptop', 'ssh-ed25519', 'AAAAC3NzaC1lZDI1NTE57', '', 1798125200, 1798125200, 'pt2keyindex7', 0, 1 FROM phabricator_user.user WHERE userName = 'alice'"
+  ]
+ },
+ {
+  "name": "web: a bot's settings, as admin (left to PHP)",
+  "path": "/settings/user/carol/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+  ]
+ },
+ {
+  "name": "web: a bot's activity logs, as admin (left to PHP)",
+  "path": "/settings/user/carol/page/activity/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+  ]
+ },
+ {
+  "name": "web: a bot's sessions, as admin (left to PHP)",
+  "path": "/settings/user/carol/page/sessions/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+  ]
+ },
+ {
+  "name": "web: a mailing list's SSH keys, as admin (left to PHP)",
+  "path": "/settings/user/dave/page/ssh/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isMailingList = 1 WHERE userName = 'dave'"
+  ]
+ },
+ {
+  "name": "web: a mailing list's Conduit API tokens, as admin (left to PHP)",
+  "path": "/settings/user/dave/page/apitokens/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isMailingList = 1 WHERE userName = 'dave'"
+  ]
+ },
+ {
+  "name": "web: a user's Conduit API tokens, as admin",
+  "path": "/settings/user/alice/page/apitokens/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: a bot's SSH keys posted, as admin (left to PHP)",
+  "path": "/settings/user/carol/page/ssh/",
+  "fields": {
+   "x": "1"
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+  ]
  }
 ]

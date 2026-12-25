@@ -378,3 +378,35 @@ pub(crate) async fn form<S: WebState>(
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choice(phid: &str, tip: &str) -> Choice {
+        Choice {
+            phid: phid.to_owned(),
+            uri: format!("/{phid}"),
+            tip: tip.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_picture_offered_twice_keeps_its_place() {
+        let mut choices = vec![choice("A", "Current Picture"), choice("B", "Builtin Image")];
+        offer(&mut choices, choice("A", "Builtin Image"));
+        offer(&mut choices, choice(PHID_VOID, "Default Picture"));
+        let shown: Vec<(&str, &str)> = choices
+            .iter()
+            .map(|choice| (choice.phid.as_str(), choice.tip.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("A", "Builtin Image"),
+                ("B", "Builtin Image"),
+                (PHID_VOID, "Default Picture")
+            ]
+        );
+    }
+}

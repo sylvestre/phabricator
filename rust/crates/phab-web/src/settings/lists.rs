@@ -161,14 +161,11 @@ pub(super) async fn conduit_tokens<S: WebState>(
     panel: PanelRequest<'_, S>,
 ) -> Result<Response, PageError> {
     require_list(&panel, &[])?;
-    let tokens = account::conduit_tokens(
-        panel.state.database(),
-        &panel.viewer.user.phid,
-        panel.state.now(),
-    )
-    .await?;
+    let tokens =
+        account::conduit_tokens(panel.state.database(), &panel.user.phid, panel.state.now())
+            .await?;
     let view = TokensView {
-        user_phid: panel.viewer.user.phid.as_str().to_owned(),
+        user_phid: panel.user.phid.as_str().to_owned(),
         tokens: tokens
             .into_iter()
             .map(|token| TokenView {
@@ -338,7 +335,7 @@ pub(crate) struct SshKeysView {
     pub(super) keys: Vec<SshKeyView>,
 }
 
-/// `PhabricatorSSHKeysSettingsPanel`: the viewer's active SSH public keys
+/// `PhabricatorSSHKeysSettingsPanel`: the user's active SSH public keys
 /// (`PhabricatorAuthSSHKeyQuery`, newest first), in the Phabricator style
 /// only; uploading and generating keys are PHP's. "Generate Keypair" is
 /// disabled when PHP's host has no `ssh-keygen`
@@ -363,7 +360,7 @@ pub(super) async fn ssh_keys<S: WebState>(
     );
     let mut keys = Vec::new();
     for row in phab_db::sqlx::query(&sql)
-        .bind(panel.viewer.user.phid.as_str())
+        .bind(panel.user.phid.as_str())
         .fetch_all(database.pool())
         .await
         .map_err(DbError::from)?
@@ -376,7 +373,7 @@ pub(super) async fn ssh_keys<S: WebState>(
             created: rows::int(&row, "dateCreated")?,
         });
     }
-    let user_phid = panel.viewer.user.phid.as_str().to_owned();
+    let user_phid = panel.user.phid.as_str().to_owned();
     panel
         .render(Content {
             ssh_keys: Some(SshKeysView { user_phid, keys }),

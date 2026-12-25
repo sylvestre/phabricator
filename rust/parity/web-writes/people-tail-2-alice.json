@@ -230,5 +230,24 @@
   "path": "/settings/user/admin/page/ssh/",
   "method": "GET",
   "fields": {}
+ },
+ {
+  "name": "web: a bot's Conduit API tokens, as alice",
+  "path": "/settings/user/carol/page/apitokens/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'",
+   "INSERT INTO phabricator_conduit.conduit_token (objectPHID, tokenType, token, expires, dateCreated, dateModified) SELECT phid, 'api', 'api-pt2token000000000000000005', NULL, 1798000005, 1798000005 FROM phabricator_user.user WHERE userName = 'carol'"
+  ]
+ },
+ {
+  "name": "web: a bot's SSH keys, as alice",
+  "path": "/settings/user/carol/page/ssh/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "UPDATE phabricator_user.user SET isSystemAgent = 1 WHERE userName = 'carol'"
+  ]
  }
 ]

@@ -730,21 +730,28 @@ fn activity(
 }
 
 /// The edit engine's crumbs for a form of settings, or the controller's.
-fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool) -> Vec<Crumb> {
+fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str>) -> Vec<Crumb> {
     let settings = Crumb {
         name: SETTINGS.name.to_owned(),
         href: Some("/settings/".to_owned()),
         icon: Some(SETTINGS.icon.to_owned()),
     };
     if !is_form {
-        return vec![
-            settings,
-            Crumb {
-                name: panel_name.to_owned(),
-                href: None,
+        let mut crumbs = vec![settings];
+        // `buildApplicationCrumbs()`: the managed user's profile.
+        if let Some(user_name) = managed {
+            crumbs.push(Crumb {
+                name: user_name.to_owned(),
+                href: Some(format!("/p/{user_name}/")),
                 icon: None,
-            },
-        ];
+            });
+        }
+        crumbs.push(Crumb {
+            name: panel_name.to_owned(),
+            href: None,
+            icon: None,
+        });
+        return crumbs;
     }
     vec![
         settings,
@@ -825,7 +832,8 @@ pub(super) async fn render<S: WebState>(
     let body = two_column_footer(&mut resources, &header, &footer);
 
     let panel_name = panel.panel.name;
-    let crumbs = crumbs(panel_name, &panel.uri(), is_form);
+    let managed = panel.is_managed().then_some(panel.user.user_name.as_str());
+    let crumbs = crumbs(panel_name, &panel.uri(), is_form, managed);
     let page = Page {
         title: panel_name.to_owned(),
         application: &SETTINGS,
