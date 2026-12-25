@@ -1543,6 +1543,12 @@ FEED_TAIL_PAGES = [f"/feed/{key}/" for key in (
     f"/project/profile/{id}/" for id in range(1, 7)] + [
     "/notification/query/unread/", "/feed/query/projects/"]
 REALDATA_PAGES += [page for page in FEED_TAIL_PAGES if page not in REALDATA_PAGES]
+# `wip/feed-tail-2`: after `seed-herald-tail.py` (D50 retitled, projects
+# added by Herald), the home page, its menu's Home item and the feed draw
+# those stories; a Herald rule and a file whose timelines Rust draws.
+FEED_TAIL_2_PAGES = ["/", "/home/", "/home/menu/view/3/", "/feed/", "/feed/query/all/",
+                     "/notification/", "/H3", "/F1"]
+REALDATA_PAGES += [page for page in FEED_TAIL_2_PAGES if page not in REALDATA_PAGES]
 # `wip/transactions-tail`: the raw comments, change details and policy
 # rules visitors' timelines link (every 14th public comment), and the
 # login page of the users-only quote, edit and remove pages, as a

@@ -1020,6 +1020,8 @@ mod tests {
                 handle("PHID-USER-alice", "alice", "/p/alice/", true),
                 handle("PHID-USER-bob", "bob", "/p/bob/", true),
                 handle("PHID-DREV-1", "D1: Fix it", "/D1", false),
+                handle("PHID-PROJ-build", "Build", "/tag/build/", false),
+                handle("PHID-PROJ-two", "Two", "/tag/two/", false),
             ]
             .into_iter()
             .map(|handle| (handle.phid.clone(), handle))
@@ -1064,7 +1066,9 @@ mod tests {
                 continue;
             }
             previous_known = true;
-            if !known {
+            // Handles the viewer can't see render as PHP's restricted
+            // handles, which the feed leaves to PHP.
+            if !known || case.to_string().contains("PHID-USER-hidden") {
                 continue;
             }
             let mut resources = Resources::new(0);

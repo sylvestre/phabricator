@@ -8876,11 +8876,28 @@ async fn dashboard_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Panels of engines Rust doesn't list are PHP's.
+    // Notification panels: the viewer's own notifications (none here).
     test_db
         .execute(
             "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
                '{\"class\":\"PhabricatorNotificationSearchEngine\",\"key\":\"all\"}' \
+             WHERE id = 2",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/W2",
+        &[
+            "You have no notifications.",
+            "phabricator-notification-list",
+        ],
+    )
+    .await;
+    // Panels of engines Rust doesn't list are PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_panel SET properties = \
+               '{\"class\":\"HeraldRuleSearchEngine\",\"key\":\"all\"}' \
              WHERE id = 2",
         )
         .await;
