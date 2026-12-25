@@ -511,7 +511,11 @@ pub(super) async fn render<S: WebState>(
     let has_more = changes.len() > page_size;
     changes.truncate(page_size);
     // A history without commits (a path the commit doesn't have yet) draws
-    // an empty graph, as PHP's view does.
+    // an empty graph, as PHP's view does; an empty page past the end (its
+    // pager) stays PHP's.
+    if changes.is_empty() && offset > 0 {
+        return Err(PageError::Fallback("a history page past the end"));
+    }
     let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
     let items = graph_items(state, viewer, &context, &hashes).await?;
     let chrome = phabricator::chrome(state, viewer, headers).await?;

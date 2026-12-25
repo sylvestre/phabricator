@@ -9079,3 +9079,39 @@ and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
   `parity/ajax/shared-tail-2.json`, page-compare's `shared-tail-2` list.
 - **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1613 / 49 / 0 (1662), web-writes 2503 / 97 / 0 (2600: shared-tail-2-alice 22 / 3 / 0, shared-tail-2 24 / 3 / 0), verdicts == scenarios; page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 33 / 4, people-tail 9 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 alice 29 / 3 / 0 and admin 28 / 4 / 0, then realdata 475 / 42 / 4, alice 841 / 25 / 4, admin 907 / 27 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both); on a fresh public fab69: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed of 2227 announced, nginx routing ok, fmt and clippy clean.
 - **Checks after the independent review** and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Diffusion's tail, second pass)
+
+Branch `wip/diffusion-tail-2`, from `rust-port` db0b997da1. Same census as `wip/diffusion-tail`
+(`fallback-sweep.py --diffusion`, alice and admin) plus `--search` restricted to Diffusion objects;
+rust/FALLBACK_AUDIT.md has the tables. Lando's and moz-phab's calls (`diffusion.repository.search`,
+`diffusion.looksoon`) were already Rust's; neither calls `diffusion.commit.search`.
+
+- **Commit hovercards** (`diffusion/hovercard.rs`): commits of repositories the viewer sees,
+  Mercurial ones too (database only): message cut at 512 glyphs, repository, author and committer
+  (users or identities), commit date, audit status; hidden ones the "Restricted" card.
+- **Commit pages**: the Reviewer detail, identity and raw-name authors and committers, Reverts and
+  Reverted By of visible commits; identity authors in history graphs.
+- **Commit policy explanations** (`/policy/explain/PHID-CMIT-…`), dialog and page.
+- **Typeaheads**: `DiffusionAuditorDatasource`, `DiffusionAuditorFunctionDatasource`,
+  `DiffusionIdentityAssigneeDatasource`, routed.
+- **Tags pages without tags** ("No Tags") and histories without commits.
+- **Census**: `--diffusion` 680 → 590 of 2,645 requests left to PHP; `--search` 160 → 62 of 254.
+  Left: Mercurial, R3's missing working copy, commit/ref/repository-function typeaheads, saved
+  queries, repository forms, a tag's directory, `/search/handle/` of commits.
+- New: `parity/ajax/commit-hovercards.json` (9 same as alice and admin), 30 more scenarios in
+  `parity/ajax/diffusion-typeaheads.json` (59 / 3 / 0 both), `parity/web-writes/diffusion-tail-2-alice.json`
+  (27 / 7 / 0), `parity/web-writes-public/diffusion-tail-2-anonymous.json` (7 PHP's: visitors keep
+  PHP's answers), `phab-web/tests/hovercard.rs` (commit cards).
+- Shared files touched: `nginx/rust-web.conf`, `scripts/test-nginx-routing.sh`,
+  `phab-web/src/{datasource,hovercard}.rs`, `phab-web/src/system/policy.rs`.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab72,
+  fab73): writes 1652 / 53 / 0 (1705), web-writes 2618 / 115 / 0 (2733), verdicts == scenarios;
+  page-compare on a fresh fab70: alice 862 / 4 / 4, admin 926 / 8 / 4, common 66 / 13 / 0, after
+  `seed-herald-tail.py` realdata 483 / 33 / 4, after `seed-diffusion-files.sh` diffusion-files
+  148 / 6 / 0 as alice and as admin (146 / 8 / 0 before: the tags of a commit without tags and an
+  empty history now Rust's); on a fresh public fab71: anonymous 61 / 0 / 0, realdata-anonymous
+  783 / 15 / 5, diffusion-files as a visitor 102 / 52 / 0; every DIFFERENT is D9115's.
+  Workspace tests with MySQL 2238 passed / 0 failed of 2238 announced (after the checks, an
+  empty history page past the end, `?offset=`, put back to PHP as before, and `styles.rs` updated
+  for identity authors), nginx routing ok, fmt and clippy clean.

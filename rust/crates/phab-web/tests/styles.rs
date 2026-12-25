@@ -4456,7 +4456,7 @@ async fn repository_history_renders_in_both_styles() {
     assert!(page.contains("phui-oi-list-header"), "{page}");
     for (path, reason) in [(
         "/diffusion/1/history/master/?offset=100",
-        "a history without commits",
+        "a history page past the end",
     )] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -4470,11 +4470,11 @@ async fn repository_history_renders_in_both_styles() {
     test_db
         .execute("UPDATE `{ns}_repository`.repository_identity SET currentEffectiveUserPHID = NULL")
         .await;
+    // Authors who are identities without a user: their identity link.
     let response = get(&test_db, "/diffusion/1/history/master/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "commit authors who aren't users"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("/diffusion/identity/view/"), "{page}");
     // A commit Diffusion hasn't discovered yet: "Discovering…", disabled,
     // without builds, audit, author or date (`DiffusionCommitGraphView`).
     test_db

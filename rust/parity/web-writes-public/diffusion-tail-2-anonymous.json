@@ -1,0 +1,72 @@
+[
+ {
+  "name": "visitor: the hovercard of a commit of the public R2",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "a/": {
+     "objectPHID": "PHID-CMIT-paritygit0000001"
+    }
+   },
+   "__form__": null,
+   "__csrf__": null
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: the hovercards of a public commit and of one in R1, which visitors can't see",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "a/": {
+     "objectPHID": "PHID-CMIT-paritygit0000001"
+    },
+    "b/": {
+     "objectPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"
+    }
+   },
+   "__form__": null,
+   "__csrf__": null
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy page: a public commit's view policy",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/view/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy page: a public commit's edit policy",
+  "path": "/policy/explain/PHID-CMIT-paritygit0000001/edit/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy page: a commit of R1, which visitors can't see",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/view/",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: the tags of a commit which has none",
+  "path": "/diffusion/2/tags/master/;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ },
+ {
+  "name": "visitor: the history of a path at a tag which doesn't have it",
+  "path": "/diffusion/2/history/master/dir/b.txt;v1",
+  "method": "GET",
+  "fields": {},
+  "cookies": ""
+ }
+]
