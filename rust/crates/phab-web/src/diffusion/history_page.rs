@@ -165,13 +165,27 @@ pub(super) async fn graph_items<S: WebState>(
         let Some(commit) = commit else {
             continue;
         };
+        // Users and identities; raw names (no identity, as before
+        // identities existed) stay PHP's.
         let author = commit
             .author_display_phid()
-            .filter(|phid| phid.phid_type() == PhidType::USER)
-            .ok_or(PageError::Fallback("commit authors who aren't users"))?;
+            .filter(|phid| {
+                phid.phid_type() == PhidType::USER || phid.phid_type() == super::hovercard::IDENTITY
+            })
+            .ok_or(PageError::Fallback(
+                "commit authors who aren't users or identities",
+            ))?;
         authors.push(author);
     }
-    let refs = author_handles(state, viewer, &authors).await?;
+    let (users, identities): (Vec<Phid>, Vec<Phid>) = authors
+        .iter()
+        .cloned()
+        .partition(|phid| phid.phid_type() == PhidType::USER);
+    let mut identities = identities;
+    identities.sort();
+    identities.dedup();
+    let mut refs = author_handles(state, viewer, &users).await?;
+    refs.extend(super::commit_list::identity_items(state, &identities).await?);
     let found: Vec<&Commit> = loaded.iter().collect();
     let builds = super::history::buildables(state, viewer, &context.scope, &found).await?;
     let mut items = Vec::new();
