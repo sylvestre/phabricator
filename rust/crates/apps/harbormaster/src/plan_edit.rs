@@ -206,7 +206,9 @@ fn check_conduit_values(raw: &[RawTransaction]) -> Result<(), MethodError> {
             // before the edit capability: Rust doesn't, and never writes
             // policies (`changes()`), so PHP answers before Rust could
             // show the edit rejection instead of PHP's value error.
-            return Err(unsupported("policy values PHP checks before the edit policy"));
+            return Err(unsupported(
+                "policy values PHP checks before the edit policy",
+            ));
         }
     }
     Ok(())
