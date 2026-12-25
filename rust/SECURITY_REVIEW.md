@@ -1370,3 +1370,17 @@ Relecture indépendante de `git diff f4cab270f3...f13109f0c3 -- rust/crates rust
 - **Abonnés des fichiers et règles** : noms par les handles de page (projet caché « Restricted Project » avec le cadenas, comme PHP ; utilisateurs désactivés, absents, paquets, objets inexistants, plus de quatre abonnés à PHP) ; mentions et sourdines masquées comme `shouldHide()`.
 - **Description de projet** : seul le titre, jamais le remarkup du champ, comme `getBodyForFeed()` par défaut.
 - **Notifications** : seulement celles du lecteur (chemin inchangé). **Échappement** : textes et valeurs échappés, noms par `handle_link`/`restricted_link`, fragments HTML statiques.
+
+## Ajouts du 25 décembre, Files, seconde passe (`wip/files-tail-2`)
+
+Fichiers : `rust/crates/phab-web/src/{error_pages,router}.rs`, `rust/crates/phab-web/src/files/{document,page,upload,search,mod}.rs`, `diffusion/document.rs`, `rust/crates/apps/files/src/search.rs`, `rust/crates/apps/harbormaster/src/lib.rs` ; corpus `parity/web-writes/files-tail-2{,-alice}.json`, `parity/writes/files-tail-2{,-alice}.json`.
+
+- **Exception de politique aux requêtes Ajax** : une requête Ajax hors workflow refusée reçoit l'erreur Ajax de PHP (`{"code": "PhabricatorPolicyException", "info": …}`), avec le message que `rejectObject()` construit : titre, capacité, texte de refus, explication de la politique et règles spéciales, déjà montrés par la page 403 de PHP pour la même requête. Rien de plus n'est révélé ; un refus dont Rust ne sait pas écrire le message (espaces) va à PHP. Les ressources requises par la page d'erreur restent vérifiées comme avant.
+- **Documents de fichiers cachés** : avant, PHP ; maintenant l'exception de politique de PHP (erreur Ajax ou page 403), après le même contrôle de visibilité (`visible_files_with`) ; aucune donnée du fichier n'est lue avant ce contrôle. La boîte de dialogue de Diffusion reste à PHP.
+- **Fichiers des journaux de build dans Conduit** : `file.info`, `file.download` et `file.search` voient un fichier attaché à un journal seulement si le lecteur voit ce journal (`logs_by_phid`, la requête de `HarbormasterBuildLogQuery` : build, buildable et objet). Un type d'objet sans vérificateur enregistré reste refusé (PHP).
+- **Moteurs JSON et Remarkup sur la page du fichier** : le texte du fichier, déjà visible par le lecteur, rendu comme les documents le rendaient (JSON échappé et coloré ; remarkup par le moteur partagé, donc mêmes règles d'échappement et de liens que les commentaires). Pas de nouvelle lecture de stockage : MySQL seulement, comme avant.
+- **Boîte d'upload comme page** : même contrôleur, même jeton CSRF à l'envoi qu'en workflow ; aucune écriture sans fichier (le message d'erreur est rendu).
+- **Recherche de fichiers** (POST du formulaire, recherche avancée) : seule écriture, une ligne `search_savedquery` comme PHP (clé aléatoire, paramètres du formulaire) ; jeton CSRF exigé (sinon PHP), visiteurs déconnectés et installations en lecture seule à PHP, rien n'est écrit avant les contrôles. Les résultats restent filtrés par `file.search` avec le lecteur.
+- Miniatures non encore créées, autres moteurs de stockage, chiffrement, images de profil : toujours PHP.
+
+Pas de question ouverte.
