@@ -545,6 +545,7 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             "PhabricatorProjectSearchEngine" => "PhabricatorProjectApplication",
             "PhabricatorFlagSearchEngine" => "PhabricatorFlagsApplication",
             "PhabricatorFeedSearchEngine" => "PhabricatorFeedApplication",
+            "PhabricatorNotificationSearchEngine" => "PhabricatorNotificationsApplication",
             "HarbormasterBuildableSearchEngine"
             | "HarbormasterBuildSearchEngine"
             | "HarbormasterBuildPlanSearchEngine" => "PhabricatorHarbormasterApplication",
@@ -600,6 +601,9 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             }
             "PhabricatorFeedSearchEngine" => {
                 return self.feed_query(resources, chrome, &key, limit).await;
+            }
+            "PhabricatorNotificationSearchEngine" => {
+                return self.notification_query(resources, &key, limit).await;
             }
             "HarbormasterBuildableSearchEngine" if key == "all" && !viewer.is_anonymous() => {
                 let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
@@ -746,6 +750,90 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         let tail = feed.has_more.then(|| format!("/feed/query/{key}/"));
         Ok(Box::new(move |resources: &mut Resources| {
             let mut html = frame;
+            html.push_str(&more_list(resources, tail.as_deref()));
+            html
+        }))
+    }
+
+    /// The notifications of a query panel
+    /// (`PhabricatorNotificationSearchEngine::renderResultList()`): the
+    /// viewer's own, as `/notification/` draws them, in a box, without the
+    /// "Mark All Read" button (a panel shows the results' content only),
+    /// and "View All Results" when there are more.
+    async fn notification_query(
+        &self,
+        resources: &mut Resources,
+        key: &str,
+        limit: Option<usize>,
+    ) -> Result<Box<dyn FnOnce(&mut Resources) -> String + Send + 'a>, PageError> {
+        use crate::notification_panel;
+        let (state, viewer) = (self.state, self.viewer);
+        if viewer.is_anonymous() {
+            return Err(PageError::Fallback("logged out"));
+        }
+        let unread = match key {
+            "all" => false,
+            "unread" => true,
+            _ => return Err(PageError::Fallback("the results of saved queries")),
+        };
+        let (shown, loaded, ((next, _), _)) =
+            notification_panel::load_paged(state, viewer, unread, (None, limit.unwrap_or(100)))
+                .await?;
+        // `loadAllFromRows()`: the comments of every loaded story.
+        let texts: Vec<&str> = loaded
+            .iter()
+            .flat_map(|story| {
+                story
+                    .comments
+                    .iter()
+                    .map(|text| crate::feed_builder::summarize(text))
+            })
+            .collect();
+        let mut markup = crate::remarkup::render_phui(state, &viewer.user.viewer(), &texts).await?;
+        let notifications = shown
+            .iter()
+            .map(|(story, unread)| notification_panel::notification(story, *unread))
+            .collect::<Result<Vec<_>, _>>()?;
+        let handles = notification_panel::load_handles(state, viewer, &notifications).await?;
+        let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+        let time = notification_panel::time_format(state, viewer).await?;
+        crate::remarkup::number_all_marks(resources, &mut markup, None);
+        let context = notification_panel::Context {
+            handles: &handles,
+            zone: &zone,
+            time,
+            now: state.now(),
+        };
+        let mut rendered = String::new();
+        for item in &notifications {
+            rendered.push_str(&notification_panel::render_notification(
+                resources, item, &context,
+            )?);
+        }
+        if notifications.is_empty() {
+            rendered = crate::phui::div(
+                "phabricator-notification no-notifications",
+                if unread {
+                    "You have no unread notifications."
+                } else {
+                    "You have no notifications."
+                },
+            );
+        }
+        resources.require("phui-box-css");
+        let list = crate::phui::TagView {
+            classes: vec!["phabricator-notification-list".to_owned()],
+            ..crate::phui::TagView::default()
+        }
+        .render(
+            resources,
+            "div",
+            crate::phui::Attrs::new().with("class", "phui-box pm"),
+            Some(&rendered),
+        );
+        let tail = next.map(|_| format!("/notification/query/{key}/"));
+        Ok(Box::new(move |resources: &mut Resources| {
+            let mut html = list;
             html.push_str(&more_list(resources, tail.as_deref()));
             html
         }))

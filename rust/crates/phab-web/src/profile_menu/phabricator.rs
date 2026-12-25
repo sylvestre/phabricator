@@ -278,6 +278,15 @@ async fn respond<S: WebState>(
             html,
         ));
     }
+    // The home menu's "Home" item: `PHUIHomeView`, as `/` draws it.
+    if let Some(selected) = selected
+        && matches!(resolved[selected].content, ItemContent::Home)
+        && matches!(engine.owner, Owner::Home)
+    {
+        let title = resolved[selected].name.clone();
+        let nav = crate::project_profile::menu_list_items(resolved, highlighted, None)?;
+        return crate::home_page::render_home(state, viewer, headers, (title, nav), classes).await;
+    }
     // `newPageContent()`: a dashboard, the item's empty view, or nothing.
     let mut empty = None;
     let dashboard = match selected {

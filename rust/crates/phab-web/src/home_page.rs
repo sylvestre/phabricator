@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::error::PageError;
 use crate::phui::page::{self, Application, Chrome, Page, SideNav};
-use crate::phui::views::{Button, Header, Icon, ObjectBox, ObjectList};
+use crate::phui::views::{Button, Header, Icon, ListItem, ObjectBox, ObjectList};
 use crate::phui::{Attrs, Resources, TagView, div, javelin_tag, phutil_tag};
 use crate::profile_menu::{Engine, ItemContent, MenuRef, default_candidates, resolve};
 use crate::state::WebState;
@@ -72,10 +72,6 @@ impl Panel<'_> {
 }
 
 /// `GET /` in the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the menu, then the three panels, in the order PHP renders them"
-)]
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -89,7 +85,6 @@ pub(crate) async fn render<S: WebState>(
     if query.is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("a query string"));
     }
-    let config = state.config();
     let engine = Engine::load(state, viewer, MenuRef::Home).await?;
     let items = engine.load_items(state, Mode::Combined).await?;
     // Disabled items build no views.
@@ -133,6 +128,30 @@ pub(crate) async fn render<S: WebState>(
     }
     let title = resolved[selected].name.clone();
     let nav = crate::project_profile::menu_list_items(resolved, Some(selected), None)?;
+    // `/home/` shows the content to mobile users; `/` the menu.
+    let classes = if path == "/home/" {
+        Vec::new()
+    } else {
+        vec!["phabricator-home".to_owned()]
+    };
+    render_home(state, viewer, headers, (title, nav), classes).await
+}
+
+/// `PhabricatorHomeProfileMenuItem::newPageContent()` (`PHUIHomeView`) in
+/// the home menu's page: `title` and `nav` are the selected item's name and
+/// the menu, `classes` the body's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the three panels, in the order PHP renders them"
+)]
+pub(crate) async fn render_home<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (title, nav): (String, Vec<ListItem>),
+    classes: Vec<String>,
+) -> Result<Response, PageError> {
+    let config = state.config();
 
     // `PHUIHomeView`'s panels.
     let has_differential =
@@ -318,12 +337,7 @@ pub(crate) async fn render<S: WebState>(
             profile_menu: true,
         }),
         application_menu: nav,
-        // `/home/` shows the content to mobile users; `/` the menu.
-        classes: if path == "/home/" {
-            Vec::new()
-        } else {
-            vec!["phabricator-home".to_owned()]
-        },
+        classes,
     };
     let html = chrome.render(&mut resources, config, &page, &body, headers)?;
     Ok(page::html_response(config, headers, state.now(), html))

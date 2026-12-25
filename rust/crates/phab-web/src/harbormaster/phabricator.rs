@@ -1776,6 +1776,10 @@ impl<'a> PhuiTimeline<'a> {
     /// terminate), whose link to older transactions names the form's
     /// quote target and the object's monogram (`setQuoteTargetID()`,
     /// `setQuoteRef()`).
+    #[allow(
+        dead_code,
+        reason = "the file page, its only user, moved to `PieceTimeline`; kept for Harbormaster's pages with a comment form"
+    )]
     pub(crate) fn render_quoted(
         &self,
         resources: &mut Resources,

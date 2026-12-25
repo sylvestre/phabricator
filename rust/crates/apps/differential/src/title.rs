@@ -230,16 +230,24 @@ fn edge_changes(transaction: &Transaction) -> Result<(Vec<Phid>, Vec<Phid>), Uns
     Ok((added, removed))
 }
 
-/// The edge type of a `core:edge` transaction (`head()` of the metadata).
+/// The edge type of a `core:edge` transaction: PHP reads
+/// `head($this->getMetadata('edge:type'))`, and Lisk's getter ignores its
+/// argument, so this is the first metadata value. Only a first key
+/// `edge:type` holding a number (or digits) is read; anything else is
+/// `None`, which titles leave to PHP.
 fn edge_type(transaction: &Transaction) -> Option<i64> {
-    let value = transaction.metadata_value("edge:type")?;
-    let value = match value {
-        Value::Array(items) => items.first()?,
-        other => other,
+    let Value::Object(metadata) = &transaction.metadata else {
+        return None;
     };
+    let (key, value) = metadata.iter().next()?;
+    if key != "edge:type" {
+        return None;
+    }
     match value {
         Value::Number(number) => number.as_i64(),
-        Value::String(text) => text.parse().ok(),
+        Value::String(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
+            text.parse().ok()
+        }
         _ => None,
     }
 }

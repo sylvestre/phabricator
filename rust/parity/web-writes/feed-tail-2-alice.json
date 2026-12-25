@@ -1,0 +1,401 @@
+[
+ {
+  "name": "feed tail 2 (alice): /feed/ with a retitled revision",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = '\"Old <b>title</b> & co\"', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a retitled revision",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = '\"Old <b>title</b> & co\"', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a retitled revision",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = '\"Old <b>title</b> & co\"', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a revision retitled from nothing",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = 'null', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a revision retitled from nothing",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = 'null', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a revision retitled from nothing",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = 'null', newValue = '\"New title\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with reviewers added",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"blocking\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with reviewers added",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"blocking\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with reviewers added",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"blocking\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a reviewer removed",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a reviewer removed",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a reviewer removed",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with reviewers added and removed, one made blocking",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"blocking\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with reviewers added and removed, one made blocking",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"blocking\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with reviewers added and removed, one made blocking",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"blocking\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"added\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a project added",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a project added",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a project added",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with projects added and removed, one secret",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', newValue = '[\"PHID-PROJ-ny4vv46ou3q6czrebiig\", \"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with projects added and removed, one secret",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', newValue = '[\"PHID-PROJ-ny4vv46ou3q6czrebiig\", \"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with projects added and removed, one secret",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', newValue = '[\"PHID-PROJ-ny4vv46ou3q6czrebiig\", \"PHID-PROJ-cvurjiwfvh756mv2vhvi\"]', metadata = '{\"edge:type\": 41, \"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a project edge whose metadata starts with another key",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\", \"edge:type\": 41}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a project edge whose metadata starts with another key",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\", \"edge:type\": 41}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a project edge whose metadata starts with another key",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edge', oldValue = '[]', newValue = '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\", \"edge:type\": 41}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a view policy change",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:view-policy', oldValue = '\"users\"', newValue = '\"public\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with a view policy change",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:view-policy', oldValue = '\"users\"', newValue = '\"public\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with a view policy change",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:view-policy', oldValue = '\"users\"', newValue = '\"public\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with an edit policy change",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edit-policy', oldValue = '\"users\"', newValue = '\"admin\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): / with an edit policy change",
+  "path": "/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edit-policy', oldValue = '\"users\"', newValue = '\"admin\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): the notification menu with an edit policy change",
+  "path": "/notification/panel/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'core:edit-policy', oldValue = '\"users\"', newValue = '\"admin\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185",
+   "INSERT IGNORE INTO phabricator_feed.feed_storynotification (userPHID, primaryObjectPHID, chronologicalKey, hasViewed) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DREV-boitadqdq2dnumf5rwvy', 7714659744390220912, 0)"
+  ],
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "feed tail 2 (alice): /home/menu/view/3/, the home menu's Home item",
+  "path": "/home/menu/view/3/",
+  "method": "GET"
+ },
+ {
+  "name": "feed tail 2 (alice): a Herald rule's timeline with alice subscribing",
+  "path": "/H3",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-HRUL-feedtail2000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a file's timeline with alice subscribing",
+  "path": "/F1",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_file.file_transaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-FILE-feedtail2000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-fm5c34wxzbuct5hw454h', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a Herald rule's timeline with two subscribers added by admin, then one removed by alice",
+  "path": "/H3",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-HRUL-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)",
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9102, 'PHID-XACT-HRUL-feedtail2000002', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\"]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000002\"}', 1798002000, 1798002000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a file's timeline with two subscribers added by admin, then one removed by alice",
+  "path": "/F1",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_file.file_transaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-FILE-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-fm5c34wxzbuct5hw454h', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)",
+   "INSERT INTO phabricator_file.file_transaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9102, 'PHID-XACT-FILE-feedtail2000002', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-fm5c34wxzbuct5hw454h', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\"]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000002\"}', 1798002000, 1798002000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a Herald rule's timeline with subscribers added and removed at once",
+  "path": "/H3",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-HRUL-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '[\"PHID-USER-fif5kbialmk5jf3cg56r\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\", \"PHID-PROJ-ny4vv46ou3q6czrebiig\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a file's timeline with subscribers added and removed at once",
+  "path": "/F1",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_file.file_transaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-FILE-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-fm5c34wxzbuct5hw454h', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '[\"PHID-USER-fif5kbialmk5jf3cg56r\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\", \"PHID-PROJ-ny4vv46ou3q6czrebiig\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a Herald rule's timeline with five subscribers added",
+  "path": "/H3",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-HRUL-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\", \"PHID-USER-p2ejxxxls4jnndhjs4qb\", \"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a file's timeline with five subscribers added",
+  "path": "/F1",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_file.file_transaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9101, 'PHID-XACT-FILE-feedtail2000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-fm5c34wxzbuct5hw454h', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"PHID-USER-fif5kbialmk5jf3cg56r\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\", \"PHID-USER-p2ejxxxls4jnndhjs4qb\", \"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]', '{\"source\":\"web\",\"params\":[]}', '{\"core.groupID\":\"feedtail2group000001\"}', 1798001000, 1798001000)"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): a Herald rule's timeline with alice muting the object",
+  "path": "/H3",
+  "method": "GET",
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_ruletransaction (id, phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES (9190, 'PHID-XACT-HRUL-feedtail2mute00', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-HRUL-parityfields0003', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:edge', '[]', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]', '{\"source\":\"web\",\"params\":[]}', '{\"edge:type\":68,\"core.groupID\":\"feedtail2mute\"}', 1798000000, 1798000000)"
+  ]
+ }
+]

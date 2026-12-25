@@ -55,8 +55,12 @@ use crate::viewer::WebUser;
 /// like PHP: their modular type (or `PhabricatorApplicationTransaction`)
 /// renders the author and the revision, in that order, after
 /// `DifferentialTransaction::getTitleForFeed()` rendered and discarded
-/// them.
-const REVISION_TITLES: [&str; 19] = [
+/// them. A retitle's values and an edge's handle list
+/// (`PhabricatorApplicationTransaction::renderHandleList()`) render after
+/// the author and the revision too, in argument order; the reviewers'
+/// lists are a `PHUIHandleListView`, which renders later, as the page
+/// does: PHP's.
+const REVISION_TITLES: [&str; 23] = [
     "differential:update",
     "differential.revision.summary",
     "differential.revision.testplan",
@@ -76,6 +80,10 @@ const REVISION_TITLES: [&str; 19] = [
     "core:comment",
     "core:subscribers",
     "harbormaster:buildable",
+    "differential.revision.title",
+    "core:edge",
+    "core:view-policy",
+    "core:edit-policy",
 ];
 
 /// `PhabricatorRepositoryIdentityPHIDType`.
@@ -1404,6 +1412,52 @@ mod tests {
         );
         // Other transactions of applications aren't ported.
         primary.transaction_type = "core:edit-policy".to_owned();
+        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+    }
+
+    #[test]
+    fn retitles_and_project_edges_render_after_the_discarded_links() {
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
+            handle("PHID-PROJ-one000000000001", "One", "/tag/one/", false),
+        ]));
+        let mut primary = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.title",
+            serde_json::json!("New"),
+            serde_json::json!({}),
+        );
+        primary.old_value = serde_json::json!("Old <b>");
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.ends_with(concat!(
+                r#"</a> from <span class="phui-timeline-value">Old &lt;b&gt;</span> to "#,
+                r#"<span class="phui-timeline-value">New</span>."#
+            )),
+            "{html}"
+        );
+
+        let mut primary = transaction(
+            "PHID-DREV-one000000000001",
+            "core:edge",
+            serde_json::json!(["PHID-PROJ-one000000000001"]),
+            serde_json::json!({"edge:type": 41, "core.groupID": "x"}),
+        );
+        primary.old_value = serde_json::json!([]);
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
+        assert!(
+            html.contains("</a> added a project to <a href=\"/D1\""),
+            "{html}"
+        );
+        // PHP reads the edge type from the first metadata value.
+        primary.metadata = serde_json::json!({"core.groupID": "x", "edge:type": 41});
         assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
     }
 }
