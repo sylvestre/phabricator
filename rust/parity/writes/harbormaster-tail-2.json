@@ -155,5 +155,32 @@
     "arcanist.nope"
    ]
   }
+ },
+ {
+  "name": "queryautotargets on B1's diff, B1 and its build passed: the buildable becomes building (no revision edit)",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "UPDATE phabricator_harbormaster.harbormaster_buildable SET buildableStatus = 'passed' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'passed' WHERE id = 1"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets on B1's diff, the revision without B1's status: the run would edit the revision (left to PHP)",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET properties = '{}' WHERE id = 52"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-xuytaw24guqqaarvobsl",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
  }
 ]
