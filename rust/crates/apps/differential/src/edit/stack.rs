@@ -26,12 +26,19 @@ pub(super) async fn plan(
     request: &ApiRequest<'_>,
     revision: &Revision,
     edge_type: i64,
-    (wanted, dependencies): (&Wanted, &[String]),
+    (wanted, more, dependencies): (&Wanted, &[Wanted], &[String]),
 ) -> Result<Link, MethodError> {
     let context = request.context;
     let database = &context.database;
     let old = super::destinations(database, &revision.phid, edge_type).await?;
-    let mut new = lists::new_list(&old, wanted);
+    let mut new = if more.is_empty() {
+        lists::new_list(&old, wanted)
+    } else if dependencies.is_empty() {
+        merged_new_list(&old, std::iter::once(wanted).chain(more))
+    } else {
+        // The parents the texts declare merge into the same transaction.
+        return Err(MethodError::Unsupported("transactions not ported"));
+    };
     // `getEdgeTransactionNewValue()`: the set, the additions (the
     // dependencies after), then the removals.
     let wanted_removed =
@@ -102,6 +109,56 @@ pub(super) async fn plan(
         targets,
         cycle,
     })
+}
+
+/// The new edges of several transactions of one edge type, which
+/// `combineTransactions()` merges into one (`mergePHIDOrEdgeTransactions()`:
+/// per operation, the first list with the PHIDs of the next ones it lacks
+/// appended, or the next list when the first is empty), as
+/// `getEdgeTransactionNewValue()` computes them: the old edges the set
+/// keeps, the set, the additions, then without the removals.
+fn merged_new_list<'a>(old: &[String], transactions: impl Iterator<Item = &'a Wanted>) -> Vec<String> {
+    let mut lists: [Option<Vec<String>>; 3] = [None, None, None];
+    for transaction in transactions {
+        let index = match transaction.operation {
+            Operation::Set => 0,
+            Operation::Add => 1,
+            Operation::Remove => 2,
+        };
+        // `array_fuse()` of the value.
+        let mut fused: Vec<String> = Vec::new();
+        for phid in &transaction.phids {
+            if !fused.contains(phid) {
+                fused.push(phid.clone());
+            }
+        }
+        match &mut lists[index] {
+            Some(list) if !list.is_empty() => {
+                for phid in fused {
+                    if !list.contains(&phid) {
+                        list.push(phid);
+                    }
+                }
+            }
+            slot => *slot = Some(fused),
+        }
+    }
+    let [set, add, remove] = lists;
+    let mut result: Vec<String> = Vec::new();
+    let mut put = |phid: &String| {
+        if !result.contains(phid) {
+            result.push(phid.clone());
+        }
+    };
+    for phid in old {
+        if set.as_ref().is_none_or(|set| set.contains(phid)) {
+            put(phid);
+        }
+    }
+    set.iter().chain(add.iter()).flatten().for_each(&mut put);
+    let remove = remove.unwrap_or_default();
+    result.retain(|phid| !remove.contains(phid));
+    result
 }
 
 /// What the edit engine reads of a `parents` or `children` value
@@ -184,4 +241,42 @@ pub(super) fn parse(
         operation: Operation::of(kind),
         phids,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wanted(operation: Operation, phids: &[&str]) -> Wanted {
+        Wanted {
+            operation,
+            phids: phids.iter().map(|phid| (*phid).to_owned()).collect(),
+        }
+    }
+
+    fn strings(phids: &[&str]) -> Vec<String> {
+        phids.iter().map(|phid| (*phid).to_owned()).collect()
+    }
+
+    #[test]
+    fn merged_transactions_combine_as_php() {
+        let old = strings(&["A", "B"]);
+        // moz-phab's reorganise: unlink, then link.
+        let unlink_link = [wanted(Operation::Set, &[]), wanted(Operation::Set, &["C"])];
+        assert_eq!(merged_new_list(&old, unlink_link.iter()), strings(&["C"]));
+        // Two sets are a union, the first's order first.
+        let two_sets = [wanted(Operation::Set, &["B", "C"]), wanted(Operation::Set, &["D", "B"])];
+        assert_eq!(merged_new_list(&old, two_sets.iter()), strings(&["B", "C", "D"]));
+        // A set then an empty set keeps the first.
+        let set_empty = [wanted(Operation::Set, &["C"]), wanted(Operation::Set, &[])];
+        assert_eq!(merged_new_list(&old, set_empty.iter()), strings(&["C"]));
+        // Removals apply last, whatever their place.
+        let remove_set = [wanted(Operation::Remove, &["C"]), wanted(Operation::Set, &["C", "D"])];
+        assert_eq!(merged_new_list(&old, remove_set.iter()), strings(&["D"]));
+        let add_remove = [wanted(Operation::Add, &["C"]), wanted(Operation::Remove, &["A"])];
+        assert_eq!(merged_new_list(&old, add_remove.iter()), strings(&["B", "C"]));
+        // An empty set with additions drops the old edges.
+        let empty_add = [wanted(Operation::Set, &[]), wanted(Operation::Add, &["C"])];
+        assert_eq!(merged_new_list(&old, empty_add.iter()), strings(&["C"]));
+    }
 }

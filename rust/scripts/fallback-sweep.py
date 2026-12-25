@@ -2954,7 +2954,53 @@ def differential_writes(rows, jobs):
             created = call(author, "creatediff", "differential.creatediff", params)
             if isinstance(created, dict) and created.get("phid"):
                 edit(author, "update with the diff", ("update", created["phid"]))
+            # A new revision as moz-phab creates one (`edit_revision()`):
+            # texts, the bug, reviewers, the diff, the parent, "--wip".
+            created = call(author, "creatediff new revision", "differential.creatediff", params)
+            if isinstance(created, dict) and created.get("phid"):
+                call(author, "create", "differential.revision.edit", {"transactions": [
+                    {"type": "title", "value": "Bug 1002 - A new change"},
+                    {"type": "summary", "value": "Summary."},
+                    {"type": "testPlan", "value": "Tested."},
+                    {"type": "bugzilla.bug-id", "value": "1002"},
+                    {"type": "reviewers.set", "value": [f"blocking({bob})", alice]},
+                    {"type": "update", "value": created["phid"]},
+                    {"type": "parents.add", "value": [phid]}]})
+        # moz-phab's other edits (`reorganise.py`, `submit`, `abandon`,
+        # `uplift`) and the remaining revision actions.
+        other = others.get(rev)
+        edit(author, "reviewers.set", ("reviewers.set", [f"blocking({bob})", alice]))
+        edit(author, "testPlan", ("testPlan", "Tested again."))
+        edit(author, "projects.remove", ("projects.remove", [project]))
+        if other:
+            edit(author, "parents.add", ("parents.add", [other]))
+            edit(author, "children.set", ("children.set", [other]))
+            edit(author, "children.set twice (reorg)", ("children.set", []),
+                 ("children.set", [other]))
+            edit(author, "children.remove", ("children.remove", [other]))
+        edit(author, "children.set empty", ("children.set", []))
+        edit(reviewer, "resign", ("resign", True))
+        edit(reviewer, "reviewers.remove", ("reviewers.remove", [bob]))
+        edit(author, "abandon and children.set", ("abandon", True), ("children.set", []))
+        edit(author, "reclaim and request-review", ("reclaim", True), ("request-review", True))
+        edit(reviewer, "accept again", ("accept", True))
+        edit(author, "close", ("close", True))
+        edit(author, "reopen", ("reopen", True))
+        edit(reviewer, "commandeer", ("commandeer", True))
+        edit(author, "commandeer back", ("commandeer", True))
+        edit(author, "update and request-review (submit)",
+             ("summary", "Summary 2."), ("request-review", True))
         return done
+
+    # The next revision of the same author, for stack edits.
+    by_author = {}
+    for revision in revisions:
+        by_author.setdefault(revision[2], []).append(revision)
+    others = {}
+    for same in by_author.values():
+        for one_rev, next_rev in zip(same, same[1:]):
+            others[one_rev[0]] = next_rev[1]
+    alice = query("SELECT phid FROM phabricator_user.user WHERE userName = 'alice'")[0][0]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for done in pool.map(one, revisions):

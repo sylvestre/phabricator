@@ -15,7 +15,8 @@
 //! validation Rust knows entirely: comments and texts without remarkup
 //! effects (which would add transactions), the review and author actions,
 //! "Close", "Commandeer" and "Reopen" as the defaults, a title, a summary
-//! or a test plan, a diff, reviewers added or set as users' PHIDs,
+//! or a test plan, a diff, reviewers added or set as users' PHIDs (bare or
+//! `blocking()`), parents or children named by revisions' PHIDs,
 //! Mozilla's Bugzilla bug ID (which BMO is asked about, as PHP does) and
 //! AI change request (with `DifferentialAIChangeEditorExtension`'s error of
 //! a request with a diff update, after every type's), and subscribers
@@ -68,6 +69,9 @@ enum Kind {
     Comment,
     /// `core:subscribers`, which validates nothing either.
     Subscribers,
+    /// `core:edge` (the stack's parents and children), which validates
+    /// nothing.
+    Edge,
 }
 
 /// A transaction of the call whose validation is ported.
@@ -89,6 +93,10 @@ enum Explained {
     /// Subscribers added, removed or set as users' PHIDs, which
     /// `ConduitUserListParameterType` takes as they are.
     Subscribers,
+    /// Parents or children added, removed or set as revisions' PHIDs
+    /// (moz-phab's stacks): `checkEdgeList()` throws for other keys before
+    /// the validation, which is left to PHP.
+    Edge,
 }
 
 impl Explained {
@@ -98,6 +106,7 @@ impl Explained {
             Self::AiRequest(_) => Kind::AiRequest,
             Self::Comment => Kind::Comment,
             Self::Subscribers => Kind::Subscribers,
+            Self::Edge => Kind::Edge,
             Self::Action(kind) => *kind,
             Self::Title(_) => Kind::Title,
             Self::Text(TextField::Summary, _) => Kind::Summary,
@@ -137,6 +146,31 @@ fn user_phids(items: &[Value]) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The users' PHIDs of a reviewer list, bare or as `blocking()` (the
+/// validation reads the keys of the new value, whatever their status),
+/// `None` if anything else is in it.
+fn reviewer_phids(items: &[Value]) -> Option<Vec<String>> {
+    items
+        .iter()
+        .map(|item| {
+            let text = item.as_str()?;
+            let phid = text
+                .strip_prefix("blocking(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or(text);
+            (Phid::new(phid).phid_type() == PhidType::USER).then(|| phid.to_owned())
+        })
+        .collect()
+}
+
+/// Whether every item of an edge list is a revision's PHID.
+fn revision_phids(items: &[Value]) -> bool {
+    items.iter().all(|item| {
+        item.as_str()
+            .is_some_and(|phid| super::lists::is_phid_of(phid, &["PHID-DREV-"]))
+    })
+}
+
 /// The transactions of the call, when every one is explained, at most one
 /// of each type, and their remarkup has no effect.
 fn explained(request: &ApiRequest<'_>) -> Option<Vec<Explained>> {
@@ -165,8 +199,13 @@ fn explained(request: &ApiRequest<'_>) -> Option<Vec<Explained>> {
             ("bugzilla.bug-id", Value::String(bug)) => Explained::BugId(bug.clone()),
             ("ai-change.request", value) => Explained::AiRequest(value.clone()),
             ("reviewers.add" | "reviewers.set", Value::Array(items)) => {
-                Explained::Reviewers(user_phids(items)?)
+                Explained::Reviewers(reviewer_phids(items)?)
             }
+            (
+                "parents.add" | "parents.remove" | "parents.set" | "children.add"
+                | "children.remove" | "children.set",
+                Value::Array(items),
+            ) if revision_phids(items) => Explained::Edge,
             ("subscribers.add" | "subscribers.remove" | "subscribers.set", Value::Array(items)) => {
                 user_phids(items)?;
                 Explained::Subscribers
@@ -530,7 +569,9 @@ async fn transaction_errors(
             "Revision title is too long: the maximum length of a revision title is 255 bytes."
                 .to_owned(),
         )),
-        Explained::Comment | Explained::Subscribers | Explained::Title(_) => one(None),
+        Explained::Comment | Explained::Subscribers | Explained::Edge | Explained::Title(_) => {
+            one(None)
+        }
         Explained::Action(kind) => match target {
             Some(target) => one(action_error(request, *kind, target, secure).map(str::to_owned)),
             // Actions of new revisions: only moz-phab's "Plan Changes",
