@@ -820,20 +820,21 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                 },
             );
         }
-        resources.require("phui-box-css");
-        let list = crate::phui::TagView {
-            classes: vec!["phabricator-notification-list".to_owned()],
-            ..crate::phui::TagView::default()
-        }
-        .render(
-            resources,
-            "div",
-            crate::phui::Attrs::new().with("class", "phui-box pm"),
-            Some(&rendered),
-        );
         let tail = next.map(|_| format!("/notification/query/{key}/"));
+        // The box renders with the panel, after its header: so does its
+        // CSS.
         Ok(Box::new(move |resources: &mut Resources| {
-            let mut html = list;
+            resources.require("phui-box-css");
+            let mut html = crate::phui::TagView {
+                classes: vec!["phabricator-notification-list".to_owned()],
+                ..crate::phui::TagView::default()
+            }
+            .render(
+                resources,
+                "div",
+                crate::phui::Attrs::new().with("class", "phui-box pm"),
+                Some(&rendered),
+            );
             html.push_str(&more_list(resources, tail.as_deref()));
             html
         }))
