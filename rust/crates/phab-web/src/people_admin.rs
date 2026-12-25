@@ -1490,11 +1490,12 @@ pub(crate) async fn edit_profile<S: WebState>(
 /// the default picture.
 const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
 
-/// `POST /people/picture/{id}/`: `PhabricatorPeopleProfilePictureController`.
-/// Only the choice of the default picture is Rust's: it saves the user
-/// without a picture (`PhabricatorUser::save()`, no transaction). Every
-/// other choice makes a thumbnail with PHP's image library
-/// (`PhabricatorFileThumbnailTransform`), and the form is PHP's page.
+/// `GET|POST /people/picture/{id}/`: `PhabricatorPeopleProfilePictureController`.
+/// The form is [`crate::people_picture::form()`]'s. Of the posts, only the
+/// choice of the default picture is Rust's: it saves the user without a
+/// picture (`PhabricatorUser::save()`, no transaction). Every other choice
+/// makes a thumbnail with PHP's image library
+/// (`PhabricatorFileThumbnailTransform`).
 pub(crate) async fn picture<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
@@ -1505,9 +1506,12 @@ pub(crate) async fn picture<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    let style = Style::from_headers(&headers);
     let request = LoginRequest::new(method, uri, headers, &body);
-    // `isFormPost()`: PHP shows the form after other requests.
-    if !request.is_post() || !request.exists("__form__") {
+    // `isFormPost()`: PHP shows the form after other requests; Rust draws
+    // it for `GET` requests in the Phabricator style.
+    let is_form_post = request.is_post() && request.exists("__form__");
+    if !is_form_post && (request.is_post() || style != Style::Phabricator) {
         return Err(PageError::Fallback("the profile picture form"));
     }
     viewer
@@ -1536,6 +1540,11 @@ pub(crate) async fn picture<S: WebState>(
             crate::error_pages::Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
         )
         .await);
+    }
+    if !is_form_post {
+        // The controller reads no parameter.
+        crate::phui::page::ignored_parameters(request.uri.query(), "the profile picture form")?;
+        return crate::people_picture::form(state, &viewer, request.headers(), user).await;
     }
     web_edit::check_form_post(state, &viewer, &request)?;
     match request.str("phid") {
