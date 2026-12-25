@@ -73,7 +73,9 @@ datasources and the settings Ajax; `user.search`, `user.query`,
 `user.whoami`, `user.find` and `bugzilla.account.search` as moz-phab,
 Lando, BMO and the bots call them; then every preference panel posted
 unchanged, then with a value changed and back, Email Preferences, the
-profile form and a saved people search (writes: a copy only). Requests
+profile form and a saved people search (writes: a copy only). PHP draws
+the first viewer's profile picture form first, which writes the builtin
+images it offers, as real installs have them. Requests
 nginx sends to PHP (`rust/nginx/`'s locations don't match them) count as
 "(nginx sends it to PHP)".
 
@@ -1342,6 +1344,13 @@ def ask_people(viewers, minted, jobs):
         found = query("SELECT id, phid FROM phabricator_user.user WHERE userName = '%s'"
                       % viewer.replace("'", ""))
         ids[viewer] = found[0]
+    # PHP writes the builtin images of the profile picture form the first
+    # time it draws one (`loadBuiltin()`), as it did long ago on real
+    # installs: it draws the first viewer's form first.
+    if users:
+        subprocess.run(["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+                        "-b", f"phsid={minted[users[0]]}",
+                        f"{STACK}/people/picture/{ids[users[0]][0]}/"], check=False)
     results = []
 
     def fill(text, viewer):

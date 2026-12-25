@@ -368,6 +368,42 @@ async fn settings_are_their_owners() {
 }
 
 #[tokio::test]
+async fn bots_settings_and_unknown_panels() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // `selectFilter()` keys PHP answers otherwise (a template panel, a 404).
+    let response = get(&test_db, "/settings/user/alice/page/bogus/", ALICE).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a settings panel key Rust doesn't know"
+    );
+    // Administrators manage bots: SSH keys and Conduit API tokens in the
+    // Phabricator style only, panels bots don't have aren't Rust's.
+    for path in [
+        "/settings/user/bot/page/ssh/",
+        "/settings/user/bot/page/apitokens/",
+        "/settings/user/bot/page/activity/",
+    ] {
+        let response = get(&test_db, path, ADMIN).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "administrators editing the settings of a bot or mailing list",
+            "{path}"
+        );
+    }
+    let response = get(&test_db, "/settings/user/bot/page/sessions/", ADMIN).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a settings panel key Rust doesn't know"
+    );
+    // Other users get PHP's policy exception.
+    let response = get(&test_db, "/settings/user/bot/page/ssh/", ALICE).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_first_panel_is_date_and_time() {
     let Some(test_db) = setup().await else {
         return;
@@ -375,7 +411,6 @@ async fn the_first_panel_is_date_and_time() {
     for path in [
         "/settings/user/alice/",
         "/settings/user/alice/page/datetime/",
-        "/settings/user/alice/page/unknown/",
     ] {
         let response = get(&test_db, path, ALICE).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");

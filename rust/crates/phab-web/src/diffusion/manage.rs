@@ -398,7 +398,7 @@ async fn daemon_alive<S: WebState>(state: &S, class: &str) -> Result<bool, PageE
 }
 
 /// `Filesystem::resolveBinary()`: the binary in the `PATH`.
-fn resolve_binary(config: &phab_core::Config, binary: &str) -> Option<String> {
+pub(crate) fn resolve_binary(config: &phab_core::Config, binary: &str) -> Option<String> {
     let mut directories: Vec<String> = std::env::var("PATH")
         .unwrap_or_default()
         .split(':')

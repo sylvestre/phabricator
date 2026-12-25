@@ -885,6 +885,13 @@ async fn pictures(test_db: &TestDatabase) {
     );
     let response = post_raw(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
     assert_eq!(fallback_reason(&response), "the profile picture form");
+    // The form is drawn in the Phabricator style only.
+    let request = Request::get("/people/picture/2/")
+        .header(header::COOKIE, cookie(ALICE))
+        .body(Body::empty())
+        .unwrap();
+    let response = send(test_db, request).await;
+    assert_eq!(fallback_reason(&response), "the profile picture form");
     let response = post(test_db, ALICE, "/people/picture/2/", &[("phid", VOID)]).await;
     assert_eq!(location(&response), "http://phabricator.test/p/alice/");
     assert_eq!(

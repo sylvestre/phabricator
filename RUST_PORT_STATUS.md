@@ -8966,3 +8966,36 @@ members see) make users and clients still send to PHP.
   every DIFFERENT is D9115's. Ajax corpora (typeaheads, hovercards, policy dialogs, search
   typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
   2223 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (People and settings' tail, second pass)
+Branch `wip/people-tail-2`, from `rust-port` 1e9ad0cbd9. Census `fallback-sweep.py --people`
+(alice, admin, emilio, valentin; it now draws PHP's own picture form once first, so the builtin
+images exist as on real installs): 9152 requests, 721 left to PHP (274 URLs) → 349 (178 URLs);
+rust/FALLBACK_AUDIT.md has the table.
+
+- **The profile picture form** (`GET /people/picture/<id>/`, `people_picture.rs`) in the
+  Phabricator style: current picture, builtin images, default picture, upload form; for the user
+  themself and administrators of bots and lists. Census 368 → 0. Left to PHP: builtin images PHP
+  never wrote, external accounts with pictures, files whose visibility Rust can't tell, workflow
+  requests; choosing another picture and uploading (PHP's image library).
+- **"SSH Public Keys"** settings panel (list and actions menu, routed by nginx); upload,
+  generation and revocation stay PHP's.
+- **Administrators' settings of bots**: the SSH keys and Conduit API tokens panels, with the menu
+  of `isManagementPanel()` and the username crumb; other panels of bots and lists, posts, to PHP.
+  Non-administrators' refusal names PHP's "Administrators" policy.
+- **Unknown panel keys** go to PHP (Rust drew the first panel).
+- **Parity**: `people-tail-2-alice.json` 11 / 6 / 0 (17), `people-tail-2.json` (admin) 6 / 6 / 0
+  (12); page-compare's `people-tail` list (4 new pages) 13 / 0 / 0 as alice and admin, 5 / 8 / 0 as a
+  visitor of a public install.
+- Left to PHP: authentication (by rule), picture choices and uploads, the Owner datasources and
+  browse dialogs, settings panels as workflow requests, global default settings, preference
+  panels of bots and lists, dates and the relevance order in people searches, "users who can't
+  be reached" on disabled and unapproved users' profiles (the shared handle loader: the top real-use
+  item left, Shared code).
+- **Checks** (release build of the branch's tip): full `parity-all.sh` on two fresh copies (fab66, fab67):
+  writes 1598 / 47 / 0 (1645), web-writes 2428 / 97 / 0 (2525), verdicts == scenarios.
+  page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` `realdata` 476 / 33 / 4, `people-tail` 13 / 0 / 0 (alice and admin); on a
+  fresh public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `people-tail` as a
+  visitor 5 / 8 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed
+  (2227 announced), nginx routing ok, fmt and clippy clean.

@@ -1,5 +1,5 @@
-//! The list panels: email addresses, authentication factors, Conduit API
-//! tokens, sessions, temporary tokens and activity logs. The actions of the address list are
+//! The list panels: email addresses, authentication factors, SSH public
+//! keys, Conduit API tokens, sessions, temporary tokens and activity logs. The actions of the address list are
 //! [`super::emails`]; those of tokens and sessions have their own routes
 //! ([`super::tokens`], [`super::sessions`]). Factor actions and other
 //! posts are PHP's.
@@ -161,14 +161,11 @@ pub(super) async fn conduit_tokens<S: WebState>(
     panel: PanelRequest<'_, S>,
 ) -> Result<Response, PageError> {
     require_list(&panel, &[])?;
-    let tokens = account::conduit_tokens(
-        panel.state.database(),
-        &panel.viewer.user.phid,
-        panel.state.now(),
-    )
-    .await?;
+    let tokens =
+        account::conduit_tokens(panel.state.database(), &panel.user.phid, panel.state.now())
+            .await?;
     let view = TokensView {
-        user_phid: panel.viewer.user.phid.as_str().to_owned(),
+        user_phid: panel.user.phid.as_str().to_owned(),
         tokens: tokens
             .into_iter()
             .map(|token| TokenView {
@@ -318,6 +315,68 @@ pub(super) async fn temporary_tokens<S: WebState>(
     panel
         .render(Content {
             temporary_tokens: Some(TemporaryTokensView { tokens }),
+            ..Content::default()
+        })
+        .await
+}
+
+/// An SSH public key of the list.
+pub(crate) struct SshKeyView {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) comment: String,
+    pub(super) key_type: String,
+    pub(super) created: i64,
+}
+
+/// `PhabricatorSSHKeysSettingsPanel`.
+pub(crate) struct SshKeysView {
+    pub(super) user_phid: String,
+    pub(super) keys: Vec<SshKeyView>,
+}
+
+/// `PhabricatorSSHKeysSettingsPanel`: the user's active SSH public keys
+/// (`PhabricatorAuthSSHKeyQuery`, newest first), in the Phabricator style
+/// only; uploading and generating keys are PHP's. "Generate Keypair" is
+/// disabled when PHP's host has no `ssh-keygen`
+/// (`assertCanGenerateKeypair()`), which Rust can't see: PHP's image
+/// installs no OpenSSH, and neither does Rust's; a host of Rust's with
+/// `ssh-keygen` hands the panel to PHP.
+pub(super) async fn ssh_keys<S: WebState>(
+    panel: PanelRequest<'_, S>,
+) -> Result<Response, PageError> {
+    require_list(&panel, &[])?;
+    if panel.style != Style::Phabricator {
+        return Err(PageError::Fallback("the SSH keys panel"));
+    }
+    if crate::diffusion::manage::resolve_binary(panel.state.config(), "ssh-keygen").is_some() {
+        return Err(PageError::Fallback("a binary PHP's host may lack"));
+    }
+    let database = panel.state.database();
+    let sql = format!(
+        "SELECT id, name, keyComment, keyType, dateCreated FROM {} \
+         WHERE objectPHID = ? AND isActive = 1 ORDER BY id DESC",
+        database.table("auth", "auth_sshkey")
+    );
+    let mut keys = Vec::new();
+    for row in phab_db::sqlx::query(&sql)
+        .bind(panel.user.phid.as_str())
+        .fetch_all(database.pool())
+        .await
+        .map_err(DbError::from)?
+    {
+        keys.push(SshKeyView {
+            id: rows::int(&row, "id")?,
+            name: rows::text(&row, "name")?,
+            comment: rows::opt_text(&row, "keyComment")?.unwrap_or_default(),
+            key_type: rows::text(&row, "keyType")?,
+            created: rows::int(&row, "dateCreated")?,
+        });
+    }
+    let user_phid = panel.user.phid.as_str().to_owned();
+    panel
+        .render(Content {
+            ssh_keys: Some(SshKeysView { user_phid, keys }),
             ..Content::default()
         })
         .await
