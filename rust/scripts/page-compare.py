@@ -1814,7 +1814,12 @@ SYSTEM_TAIL_2_PAGES = TYPEAHEAD_HELP_PAGES + TYPEAHEAD_CATALOG_HELP_PAGES + [
     "/search/", "/search/query/advanced/", "/search/query/QXE3J109LgkV/",
     "/search/query/advanced/?query=QXE3J109LgkV", "/search/query/advanced/?query=all",
     "/help/keyboardshortcut/", "/help/keyboardshortcut/?keys=",
-    "/daemon/bulk/", "/daemon/bulk/query/all/", "/daemon/bulk/query/authored/"]
+    "/daemon/bulk/", "/daemon/bulk/query/all/", "/daemon/bulk/query/authored/",
+    # The policy edits of Differential (its timeline) and Files' storage
+    # engines panel.
+    "/applications/view/PhabricatorDifferentialApplication/",
+    "/applications/view/PhabricatorFilesApplication/",
+    "/applications/view/PhabricatorSearchApplication/"]
 # The same for a logged-out visitor of a public install.
 SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES
 # Pages whose remarkup PHP renders and caches on its first visit, as

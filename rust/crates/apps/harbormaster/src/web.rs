@@ -926,6 +926,9 @@ pub enum TransactionTable {
     RepositoryUri,
     /// `PhabricatorProjectTransaction`, whose rows have the same columns.
     Project,
+    /// `PhabricatorApplicationApplicationTransaction`, whose rows have the
+    /// same columns.
+    Application,
 }
 
 impl TransactionTable {
@@ -944,6 +947,7 @@ impl TransactionTable {
             Self::Repository => ("repository", "repository_transaction"),
             Self::RepositoryUri => ("repository", "repository_uritransaction"),
             Self::Project => ("project", "project_transaction"),
+            Self::Application => ("application", "application_applicationtransaction"),
         }
     }
 }

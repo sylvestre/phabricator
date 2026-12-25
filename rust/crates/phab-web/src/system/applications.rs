@@ -331,16 +331,6 @@ pub(crate) async fn view<S: WebState>(
     {
         return Err(PageError::NotFound);
     }
-    // `PhabricatorApplicationConfigurationPanel`s: the storage engines.
-    if matches!(
-        application.class.as_str(),
-        "PhabricatorFilesApplication" | "PhabricatorSearchApplication"
-    ) {
-        return Err(PageError::Fallback("an application configuration panel"));
-    }
-    if has_transactions(state, &application.phid()).await? {
-        return Err(PageError::Fallback("an application with policy edits"));
-    }
     if style == Style::Phabricator {
         let can_edit = policy::can_edit_application(state, &viewer, application).await?;
         return super::application_page::render(
@@ -352,6 +342,16 @@ pub(crate) async fn view<S: WebState>(
             can_edit,
         )
         .await;
+    }
+    // `PhabricatorApplicationConfigurationPanel`s: the storage engines.
+    if matches!(
+        application.class.as_str(),
+        "PhabricatorFilesApplication" | "PhabricatorSearchApplication"
+    ) {
+        return Err(PageError::Fallback("an application configuration panel"));
+    }
+    if has_transactions(state, &application.phid()).await? {
+        return Err(PageError::Fallback("an application with policy edits"));
     }
     let config = state.config();
     let policies = ApplicationPolicies::from_config(config);
