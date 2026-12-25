@@ -1,0 +1,298 @@
+[
+ {
+  "name": "shared tail 2 (admin): bob's profile, bob disabled, carol unapproved, dave unverified",
+  "path": "/p/bob/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): carol's profile, bob disabled, carol unapproved, dave unverified",
+  "path": "/p/carol/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): dave's profile, bob disabled, carol unapproved, dave unverified",
+  "path": "/p/dave/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): carol's revisions, bob disabled, carol unapproved, dave unverified",
+  "path": "/people/revisions/6/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D1 (bob a blocking reviewer), bob disabled, carol unapproved, dave unverified",
+  "path": "/D1",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D3 (bob's), bob disabled, carol unapproved, dave unverified",
+  "path": "/D3",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D5 (carol's, dave a reviewer), bob disabled, carol unapproved, dave unverified",
+  "path": "/D5",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D6 (dave's), bob disabled, carol unapproved, dave unverified",
+  "path": "/D6",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D50 (carol's), bob disabled, carol unapproved, dave unverified",
+  "path": "/D50",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D9102 (carol a reviewer), bob disabled, carol unapproved, dave unverified",
+  "path": "/D9102",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): the revision list, bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): all revisions, bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/query/all/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): the feed, bob disabled, carol unapproved, dave unverified",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): Build Reviewers' members, bob disabled, carol unapproved, dave unverified",
+  "path": "/project/members/6/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): Build Reviewers' profile, bob disabled, carol unapproved, dave unverified",
+  "path": "/project/view/6/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): the people list, bob disabled, carol unapproved, dave unverified",
+  "path": "/people/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): a commit of theirs, bob disabled, carol unapproved, dave unverified",
+  "path": "/rVCT504eed9cbfad",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): VCT's history, bob disabled, carol unapproved, dave unverified",
+  "path": "/diffusion/VCT/history/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D1's edit form (bob's blocking token), bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/revision/edit/1/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): D5's edit form (dave's token), bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/revision/edit/5/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): a search by bob, bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/?authors=PHID-USER-gjsswwcaxvzc2p3qhkkk",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): carol's manage page, bob disabled, carol unapproved, dave unverified",
+  "path": "/people/manage/6/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): dave's manage page, bob disabled, carol unapproved, dave unverified",
+  "path": "/people/manage/7/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): the hovercards of bob, carol, dave, D1 and D5, bob disabled, carol unapproved, dave unverified",
+  "path": "/search/hovercard/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "1",
+   "cards": {
+    "0": {
+     "objectPHID": "{@bob}"
+    },
+    "1": {
+     "objectPHID": "{@carol}"
+    },
+    "2": {
+     "objectPHID": "{@dave}"
+    },
+    "3": {
+     "objectPHID": "{D1}"
+    },
+    "4": {
+     "objectPHID": "{D5}"
+    }
+   }
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): a preview mentioning bob, carol and dave, bob disabled, carol unapproved, dave unverified",
+  "path": "/transactions/remarkuppreview/",
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true,
+  "fields": {
+   "__ajax__": "true",
+   "__wflow__": "true",
+   "__metablock__": "1",
+   "text": "Pinging @bob, @carol and @dave, and @alice."
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ },
+ {
+  "name": "shared tail 2 (admin): a comment on D5 mentioning bob, carol and dave, bob disabled, carol unapproved, dave unverified",
+  "path": "/differential/revision/edit/5/comment/",
+  "fields": {
+   "editengine.actions": [],
+   "comment": "Pinging @bob, @carol and @dave.",
+   "comment_metadata": "{}"
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isDisabled = 1 WHERE phid = 'PHID-USER-gjsswwcaxvzc2p3qhkkk'",
+   "UPDATE phabricator_user.user SET isApproved = 0 WHERE phid = 'PHID-USER-qtho2qargwhzuh5wzjaj'",
+   "UPDATE phabricator_user.user SET isEmailVerified = 0 WHERE phid = 'PHID-USER-5fhrwkaff4cbtd44svtw'"
+  ]
+ }
+]

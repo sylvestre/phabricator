@@ -119,7 +119,10 @@ pub(crate) async fn tokens<S: WebState>(
                     .iter()
                     .find(|user| user.phid == *phid)
                     .ok_or(PageError::Fallback("tokens of objects which don't exist"))?;
-                if user.is_mailing_list || !user.is_approved || !user.is_email_verified {
+                // Users who can't be reached (`AVAILABILITY_NOEMAIL`) have
+                // plain tokens: only partial and no availability color
+                // them (`newFromHandle()`).
+                if user.is_mailing_list {
                     return Err(PageError::Fallback("tokens of users Rust can't describe"));
                 }
                 let name = if user.real_name.is_empty() {
