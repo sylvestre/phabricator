@@ -215,11 +215,11 @@ async fn values(
             "differential.diff.old" => content(diff, repository.as_ref(), false, true)?,
             // getAppliedTransactions() is empty: no comment.
             "comment.content" => Php::list([]),
-            // The editor sets no acting user on this adapter.
-            "herald.acting-user" => Php::Null,
+            // The editor sets no acting user on this adapter; other rules'
+            // results are the engine's, not a value.
+            "herald.acting-user" | "rule" => Php::Null,
             "contentsource" => Php::str("conduit"),
             "always" => Php::Bool(true),
-            "rule" => Php::Null,
             _ => continue,
         };
         values.push((field.clone(), value));

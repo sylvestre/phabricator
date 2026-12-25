@@ -105,43 +105,22 @@ pub(crate) async fn disable<S: WebState>(
             "Enable Rule",
         )
     };
+    let dialog = Dialog {
+        title: title.to_owned(),
+        children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
+        submit: Some(button.to_owned()),
+        cancel_uri: next,
+        cancel_text: "Cancel".to_owned(),
+        ..Dialog::default()
+    };
     if is_workflow {
-        let dialog = Dialog {
-            title: title.to_owned(),
-            children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
-            submit: Some(button.to_owned()),
-            cancel_uri: next,
-            cancel_text: "Cancel".to_owned(),
-            ..Dialog::default()
-        };
         return workflow::dialog(state, &viewer, &request, &dialog).await;
     }
     if crate::style::Style::from_headers(request.headers()) == crate::style::Style::Phabricator {
-        // PHP's dialog as a page, under the application's crumb.
         if uri.query().is_some() {
             return Err(PageError::Fallback("query parameters"));
         }
-        let dialog = Dialog {
-            title: title.to_owned(),
-            children: Some(LazyHtml(Arc::new(move |_| escape(body)))),
-            submit: Some(button.to_owned()),
-            cancel_uri: next,
-            cancel_text: "Cancel".to_owned(),
-            ..Dialog::default()
-        };
-        let crumbs = vec![Crumb {
-            name: "Herald".to_owned(),
-            href: Some("/herald/".to_owned()),
-            icon: Some(HERALD_DIALOG.icon.to_owned()),
-        }];
-        return crate::revision_edit_page::application_dialog_page(
-            state,
-            &viewer,
-            request.headers(),
-            &dialog,
-            (&HERALD_DIALOG, crumbs),
-        )
-        .await;
+        return phabricator_dialog(state, &viewer, request.headers(), &dialog).await;
     }
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(DialogPage::new(
@@ -153,4 +132,27 @@ pub(crate) async fn disable<S: WebState>(
         format!("/{}", rule.monogram()),
     ))
     .into_response())
+}
+
+/// PHP's dialog as a page in the Phabricator style, under the
+/// application's crumb.
+async fn phabricator_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    dialog: &Dialog,
+) -> Result<Response, PageError> {
+    let crumbs = vec![Crumb {
+        name: "Herald".to_owned(),
+        href: Some("/herald/".to_owned()),
+        icon: Some(HERALD_DIALOG.icon.to_owned()),
+    }];
+    crate::revision_edit_page::application_dialog_page(
+        state,
+        viewer,
+        headers,
+        dialog,
+        (&HERALD_DIALOG, crumbs),
+    )
+    .await
 }
