@@ -9009,3 +9009,30 @@ Branch `wip/files-tail-2`, from `rust-port` 256c205819. `fallback-sweep.py --fil
 - **Left to PHP**: as above, plus subscriptions without effect and mutes on files, storage other than MySQL, profile pictures.
 - New: `parity/web-writes/files-tail-2.json` (30: 28 same, 2 left to PHP), `files-tail-2-alice.json` (23: 20 same, 3 left to PHP), `parity/writes/files-tail-2.json` and `files-tail-2-alice.json` (8 + 8 same).
 - **Checks** (release build of 9c7a3ba643; later commits change only tests and docs): `parity-all.sh` on two fresh copies (fab71, fab72): writes 1622 / 49 / 0 (1671), web-writes 2504 / 97 / 0 (2601), verdicts == scenarios. page-compare on a fresh fab70: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 484 / 33 / 4; on a fresh fab70 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229 passed / 0 failed (2229 announced), nginx routing ok, fmt and clippy clean.
+
+## `wip/transactions-tail-2`: transactions, edit engines and Conduit core, second pass (2026-12-25)
+
+Branch `wip/transactions-tail-2`, from `rust-port` 3d16671038. Census with `fallback-sweep.py
+--transactions` (alice, admin, mak, sthompson) and `--system` (alice, admin, mak) on fresh copies;
+details and the table in rust/FALLBACK_AUDIT.md.
+
+- **Ported**: the edit engines' form lists and builtin queries in the Phabricator style, for
+  users and visitors (`edit_engines/mod.rs` on `search_page.rs`, which gained the controller's
+  navigation items); PHP's policy exceptions of saved forms and of the sort pages, with each
+  engine's create policy (calendar events, projects' `project.create`, files: no one); the
+  Conduit console's documentation pages of the 46 methods which have them, PHP's HTML from the
+  new `catalog/conduitdocs.json` (`generate-catalogs.php conduitdocs`, with the configuration and
+  Spaces it was made with, checked on each request); `harbormaster.buildplan.edit` and
+  `diffusion.commit.edit`'s unknown types and refused values (`phab_conduit::edit::list_value()`),
+  unknown commits and repositories, and the editor's policy exception for plans the viewer
+  can't edit (autoplans included).
+- **Census**: `--transactions` 387 → 192 of 2,467 requests left to PHP (form lists 80, policy
+  exceptions 48, create policies 24, `*.edit` errors 43 → 0); `--system` 422 → 284 of 7,182
+  (documentation pages 138 → 0).
+- **Left to PHP**: the pages nginx sends to PHP (form previews, field defaults, `nocreate`, the
+  form of forms), the form lists' advanced search and saved queries, Conduit's console output
+  and `output=human`, the edit methods' documentation pages for visitors, `R1`-style identifiers,
+  objects the viewer can't see, `differential.revision.edit` list values (revision code).
+- New: `parity/writes/transactions-tail-2.json` (32, admin) and `-alice.json` (35), all same;
+  `parity/web-writes/transactions-tail-2-alice.json` (32), all same; page-compare's
+  `transactions-tail-2` list (67 pages: 67 / 0 / 0 as alice and admin).

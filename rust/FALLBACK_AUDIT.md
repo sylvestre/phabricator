@@ -1339,6 +1339,44 @@ What stays PHP's, and why: authentication (by rule); the picture choices and upl
 
 Evidence: `parity/web-writes/people-tail-2-alice.json` (17 scenarios: 11 same, 6 left to PHP, among them the form before PHP wrote the builtin images) and `people-tail-2.json` (admin, 12: 6 same, 6 left to PHP), 0 DIFFERENT; full `parity-all.sh` on two fresh copies: writes 1598 / 47 / 0, web-writes 2428 / 97 / 0; page-compare's `people-tail` list 13 / 0 / 0 as alice and admin, 5 / 8 / 0 as a visitor of a public install.
 
+## Transactions, edit engines and Conduit core, second pass (`wip/transactions-tail-2`)
+
+From `rust-port` 3d16671038, on fresh copies of the dump (`cebu-20261216.sql`). Census: `fallback-sweep.py --transactions` as alice, admin, mak and sthompson (978 URLs, 2,467 requests), and `fallback-sweep.py --system` as alice, admin and mak (the Conduit console's method pages among 2,282 pages).
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| a page without its Phabricator style (the form lists of the five engines and their builtin queries) | 80 | 0 |
+| policy exceptions Rust doesn't explain (forms and sort pages non-administrators can't edit) | 48 | 0 |
+| edit engines with other create policies (sort pages of calendar events, files, projects) | 24 | 0 |
+| `*.edit` errors: plans the viewer can't edit 12, transactions not ported 11, unknown commits 8 and repositories 8, list values 6 (2 left: `differential.revision.edit`'s) | 45 | 2 |
+| (not routed) edit engine pages nginx sends to PHP (`view`, `edit/nocreate`, `defaults`, the form of forms) | 72 | 72 |
+| a saved search query (the form lists' advanced search and query editor) | 48 | 48 |
+| human-readable output (Conduit's console output, `output=human`) | 36 | 36 |
+| identifiers other than IDs and PHIDs (`diffusion.repository.edit` on `R1`) | 16 | 16 |
+| others (unknown methods, `phid.lookup` names, empty lists, an engine not ported) | 18 | 18 |
+| total (`--transactions`) | 387 | 192 |
+| the Conduit console: a method with documentation pages (`--system`, 46 methods) | 138 | 0 |
+| total (`--system`, every area) | 422 | 284 |
+
+Ported:
+
+1. **The form lists of the edit engines** (`/transactions/editengine/<engine>/[query/<key>/]`, `edit_engines/mod.rs` on `search_page.rs`) in the Phabricator style, byte for byte: PHP's `PhabricatorEditEngineConfigurationSearchEngine` page with the forms' states and icons, the "Form Order" navigation (`setNavigationItems()`, now in `search_page::Saved`) and the "Create Form" crumb (the `nocreate` dialog, disabled, for viewers who can't edit), for users and logged-out visitors of a public install.
+2. **PHP's policy exceptions of forms and engines** (`edit_engines/forms.rs`): the dialogs of a saved form a viewer sees but can't edit (`defaultcreate`, `defaultedit`, `disable`, `edit`, `lock`, `reorder`) and the sort pages raise `rejectObject()`'s page ("You Shall Not Pass: <form name>", the application's edit policy); each engine's create policy on the sort pages (calendar events: users; projects: `project.create`; files: no one, "Unknown Object (????)").
+3. **The documentation pages of the Conduit console** (`/conduit/method/<name>/`, `system/conduit_console.rs`): PHP's `getDocumentationPages()` rendered by `generate-catalogs.php conduitdocs` into `catalog/conduitdocs.json` for a user, an administrator and a visitor, with their resources and metadata (renumbered into the page's), the configuration and Spaces they depend on, and their indented navigation links (`setIndented()`, now `ListItem::indented`).
+4. **`*.edit` errors of build plans, commits and repositories**: unknown types and values the list, string and boolean types refuse (`phab_conduit::edit::list_value()`) after the object loads and before the editor's policy check, as `getConduitTransactions()` raises them; unknown commits and repositories (`newObjectFromIdentifier()`'s "No object exists with ID/PHID"); plans the viewer sees but can't edit, autoplans included, the editor's policy exception (global edit policies, the codex's active special rules).
+
+What stays PHP's, and why:
+
+- The pages nginx sends to PHP: the form preview (`view/<key>/`, every field of the engine), the field defaults form (`defaults/<key>/`), `edit/nocreate/` and the form of forms: administrators' configuration pages, rarely opened.
+- The form lists' advanced search and query editor (PHP saves a query on a GET), saved queries, configured forms of forms.
+- Conduit's console output, `output=human` and web-session calls (security-sensitive, as before); documentation pages of installs other than the catalog's, of viewers with saved queries of the method's engine, and the edit methods' pages for visitors (PHP fails rendering them).
+- `*.edit` on monograms (`R1`), on objects the viewer can't see, plans whose edit policy PHP explains with other objects, `diffusion.commit.edit` with an empty list, `differential.revision.edit` list values (revision code, another branch).
+- `conduit.connect`, `conduit.getcertificate`, tokens, MFA, passwords, OAuth: PHP's by rule.
+
+Evidence: `parity/writes/transactions-tail-2.json` (32 calls as admin) and `-alice.json` (35 as alice): all same; `parity/web-writes/transactions-tail-2-alice.json` (32 dialogs, posts and pages of forms alice can't edit): all same; page-compare's `transactions-tail-2` list (21 edit engine pages and the 46 method pages): all same as alice and admin. Full checks in RUST_PORT_STATUS.md (2026-12-25, transactions tail 2).
+
+Sites in `fallback-sites.py`: Transactions and edit engines 97 → 99 (the documentation pages' and form lists' install checks), Conduit core 58 → 58.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
