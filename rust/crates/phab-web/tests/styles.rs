@@ -10139,6 +10139,17 @@ async fn the_keyboard_shortcut_dialog_renders_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "an unusual keyboard shortcut");
+    // No keys, or empty ones: PHP's `Aphront400Response`, as a page and to
+    // a workflow.
+    for path in [
+        "/help/keyboardshortcut/",
+        "/help/keyboardshortcut/?keys=",
+        "/help/keyboardshortcut/?__wflow__=true&__ajax__=true&__metablock__=2",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(text(response).await, "400 Bad Request", "{path}");
+    }
     test_db.drop_databases().await;
 }
 
@@ -12139,4 +12150,54 @@ async fn ok_text(response: Response) -> String {
         .map(|value| value.to_str().unwrap().to_owned());
     assert_eq!(status, StatusCode::OK, "{reason:?}");
     text(response).await
+}
+
+/// `wip/system-tail-2`: a logged-out visitor of a public install gets the
+/// bulk job list (`shouldAllowPublic()`; "Authored Jobs" is a 404 for
+/// them, as PHP's builtin list hides it), and saved fulltext queries'
+/// results without "Save Query" (`$user->isLoggedIn()`).
+#[tokio::test]
+async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('PhabricatorSearchApplicationSearchEngine', '{\"query\":\"nothing\"}', 1, 1, \
+               'non000000001')",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/daemon/bulk/", None).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers()
+    );
+    let bulk = text(response).await;
+    assert!(
+        bulk.contains("<title>\u{262f} Query: All Jobs</title>"),
+        "{bulk}"
+    );
+    assert!(!bulk.contains("Authored Jobs"), "{bulk}");
+    let response = get_logged_out(&test_db, "/daemon/bulk/query/authored/", None).await;
+    assert_ne!(response.status(), StatusCode::OK);
+    let response = get_logged_out(&test_db, "/search/query/non000000001/", None).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers()
+    );
+    let results = text(response).await;
+    assert!(
+        results.contains("No results found for this query."),
+        "{results}"
+    );
+    assert!(!results.contains("Save Query"), "{results}");
+    test_db.drop_databases().await;
 }

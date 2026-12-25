@@ -35,6 +35,7 @@ adds the pages of R2 which only exist once its history is imported
 """
 
 import html
+import json
 import os
 import re
 import subprocess
@@ -568,6 +569,17 @@ APPLICATION_LIST_PAGES = [
 TYPEAHEAD_HELP_PAGES = [f"/typeahead/help/{source}/" for source in (
     "DifferentialReviewerDatasource", "DifferentialBlockingReviewerDatasource",
     "PhabricatorPeopleDatasource", "PhabricatorProjectDatasource")]
+# `wip/system-tail-2`: the help of every datasource of Rust's catalog
+# (`catalog/typeahead.json`), and of those it leaves to PHP (the test
+# datasource, custom field proxies, a class which doesn't exist).
+TYPEAHEAD_CATALOG_HELP_PAGES = [
+    f"/typeahead/help/{source['class']}/" for source in json.load(open(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "crates", "phab-web", "catalog",
+        "typeahead.json")))
+    if f"/typeahead/help/{source['class']}/" not in TYPEAHEAD_HELP_PAGES] + [
+    f"/typeahead/help/{source}/" for source in (
+        "PhabricatorTypeaheadTestNumbersDatasource",
+        "PhabricatorCustomFieldApplicationSearchDatasource", "NoSuchDatasource")]
 
 # Comparisons of R2's refs: the commits of one but not the other (once
 # R2 is imported), "Up To Date", and the dialog for the same or unknown
@@ -1793,6 +1805,24 @@ SYSTEM_TAIL_VISITOR_PAGES = [
     "/applications/edit/PhabricatorDifferentialApplication/", "/spaces/create/"]
 VISITOR_PAGES += [page for page in SYSTEM_TAIL_VISITOR_PAGES if page not in VISITOR_PAGES]
 
+# `wip/system-tail-2`: the help of every typeahead datasource, the search
+# page (the default query's results), the advanced search form (which
+# saves the empty fulltext query, `QXE3J109LgkV` on every install) and that
+# saved query's results and form, the keyboard shortcut help without keys
+# (PHP's 400), the bulk job lists, as alice and admin.
+SYSTEM_TAIL_2_PAGES = TYPEAHEAD_HELP_PAGES + TYPEAHEAD_CATALOG_HELP_PAGES + [
+    "/search/", "/search/query/advanced/", "/search/query/QXE3J109LgkV/",
+    "/search/query/advanced/?query=QXE3J109LgkV", "/search/query/advanced/?query=all",
+    "/help/keyboardshortcut/", "/help/keyboardshortcut/?keys=",
+    "/daemon/bulk/", "/daemon/bulk/query/all/", "/daemon/bulk/query/authored/"]
+# The same for a logged-out visitor of a public install.
+SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES
+# Pages whose remarkup PHP renders and caches on its first visit, as
+# production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
+# reads PHP's cache and goes to PHP without it): PHP draws them once
+# before the comparison.
+PHP_FIRST_VISIT_PAGES = set(TYPEAHEAD_CATALOG_HELP_PAGES)
+
 VIEWER_PAGES = {
     "alice": PHABRICATOR_PAGES,
     "emilio": REVISION_PAGES + OTHER_REVISION_PAGES + settings_pages("emilio") + LIST_PAGES
@@ -1903,6 +1933,10 @@ VIEWER_PAGES = {
     "system-tail": SYSTEM_TAIL_PAGES,
     # The pages of `wip/system-tail` for a logged-out visitor.
     "system-tail-anonymous": SYSTEM_TAIL_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/system-tail-2`, as alice and admin.
+    "system-tail-2": SYSTEM_TAIL_2_PAGES,
+    # The pages of `wip/system-tail-2` for a logged-out visitor.
+    "system-tail-2-anonymous": SYSTEM_TAIL_2_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -2019,6 +2053,8 @@ def fetch_phabricator(path, phsid, rust):
 def compare_phabricator(phsid, pages):
     print(f"{'page':48} {'php':>4} {'rust':>4}  verdict")
     for path in pages:
+        if path in PHP_FIRST_VISIT_PAGES:
+            fetch_phabricator(path, phsid, rust=False)
         if RUST_FIRST:
             rust_status, rust, served = fetch_phabricator(path, phsid, rust=True)
             php_status, php, _ = fetch_phabricator(path, phsid, rust=False)
@@ -2068,6 +2104,7 @@ def listed_pages(args):
     pages = PHABRICATOR_PAGES
     if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"],
                                                       ["system-tail-anonymous"],
+                                                      ["system-tail-2-anonymous"],
                                                       ["projects-tail-2-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).

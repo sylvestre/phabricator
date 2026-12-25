@@ -1,18 +1,22 @@
 //! `/typeahead/help/<class>/` (`PhabricatorTypeaheadFunctionHelpController`):
 //! the functions a typeahead control accepts, as PHP's remarkup document,
-//! for the datasources Rust implements. Other classes (PHP answers those it
-//! doesn't know with a 404, which Rust can't tell apart) and datasource
-//! parameters go to PHP.
+//! for every datasource of `catalog/typeahead.json` (PHP's own and
+//! composite datasources' functions, filtered by the view policies of the
+//! components' applications as `getUsableDatasources()` does). Classes the
+//! catalog doesn't have (PHP answers those it doesn't know with a 404),
+//! custom field proxies, the test datasource and datasource parameters go
+//! to PHP.
 //!
 //! In the Phabricator style, the document is a `PHUIRemarkupView` in a
 //! `PHUIDocumentView`, rendered as PHP's markup cache holds the one-off
 //! ([`crate::remarkup::render_phui_view()`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse as _, Response};
+use serde::Deserialize;
 
 use super::{Body, PageBuilder, Section};
 use crate::error::PageError;
@@ -37,40 +41,97 @@ const TYPEAHEAD: Application = Application {
 };
 
 /// A function of `getDatasourceFunctions()`.
+#[derive(Debug, Clone, Deserialize)]
 struct Function {
-    key: &'static str,
-    name: &'static str,
-    arguments: &'static str,
-    summary: &'static str,
-    description: &'static str,
+    key: String,
+    name: Option<String>,
+    arguments: Option<String>,
+    summary: Option<String>,
+    description: String,
 }
 
-/// `DifferentialBlockingReviewerDatasource::getDatasourceFunctions()`.
-const BLOCKING: Function = Function {
-    key: "blocking",
-    name: "Blocking: ...",
-    arguments: "reviewer",
-    summary: "Select a blocking reviewer.",
-    description: "This function allows you to add a reviewer as a blocking reviewer. For \
-                  example, this will add `alincoln` as a blocking reviewer: \n\n> \
-                  blocking(alincoln)\n\n",
-};
+/// A `PhabricatorTypeaheadDatasource`, as `catalog/typeahead.json`
+/// (`rust/scripts/generate-typeahead-catalog.php`) describes it.
+#[derive(Debug, Clone, Deserialize)]
+struct Datasource {
+    class: String,
+    /// `getDatasourceApplicationClass()`.
+    application: Option<String>,
+    /// `getDatasourceFunctions()`, in PHP's order.
+    functions: Vec<Function>,
+    /// `getComponentDatasources()` of a composite datasource.
+    components: Option<Vec<String>>,
+}
 
-/// The application and the functions (`getAllDatasourceFunctions()`, by
-/// key) of the datasources Rust implements.
-fn datasource(class: &str) -> Option<(&'static str, &'static [Function])> {
-    Some(match class {
-        "PhabricatorPeopleDatasource" => ("PhabricatorPeopleApplication", &[]),
-        "PhabricatorProjectDatasource" => ("PhabricatorProjectApplication", &[]),
-        "DifferentialReviewerDatasource" | "DifferentialBlockingReviewerDatasource" => {
-            ("PhabricatorDifferentialApplication", &[BLOCKING])
-        }
-        _ => return None,
+/// Every datasource of the catalog.
+fn catalog() -> &'static [Datasource] {
+    static CATALOG: OnceLock<Vec<Datasource>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../catalog/typeahead.json"))
+            .expect("typeahead.json is a list of datasources")
     })
 }
 
+/// The datasource `class`, if the catalog has it.
+fn datasource(class: &str) -> Option<&'static Datasource> {
+    catalog().iter().find(|source| source.class == class)
+}
+
+/// The applications whose view policy decides which functions `source`
+/// lists: its components', recursively.
+fn component_applications(source: &Datasource, out: &mut Vec<&'static str>) -> Option<()> {
+    for class in source.components.iter().flatten() {
+        let component = datasource(class)?;
+        if let Some(application) = component.application.as_deref()
+            && !out.contains(&application)
+        {
+            out.push(application);
+        }
+        component_applications(component, out)?;
+    }
+    Some(())
+}
+
+/// `getAllDatasourceFunctions()`: the source's own functions, then those of
+/// each component whose application the viewer sees
+/// (`getUsableDatasources()`), the first of a key winning (PHP's `+=`),
+/// sorted by key as the controller's `ksort()`.
+fn all_functions(
+    source: &'static Datasource,
+    usable: &dyn Fn(&str) -> bool,
+) -> Vec<&'static Function> {
+    fn collect(
+        source: &'static Datasource,
+        usable: &dyn Fn(&str) -> bool,
+        out: &mut Vec<&'static Function>,
+    ) {
+        for function in &source.functions {
+            if !out.iter().any(|known| known.key == function.key) {
+                out.push(function);
+            }
+        }
+        for class in source.components.iter().flatten() {
+            let Some(component) = datasource(class) else {
+                continue;
+            };
+            if component
+                .application
+                .as_deref()
+                .is_some_and(|app| !usable(app))
+            {
+                continue;
+            }
+            collect(component, usable, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(source, usable, &mut out);
+    out.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
+    out
+}
+
 /// The remarkup document PHP renders.
-fn document(functions: &[Function]) -> String {
+fn document(functions: &[&Function]) -> String {
     let mut content = vec![
         "= Overview".to_owned(),
         "Typeahead functions are an advanced feature which allow you to build more powerful \
@@ -89,14 +150,17 @@ fn document(functions: &[Function]) -> String {
         "|---|---|---|".to_owned(),
     ];
     for function in functions {
-        let signature = if function.arguments.is_empty() {
-            format!("**{}()**", function.key)
-        } else {
-            format!("**{}(**//{}//**)**", function.key, function.arguments)
+        // `idx($spec, 'arguments')` as a condition: PHP's truthiness.
+        let signature = match function.arguments.as_deref() {
+            Some(arguments) if !arguments.is_empty() && arguments != "0" => {
+                format!("**{}(**//{arguments}//**)**", function.key)
+            }
+            _ => format!("**{}()**", function.key),
         };
         table.push(format!(
             "| {signature} | {} | {} |",
-            function.name, function.summary
+            function.name.as_deref().unwrap_or_default(),
+            function.summary.as_deref().unwrap_or_default()
         ));
     }
     content.push("= Function Quick Reference".to_owned());
@@ -125,9 +189,11 @@ fn document(functions: &[Function]) -> String {
     for function in functions {
         content.push(format!(
             "= {}({}) \u{b7} {}",
-            function.key, function.arguments, function.name
+            function.key,
+            function.arguments.as_deref().unwrap_or_default(),
+            function.name.as_deref().unwrap_or_default()
         ));
-        content.push(function.description.to_owned());
+        content.push(function.description.clone());
     }
     content.join("\n\n")
 }
@@ -152,24 +218,36 @@ pub(crate) async fn show<S: WebState>(
     if has_parameters || super::is_workflow(query.as_deref()) {
         return Err(PageError::Fallback("datasource parameters"));
     }
-    let (application, functions) =
-        datasource(&class).ok_or(PageError::Fallback("a datasource not ported"))?;
-    if !viewer
-        .can_see_applications(state, &[application])
-        .await?
-        .first()
-        .copied()
-        .unwrap_or(false)
+    // Classes PHP doesn't know (its 404), custom field proxies (whose
+    // application needs parameters) and the test datasource stay PHP's.
+    let source = datasource(&class).ok_or(PageError::Fallback("a datasource not ported"))?;
+    let mut applications: Vec<&str> = source.application.as_deref().into_iter().collect();
+    component_applications(source, &mut applications)
+        .ok_or(PageError::Fallback("a datasource not ported"))?;
+    // `PhabricatorApplicationQuery` without `withInstalled()`: the view
+    // policy alone, installed or not.
+    let visible = viewer.can_view_applications(state, &applications).await?;
+    let usable = |class: &str| {
+        applications
+            .iter()
+            .zip(&visible)
+            .any(|(application, visible)| *application == class && *visible)
+    };
+    if source
+        .application
+        .as_deref()
+        .is_some_and(|app| !usable(app))
     {
         return Err(PageError::NotFound);
     }
+    let functions = all_functions(source, &usable);
     if style == Style::Phabricator {
         if let Some(reason) = page::unsupported_request(query.as_deref()) {
             return Err(PageError::Fallback(reason));
         }
-        return phabricator(state, &viewer, &headers, &document(functions)).await;
+        return phabricator(state, &viewer, &headers, &document(&functions)).await;
     }
-    let html = super::remarkup_html(state, &viewer, &document(functions)).await?;
+    let html = super::remarkup_html(state, &viewer, &document(&functions)).await?;
     Ok(PageBuilder::new("Typeahead Function Help")
         .icon("fa-book")
         .section(Section::untitled(Body::Html(html)))
@@ -228,12 +306,52 @@ mod tests {
 
     #[test]
     fn functions_are_listed_and_described() {
-        let text = document(&[BLOCKING]);
+        let blocking = datasource("DifferentialBlockingReviewerDatasource").unwrap();
+        let text = document(&blocking.functions.iter().collect::<Vec<_>>());
         assert!(text.contains(
             "| **blocking(**//reviewer//**)** | Blocking: ... | Select a blocking reviewer. |"
         ));
         assert!(text.contains("= blocking(reviewer) \u{b7} Blocking: ...\n\nThis function"));
         let empty = document(&[]);
         assert!(empty.contains("|---|---|---|\n\n= Using Typeahead Functions"));
+    }
+
+    #[test]
+    fn composites_merge_their_usable_components_functions() {
+        let logical = datasource("PhabricatorProjectLogicalDatasource").unwrap();
+        let keys = |usable: &dyn Fn(&str) -> bool| {
+            all_functions(logical, usable)
+                .iter()
+                .map(|function| function.key.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(&|_| true),
+            ["any", "not", "null", "only", "projects", "viewerprojects"]
+        );
+        assert!(keys(&|app| app != "PhabricatorProjectApplication").is_empty());
+        // The first function of a key wins: the owner datasource's viewer()
+        // is `PhabricatorViewerDatasource`'s.
+        let owner = datasource("PhabricatorPeopleOwnerDatasource").unwrap();
+        let viewer = all_functions(owner, &|_| true)
+            .into_iter()
+            .find(|function| function.key == "viewer")
+            .unwrap();
+        assert!(
+            viewer
+                .description
+                .starts_with("This function allows you to change")
+        );
+        let mut applications = Vec::new();
+        component_applications(owner, &mut applications).unwrap();
+        assert_eq!(
+            applications,
+            [
+                "PhabricatorPeopleApplication",
+                "PhabricatorProjectApplication"
+            ]
+        );
+        assert!(datasource("PhabricatorTypeaheadTestNumbersDatasource").is_none());
+        assert!(datasource("PhabricatorCustomFieldApplicationSearchDatasource").is_none());
     }
 }

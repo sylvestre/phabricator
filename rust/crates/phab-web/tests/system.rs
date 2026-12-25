@@ -451,7 +451,7 @@ async fn spaces_mail_help_and_search(test_db: &TestDatabase) {
     assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/?query=D5", ALICE).await;
     assert_eq!(fallback_reason(&response), "a fulltext search");
-    let response = get(test_db, "/search/", ALICE).await;
+    let response = get(test_db, "/search/?query=", ALICE).await;
     assert_eq!(fallback_reason(&response), "the search page");
 }
 
@@ -889,13 +889,31 @@ async fn robots_favicon_and_typeahead_help(test_db: &TestDatabase) {
     )
     .await;
     assert!(!help.contains("blocking"));
-    let response = get(
+    // Composite datasources: their components' functions, sorted.
+    let help = page(
         test_db,
-        "/typeahead/help/ManiphestTaskPriorityDatasource/",
+        "/typeahead/help/PhabricatorProjectLogicalDatasource/",
         ALICE,
     )
     .await;
-    assert_eq!(fallback_reason(&response), "a datasource not ported");
+    let any = help.find("<strong>any(</strong>").expect(&help);
+    let viewerprojects = help.find("<strong>viewerprojects()</strong>").expect(&help);
+    assert!(any < viewerprojects, "{help}");
+    assert!(help.contains("Not Tagged With Any Projects"), "{help}");
+    // Classes PHP doesn't know, custom field proxies and the test
+    // datasource stay PHP's.
+    for class in [
+        "ManiphestTaskPriorityDatasource",
+        "PhabricatorTypeaheadTestNumbersDatasource",
+        "PhabricatorCustomFieldApplicationSearchDatasource",
+    ] {
+        let response = get(test_db, &format!("/typeahead/help/{class}/"), ALICE).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a datasource not ported",
+            "{class}"
+        );
+    }
     let response = get(
         test_db,
         "/typeahead/help/PhabricatorPeopleDatasource/?parameters=%7B%7D",
