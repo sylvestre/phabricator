@@ -1054,5 +1054,51 @@ async fn files_of_build_logs_follow_their_logs() {
             "{info}"
         );
     }
+    // A viewer who can't see Harbormaster sees no log, so no log's file
+    // (`PhabricatorObjectQuery`'s application checks).
+    let mut admin_only = config();
+    if let Value::Object(map) = json!({
+        "phabricator.application-settings": {
+            "PHID-APPS-PhabricatorHarbormasterApplication": {"policy": {"view": "admin"}},
+        },
+    }) {
+        admin_only.push_layer("admin only", map);
+    }
+    let context = Context {
+        database: test_db.database().clone(),
+        config: admin_only,
+        hostname: "web1".to_owned(),
+    };
+    let mut registry = Registry::default();
+    phab_app_files::register(&mut registry);
+    phab_app_harbormaster::register(&mut registry);
+    let params = json!({
+        "constraints": {"phids": ["PHID-FILE-1", "PHID-FILE-7"]},
+        "__conduit__": {"token": TOKEN},
+    });
+    let http = HttpRequest {
+        body: form_urlencoded::Serializer::new(String::new())
+            .append_pair("params", &params.to_string())
+            .finish(),
+        ..HttpRequest::default()
+    };
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = call::dispatch(
+        &context,
+        &registry,
+        "file.search",
+        &http,
+        Mode::Shadow,
+        1_700_000_000,
+    )
+    .await
+    .response
+    else {
+        panic!("file.search of logs' files without Harbormaster");
+    };
+    assert_eq!(result["data"], json!([]));
     test_db.drop_databases().await;
 }

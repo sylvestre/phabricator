@@ -49,18 +49,45 @@ pub const APPLICATION: Application = Application {
 };
 
 /// The build logs of these PHIDs the viewer can see, for the files their
-/// logs are archived into (`PhabricatorFileQuery`'s attached objects).
+/// logs are archived into (`PhabricatorFileQuery`'s attached objects):
+/// none when the viewer can't see Harbormaster, as
+/// `PhabricatorObjectQuery`'s application checks drop them.
 fn visible_logs<'a>(
     request: &'a phab_conduit::ApiRequest<'a>,
     phids: Vec<phab_core::Phid>,
 ) -> phab_app_files::search::VisibleFuture<'a> {
     Box::pin(async move {
+        if !can_see_harbormaster(request).await? {
+            return Ok(std::collections::HashSet::new());
+        }
         Ok(web::logs_by_phid(request, &phids)
             .await?
             .into_iter()
             .map(|log| log.phid)
             .collect())
     })
+}
+
+/// Whether the request's viewer can see Harbormaster
+/// (`isClassInstalledForViewer()`).
+async fn can_see_harbormaster(request: &ApiRequest<'_>) -> Result<bool, MethodError> {
+    let context = request.context;
+    let subject = phab_policy::ApplicationPolicies::from_config(&context.config)
+        .subject(APPLICATION.class, context.config.allow_public());
+    let facts = phab_policy::loader::load_facts(
+        &context.database,
+        &context.config,
+        &request.viewer,
+        &[&subject],
+        &phab_policy::loader::NoExtendedObjects,
+        request.now,
+    )
+    .await?;
+    Ok(phab_policy::filter::can_see_application(
+        &request.viewer,
+        APPLICATION.class,
+        &facts,
+    )?)
 }
 
 /// Registers the Harbormaster methods, and the visibility of the build
