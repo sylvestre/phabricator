@@ -117,6 +117,20 @@ writes they make (`differential.revision.edit` actions and fields,
 the update that follows): a copy only (`--no-writes` leaves them out).
 The Ajax of the revision pages is `--ajax`'s.
 
+`--harbormaster` asks instead what CI bots and Harbormaster's users ask
+(`ask_harbormaster()`): Harbormaster's pages (`harbormaster()`), the
+buildables' pages and the revision pages which show builds; the
+`harbormaster.*` reads of the bots (libmozdata's `find_diff_build()` and
+`find_target_buildable()`: `buildable.search` by object, container and
+PHID, `build.search` by PHID, buildable and plan, `target.search`,
+`artifact.search`, `log.search`, the legacy queries), as JSON and as form
+fields; then, as `--bot` (admin by default) and each diff's author, their
+writes (`harbormaster_writes()`, a copy only: `queryautotargets` of the
+Arcanist lint and unit targets with the lint and coverage results sent to
+them, the code review bot's `work` with lint and unit results, `pass`, URI
+artifacts external or not) and every page and read again (`--no-writes`
+leaves the writes out).
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -3149,11 +3163,9 @@ def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
         if DB == "phabricator-phabdb-1":
             raise SystemExit("--harbormaster writes only run on a parity copy")
         harbormaster_writes(rows, bot, jobs)
-        before = {url for _, _, url, _, _ in rows}
-        again = [(kind, url) for kind, url in listed() if url not in before]
-        calls = [c for c in harbormaster_conduit_calls()
-                 if f"{c[1]} json " + json.dumps(c[2], separators=(",", ":")) not in before]
-        rows += ask("after writes: ", again, calls)
+        # Every page and read again: the same URLs now show the bots'
+        # results, and the new objects have their own.
+        rows += ask("after writes: ", listed(), harbormaster_conduit_calls())
     return rows
 
 

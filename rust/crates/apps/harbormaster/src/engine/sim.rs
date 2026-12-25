@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use phab_conduit::Context;
-use phab_core::{Phid, PhidType, random};
+use phab_core::{Phid, PhidType, php, random};
 use phab_db::Database;
 use serde_json::{Map, Value, json};
 
@@ -968,6 +968,120 @@ impl Sim {
                 status: new,
             });
         }
+        Ok(())
+    }
+}
+
+impl Sim {
+    /// The state of a build `applyPlan()` would save for `buildable` (with
+    /// ID 0 when it is still to be created), of `plan` and its `steps`, to
+    /// plan its run before anything is written.
+    pub(super) async fn for_new_build(
+        database: &Database,
+        buildable: BuildableRow,
+        build: BuildRow,
+        (plan, steps): (Plan, Vec<StepRow>),
+        now: i64,
+    ) -> Result<Option<Self>, EngineError> {
+        let Some(mut sim) = load_buildable(database, buildable, now).await? else {
+            return Ok(None);
+        };
+        sim.plans.insert(plan.phid.as_str().to_owned(), plan);
+        sim.builds.insert(0, build);
+        sim.current = Some(0);
+        sim.steps = steps;
+        Ok(Some(sim))
+    }
+
+    /// `applyPlan()`'s `HarbormasterBuildWorker` task run in process
+    /// (`PhabricatorWorker::setRunAllTasksInProcess(true)`, as
+    /// `HarbormasterTargetEngine` runs autoplans): `continueBuild()`, each
+    /// new target's `HarbormasterTargetWorker` run where it is queued,
+    /// then each task's row saved and archived once it ran
+    /// ([`Op::RanTask`]). Only the targets of the Arcanist autotargets,
+    /// which wait for messages, are run; Differential's side of
+    /// publishing would run its own tasks in process, and is left to PHP.
+    pub(super) fn run_in_process(&mut self) -> Result<(), EngineError> {
+        self.index()?;
+        self.continue_build_in_process()?;
+        let build = self.build();
+        let data = php::json_encode(&json!({ "buildID": build.id }));
+        let object_phid = Some(build.phid.clone());
+        self.ops.push(Op::RanTask {
+            class: super::BUILD_WORKER,
+            data: TaskData::Json(data),
+            priority: PRIORITY_DEFAULT,
+            object_phid,
+        });
+        if self.ops.iter().any(|op| matches!(op, Op::Publish { .. })) {
+            return Err(unsupported(
+                "revision edits of builds run in process (their tasks run too)",
+            ));
+        }
+        Ok(())
+    }
+
+    /// `continueBuild()` with the target tasks it queues run in process.
+    fn continue_build_in_process(&mut self) -> Result<(), EngineError> {
+        let old_status = self.build().status.clone();
+        self.update_build()?;
+        for (phid, position) in std::mem::take(&mut self.new_targets) {
+            let index = self
+                .targets
+                .iter()
+                .position(|target| target.phid == phid)
+                .ok_or_else(|| EngineError::Failed("a new target went missing".to_owned()))?;
+            self.run_new_target(index, position)?;
+            // The target worker's `continueBuild()`.
+            self.continue_build_in_process()?;
+            self.ops.push(Op::RanTask {
+                class: TARGET_WORKER,
+                data: TaskData::Target(position),
+                priority: PRIORITY_DEFAULT,
+                object_phid: Some(phid),
+            });
+        }
+        if self.build().status != old_status {
+            self.update_buildable()?;
+        }
+        for index in std::mem::take(&mut self.release_queue) {
+            self.release(index)?;
+        }
+        if !is_building(&self.build().status) {
+            self.release_all()?;
+        }
+        Ok(())
+    }
+
+    /// `HarbormasterTargetWorker::doWork()` up to `continueBuild()` for the
+    /// new target at `index`, the `position`-th created: an Arcanist
+    /// autotarget starts and waits for its messages.
+    fn run_new_target(&mut self, index: usize, position: usize) -> Result<(), EngineError> {
+        let now = self.now;
+        let generation = self.build().generation;
+        let target = &mut self.targets[index];
+        if target.generation != generation
+            || !matches!(
+                target.class_name.as_str(),
+                "HarbormasterArcLintBuildStepImplementation"
+                    | "HarbormasterArcUnitBuildStepImplementation"
+            )
+        {
+            return Err(unsupported("targets run in process other than autotargets"));
+        }
+        if target.started.is_none() {
+            target.started = Some(now);
+        }
+        // Saved building, then waiting (`shouldWaitForMessage()`).
+        target_status::WAITING.clone_into(&mut target.status);
+        let (status, started, completed) =
+            (target.status.clone(), target.started, target.completed);
+        self.ops.push(Op::NewTargetSaved {
+            position,
+            status,
+            started,
+            completed,
+        });
         Ok(())
     }
 }

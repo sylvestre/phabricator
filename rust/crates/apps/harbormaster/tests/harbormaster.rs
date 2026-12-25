@@ -902,7 +902,8 @@ async fn autotargets(context: &Context) {
             "No such object \"PHID-DIFF-gone\" exists.".to_owned()
         )
     );
-    // These would create a buildable, or a build.
+    // These would create a buildable, or a build: writes, skipped in
+    // shadow mode.
     for object in ["PHID-DIFF-alone", "PHID-DIFF-mine"] {
         assert!(
             is_fallback(

@@ -1,0 +1,38 @@
+[
+ {
+  "name": "queryautotargets as alice of admin's diff: alice initiates the build",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-paritymozphab06",
+   "targetKeys": [
+    "arcanist.lint",
+    "arcanist.unit"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets as alice of her diff without revision",
+  "method": "harbormaster.queryautotargets",
+  "params": {
+   "objectPHID": "PHID-DIFF-4zrni7x2txdw4qts4ocn",
+   "targetKeys": [
+    "arcanist.unit"
+   ]
+  }
+ },
+ {
+  "name": "queryautotargets as alice of B2's diff, with the autoplan there",
+  "method": "harbormaster.queryautotargets",
+  "sql": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildplan (phid, name, planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, properties) VALUES ('PHID-HMCP-parityarcanist0', 'arcanist', 'active', 1, 1, 'arcanist', 'users', 'admin', '[]')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist1', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', '', 'arcanist.lint')",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (phid, buildPlanPHID, className, details, dateCreated, dateModified, sequence, name, description, stepAutoKey) VALUES ('PHID-HMCS-parityarcanist2', 'PHID-HMCP-parityarcanist0', 'HarbormasterArcUnitBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.unit', '', 'arcanist.unit')"
+  ],
+  "params": {
+   "objectPHID": "PHID-DIFF-3bvliawrfvwbcuytresq",
+   "targetKeys": [
+    "arcanist.lint"
+   ]
+  }
+ }
+]
