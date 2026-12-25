@@ -8966,3 +8966,45 @@ members see) make users and clients still send to PHP.
   every DIFFERENT is D9115's. Ajax corpora (typeaheads, hovercards, policy dialogs, search
   typeahead) unchanged or better, 0 DIFFERENT. Workspace tests with MySQL 2223 passed / 0 failed of
   2223 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Differential's tail 3: moz-phab's reorganisations, previews, moves)
+
+Branch `wip/differential-tail-3`, from `rust-port` 76f4edf1aa: a third pass on Differential, ranked
+by what moz-phab, reviewers and the revision pages still send to PHP.
+
+- **Census before** (fresh copies; `fallback-sweep.py --differential` as alice, admin, emilio and
+  valentin, now with moz-phab's creation and reorganisation, resign, commandeer, close and reopen):
+  1,479 fall back, of which the census's changeset view options 1,190, `?reviewers=<username>`
+  120, bug IDs of dump users without a BMO account 54, moz-phab's reorganisation ("transactions not
+  ported") 29, seeded diffs with a source control path 44, blocking reviewers of refused creations
+  16; Ajax 38 (D9124's contexts 32, previews on drafts 6); visitors 586 (login pages by design 302,
+  view options 250). The dump has no file moved to another directory; Mozilla's revisions have many.
+- **Ported**: later `parents`/`children` transactions of the same edge type merged as
+  `mergePHIDOrEdgeTransactions()` (moz-phab's `children.set` twice, `children.remove` then
+  `children.set`); creation refusals with stack edges and `blocking()` reviewers; previews of
+  comments on drafts; mentions of users who can't see the revision exiled as `didMarkupText()`
+  does (the crossed eye, each user's own policy check); files moved and copied to other
+  directories, copy sources and multicopies in the table of contents (`newTreeVector()` with
+  `PhutilEditDistanceMatrix`). Revision pages with a merge conflict status to show go to PHP
+  (Rust drew them without the row).
+- **Census after** (fresh copies, release build): 1,379 (the census's view options 1,190,
+  `?reviewers=` 120, seeded diffs 44, others 25: the creations, reorganisations and blocking
+  reviewers are Rust's); Ajax 32 (D9124's contexts); visitors 586, unchanged. Sites in
+  `fallback-sites.py`: Differential 900 → 903 ("comments on drafts" gone; the merge conflict
+  statuses, unusual moves and the merges PHP keeps added).
+- **Left to PHP**: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's changeset view
+  options; bug IDs of users without a BMO account; comparisons of diffs with moves; the merge
+  conflict status row; D9124's contexts; visitors' edit forms.
+- New: `parity/writes/differential-tail-3-alice.json` (27), `parity/web-writes/draft-previews-alice.json`
+  (9) and `draft-previews.json` (2), `seed-differential-tail-3.py` and page-compare's
+  `differential-tail-3` list. Fixed on the way: page-compare's `realdata` listed
+  `/home/menu/view/3/` twice.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab72,
+  fab73): writes 1636 / 53 / 0 (1689: differential-tail-3-alice 23 / 4 / 0), web-writes 2468 / 91 / 0
+  (2559: draft-previews-alice 9 / 0 / 0, draft-previews 2 / 0 / 0), verdicts == scenarios;
+  page-compare on a fresh fab74: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after
+  `seed-herald-tail.py` realdata 484 / 32 / 4 (one duplicate page fewer), timelines 3 / 0 / 0, after
+  `seed-differential-tail-3.py` differential-tail-3 alice and admin: every revision, diff and
+  changeset page same, comparisons left to PHP; on a fresh public fab74: anonymous 61 / 0 / 0,
+  realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229
+  passed / 0 failed of 2229 announced, nginx routing ok, fmt and clippy clean.

@@ -1273,6 +1273,67 @@ Evidence: `parity/ajax/projects-tail-2.json` (159 requests: the six datasources 
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1573 / 42 / 0 (1615), web-writes 2401 / 83 / 0 (2484), verdicts == scenarios; page-compare on a fresh copy alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, `realdata` 468 / 33 / 4, `projects-tail` admin 12 / 1 / 0 and alice 13 / 0 / 0, `projects-tail-2` 13 / 0 / 0 (both); on a fresh public copy anonymous 61 / 0 / 0, `realdata-anonymous` 783 / 15 / 5, `projects-tail-2-anonymous` 21 / 5 / 0 (every DIFFERENT is D9115's).
 
+## Differential's tail 3: what moz-phab, previews and table of contents still sent to PHP (`wip/differential-tail-3`)
+
+From `rust-port` 76f4edf1aa, on fresh copies of the dump (`cebu-20261216.sql`). `fallback-sweep.py --differential` (alice, admin, emilio, valentin) gained the calls `moz-phab submit` and `moz-phab reorg` make that the sweep didn't: a new revision (a diff, then `differential.revision.edit` with the title, summary, test plan, bug, `reviewers.set` with a `blocking()` reviewer, `update` and `parents.add`), and on existing revisions `reviewers.set`, `testPlan`, `projects.remove`, the reorganisation (`children.set` twice, `children.remove`, `parents.add`, an empty `children.set`), resign, `reviewers.remove`, abandon with `children.set`, reclaim with request review, accept, close, reopen, commandeer and back. `--ajax` and the visitors' sweep (`--viewers anonymous --no-writes` on a public copy) as before; the authors' web writes (`--write-corpus mayankleoboy1:author`, `emilio:author`) were already clean (145 and 87 same, 0 left to PHP).
+
+Before (`rust-port` 76f4edf1aa), 31,944 page requests and the writes:
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact: no page links them) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` (saved query tokens Rust doesn't evaluate) | 120 |
+| Bugzilla bug IDs of users without a BMO account (the new revisions of dump users, who have no BMO account; production users have one) | 54 |
+| "transactions not ported": moz-phab's reorganisation (`children.set` twice, `children.remove` then `children.set`) | 29 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| reviewers PHP refuses (the creations' `blocking()` reviewers with a bug BMO refuses) | 16 |
+| others (diffs without a revision 9, empty raw diffs 7, `?order=created` 4, `?limit=10` 4, abandon with a reorganisation 1, a deadlock between the census's own writes 1) | 26 |
+| total | 1,479 |
+
+Ajax (12,429 requests): 38 (D9124's inline contexts PHP fails on 32, previews of comments on drafts 6). Visitors (4,818): 586 (the forms PHP asks visitors to log in for 302, the census's view options 250, `?reviewers=` 30, others 4).
+
+What real data doesn't show: the dump has no changeset moved or copied to another directory (change types: 107 added, 801 changed, 4 deleted, one moved away, one moved here, in the same directory), while moz-phab sends renames and copies (`git diff -M -C`): every revision of Mozilla's with a file moved to another directory, a copy or a file moved to two places went to PHP ("moved and copied files"). And the revision page drew revisions with a merge conflict status (moz-extensions' `DifferentialMergeConflictStatusField`, which the worker stores on every revision updated in a checked repository) without the status row: the census's seeded revisions showed it (no dump revision has a status yet).
+
+Ported:
+
+1. **moz-phab's repeated stack transactions** (`apps/differential/src/edit.rs`, `edit/stack.rs`): later `parents` or `children` transactions of the first's edge type merge into it as `combineTransactions()` and `mergePHIDOrEdgeTransactions()` do (per operation, an empty list replaced by the next, otherwise the next's new PHIDs appended; old edges kept by the set, then the set, the adds, the removals); merged with the texts' dependencies, values which aren't PHIDs and two edge types stay PHP's.
+2. **Creation refusals with stacks and blocking reviewers** (`edit/refusals.rs`): parents and children named by revision PHIDs add no validation error (a cycle is the edge editor's exception, after validation) and `blocking(PHID-USER-…)` reviewers are users, so a creation whose bug BMO refuses gets PHP's validation errors from Rust.
+3. **Previews of comments on drafts** (`web_edit.rs`): the draft's author (the only viewer who sees it, which the revision query checks first) gets PHP's preview.
+4. **Mentions of users who can't see the revision** (`phab-remarkup/src/rules/mention.rs`, `phab-web/src/remarkup.rs`): `didMarkupText()` exiles them (`phui-tag-exiled`, the red crossed eye, its metadata before the hovercard's), checked with each user's own policy filter, in revision timelines and previews; the editor's markups and the comment history (no context object) keep the plain tag. Rust drew none before: a secure revision's comment mentioning a non-member was drawn without PHP's warning.
+5. **Files moved and copied in the table of contents** (`revision_view/contents.rs`): `newTreeVector()`, the old and new path vectors paired along `PhutilEditDistanceMatrix`'s edit string (deletions moved after the replacements which follow them), components with a missing side (`diff-path-component-old`, `-new`), the old path row; copy sources, multicopies and moves to other directories, on the revision page without a comparison and on the diff page. Comparisons stay PHP's.
+6. **Merge conflict statuses** (`revision_view/mod.rs`): a revision page with a status to show (`merge_conflict::property_view()`, PHP's conditions) goes to PHP instead of being drawn without it.
+
+Evidence: `parity/writes/differential-tail-3-alice.json` (27, 23 same and 4 left to PHP: creations refused for bugs 1003 to 1005 with blocking reviewers, parents, hidden parents and children, unknown reviewers, the valid bug; merges of `children.set`, `children.remove`, `parents.set`, adds, cycles, hidden children, with a comment and an abandon; the dependencies, monograms and two edge types PHP keeps); `parity/web-writes/draft-previews-alice.json` (9: previews on D54, a draft, with "Request Review", empty, with an inline draft, mentioning bob who can't see it, twice, an unknown name; on the secure D51) and `draft-previews.json` (admin, 2): 11 same; `seed-differential-tail-3.py` and page-compare's `differential-tail-3` list (D9301 to D9303 with files moved to other directories, deeper, shallower, renamed, copied with changes, moved to two places, a second diff; diff 9305 without a revision; their changesets and edit form).
+
+After (fresh copy, release build of the branch):
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` | 120 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| others (diffs without a revision 9, empty raw diffs 7, `?order=created` 4, `?limit=10` 4, a deadlock between the census's own writes 1) | 25 |
+| total (alice 369, admin 373, emilio 318, valentin 318, a write as carol 1) | 1,379 |
+
+The creations whose bug BMO refuses (54 and their 16 blocking reviewers), moz-phab's reorganisations (29) and the abandon with a reorganisation (1) are Rust's. Ajax: 38 → 32 (D9124's inline contexts PHP fails on). Visitors: 586, unchanged (by design or census artefacts).
+
+Sites in `fallback-sites.py`: Differential 900 → 903 ("comments on drafts" gone; new: "merge conflict statuses", which replaces a page drawn wrong, "unusual moves and copies", "edge lists PHP refuses" and "transactions not ported" for the merges PHP keeps).
+
+What stays PHP's, and why:
+
+- `?reviewers=<username>`, `?order=created`, `?limit=`: hand-made list URLs (saved raw tokens, PHP's invalid token rendering).
+- The census's view options on a GET of `/differential/changeset/`: no page sends them so.
+- Bug IDs of users without a BMO account: what BMO answers for them isn't Rust's to guess; production users have accounts.
+- `changeset.search` of diffs with a source control path, changesets of diffs without a revision, empty raw diffs: seeded or PHP failing.
+- D9124's inline contexts (PHP saves then throws).
+- Comparisons of diffs with moves (`?vs=`): the versus matching of moved changesets.
+- The merge conflict status row (`renderPropertyViewValue()`: viewer-safe values, staleness, hints): its own port.
+- Visitors: the edit forms (PHP's login page) and the search pages with saved queries.
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab72, fab73): writes 1636 / 53 / 0 (1689: differential-tail-3-alice 23 / 4 / 0), web-writes 2468 / 91 / 0 (2559: draft-previews-alice 9 / 0 / 0, draft-previews 2 / 0 / 0), verdicts == scenarios; page-compare on a fresh fab74: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4 (one duplicate page fewer), timelines 3 / 0 / 0, after `seed-differential-tail-3.py` differential-tail-3 alice and admin: every revision, diff and changeset page same, comparisons left to PHP; on a fresh public fab74: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229 passed / 0 failed of 2229 announced, nginx routing ok, fmt and clippy clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
