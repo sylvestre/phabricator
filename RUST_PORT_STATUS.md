@@ -9036,3 +9036,12 @@ details and the table in rust/FALLBACK_AUDIT.md.
 - New: `parity/writes/transactions-tail-2.json` (32, admin) and `-alice.json` (35), all same;
   `parity/web-writes/transactions-tail-2-alice.json` (32), all same; page-compare's
   `transactions-tail-2` list (67 pages: 67 / 0 / 0 as alice and admin).
+- **Checks** (release build of 1b7d35e8b3's code; later commits change only docs): full `parity-all.sh`
+  on two fresh copies (fab66, fab67): writes 1696 / 49 / 0 (1745), web-writes 2554 / 108 / 0 (2662),
+  verdicts == scenarios. page-compare on a fresh fab68: alice 862 / 4 / 4, admin 926 / 8 / 4,
+  common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 as alice and admin, after
+  `seed-herald-tail.py` realdata 485 / 32 / 4, after `seed-long-timelines.sh` timelines 3 / 0 / 0,
+  `system-tail` (admin) 7 / 32 / 0; on a fresh fab69 after `seed-public-install.sh`: anonymous
+  61 / 0 / 0, realdata-anonymous 784 / 14 / 5, the form lists and method pages as a visitor 35 / 19 / 0
+  (the 19 edit methods' pages PHP's); every DIFFERENT is D9115's. Workspace tests with MySQL 2234
+  passed / 0 failed (2234 announced), nginx routing ok, fmt and clippy clean.
