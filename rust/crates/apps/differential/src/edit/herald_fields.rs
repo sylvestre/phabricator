@@ -245,8 +245,8 @@ async fn text(
     rows::text(&row, "text")
 }
 
-/// `PhabricatorProjectQuery::withMemberPHIDs()` of the author, by name,
-/// keyed by project ID (`mpull()` keeps the query's keys).
+/// `PhabricatorProjectQuery::withMemberPHIDs()` of the revision's
+/// author ([`author_projects_of()`]).
 async fn author_projects(
     database: &Database,
     revision: &Revision,
@@ -254,6 +254,16 @@ async fn author_projects(
     let Some(author) = &revision.author_phid else {
         return Ok(Php::list([]));
     };
+    author_projects_of(database, author.as_str()).await
+}
+
+/// `PhabricatorProjectQuery::withMemberPHIDs()` of `author`, by name,
+/// keyed by project ID (`mpull()` keeps the query's keys): the "Author's
+/// projects" of revisions and of diffs.
+pub(crate) async fn author_projects_of(
+    database: &Database,
+    author: &str,
+) -> Result<Php, phab_db::DbError> {
     let sql = format!(
         "SELECT project.id, project.phid FROM {} project JOIN {} e ON e.src = project.phid AND \
          e.type = ? WHERE e.dst = ? ORDER BY project.name",
@@ -262,7 +272,7 @@ async fn author_projects(
     );
     let found = phab_db::sqlx::query(&sql)
         .bind(PROJECT_MATERIALIZED_MEMBER)
-        .bind(author.as_str())
+        .bind(author)
         .fetch_all(database.pool())
         .await?;
     let mut projects = Vec::new();

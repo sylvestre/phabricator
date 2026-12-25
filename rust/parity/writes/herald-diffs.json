@@ -1,0 +1,1455 @@
+[
+ {
+  "name": "Herald blocks a diff with a key file",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "config/secret.key",
+     "currentPath": "config/secret.key",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (301, 'Diffs: no keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000301', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3010, 301, 'differential.diff.affected', 'regexp', '\"/secret|id_rsa/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3010, 301, 'differential.block', '\"Keys stay home.\"')"
+  ]
+ },
+ {
+  "name": "Herald lets a diff without a key file through",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (301, 'Diffs: no keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000301', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3010, 301, 'differential.diff.affected', 'regexp', '\"/secret|id_rsa/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3010, 301, 'differential.block', '\"Keys stay home.\"')"
+  ]
+ },
+ {
+  "name": "Herald blocks a diff with a private key, without a message",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    },
+    {
+     "metadata": {},
+     "oldPath": "config/secret.key",
+     "currentPath": "config/secret.key",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')"
+  ]
+ },
+ {
+  "name": "Herald blocks a raw diff with a private key",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/id_rsa b/id_rsa\n--- a/id_rsa\n+++ b/id_rsa\n@@ -1,3 +1,3 @@\n # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')"
+  ]
+ },
+ {
+  "name": "Herald blocks a raw diff by its path, without a repository",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/id_rsa b/id_rsa\n--- a/id_rsa\n+++ b/id_rsa\n@@ -1,3 +1,3 @@\n # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (301, 'Diffs: no keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000301', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3010, 301, 'differential.diff.affected', 'regexp', '\"/secret|id_rsa/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3010, 301, 'differential.block', '\"Keys stay home.\"')"
+  ]
+ },
+ {
+  "name": "Herald lets a raw diff through",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n # Parity\n-old line\n+new line\n context\n"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (301, 'Diffs: no keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000301', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3010, 301, 'differential.diff.affected', 'regexp', '\"/secret|id_rsa/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3010, 301, 'differential.block', '\"Keys stay home.\"')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')"
+  ]
+ },
+ {
+  "name": "Herald's block with a view policy (left to PHP)",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/id_rsa b/id_rsa\n--- a/id_rsa\n+++ b/id_rsa\n@@ -1,3 +1,3 @@\n # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n",
+   "viewPolicy": "users"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')"
+  ]
+ },
+ {
+  "name": "Herald with a view policy, no block",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n # Parity\n-old line\n+new line\n context\n",
+   "viewPolicy": "users"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')"
+  ]
+ },
+ {
+  "name": "A diff rule doing nothing",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (303, 'Diffs: watch README', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000303', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3030, 303, 'differential.diff.affected', 'contains', '\"README\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3030, 303, 'nothing', 'null')"
+  ]
+ },
+ {
+  "name": "Two blocking rules: the first rule's message",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "config/secret.key",
+     "currentPath": "config/secret.key",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (302, 'Diffs: private keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000302', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3020, 302, 'differential.diff.content', 'contains', '\"PRIVATE KEY\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3020, 302, 'differential.block', '\"\"')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (301, 'Diffs: no keys', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000301', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3010, 301, 'differential.diff.affected', 'regexp', '\"/secret|id_rsa/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3010, 301, 'differential.block', '\"Keys stay home.\"')"
+  ]
+ },
+ {
+  "name": "A disabled blocking rule",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "config/secret.key",
+     "currentPath": "config/secret.key",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (304, 'Diffs: off', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000304', 1, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3040, 304, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3040, 304, 'differential.block', '\"Off.\"')"
+  ]
+ },
+ {
+  "name": "Block every diff of admin",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (305, 'Diffs: admin', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000305', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3050, 305, 'differential.diff.author', 'isany', '[\"PHID-USER-p2ejxxxls4jnndhjs4qb\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3050, 305, 'differential.block', '\"Not admin.\"')"
+  ]
+ },
+ {
+  "name": "Block alice's diffs, not admin's",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (306, 'Diffs: alice', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000306', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3060, 306, 'differential.diff.author', 'isany', '[\"PHID-USER-smtgbo5evsea6efnaz7m\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3060, 306, 'differential.block', '\"Not alice.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of secure-revision members",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (307, 'Diffs: secure', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000307', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3070, 307, 'differential.diff.author.projects', 'any', '[\"PHID-PROJ-ny4vv46ou3q6czrebiig\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3070, 307, 'differential.block', '\"Secure members.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of Parity Git",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (308, 'Diffs: repo', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000308', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3080, 308, 'differential.diff.repository', 'isany', '[\"PHID-REPO-paritygit000000\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3080, 308, 'differential.block', '\"Repo.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of Parity Git, a diff without a repository",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": null,
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": null
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (308, 'Diffs: repo', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000308', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3080, 308, 'differential.diff.repository', 'isany', '[\"PHID-REPO-paritygit000000\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3080, 308, 'differential.block', '\"Repo.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of Parity Git, a repository PHP guesses afterwards",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": null
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (308, 'Diffs: repo', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000308', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3080, 308, 'differential.diff.repository', 'isany', '[\"PHID-REPO-paritygit000000\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3080, 308, 'differential.block', '\"Repo.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs without a repository",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-doesnotexist0000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (309, 'Diffs: no repo', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000309', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3090, 309, 'differential.diff.repository', '!exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3090, 309, 'differential.block', '\"No repo.\"')"
+  ]
+ },
+ {
+  "name": "Block diffs of repositories tagged Frontend",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-REPO-paritygit000000', 41, 'PHID-PROJ-sv7lxylfx3dmjxbkjkt4', 1794600000, 0)",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (310, 'Diffs: repo projects', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000310', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3100, 310, 'differential.diff.repository.projects', 'any', '[\"PHID-PROJ-sv7lxylfx3dmjxbkjkt4\"]')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3100, 310, 'differential.block', '\"Frontend.\"')"
+  ]
+ },
+ {
+  "name": "Block added lines matching",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (311, 'Diffs: new', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000311', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3110, 311, 'differential.diff.new', 'regexp', '\"/^new line$/m\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3110, 311, 'differential.block', '\"New.\"')"
+  ]
+ },
+ {
+  "name": "Block removed lines matching",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (312, 'Diffs: old', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000312', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3120, 312, 'differential.diff.old', 'contains', '\"old line\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3120, 312, 'differential.block', '\"Old.\"')"
+  ]
+ },
+ {
+  "name": "Removed lines don't match added text",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (312, 'Diffs: old', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000312', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3120, 312, 'differential.diff.old', 'contains', '\"new line\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3120, 312, 'differential.block', '\"Old.\"')"
+  ]
+ },
+ {
+  "name": "Block content by regexp pair",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    },
+    {
+     "metadata": {},
+     "oldPath": "config/secret.key",
+     "currentPath": "config/secret.key",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # keys\n-old key\n+-----BEGIN PRIVATE KEY-----\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (313, 'Diffs: pair', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000313', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3130, 313, 'differential.diff.content', 'regexp-pair', '\"[\\\\\"@secret@\\\\\", \\\\\"@PRIVATE@\\\\\"]\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3130, 313, 'differential.block', '\"Pair.\"')"
+  ]
+ },
+ {
+  "name": "Block Conduit's diffs",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (314, 'Diffs: conduit', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000314', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3140, 314, 'contentsource', 'is', '\"conduit\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3140, 314, 'differential.block', '\"Conduit.\"')"
+  ]
+ },
+ {
+  "name": "Block web diffs (no match)",
+  "method": "differential.createrawdiff",
+  "params": {
+   "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n # Parity\n-old line\n+new line\n context\n"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (315, 'Diffs: web', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000315', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3150, 315, 'contentsource', 'is', '\"web\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3150, 315, 'differential.block', '\"Web.\"')"
+  ]
+ },
+ {
+  "name": "Block when another rule matches",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (303, 'Diffs: watch README', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000303', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3030, 303, 'differential.diff.affected', 'contains', '\"README\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3030, 303, 'nothing', 'null')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (316, 'Diffs: after', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000316', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3160, 316, 'rule', 'conditions', '\"PHID-HRUL-diff0000000000000303\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3160, 316, 'differential.block', '\"After.\"')"
+  ]
+ },
+ {
+  "name": "Any of two conditions",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (317, 'Diffs: any', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 0, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000317', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3170, 317, 'differential.diff.affected', 'contains', '\"nothing\"')",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3171, 317, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3170, 317, 'differential.block', '\"Any.\"')"
+  ]
+ },
+ {
+  "name": "No acting user, no comment",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (318, 'Diffs: acting', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 0, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000318', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3180, 318, 'herald.acting-user', 'exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3180, 318, 'differential.block', '\"Acting.\"')",
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (319, 'Diffs: comment', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000319', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3190, 319, 'comment.content', 'exists', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3190, 319, 'differential.block', '\"Comment.\"')"
+  ]
+ },
+ {
+  "name": "Paths under a source control path",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/trunk/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (320, 'Diffs: trunk', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000320', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3200, 320, 'differential.diff.affected', 'regexp', '\"@^/trunk/README@\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3200, 320, 'differential.block', '\"Trunk.\"')"
+  ]
+ },
+ {
+  "name": "A personal diff rule (left to PHP)",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (321, 'Diffs: personal', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'personal', 'PHID-HRUL-diff0000000000000321', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3210, 321, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3210, 321, 'differential.block', '\"Mine.\"')"
+  ]
+ },
+ {
+  "name": "A diff rule repeating once (left to PHP)",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (322, 'Diffs: once', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'first', 'global', 'PHID-HRUL-diff0000000000000322', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3220, 322, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3220, 322, 'differential.block', '\"Once.\"')"
+  ]
+ },
+ {
+  "name": "A rule of a newer Herald",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (323, 'Diffs: future', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 99, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000323', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3230, 323, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3230, 323, 'differential.block', '\"Future.\"')"
+  ]
+ },
+ {
+  "name": "A block message which isn't a string (left to PHP)",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (324, 'Diffs: odd', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000324', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3240, 324, 'always', 'unconditionally', 'null')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3240, 324, 'differential.block', '[\"x\"]')"
+  ]
+ },
+ {
+  "name": "A broken regular expression",
+  "method": "differential.creatediff",
+  "params": {
+   "changes": [
+    {
+     "metadata": {},
+     "oldPath": "README.md",
+     "currentPath": "README.md",
+     "awayPaths": [],
+     "oldProperties": {},
+     "newProperties": {},
+     "type": 2,
+     "fileType": 1,
+     "commitHash": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+     "hunks": [
+      {
+       "oldOffset": 1,
+       "oldLength": 3,
+       "newOffset": 1,
+       "newLength": 3,
+       "addLines": 1,
+       "delLines": 1,
+       "isMissingOldNewline": false,
+       "isMissingNewNewline": false,
+       "corpus": " # Parity\n-old line\n+new line\n context\n"
+      }
+     ]
+    }
+   ],
+   "sourceMachine": "parity-laptop",
+   "sourcePath": "/home/alice/parity",
+   "branch": "HEAD",
+   "sourceControlSystem": "git",
+   "sourceControlPath": "/",
+   "sourceControlBaseRevision": "9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "creationMethod": "moz-phab-git",
+   "lintStatus": "none",
+   "unitStatus": "none",
+   "repositoryPHID": "PHID-REPO-paritygit000000"
+  },
+  "sql": [
+   "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (325, 'Diffs: broken', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'differential.diff', 1, 38, 1794600000, 1794600000, 'every', 'global', 'PHID-HRUL-diff0000000000000325', 0, NULL)",
+   "INSERT INTO phabricator_herald.herald_condition (id, ruleID, fieldName, fieldCondition, value) VALUES (3250, 325, 'differential.diff.affected', 'regexp', '\"/(/\"')",
+   "INSERT INTO phabricator_herald.herald_action (id, ruleID, action, target) VALUES (3250, 325, 'differential.block', '\"Broken.\"')"
+  ]
+ }
+]

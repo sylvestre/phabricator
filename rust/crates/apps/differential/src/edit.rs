@@ -73,6 +73,7 @@ mod dependencies;
 mod files;
 mod herald_actions;
 mod herald_fields;
+pub(crate) use herald_fields::author_projects_of as herald_author_projects;
 mod inline_state;
 mod inlines;
 mod lists;
