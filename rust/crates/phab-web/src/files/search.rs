@@ -211,6 +211,9 @@ pub(crate) async fn render<S: WebState>(
         let saved = save_from_get(state, viewer, query).await?;
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
+    if key == Some("advanced") {
+        return render_advanced(state, viewer, headers, query).await;
+    }
     if let Some(saved) = key
         .filter(|key| !matches!(*key, "advanced" | "edit") && ENGINE.builtin(Some(key)).is_none())
     {
@@ -325,13 +328,7 @@ async fn render_files<S: WebState>(
         key,
         title,
         controls,
-        crumb_actions: vec![CrumbAction {
-            name: "Upload File".to_owned(),
-            href: "/file/upload/".to_owned(),
-            icon: Some("fa-upload".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        crumb_actions: vec![upload_crumb_action()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,
@@ -579,6 +576,37 @@ async fn render_saved<S: WebState>(
     } else {
         (Vec::new(), Value::Null)
     };
+    let mut controls = saved_controls(state, viewer, &saved).await?;
+    // `$user->isLoggedIn()`: visitors get no "Save Query".
+    if let Some(last) = controls.last_mut()
+        && !viewer.is_anonymous()
+    {
+        *last = crate::search_form::save_query_button(key);
+    }
+    render_files(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (rows, result),
+        ("advanced", "Advanced Search", controls),
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            name,
+            from_request,
+            query_errors: errors,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
+}
+
+/// The search form of a saved query: the engine's fields with its values.
+async fn saved_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    saved: &crate::search_form::SavedQuery,
+) -> Result<Vec<Control>, PageError> {
     let mut controls = controls(viewer, "");
     for control in &mut controls {
         match control {
@@ -610,26 +638,84 @@ async fn render_saved<S: WebState>(
             _ => {}
         }
     }
-    // `$user->isLoggedIn()`: visitors get no "Save Query".
-    if let Some(last) = controls.last_mut()
-        && !viewer.is_anonymous()
-    {
-        *last = crate::search_form::save_query_button(key);
+    Ok(controls)
+}
+
+/// `/file/query/advanced/`: the form alone (`$run_query` is false), of the
+/// query `?query=` names, or of the empty query, which PHP saves first.
+/// The advanced search of builtin and named queries is PHP's.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let edited = crate::search_form::edited_key(query)?;
+    let key = match edited {
+        Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => {
+            if ENGINE
+                .check_saved(state, viewer, Some(&key))
+                .await?
+                .is_some()
+            {
+                return Err(PageError::Fallback("the advanced search of a named query"));
+            }
+            key
+        }
+        None => {
+            ENGINE.check_saved(state, viewer, None).await?;
+            save(state, &parameters_from_request(state, None).await?).await?
+        }
+    };
+    let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, &key).await?;
+    let mut controls = saved_controls(state, viewer, &saved).await?;
+    // The form's button is "Search" alone.
+    if let Some(last) = controls.last_mut() {
+        *last = Control::Submit {
+            value: "Search".to_owned(),
+        };
     }
-    render_files(
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        result_actions: Vec::new(),
+        key: "advanced",
+        title: "Advanced Search",
+        controls,
+        crumb_actions: vec![upload_crumb_action()],
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
         state,
         viewer,
         headers,
-        (path, &base, cursor),
-        (rows, result),
-        ("advanced", "Advanced Search", controls),
+        "/file/query/advanced/",
+        &ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
         search_page::Saved {
-            key: Some(key.to_owned()),
-            name,
-            from_request,
-            query_errors: errors,
+            advanced: true,
             ..search_page::Saved::default()
         },
     )
-    .await
+}
+
+/// The list's "Upload File" crumb action (`buildApplicationCrumbs()`).
+fn upload_crumb_action() -> CrumbAction {
+    CrumbAction {
+        name: "Upload File".to_owned(),
+        href: "/file/upload/".to_owned(),
+        icon: Some("fa-upload".to_owned()),
+        workflow: false,
+        disabled: false,
+    }
 }

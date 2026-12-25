@@ -12050,6 +12050,19 @@ async fn file_documents_dialogs_and_engines_render_in_the_phabricator_style() {
             )]
         );
     }
+    // The advanced search: the empty query, saved, and its form alone.
+    let response = get(&test_db, "/file/query/advanced/", Some(ALICE)).await;
+    let page = ok_text(response).await;
+    assert!(
+        page.contains("<title>⇪ Query: Advanced Search</title>"),
+        "{page}"
+    );
+    assert!(page.contains(">Upload File<"), "{page}");
+    let response = get(&test_db, "/file/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a builtin query"
+    );
     // Without a valid token, the editor of saved queries, or with a query
     // string: PHP's.
     let bad = [("__form__", "1"), ("__csrf__", "nope"), ("name", "x")];

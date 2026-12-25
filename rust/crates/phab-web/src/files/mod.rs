@@ -825,7 +825,7 @@ pub(crate) async fn query<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    if style == Style::Phabricator && key != "advanced" {
+    if style == Style::Phabricator {
         // The 404 of a query a logged-out visitor doesn't have is the
         // same page as for users.
         return crate::error_pages::shown_to_visitors(
