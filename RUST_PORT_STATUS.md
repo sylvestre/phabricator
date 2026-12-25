@@ -8843,3 +8843,34 @@ panel or portal: real users reach the home menu's 20 global items. The census
   public fab69 anonymous 61 / 0 / 0, `realdata-anonymous` 772 / 15 / 5; every DIFFERENT is
   D9115's. Workspace tests with MySQL 2213 passed / 0 failed (2213 announced), nginx routing ok,
   fmt and clippy clean.
+
+## 2026-12-25 (Herald's tail, second pass)
+Branch `wip/herald-tail-2`, from `rust-port` 5c29cd389d. The census is `fallback-sweep.py
+--herald` (new): first the dump's rules (27 enabled, all revision rules, 22 global and 5
+personal; 27 / 27 evaluated by Rust, before and after), then Herald's pages, forms, dialogs,
+transcripts and test console as four viewers; rust/FALLBACK_AUDIT.md has the tables.
+
+- **Diff rules** (`HeraldDifferentialDiffAdapter`) in `differential.creatediff`,
+  `differential.createrawdiff` and the web diff form, which went to PHP once any diff rule was
+  enabled: global rules repeating every time, every field of the adapter, "Block diff with
+  message" as PHP's validation error before any write, no transcript (as PHP).
+- **The rule editor**: "Another Herald rule" (H2, a real rule, is now Rust's), tags added and
+  removed, comment content; "Call webhooks", "Run build plans", "Request AI review" for global
+  rules, with webhook and build plan tokens.
+- **Disable and enable dialogs** as Phabricator-style pages.
+- **Census** (requests left to PHP, 4 viewers): 538 → 488; "a Herald condition not ported"
+  2 → 0, GET disable dialogs 48 → 0; the rest is the test console of projects, commits and
+  rules (360), other adapters' rule forms (44), transcripts' transaction views (44).
+- **Parity**: `herald-diffs.json` + `herald-diffs-alice.json` 32 / 5 / 0 (37);
+  `herald-rule-forms.json` (web) 11 / 1 / 0.
+- New: `fallback-sweep.py --herald`; page-compare's `realdata` adds `HERALD_TAIL_2_PAGES` (the
+  forms of `seed-herald-tail.py`'s rules, two dialogs).
+- Left to PHP: personal, object and non-"every" diff rules, Subversion and non-UTF-8 diffs;
+  "Add comment"; other adapters' rules, forms and test consoles; object rules.
+- **Checks** (release build of the branch's tip): full `parity-all.sh` on two fresh copies (fab73,
+  fab74): writes 1584 / 44 / 0 (1628), web-writes 2411 / 85 / 0 (2496), verdicts == scenarios.
+  page-compare on a fresh fab72: alice 861 / 5 / 4, admin 925 / 9 / 4 (H2's form and a disable
+  dialog now Rust's), common 64 / 15 / 0, after `seed-herald-tail.py` `realdata` 476 / 33 / 4
+  (the 8 new pages same); on a fresh public fab70 anonymous 61 / 0 / 0, `realdata-anonymous`
+  783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2223 passed / 0 failed
+  (2223 announced), nginx routing ok, fmt and clippy clean.
