@@ -940,3 +940,119 @@ async fn harbormaster_methods() {
     autotargets(&context).await;
     test_db.drop_databases().await;
 }
+
+/// `file.info`, `file.download` and `file.search` of files archived from
+/// build logs: a log the viewer sees grants its file (log 1, of the
+/// commit's build), a hidden one doesn't (log 2, of the hidden revision's
+/// build), which gets the files' policy exception.
+#[tokio::test]
+async fn files_of_build_logs_follow_their_logs() {
+    let mut databases = DATABASES.to_vec();
+    databases.push("file");
+    let Some(test_db) = TestDatabase::create(&databases).await else {
+        return;
+    };
+    test_db.execute(&SEED.replace("TOKEN", TOKEN)).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-1', 'log-2', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key1xxxxxxxxxxxxxxxx', '{}', 'k', 'no-one', 0, 0, NULL, 0), \
+             (7, 'PHID-FILE-7', 'log-1', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key7xxxxxxxxxxxxxxxx', '{}', 'k', 'no-one', 0, 0, NULL, 0); \
+             INSERT INTO `{ns}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (1, 'a log', 1, 1); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attachmentMode, \
+               dateCreated, dateModified) VALUES \
+             ('PHID-HMCL-2', 'PHID-FILE-1', 'attach', 1, 1), \
+             ('PHID-HMCL-1', 'PHID-FILE-7', 'attach', 1, 1)",
+        )
+        .await;
+    let context = Context {
+        database: test_db.database().clone(),
+        config: config(),
+        hostname: "web1".to_owned(),
+    };
+    let call = |method: &'static str, params: Value| {
+        let context = &context;
+        async move {
+            let mut registry = Registry::default();
+            phab_app_files::register(&mut registry);
+            phab_app_harbormaster::register(&mut registry);
+            let mut params = params;
+            params["__conduit__"] = json!({"token": TOKEN});
+            let body: String = form_urlencoded::Serializer::new(String::new())
+                .append_pair("params", &params.to_string())
+                .finish();
+            let http = HttpRequest {
+                body,
+                ..HttpRequest::default()
+            };
+            call::dispatch(
+                context,
+                &registry,
+                method,
+                &http,
+                Mode::Shadow,
+                1_700_000_000,
+            )
+            .await
+            .response
+        }
+    };
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = call("file.info", json!({"phid": "PHID-FILE-7"})).await
+    else {
+        panic!("file.info of a visible log's file");
+    };
+    assert_eq!(result["name"], "log-1");
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = call("file.download", json!({"phid": "PHID-FILE-7"})).await
+    else {
+        panic!("file.download of a visible log's file");
+    };
+    assert_eq!(result, json!("YSBsb2c="));
+    let Response::Envelope(Envelope {
+        result,
+        error_code: None,
+        ..
+    }) = call(
+        "file.search",
+        json!({"constraints": {"phids": ["PHID-FILE-1", "PHID-FILE-7"]}}),
+    )
+    .await
+    else {
+        panic!("file.search of logs' files");
+    };
+    let found: Vec<&Value> = result["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| &file["phid"])
+        .collect();
+    assert_eq!(found, [&json!("PHID-FILE-7")]);
+    for method in ["file.info", "file.download"] {
+        let Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) = call(method, json!({"phid": "PHID-FILE-1"})).await
+        else {
+            panic!("{method} of a hidden log's file");
+        };
+        assert_eq!(code, "ERR-CONDUIT-CORE");
+        assert!(
+            info.starts_with("[You Shall Not Pass: Restricted File] (Can View)"),
+            "{info}"
+        );
+    }
+    test_db.drop_databases().await;
+}

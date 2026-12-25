@@ -428,13 +428,11 @@ async fn error_pages_render_in_both_styles() {
         page.contains("<h1>You Shall Not Pass: Restricted Project</h1>"),
         "{page}"
     );
-    // Ajax requests without a workflow get PHP's Ajax error, Quicksand
-    // requests PHP's answer: both go to PHP.
+    // Ajax requests without a workflow get PHP's Ajax error, the
+    // exception's message; Quicksand requests PHP's answer.
     let response = get(&test_db, "/project/view/3/?__ajax__=true", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "policy exceptions of Ajax requests (an Ajax error)"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(ajax_error(response).await, PROJECT_3_ERROR);
     let response = get(&test_db, "/project/view/3/?__quicksand__=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "Quicksand requests");
 
@@ -625,6 +623,21 @@ fn without_csrf_tokens(page: &str) -> String {
 
 /// The dialog of an Ajax answer (`{"dialog": ...}`), which lists the
 /// resources it required.
+/// The Ajax error of the policy exception of project 3, which alice
+/// can't see (`PhabricatorAjaxRequestExceptionHandler`).
+const PROJECT_3_ERROR: &str = "{\"code\":\"PhabricatorPolicyException\",\"info\":\"[You Shall \
+     Not Pass: Restricted Project] (Can View) You do not have permission to view this object. // \
+     By default, no one can take this action. Members of a project can always view it.\"}";
+
+/// The `error` of an Ajax answer without payload, as JSON.
+async fn ajax_error(response: Response) -> String {
+    let body = text(response).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(body.strip_prefix("for (;;);").expect("a shielded answer")).unwrap();
+    assert!(answer["payload"].is_null(), "{answer}");
+    answer["error"].to_string()
+}
+
 async fn ajax_dialog(response: Response) -> String {
     let body = text(response).await;
     let answer: serde_json::Value =
@@ -744,10 +757,8 @@ async fn error_pages_of_forms_and_workflows_render_in_the_phabricator_style() {
     // An Ajax request without a workflow gets PHP's Ajax error.
     let ajax = [("__ajax__", "true"), ("__metablock__", "4")];
     let response = post(&test_db, path, &ajax, Some(&token)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "policy exceptions of Ajax requests (an Ajax error)"
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(ajax_error(response).await, PROJECT_3_ERROR);
     test_db.drop_databases().await;
 }
 
@@ -11907,4 +11918,112 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
     }
     test_db.drop_databases().await;
+}
+
+/// Files in the Phabricator style: the documents of a file alice can't
+/// see get the policy exception (its Ajax error without a workflow, its
+/// page otherwise), the upload dialog is a page outside a workflow, and
+/// the file page shows the JSON and Remarkup engines.
+#[tokio::test]
+async fn file_documents_dialogs_and_engines_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let json_text = r#"{"a": [1, "x"]}"#;
+    let remarkup_text = "**bold** text";
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (901, 'secret', 1, 1), (902, '{json_text}', 1, 1), \
+             (903, '{remarkup_text}', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (901, 'PHID-FILE-hidden', 'secret.txt', 'text/plain', 6, 'blob', 'raw', '901', 1, \
+               1, '{BOB_PHID}', 'hiddenxxxxxxxxxxxxxx', '{{}}', 'k', 'no-one', 0, 0, NULL, 1), \
+             (902, 'PHID-FILE-json', 'a.json', 'text/plain', {json_len}, 'blob', 'raw', '902', \
+               1, 1, '{ALICE_PHID}', 'jsonxxxxxxxxxxxxxxxx', '{{}}', 'k', 'users', 0, 0, NULL, 1), \
+             (903, 'PHID-FILE-remarkup', 'b.txt', 'text/plain', {remarkup_len}, 'blob', 'raw', \
+               '903', 1, 1, '{ALICE_PHID}', 'remarkupxxxxxxxxxxxx', '{{}}', 'k', 'users', 0, 0, \
+               NULL, 1)",
+            json_len = json_text.len(),
+            remarkup_len = remarkup_text.len(),
+        ))
+        .await;
+
+    // A document of the hidden file, as PHP's file page loads it.
+    let path = "/file/document/hexdump/PHID-FILE-hidden/";
+    let ajax = [("__ajax__", "true"), ("__metablock__", "3")];
+    let response = post(&test_db, path, &ajax, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        ajax_error(response).await,
+        "{\"code\":\"PhabricatorPolicyException\",\"info\":\"[You Shall Not Pass: Restricted \
+         File] (Can View) You do not have permission to view this object. // By default, no \
+         one can take this action. The user who uploaded a file can always view and edit it. \
+         Files attached to objects are visible to users who can view those objects. Thumbnails \
+         are visible only to users who can view the original file.\"}"
+    );
+    let response = get(&test_db, path, Some(ALICE)).await;
+    let page = ok_text(response).await;
+    assert!(
+        page.contains("<title>You Shall Not Pass: Restricted File</title>"),
+        "{page}"
+    );
+
+    // The upload dialog as a page.
+    let response = get(&test_db, "/file/uploaddialog/single/", Some(ALICE)).await;
+    let page = ok_text(response).await;
+    for expected in [
+        "<title>File</title>",
+        r#"<form action="/file/uploaddialog/single/" method="POST""#,
+        "Upload File",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let response = get(&test_db, "/file/uploaddialog/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the upload dialog's page");
+    // Its post without a file: the dialog again, with its error.
+    let token = alice_csrf_token(&test_db).await;
+    let form = [
+        ("__form__", "1"),
+        ("__dialog__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    let response = post(&test_db, "/file/uploaddialog/", &form, None).await;
+    let page = ok_text(response).await;
+    assert!(page.contains("You must choose a file to upload."), "{page}");
+
+    // The JSON and Remarkup engines of the file page.
+    let response = get(&test_db, "/file/view/902/json/", Some(ALICE)).await;
+    let page = ok_text(response).await;
+    assert!(page.contains("document-engine-text"), "{page}");
+    assert!(page.contains("&quot;x&quot;"), "{page}");
+    let response = get(&test_db, "/file/view/903/remarkup/", Some(ALICE)).await;
+    let page = ok_text(response).await;
+    assert!(
+        page.contains(
+            "<div class=\"document-engine-remarkup\"><div class=\"phabricator-remarkup\">\
+             <p><strong>bold</strong> text</p></div></div>"
+        ),
+        "{page}"
+    );
+    // Text which isn't JSON: PHP's message.
+    let response = get(&test_db, "/file/view/903/json/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "JSON documents PHP formats with a message"
+    );
+    test_db.drop_databases().await;
+}
+
+/// The text of an answer which must be Rust's page.
+async fn ok_text(response: Response) -> String {
+    let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(status, StatusCode::OK, "{reason:?}");
+    text(response).await
 }
