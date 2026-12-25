@@ -230,16 +230,24 @@ fn edge_changes(transaction: &Transaction) -> Result<(Vec<Phid>, Vec<Phid>), Uns
     Ok((added, removed))
 }
 
-/// The edge type of a `core:edge` transaction (`head()` of the metadata).
+/// The edge type of a `core:edge` transaction: PHP reads
+/// `head($this->getMetadata('edge:type'))`, and Lisk's getter ignores its
+/// argument, so this is the first metadata value. Only a first key
+/// `edge:type` holding a number (or digits) is read; anything else is
+/// `None`, which titles leave to PHP.
 fn edge_type(transaction: &Transaction) -> Option<i64> {
-    let value = transaction.metadata_value("edge:type")?;
-    let value = match value {
-        Value::Array(items) => items.first()?,
-        other => other,
+    let Value::Object(metadata) = &transaction.metadata else {
+        return None;
     };
+    let (key, value) = metadata.iter().next()?;
+    if key != "edge:type" {
+        return None;
+    }
     match value {
         Value::Number(number) => number.as_i64(),
-        Value::String(text) => text.parse().ok(),
+        Value::String(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
+            text.parse().ok()
+        }
         _ => None,
     }
 }
@@ -491,8 +499,20 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
         })),
         "core:create" | "core:view-policy" | "core:edit-policy" | "core:join-policy"
         | "core:subscribers" | "core:edge" | "core:mfa" => core_title(transaction),
-        // Icons, colors and slugs read configuration; the description is a
-        // custom field.
+        // The description field's `getApplicationTransactionTitleForFeed()`
+        // (`PhabricatorStandardCustomFieldRemarkup`).
+        "core:customfield"
+            if transaction
+                .metadata_value("customfield:key")
+                .and_then(Value::as_str)
+                == Some(crate::feed::PROJECT_DESCRIPTION) =>
+        {
+            Ok(Some(pht(
+                "%s edited %s on %s.",
+                &[author, text("Description"), object],
+            )))
+        }
+        // Icons, colors and slugs read configuration.
         _ => Err(Unsupported(
             "feed title of this project transaction type is not ported",
         )),
@@ -1109,6 +1129,24 @@ mod tests {
                 json!({"edge:type": "13"})
             )),
             "[PHID-USER-alice] removed a member for [PHID-PROJ-1]: [PHID-USER-bob]."
+        );
+        assert_eq!(
+            text_of(project(
+                "core:customfield",
+                json!("a"),
+                json!("b"),
+                json!({"customfield:key": "std:project:internal:description"})
+            )),
+            "[PHID-USER-alice] edited Description on [PHID-PROJ-1]."
+        );
+        assert!(
+            project(
+                "core:customfield",
+                json!("a"),
+                json!("b"),
+                json!({"customfield:key": "user:other"})
+            )
+            .is_err()
         );
         assert!(project("project:icon", json!("a"), json!("b"), json!({})).is_err());
     }

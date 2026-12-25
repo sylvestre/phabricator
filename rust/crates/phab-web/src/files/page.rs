@@ -39,7 +39,8 @@ use super::search::{ENGINE, FILES};
 use super::{APPLICATION, load_visible};
 use crate::diff_html::escape;
 use crate::error::PageError;
-use crate::harbormaster::{PhuiTimeline, Scope, TimelineTitle, method_error};
+use crate::harbormaster::{Scope, method_error};
+use crate::herald::rule_page::{Piece, PieceTimeline};
 use crate::hovercard::Handle;
 use crate::object_curtain::{self, ObjectCurtain};
 use crate::phui::Resources;
@@ -50,13 +51,14 @@ use crate::phui::views::{Action, Button, Crumb, Header, ObjectBox, Tag, property
 use crate::state::WebState;
 use crate::viewer::WebUser;
 
-/// `getTitle()` of the file's transactions Rust renders: the name and the
-/// alternate text (`PhabricatorFileNameTransaction`,
-/// `PhabricatorFileAltTextTransaction`); the others, comments (refused by
-/// [`PhuiTimeline`]) and files made by the edit form go to PHP.
+/// `getTitle()` and `getIcon()` of the file's transactions Rust renders:
+/// the name and the alternate text (`PhabricatorFileNameTransaction`,
+/// `PhabricatorFileAltTextTransaction`) and subscribers; the others,
+/// comments (refused by [`PieceTimeline`]) and files made by the edit form
+/// go to PHP.
 fn title(
     transaction: &phab_app_harbormaster::web::Transaction,
-) -> Result<Option<TimelineTitle>, PageError> {
+) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError> {
     if transaction.metadata_flag("core.create") {
         return Err(PageError::Fallback("files created by their edit form"));
     }
@@ -89,14 +91,26 @@ fn title(
             value(old)?,
             value(new)?
         ),
+        "core:subscribers" => {
+            let (icon, pieces) = crate::herald::rule_page::subscribers_title(transaction)?;
+            return Ok((icon, None, pieces));
+        }
         _ => return Err(PageError::Fallback("a file transaction not ported")),
     };
-    Ok(Some(TimelineTitle {
-        text,
-        icon: "fa-pencil",
-        color: None,
-        discard_object: false,
-    }))
+    Ok((
+        "fa-pencil",
+        None,
+        vec![
+            Piece::Link(transaction.author_phid.clone()),
+            Piece::Html(text),
+        ],
+    ))
+}
+
+/// The file's transactions aren't hidden: those `shouldHide()` hides are
+/// the edit form's, which [`title()`] leaves to PHP.
+fn never_hidden(_: &phab_app_harbormaster::web::Transaction) -> bool {
+    false
 }
 
 /// `getPolicy(CAN_VIEW)` of a file, and the icon and short name the
@@ -371,8 +385,14 @@ pub(crate) async fn older_events<S: WebState>(
     )
     .await?;
     let scope = Scope::new(state, viewer);
-    let timeline =
-        PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), title).await?;
+    let timeline = PieceTimeline::load_page(
+        state,
+        (&scope, viewer),
+        (&transactions, cursor),
+        never_hidden,
+        title,
+    )
+    .await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     timeline.render_older(resources, &chrome, phid, quote)
 }
@@ -419,7 +439,14 @@ pub(crate) async fn render<S: WebState>(
     )
     .await?;
     let scope = Scope::new(state, viewer);
-    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, title).await?;
+    let timeline = PieceTimeline::load_page(
+        state,
+        (&scope, viewer),
+        (&transactions, None),
+        never_hidden,
+        title,
+    )
+    .await?;
     let attachments = load_attachments(state, viewer, &file).await?;
     let storage = Storage::load(database, phid.as_str())
         .await

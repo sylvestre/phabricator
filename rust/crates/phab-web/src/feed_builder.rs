@@ -55,8 +55,12 @@ use crate::viewer::WebUser;
 /// like PHP: their modular type (or `PhabricatorApplicationTransaction`)
 /// renders the author and the revision, in that order, after
 /// `DifferentialTransaction::getTitleForFeed()` rendered and discarded
-/// them.
-const REVISION_TITLES: [&str; 19] = [
+/// them. A retitle's values, an edge's handle list
+/// (`PhabricatorApplicationTransaction::renderHandleList()`) and the
+/// reviewers' lists (a `PHUIHandleListView`, which `pht()` renders as it
+/// formats the title, after the links before it) render after the author
+/// and the revision too, in argument order.
+const REVISION_TITLES: [&str; 24] = [
     "differential:update",
     "differential.revision.summary",
     "differential.revision.testplan",
@@ -76,6 +80,11 @@ const REVISION_TITLES: [&str; 19] = [
     "core:comment",
     "core:subscribers",
     "harbormaster:buildable",
+    "differential.revision.title",
+    "differential.revision.reviewers",
+    "core:edge",
+    "core:view-policy",
+    "core:edit-policy",
 ];
 
 /// `PhabricatorRepositoryIdentityPHIDType`.
@@ -122,6 +131,10 @@ pub(crate) struct TitlePlan {
     /// The order the title's hovercard links (handles and handle lists)
     /// render in, as positions among them; empty for their order.
     order: Vec<usize>,
+    /// Whether the handle lists are `PHUIHandleListView`s (modular types'
+    /// `renderHandleList()`), inline: a `<span>` with an empty class around
+    /// the links.
+    list_views: bool,
 }
 
 /// A story, ready to render.
@@ -185,8 +198,9 @@ struct Loaded {
     stories: Vec<VisibleStory>,
     /// The ones it shows, one more with a pager.
     visible: Vec<VisibleStory>,
-    /// The objects of every story PHP loads which the viewer can see.
-    objects: Vec<Phid>,
+    /// Each round of raw rows PHP loads (`loadPage()`): the objects of
+    /// its stories which the viewer can see, and its stories' keys.
+    rounds: Vec<(Vec<Phid>, Vec<u64>)>,
 }
 
 /// `PhabricatorPolicyAwareQuery::execute()` on `PhabricatorFeedQuery`:
@@ -201,7 +215,7 @@ async fn query<S: WebState>(
     let need = query.limit + usize::from(query.pager);
     let mut loaded = Vec::new();
     let mut visible = Vec::new();
-    let mut objects = Vec::new();
+    let mut rounds = Vec::new();
     let backward = query.after.is_none() && query.before.is_some();
     let mut after = query.after.or(query.before);
     let mut seen = 0;
@@ -240,7 +254,7 @@ async fn query<S: WebState>(
             StoryError::Unsupported(_) => PageError::Fallback("feed stories Rust can't load"),
             other => crate::feed::page_error(other),
         })?;
-        objects.extend(stories.objects);
+        let objects = stories.objects;
         let mut round: Vec<(bool, VisibleStory)> = stories
             .visible
             .into_iter()
@@ -251,12 +265,15 @@ async fn query<S: WebState>(
         if !backward {
             round.reverse();
         }
+        let mut keys = Vec::with_capacity(round.len());
         for (shown, story) in round {
             if shown && visible.len() < need {
                 visible.push(story.clone());
             }
+            keys.push(story.row.chronological_key);
             loaded.push(story);
         }
+        rounds.push((objects, keys));
         if visible.len() >= need || exhausted || after.is_none() {
             break;
         }
@@ -270,7 +287,7 @@ async fn query<S: WebState>(
     Ok(Loaded {
         stories: loaded,
         visible,
-        objects,
+        rounds,
     })
 }
 
@@ -409,11 +426,13 @@ impl TitlePlan {
         } else {
             Vec::new()
         };
+        let list_views = primary.transaction_type == "differential.revision.reviewers";
         let title_plan = Self {
             discarded,
             title,
             plain,
             order,
+            list_views,
         };
         let ordered =
             title_plan.order.is_empty() || title_plan.order.len() == title_plan.linked().len();
@@ -537,7 +556,7 @@ pub(crate) async fn load<S: WebState>(
     let Loaded {
         stories: loaded,
         mut visible,
-        objects,
+        rounds,
     } = query(state, viewer, &feed_query).await?;
     let has_more = visible.len() > feed_query.limit;
     if has_more && feed_query.after.is_none() && feed_query.before.is_some() {
@@ -606,28 +625,34 @@ pub(crate) async fn load<S: WebState>(
 
     // `setProjectPHIDs()`: the projects of revisions and commits
     // (`PhabricatorProjectInterface`), newest edge first. PHP loads the
-    // edges of every story it loads, shown or not, which orders the edges
-    // of the same second.
-    let mut tagged: Vec<Phid> = objects
-        .into_iter()
-        .filter(|object| matches!(object.phid_type(), PhidType::REVISION | PhidType::COMMIT))
-        .collect();
-    tagged.sort();
-    tagged.dedup();
-    let edges = phab_db::edges::load_edges(
-        database,
-        &tagged,
-        &[phab_db::edges::OBJECT_HAS_PROJECT],
-        None,
-    )
-    .await?;
-    let mut projects: HashMap<Phid, Vec<Phid>> = HashMap::new();
-    for edge in edges {
-        let list = projects.entry(edge.src).or_default();
-        if !list.contains(&edge.dst) {
-            list.push(edge.dst.clone());
+    // edges of every round of stories it loads, shown or not, with a query
+    // per round, whose plan orders the edges of the same second.
+    let mut round_of: HashMap<u64, usize> = HashMap::new();
+    let mut projects: Vec<HashMap<Phid, Vec<Phid>>> = Vec::with_capacity(rounds.len());
+    for (objects, keys) in rounds {
+        let mut tagged: Vec<Phid> = objects
+            .into_iter()
+            .filter(|object| matches!(object.phid_type(), PhidType::REVISION | PhidType::COMMIT))
+            .collect();
+        tagged.sort();
+        tagged.dedup();
+        let edges = phab_db::edges::load_edges(
+            database,
+            &tagged,
+            &[phab_db::edges::OBJECT_HAS_PROJECT],
+            None,
+        )
+        .await?;
+        let mut round: HashMap<Phid, Vec<Phid>> = HashMap::new();
+        for edge in edges {
+            let list = round.entry(edge.src).or_default();
+            if !list.contains(&edge.dst) {
+                list.push(edge.dst.clone());
+            }
+            phids.push(edge.dst);
         }
-        phids.push(edge.dst);
+        round_of.extend(keys.into_iter().map(|key| (key, projects.len())));
+        projects.push(round);
     }
 
     let authors: Vec<Phid> = drafts
@@ -648,7 +673,11 @@ pub(crate) async fn load<S: WebState>(
             epoch,
             title,
             bodies,
-            tags: projects.get(&story.object).cloned().unwrap_or_default(),
+            tags: round_of
+                .get(&story.row.chronological_key)
+                .and_then(|&round| projects[round].get(&story.object))
+                .cloned()
+                .unwrap_or_default(),
             actor,
             app_icon,
         });
@@ -1020,7 +1049,7 @@ impl StoryHandles {
         &self,
         resources: &mut Resources,
         part: &Part,
-        plain: &[Phid],
+        (plain, list_views): (&[Phid], bool),
     ) -> Result<String, PageError> {
         let value = |text: &str| {
             format!(
@@ -1031,13 +1060,18 @@ impl StoryHandles {
         Ok(match part {
             Part::Text(text) => crate::diff_html::escape(text),
             Part::Handle(phid) => self.link(resources, phid, !plain.contains(phid))?,
-            // `renderHandleList()`: links separated by commas.
+            // `renderHandleList()`: links separated by commas, in an inline
+            // `PHUIHandleListView` for modular types.
             Part::HandleList(list) => {
                 let mut links = Vec::with_capacity(list.len());
                 for phid in list {
                     links.push(self.link(resources, phid, true)?);
                 }
-                links.join(", ")
+                if list_views {
+                    format!("<span class=\"\">{}</span>", links.join(", "))
+                } else {
+                    links.join(", ")
+                }
             }
             Part::Value(text) => value(text),
             Part::Capability(capability) => value(
@@ -1071,13 +1105,19 @@ impl StoryHandles {
         let mut rendered: Vec<Option<String>> = vec![None; plan.title.len()];
         for slot in order {
             let index = linked[slot];
-            rendered[index] = Some(self.part(resources, &plan.title[index], &plan.plain)?);
+            rendered[index] = Some(self.part(
+                resources,
+                &plan.title[index],
+                (&plan.plain, plan.list_views),
+            )?);
         }
         let mut html = String::new();
         for (part, done) in plan.title.iter().zip(rendered) {
             match done {
                 Some(done) => html.push_str(&done),
-                None => html.push_str(&self.part(resources, part, &plan.plain)?),
+                None => {
+                    html.push_str(&self.part(resources, part, (&plan.plain, plan.list_views))?);
+                }
             }
         }
         Ok(html)
@@ -1404,6 +1444,52 @@ mod tests {
         );
         // Other transactions of applications aren't ported.
         primary.transaction_type = "core:edit-policy".to_owned();
+        assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
+    }
+
+    #[test]
+    fn retitles_and_project_edges_render_after_the_discarded_links() {
+        let handles = StoryHandles::from_handles(HashMap::from([
+            handle("PHID-USER-bob000000000001", "bob", "/p/bob/", true),
+            handle("PHID-DREV-one000000000001", "D1: One", "/D1", false),
+            handle("PHID-PROJ-one000000000001", "One", "/tag/one/", false),
+        ]));
+        let mut primary = transaction(
+            "PHID-DREV-one000000000001",
+            "differential.revision.title",
+            serde_json::json!("New"),
+            serde_json::json!({}),
+        );
+        primary.old_value = serde_json::json!("Old <b>");
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert_eq!(metas(&html), vec![2, 3], "{html}");
+        assert!(
+            html.ends_with(concat!(
+                r#"</a> from <span class="phui-timeline-value">Old &lt;b&gt;</span> to "#,
+                r#"<span class="phui-timeline-value">New</span>."#
+            )),
+            "{html}"
+        );
+
+        let mut primary = transaction(
+            "PHID-DREV-one000000000001",
+            "core:edge",
+            serde_json::json!(["PHID-PROJ-one000000000001"]),
+            serde_json::json!({"edge:type": 41, "core.groupID": "x"}),
+        );
+        primary.old_value = serde_json::json!([]);
+        let plan = TitlePlan::new(&primary.object_phid, &primary).unwrap();
+        let mut resources = Resources::new(0);
+        let html = handles.render_title(&mut resources, &plan).unwrap();
+        assert_eq!(metas(&html), vec![2, 3, 4], "{html}");
+        assert!(
+            html.contains("</a> added a project to <a href=\"/D1\""),
+            "{html}"
+        );
+        // PHP reads the edge type from the first metadata value.
+        primary.metadata = serde_json::json!({"core.groupID": "x", "edge:type": 41});
         assert_eq!(TitlePlan::new(&primary.object_phid, &primary), None);
     }
 }

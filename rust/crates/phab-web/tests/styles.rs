@@ -1622,7 +1622,7 @@ async fn the_feed_renders_in_both_styles() {
             "UPDATE `{ns}_differential`.differential_transaction_comment \
              SET content = 'Plain words.'; \
              UPDATE `{ns}_differential`.differential_transaction \
-             SET transactionType = 'differential.revision.reviewers' \
+             SET transactionType = 'differential.revision.repository' \
              WHERE phid = 'PHID-XACT-DREV-update001'",
         )
         .await;
@@ -1909,6 +1909,10 @@ async fn user_profiles_render_in_both_styles() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the home page in each style, then the menu's Home item"
+)]
 async fn the_home_page_renders_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;
@@ -1944,6 +1948,19 @@ async fn the_home_page_renders_in_both_styles() {
         page.contains(r#"<body class="device-desktop phui-theme-blindigo">"#),
         "{page}"
     );
+    // The "Home" item's own page draws the same content, its item
+    // selected, without the home page's class.
+    let response = get(&test_db, "/home/menu/view/home.dashboard/", Some(ALICE)).await;
+    let status = response.status();
+    let page = text(response).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for expected in [
+        r#"<body class="device-desktop phui-theme-blindigo">"#,
+        r#"phui-list-item-selected"><a href="/home/menu/view/home.dashboard/""#,
+        r#"<span class="phui-header-header">Recent Activity</span>"#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
     let response = get(&test_db, "/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
 
@@ -3754,7 +3771,8 @@ async fn herald_rules_render_in_both_styles() {
     )
     .await;
     for (path, reason) in [
-        ("/H3", "a Herald rule transaction not ported"),
+        // "updated subscribers...", which only previews show.
+        ("/H3", "an unusual subscribers transaction"),
         ("/H4", "an object Herald rule"),
         ("/H5", "flagged objects"),
         ("/H1?__x=1", "query parameters"),
@@ -5037,6 +5055,9 @@ async fn file_pages_render_in_both_styles() {
              ('PHID-XACT-FILE-r', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
                '{ALICE_PHID}', NULL, 0, 'file:alt', '\"a & b\"', '\"\"', \
                '{{\"source\":\"web\"}}', '{{}}', 3, 3), \
+             ('PHID-XACT-FILE-s', '{ALICE_PHID}', 'PHID-FILE-source', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:subscribers', '[]', '[\"{ALICE_PHID}\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', 4, 4), \
              ('PHID-XACT-FILE-c', '{ALICE_PHID}', 'PHID-FILE-blob', 'public', \
                '{ALICE_PHID}', NULL, 0, 'core:create', 'null', 'true', '{{\"source\":\"web\"}}', \
                '{{\"core.create\":true}}', 1, 1), \
@@ -5060,6 +5081,8 @@ async fn file_pages_render_in_both_styles() {
          b</span>.",
         " removed the alternate text for this file (was <span class=\"phui-timeline-value\">a \
          &amp; b</span>).",
+        " added a subscriber: <a href=\"/p/alice/\" class=\"phui-handle phui-link-person\" \
+         data-sigil=\"hovercard\"",
     ] {
         assert!(page.contains(title), "{title}: {page}");
     }

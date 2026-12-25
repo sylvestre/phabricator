@@ -23,6 +23,7 @@ use phab_app_harbormaster::web::{Transaction, TransactionTable};
 use phab_app_herald::engine::{ActionRecord, Condition};
 use phab_app_herald::web::{self as herald, RuleFilter, RuleRow};
 use phab_core::{Phid, PhidType};
+use phab_db::edges;
 use phab_db::phpser::Value as Php;
 use serde_json::{Value, json};
 
@@ -237,7 +238,7 @@ pub(crate) enum Piece {
 pub(crate) fn should_hide(transaction: &Transaction) -> bool {
     let is_create = transaction.metadata_flag("core.create");
     if !is_create {
-        return false;
+        return hidden_edge(transaction);
     }
     if transaction.transaction_type != "core:create" {
         let empty = match &transaction.old_value {
@@ -252,13 +253,136 @@ pub(crate) fn should_hide(transaction: &Transaction) -> bool {
             return true;
         }
     }
-    transaction.metadata_flag("core.default")
+    transaction.metadata_flag("core.default") || hidden_edge(transaction)
+}
+
+/// The edges `shouldHide()` always hides: mentions of other objects and
+/// mutes (`PhabricatorMutedEdgeType`, `PhabricatorMutedByEdgeType`).
+/// "Mentioned by" depends on the viewer's handle of the mentioning
+/// object: it isn't hidden here, and the titles leave it to PHP.
+fn hidden_edge(transaction: &Transaction) -> bool {
+    if transaction.transaction_type != "core:edge" || transaction.comment_phid.is_some() {
+        return false;
+    }
+    // `switch` compares loosely: digits match the constants too.
+    let edge_type = match transaction.metadata.get("edge:type") {
+        Some(Value::Number(number)) => number.as_i64(),
+        Some(Value::String(text))
+            if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            text.parse().ok()
+        }
+        _ => None,
+    };
+    matches!(
+        edge_type,
+        Some(edges::OBJECT_MENTIONS_OBJECT | edges::MUTED | edges::MUTED_BY)
+    )
+}
+
+/// The PHIDs of a list value (`core:subscribers`): a list of strings, or
+/// `None`.
+fn value_phids(value: &Value) -> Option<Vec<Phid>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|item| item.as_str().map(Phid::new))
+        .collect()
+}
+
+/// `getTitle()` and `getIcon()` of `core:subscribers`
+/// (`PhabricatorApplicationTransaction`): the author, then the subscribers
+/// added and removed as `SubscriptionListStringBuilder` lists them (every
+/// one when there are at most four, which is all Rust renders).
+pub(crate) fn subscribers_title(
+    transaction: &Transaction,
+) -> Result<(&'static str, Vec<Piece>), PageError> {
+    let unusual = || PageError::Fallback("an unusual subscribers transaction");
+    let old = value_phids(&transaction.old_value).ok_or_else(unusual)?;
+    let new = value_phids(&transaction.new_value).ok_or_else(unusual)?;
+    let added: Vec<Phid> = new
+        .iter()
+        .filter(|phid| !old.contains(phid))
+        .cloned()
+        .collect();
+    let removed: Vec<Phid> = old
+        .iter()
+        .filter(|phid| !new.contains(phid))
+        .cloned()
+        .collect();
+    if added.len() > 4 || removed.len() > 4 {
+        return Err(PageError::Fallback("more than four subscribers in a title"));
+    }
+    let text = |html: &str| Piece::Html(html.to_owned());
+    let plural = |count: usize, one: &'static str, many: &'static str| {
+        text(if count == 1 { one } else { many })
+    };
+    let links = |phids: &[Phid]| {
+        let mut pieces = Vec::new();
+        for (at, phid) in phids.iter().enumerate() {
+            if at > 0 {
+                pieces.push(text(", "));
+            }
+            pieces.push(Piece::Link(phid.clone()));
+        }
+        pieces
+    };
+    let mut pieces = vec![Piece::Link(transaction.author_phid.clone())];
+    let icon = match (added.is_empty(), removed.is_empty()) {
+        (false, false) => {
+            pieces.push(text(" edited subscribers, added: "));
+            pieces.extend(links(&added));
+            pieces.push(text("; removed: "));
+            pieces.extend(links(&removed));
+            pieces.push(text("."));
+            "fa-user"
+        }
+        (false, true) => {
+            pieces.push(plural(
+                added.len(),
+                " added a subscriber: ",
+                " added subscribers: ",
+            ));
+            pieces.extend(links(&added));
+            pieces.push(text("."));
+            "fa-user-plus"
+        }
+        (true, false) => {
+            pieces.push(plural(
+                removed.len(),
+                " removed a subscriber: ",
+                " removed subscribers: ",
+            ));
+            pieces.extend(links(&removed));
+            pieces.push(text("."));
+            "fa-user-times"
+        }
+        // "updated subscribers...", which only previews show.
+        (true, true) => return Err(unusual()),
+    };
+    Ok((icon, pieces))
+}
+
+/// The handles a timeline's titles link to.
+pub(crate) fn linked_phids(groups: &[Vec<Shown<'_>>]) -> Vec<Phid> {
+    groups
+        .iter()
+        .flatten()
+        .flat_map(|item| &item.pieces)
+        .filter_map(|piece| match piece {
+            Piece::Link(phid) => Some(phid.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// `getTitle()` of the rule's transactions (`HeraldRuleTransactionType`
 /// and `PhabricatorCoreCreateTransaction`), with the "(Show Details)" link
 /// of edits.
-fn title(transaction: &Transaction, object: &Phid) -> Result<Vec<Piece>, PageError> {
+fn title(
+    transaction: &Transaction,
+    object: &Phid,
+) -> Result<(&'static str, Vec<Piece>), PageError> {
     let author = Piece::Link(transaction.author_phid.clone());
     let text = |html: &str| Piece::Html(html.to_owned());
     // `renderValue()`: `null` renders as an empty value.
@@ -272,38 +396,42 @@ fn title(transaction: &Transaction, object: &Phid) -> Result<Vec<Piece>, PageErr
         ))),
         _ => Err(PageError::Fallback("an unusual Herald rule transaction")),
     };
-    Ok(match transaction.transaction_type.as_str() {
-        "core:create" => vec![
-            author,
-            Piece::Discard(object.clone()),
-            text(" created this object."),
-        ],
-        "herald:name" => vec![
-            author,
-            text(" renamed this rule from "),
-            value(&transaction.old_value)?,
-            text(" to "),
-            value(&transaction.new_value)?,
-            text("."),
-        ],
-        "herald:disable" => vec![
-            author,
-            text(if phab_core::php::is_truthy(&transaction.new_value) {
-                " disabled this rule."
-            } else {
-                " enabled this rule."
-            }),
-        ],
-        "herald:edit" => vec![
-            author,
-            text(" edited this rule."),
-            Piece::Html(format!(
-                " <a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
-                escape(transaction.phid.as_str())
-            )),
-        ],
-        _ => return Err(PageError::Fallback("a Herald rule transaction not ported")),
-    })
+    Ok((
+        "fa-pencil",
+        match transaction.transaction_type.as_str() {
+            "core:create" => vec![
+                author,
+                Piece::Discard(object.clone()),
+                text(" created this object."),
+            ],
+            "herald:name" => vec![
+                author,
+                text(" renamed this rule from "),
+                value(&transaction.old_value)?,
+                text(" to "),
+                value(&transaction.new_value)?,
+                text("."),
+            ],
+            "herald:disable" => vec![
+                author,
+                text(if phab_core::php::is_truthy(&transaction.new_value) {
+                    " disabled this rule."
+                } else {
+                    " enabled this rule."
+                }),
+            ],
+            "herald:edit" => vec![
+                author,
+                text(" edited this rule."),
+                Piece::Html(format!(
+                    " <a href=\"/transactions/detail/{}/\" data-sigil=\"workflow\">(Show Details)</a>",
+                    escape(transaction.phid.as_str())
+                )),
+            ],
+            "core:subscribers" => return subscribers_title(transaction),
+            _ => return Err(PageError::Fallback("a Herald rule transaction not ported")),
+        },
+    ))
 }
 
 /// A transaction of the timeline with its title and icon.
@@ -376,9 +504,152 @@ async fn load_timeline<'a, S: WebState>(
     }
     let (page, next) = page_at(visible, cursor);
     let groups = shown_groups(page, should_hide, |transaction| {
-        Ok(("fa-pencil", None, title(transaction, object)?))
+        let (icon, pieces) = title(transaction, object)?;
+        Ok((icon, None, pieces))
     })?;
     Ok((groups, next))
+}
+
+/// A timeline whose titles are [`Piece`]s, as [`crate::harbormaster::PhuiTimeline`]
+/// loads and renders its own: the transactions the viewer sees, a page of
+/// them at the cursor, titled, grouped, with the handles their titles link
+/// to and their authors' images.
+pub(crate) struct PieceTimeline<'a> {
+    groups: Vec<Vec<Shown<'a>>>,
+    handles: PageHandles,
+    images: HashMap<Phid, (String, String)>,
+    /// The next page's cursor, when the timeline is longer than a page.
+    next_page: Option<i64>,
+}
+
+impl<'a> PieceTimeline<'a> {
+    /// The page the cursor names (the newest without one), as
+    /// `/transactions/showolder/` loads it: the cursor must be a
+    /// transaction of the object the viewer sees (PHP fails otherwise).
+    pub(crate) async fn load_page<S: WebState>(
+        state: &S,
+        (scope, viewer): (&Scope, &WebUser),
+        (transactions, cursor): (&'a [Transaction], Option<TimelineCursor>),
+        hide: fn(&Transaction) -> bool,
+        title: impl Fn(
+            &Transaction,
+        ) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError>,
+    ) -> Result<Self, PageError> {
+        if state.config().truthy("phabricator.developer-mode") {
+            return Err(PageError::Fallback("developer mode's titles"));
+        }
+        let subjects: Vec<_> = transactions.iter().map(Transaction::subject).collect();
+        let visible = phab_app_differential::storage::visible_subjects(
+            state.database(),
+            state.config(),
+            &scope.viewer(),
+            &subjects,
+            state.now(),
+        )
+        .await
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+        let visible: Vec<&Transaction> = transactions
+            .iter()
+            .zip(visible)
+            .filter_map(|(transaction, visible)| visible.then_some(transaction))
+            .collect();
+        if let Some(cursor) = cursor
+            && !visible
+                .iter()
+                .any(|transaction| transaction.id == cursor.id())
+        {
+            return Err(PageError::Fallback("a cursor outside the timeline"));
+        }
+        let (page, next_page) = page_at(visible, cursor);
+        let groups = shown_groups(page, hide, title)?;
+        let mut authors: Vec<Phid> = groups
+            .iter()
+            .flatten()
+            .map(|item| item.transaction.author_phid.clone())
+            .collect();
+        authors.sort();
+        authors.dedup();
+        let mut phids = authors.clone();
+        phids.extend(linked_phids(&groups));
+        let handles = PageHandles::load(state, viewer, &phids).await?;
+        let images = author_images(state, &authors).await?;
+        Ok(Self {
+            groups,
+            handles,
+            images,
+            next_page,
+        })
+    }
+
+    /// The timeline, with `setShouldTerminate()` as given; a page with a
+    /// comment form (which doesn't terminate) quotes into it, which this
+    /// doesn't name: such a long timeline is PHP's.
+    pub(crate) fn render_terminated(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        terminate: bool,
+    ) -> Result<String, PageError> {
+        let older = match self.next_page {
+            Some(_) if !terminate => {
+                return Err(PageError::Fallback("a long timeline with a comment form"));
+            }
+            Some(next) => Some(timeline::older_href(object.as_str(), next, (None, None))),
+            None => None,
+        };
+        let events = build_events(resources, &self.handles, &self.groups, &self.images)?;
+        Ok(timeline::render_paged(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+            &json!([]),
+            terminate,
+        ))
+    }
+
+    /// The timeline of a page with a comment form (which doesn't
+    /// terminate), whose link to older transactions names the form's
+    /// quote target and the object's monogram.
+    pub(crate) fn render_quoted(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        quote: (&str, &str),
+    ) -> Result<String, PageError> {
+        let older = self.next_page.map(|next| {
+            timeline::older_href(object.as_str(), next, (Some(quote.0), Some(quote.1)))
+        });
+        let events = build_events(resources, &self.handles, &self.groups, &self.images)?;
+        Ok(timeline::render_paged(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+            &json!([]),
+            false,
+        ))
+    }
+
+    /// The events as `/transactions/showolder/` answers them, with the
+    /// link to the next page, which keeps the request's quote target.
+    pub(crate) fn render_older(
+        &self,
+        resources: &mut Resources,
+        chrome: &Chrome,
+        object: &Phid,
+        quote: (Option<&str>, Option<&str>),
+    ) -> Result<String, PageError> {
+        let older = self
+            .next_page
+            .map(|next| timeline::older_href(object.as_str(), next, quote));
+        let events = build_events(resources, &self.handles, &self.groups, &self.images)?;
+        Ok(timeline::render_older(
+            resources,
+            chrome,
+            (&events, older.as_deref()),
+        ))
+    }
 }
 
 /// `executeWithCursorPager()` of a timeline (`buildTransactionTimeline()`,
@@ -744,7 +1015,9 @@ pub(crate) async fn older_events<S: WebState>(
         .collect::<HashSet<Phid>>()
         .into_iter()
         .collect();
-    let handles = PageHandles::load(state, viewer, &authors).await?;
+    let mut phids = authors.clone();
+    phids.extend(linked_phids(&groups));
+    let handles = PageHandles::load(state, viewer, &phids).await?;
     let author_images = author_images(state, &authors).await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
     let events = build_events(resources, &handles, &groups, &author_images)?;
@@ -823,6 +1096,7 @@ pub(crate) async fn render<S: WebState>(
         .map(|item| item.transaction.author_phid.clone())
         .collect();
     phids.extend(authors.iter().cloned());
+    phids.extend(linked_phids(&groups));
     let handles = super::page_handles(state, viewer, &phids).await?;
     let author_list: Vec<Phid> = authors.into_iter().collect();
     let author_images = author_images(state, &author_list).await?;
@@ -1055,7 +1329,7 @@ mod tests {
     #[test]
     fn titles_render_values() {
         let object = Phid::new("PHID-HRUL-test000000000001");
-        let pieces = title(
+        let (_, pieces) = title(
             &transaction("herald:name", json!("<a>"), json!("b"), json!({})),
             &object,
         )

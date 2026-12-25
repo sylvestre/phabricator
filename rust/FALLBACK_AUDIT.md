@@ -791,6 +791,36 @@ What stays PHP's, and why:
 - `feed.for_email` without `lando.url`: install configuration (production has it).
 - Story types this fork never writes (the legacy `PhabricatorFeedStory*` classes) and comments on commits in the worker.
 
+## Feed and notifications 2 (`wip/feed-tail-2`)
+
+From `rust-port` c9d7051941, on fresh copies of the dump. The dump alone leaves little to the feed: `fallback-sweep.py --feed --unread 15` asks 938 URLs (3,752 requests) and 21 fall back (77 requests: `feed.for_email` without `lando.url` 12, the `html` views 4, project tokens the viewer can't see 3, a cursor the viewer can't load 2), and `--dashboards` 3 of 192 (applications not ported, `/home/menu/view/3/`). What reaches PHP comes from what users write afterwards, so the census was run again after each kind of writes:
+
+| After | Census | Before (URLs / requests) | After (URLs / requests) |
+|---|---|---|---|
+| `seed-herald-tail.py` (D50 retitled, projects added by Herald, a comment) | `--dashboards` | 5 / 14: feed stories Rust can't render 2 / 8 (`/`, `/home/`), `/home/menu/view/3/` 1 / 4, applications 2 / 2 | 2 / 2 (applications; `/home/menu/view/3/` is `wip/dashboards-tail-2`'s Home item after the merge) |
+| the same, plus `seed-harbormaster-tail.py` and `seed-wide-dashboards.php` | `--dashboards` | 65 / 243: query panels 54 / 216, saved queries 8 / 24, applications 2, form tokens 1 | 53 / 195 on this branch alone (its notification panels, replaced at the merge by `wip/dashboards-tail-2`'s, which also ported the Herald, identity and portal panels) |
+| `--search-actions` (alice subscribes to every file and Herald rule) | `/F*`, `/H*` | 149 / 592 ("a file transaction not ported", "a Herald rule transaction not ported") | 0 / 0 |
+| `--projects` (descriptions edited from a browser, renames, members, policies) | `--feed` | 443 / 1,733: feed stories Rust can't load 379 / 1,477 (`/`, `/feed/`, story pages, project feeds and profiles), feed visibility not ported 50 / 191 (`feed.query`), the dump's 14 | 19 / 73 (the dump's) |
+| `--differential` (every revision action, by four users) | `--feed` | 202 / 773: feed stories Rust can't render 161 / 611 (reviewer changes), notification titles 3 / 9, the dump's 38 / 153 | 40 / 153: `feed.for_email` without `lando.url` 31 / 124 (more pages), the `html` views 4 / 16, project tokens 3 / 9, a cursor 2 / 4 |
+
+Ported:
+
+1. **Revision stories' titles** (`feed_builder::REVISION_TITLES`): retitles (`differential.revision.title`, from nothing too), reviewer changes (`differential.revision.reviewers`: the lists are an inline `PHUIHandleListView`, a `<span class="">` around the links, rendered as `pht()` formats the title), project and other edges (`core:edge`, `renderHandleList()`), view and edit policies, after the links `DifferentialTransaction::getTitleForFeed()` renders and throws away (hovercard metadata in PHP's order). PHP reads the edge type as the first metadata value (`head()`): Rust reads it only when the first key is `edge:type`, and leaves other orders to PHP.
+2. **Project descriptions** (`core:customfield` of `std:project:internal:description`): `shouldHide()` as other transactions (the remarkup field keeps `shouldHideInApplicationTransactions()`'s default), "%s edited Description on %s." (`PhabricatorStandardCustomFieldRemarkup`), in pages, the notification menu and `feed.query`'s text; fields from `projects.custom-field-definitions` stay PHP's.
+3. **Subscribers in file and Herald rule timelines** (`herald::rule_page::subscribers_title`, `PieceTimeline`): `core:subscribers` as `SubscriptionListStringBuilder` writes it (every subscriber up to four, "added a subscriber", "removed subscribers", "edited subscribers, added: …; removed: …."), handles loaded with the viewer; the hidden edges (mentions, mutes) hidden as PHP hides them. More than four subscribers ("and N others", a dialog link) stay PHP's.
+4. **Story tags** (bug): PHP loads the projects of each round of raw rows with a query of its own; Rust merged the rounds into one query, whose plan ordered edges of the same second differently (`bmo-core-security, Frontend Reviewers, secure-revision` for PHP's `…, secure-revision, Frontend Reviewers`). Now one query per round.
+
+Evidence: `parity/web-writes/feed-tail-2-alice.json` (52 scenarios: `/feed/`, `/` and the notification menu with a story changed to each new title, secret projects among edges, edge metadata out of order, project descriptions on `/feed/`, a story page and a project profile, `/home/menu/view/3/`, H3 and F1 with subscribers added, removed, both, five, and a mute), `parity/writes/feed-tail-2-text-alice.json` (10 `feed.query` calls, `text` and `data`, results compared); page-compare of the 149 file and rule pages, of the 163 pages the `--differential` writes sent to PHP, and of the dashboards and home pages after the seeds, as alice and admin: all same.
+
+Checks (release build of 586d78cc0e; later commits change only tests, scripts and docs): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1560 / 41 / 0 (1601), web-writes 2445 / 91 / 0 (2536), verdicts == scenarios. A first run had one DIFFERENT in `herald-actions` ("Herald tags D50 while the edit tags it too", the publish task's data, a path this branch does not touch) while page-compare ran on another copy; that corpus was 48 / 48 same three times on a fresh copy, and the whole second run is clean. page-compare on a fresh fab67: alice 861 / 5 / 4, admin 923 / 11 / 4, common 64 / 15 / 0, then `seed-herald-tail.py` and realdata 474 / 32 / 4 (8 pages more, all same); on fab68 after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2222 passed / 0 failed (2222 announced), nginx routing ok, fmt and clippy clean.
+
+What stays PHP's, and why:
+
+- The `html` views, `feed.for_email` without `lando.url`, project tokens the viewer can't see, cursors on hidden stories: as after `wip/feed-tail`.
+- Edge metadata whose first key isn't `edge:type` (PHP reads another value as the type) and titles with more than four subscribers (a dialog link Rust doesn't write).
+- Project custom fields other than the description (none on Mozilla's install), Harbormaster story titles (`wip/harbormaster-tail-2`'s area).
+- `/feed/transactions/` (no page links it; it merges every application's transactions, whose titles Rust has for few types): not ported. This fork has no `/notification/individual/` (Aphlict was removed).
+
 ## Projects' tail: what users do on projects (`wip/projects-tail`)
 
 From `rust-port` 5c8997635b. The 125 project sites are guards; what decides is what the real projects make users reach. The dump holds 38 projects (Mozilla's review groups, `secure-revision` and four BMO security groups): no subproject, milestone, space, subtype, custom field, workboard or project picture, icons `project` and `group`, colors `blue` and `red`, three projects visible only to `secure-revision`'s members, timelines with their creation, policies, icons, colors, members and descriptions only. So the "subprojects and milestones", "subtypes", "spaces" and "custom fields" guards are never reached by real data, and Mozilla's install doesn't use workboards (the fork removed them).

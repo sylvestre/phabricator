@@ -1347,3 +1347,26 @@ Relecture indépendante de `git diff 5c29cd389d...d55c80ac05 -- rust/crates rust
 - **Action de revue IA** : seulement enregistrée par cette branche ; son déclenchement est le code existant, une tâche du worker (pas de requête sortante dans la requête), règles globales seulement.
 - **Faible (corrigé)** : le chemin de base `sourceControlPath` était pris tel quel s'il commençait par `/`, là où PHP le passe par `parse_url()` : `//hôte/secret` y devient une autorité (chemin `/secret`), un hôte refusé vide la base, les caractères de contrôle deviennent `_` ; une règle ancrée sur les chemins pouvait donc laisser passer ce que PHP bloque. Ces chemins vont désormais à PHP.
 - **Notes (comme PHP)** : une règle personnelle peut enregistrer les nouvelles actions (seul le formulaire les cache), mais elles ne s'appliquent jamais (`wrong-rule-type` chez les deux) ; les cibles webhook et plan de build ne sont pas vérifiées à l'enregistrement, ni chez PHP (`willSaveActionValue`).
+
+## Ajouts du 25 décembre, deuxième passe sur le fil (`wip/feed-tail-2`)
+
+Fichiers : `rust/crates/apps/differential/src/{feed,title}.rs`, `rust/crates/phab-web/src/{feed_builder,files/page,herald/rule_page}.rs` (l'élément Accueil et les panneaux de notifications de la branche ont été abandonnés à la fusion au profit de ceux de `wip/dashboards-tail-2`) ; corpus `parity/web-writes/feed-tail-2-alice.json`, `parity/writes/feed-tail-2-text-alice.json`. Aucune écriture nouvelle : uniquement des lectures.
+
+- **Récits du fil** : les récits passent toujours par `story::load_visible()` avec le lecteur (politique de l'objet, puis `shouldHideForFeed()`) ; les titres nouveaux (changement de titre, relecteurs, arêtes, politiques, description de projet) ne nomment que des poignées chargées avec le lecteur : un projet secret parmi les arêtes ou un relecteur invisible est rendu comme PHP le rend (nom restreint), sans fuite du nom. La visibilité de la description de projet est celle de `shouldHide()` ; les autres champs personnalisés de projet restent à PHP (`Unknown`), donc aucun récit n'est montré que PHP cacherait. Le type d'arête n'est lu que si la première clé des métadonnées est `edge:type` (comme le `head()` de PHP) : sinon PHP, ce qui évite de montrer une arête de mention que PHP cacherait, ou l'inverse.
+- **Étiquettes des récits** : une requête par tournée de lignes, comme PHP ; seul l'ordre change, pas l'ensemble des projets (toujours filtré à l'affichage comme avant).
+- **Abonnés dans les chronologies de fichiers et de règles Herald** : poignées chargées avec le lecteur ; les arêtes cachées par PHP (mentions, sourdines) restent cachées ; au-delà de quatre abonnés, PHP (lien de dialogue). La chronologie elle-même garde les contrôles de la page (fichier ou règle visible, curseur `before` vérifié).
+- Visiteurs déconnectés d'une installation publique : comportement inchangé (vérifié par les listes `anonymous` et `realdata-anonymous`).
+
+Pas de question ouverte.
+
+## Relecture de `wip/feed-tail-2` (2026-12-25)
+
+Relecture indépendante de `git diff f4cab270f3...f13109f0c3 -- rust/crates rust/bins rust/nginx` : rien, ni grave, ni moyen, ni faible ; Rust fait comme PHP ou le renvoie.
+
+- **Visibilité des histoires** : toujours `story::load_visible()` pour le lecteur ; seul le regroupement des étiquettes de projets change (une requête d'arêtes par tournée, clé chronologique unique). Histoires de description de projet par `should_hide()` comme PHP ; les autres champs personnalisés à PHP.
+- **Noms des titres** : utilisateurs et projets par `hovercard::load_handles` (projets filtrés), révisions par `visible_revisions`, commits par `load_visible_by_phids` ; un PHID absent (projet caché relecteur ou cible d'arête, révision cachée, paquet) renvoie à PHP, qui écrit « Restricted … ». `feed.query` en texte nomme les objets cachés « Restricted X » comme PHP.
+- **Titres de changement de politique** : « changed the visibility/edit policy for %s. », sans nom de politique, comme le `getTitleForFeed` de PHP.
+- **Arêtes** : trois types seulement ont un titre (projet, membre, relecteur), les autres (révisions parentes et enfants compris) à PHP ; le type lu comme PHP pour le titre (`head()`) et pour le masquage (`getMetadataValue()`).
+- **Abonnés des fichiers et règles** : noms par les handles de page (projet caché « Restricted Project » avec le cadenas, comme PHP ; utilisateurs désactivés, absents, paquets, objets inexistants, plus de quatre abonnés à PHP) ; mentions et sourdines masquées comme `shouldHide()`.
+- **Description de projet** : seul le titre, jamais le remarkup du champ, comme `getBodyForFeed()` par défaut.
+- **Notifications** : seulement celles du lecteur (chemin inchangé). **Échappement** : textes et valeurs échappés, noms par `handle_link`/`restricted_link`, fragments HTML statiques.
