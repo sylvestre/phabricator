@@ -1,0 +1,152 @@
+[
+ {
+  "name": "feed.query as text with a project description edited",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data with a project description edited",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text with a project description set at creation",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = 'null', newValue = '\"First\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.create\": true, \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data with a project description set at creation",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = 'null', newValue = '\"First\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.create\": true, \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text with another project custom field",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"user:custom\", \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data with another project custom field",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "filterPHIDs": [
+    "PHID-PROJ-p6qiftdtlp2zlk57us6k"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"user:custom\", \"core.groupID\": \"g\"}' WHERE id = 114"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text with reviewers added",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "filterPHIDs": [
+    "PHID-DREV-boitadqdq2dnumf5rwvy"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"blocking\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data with reviewers added",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "filterPHIDs": [
+    "PHID-DREV-boitadqdq2dnumf5rwvy"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.reviewers', oldValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\"}', newValue = '{\"PHID-USER-gjsswwcaxvzc2p3qhkkk\": \"added\", \"PHID-USER-fif5kbialmk5jf3cg56r\": \"added\", \"PHID-USER-kt4yrzahq5gfksa6ubo5\": \"blocking\"}', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text with a retitled revision",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "filterPHIDs": [
+    "PHID-DREV-boitadqdq2dnumf5rwvy"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = '\"Old <b>title</b>\"', newValue = '\"New\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data with a retitled revision",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "filterPHIDs": [
+    "PHID-DREV-boitadqdq2dnumf5rwvy"
+   ],
+   "limit": 20
+  },
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction SET transactionType = 'differential.revision.title', oldValue = '\"Old <b>title</b>\"', newValue = '\"New\"', metadata = '{\"core.groupID\": \"feedtail2group0000000000000000\"}' WHERE id = 1185"
+  ],
+  "result": true
+ }
+]

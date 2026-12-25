@@ -55,12 +55,12 @@ use crate::viewer::WebUser;
 /// like PHP: their modular type (or `PhabricatorApplicationTransaction`)
 /// renders the author and the revision, in that order, after
 /// `DifferentialTransaction::getTitleForFeed()` rendered and discarded
-/// them. A retitle's values and an edge's handle list
-/// (`PhabricatorApplicationTransaction::renderHandleList()`) render after
-/// the author and the revision too, in argument order; the reviewers'
-/// lists are a `PHUIHandleListView`, which renders later, as the page
-/// does: PHP's.
-const REVISION_TITLES: [&str; 23] = [
+/// them. A retitle's values, an edge's handle list
+/// (`PhabricatorApplicationTransaction::renderHandleList()`) and the
+/// reviewers' lists (a `PHUIHandleListView`, which `pht()` renders as it
+/// formats the title, after the links before it) render after the author
+/// and the revision too, in argument order.
+const REVISION_TITLES: [&str; 24] = [
     "differential:update",
     "differential.revision.summary",
     "differential.revision.testplan",
@@ -81,6 +81,7 @@ const REVISION_TITLES: [&str; 23] = [
     "core:subscribers",
     "harbormaster:buildable",
     "differential.revision.title",
+    "differential.revision.reviewers",
     "core:edge",
     "core:view-policy",
     "core:edit-policy",
@@ -130,6 +131,10 @@ pub(crate) struct TitlePlan {
     /// The order the title's hovercard links (handles and handle lists)
     /// render in, as positions among them; empty for their order.
     order: Vec<usize>,
+    /// Whether the handle lists are `PHUIHandleListView`s (modular types'
+    /// `renderHandleList()`), inline: a `<span>` with an empty class around
+    /// the links.
+    list_views: bool,
 }
 
 /// A story, ready to render.
@@ -417,11 +422,13 @@ impl TitlePlan {
         } else {
             Vec::new()
         };
+        let list_views = primary.transaction_type == "differential.revision.reviewers";
         let title_plan = Self {
             discarded,
             title,
             plain,
             order,
+            list_views,
         };
         let ordered =
             title_plan.order.is_empty() || title_plan.order.len() == title_plan.linked().len();
@@ -1028,7 +1035,7 @@ impl StoryHandles {
         &self,
         resources: &mut Resources,
         part: &Part,
-        plain: &[Phid],
+        (plain, list_views): (&[Phid], bool),
     ) -> Result<String, PageError> {
         let value = |text: &str| {
             format!(
@@ -1039,13 +1046,18 @@ impl StoryHandles {
         Ok(match part {
             Part::Text(text) => crate::diff_html::escape(text),
             Part::Handle(phid) => self.link(resources, phid, !plain.contains(phid))?,
-            // `renderHandleList()`: links separated by commas.
+            // `renderHandleList()`: links separated by commas, in an inline
+            // `PHUIHandleListView` for modular types.
             Part::HandleList(list) => {
                 let mut links = Vec::with_capacity(list.len());
                 for phid in list {
                     links.push(self.link(resources, phid, true)?);
                 }
-                links.join(", ")
+                if list_views {
+                    format!("<span class=\"\">{}</span>", links.join(", "))
+                } else {
+                    links.join(", ")
+                }
             }
             Part::Value(text) => value(text),
             Part::Capability(capability) => value(
@@ -1079,13 +1091,19 @@ impl StoryHandles {
         let mut rendered: Vec<Option<String>> = vec![None; plan.title.len()];
         for slot in order {
             let index = linked[slot];
-            rendered[index] = Some(self.part(resources, &plan.title[index], &plan.plain)?);
+            rendered[index] = Some(self.part(
+                resources,
+                &plan.title[index],
+                (&plan.plain, plan.list_views),
+            )?);
         }
         let mut html = String::new();
         for (part, done) in plan.title.iter().zip(rendered) {
             match done {
                 Some(done) => html.push_str(&done),
-                None => html.push_str(&self.part(resources, part, &plan.plain)?),
+                None => {
+                    html.push_str(&self.part(resources, part, (&plan.plain, plan.list_views))?)
+                }
             }
         }
         Ok(html)

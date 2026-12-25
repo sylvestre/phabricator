@@ -272,6 +272,9 @@ pub fn audit_feed_visibility(
     }
 }
 
+/// The custom field key of a project's description.
+pub const PROJECT_DESCRIPTION: &str = "std:project:internal:description";
+
 /// `shouldHideForFeed()` of a `PhabricatorProjectTransaction`, given its
 /// comment if the viewer can see it: no modular type of projects hides
 /// itself, and `shouldHide()` hides the silenced edges.
@@ -286,7 +289,18 @@ pub fn project_feed_visibility(
         TYPE_EDGE if edge_type(transaction) == Some(edges::PROJECT_SILENCED) => {
             FeedVisibility::Hidden
         }
-        // The description and the other fields of projects.
+        // The description (`PhabricatorStandardCustomFieldRemarkup`, which
+        // keeps `shouldHideInApplicationTransactions()`'s default) is hidden
+        // as other transactions are; fields configured by
+        // `projects.custom-field-definitions` aren't ported.
+        "core:customfield"
+            if transaction
+                .metadata_value("customfield:key")
+                .and_then(Value::as_str)
+                == Some(PROJECT_DESCRIPTION) =>
+        {
+            should_hide(transaction, comment)
+        }
         "core:customfield" => FeedVisibility::Unknown,
         _ => should_hide(transaction, comment),
     }
@@ -448,6 +462,26 @@ mod tests {
         assert_eq!(
             project_feed_visibility(&field, None),
             FeedVisibility::Unknown
+        );
+        let description = |old: Value, metadata: Value| {
+            project_feed_visibility(
+                &transaction("core:customfield", old, json!("x"), metadata),
+                None,
+            )
+        };
+        assert_eq!(
+            description(
+                json!("old"),
+                json!({"customfield:key": PROJECT_DESCRIPTION})
+            ),
+            FeedVisibility::Visible
+        );
+        assert_eq!(
+            description(
+                json!(null),
+                json!({"customfield:key": PROJECT_DESCRIPTION, "core.create": true})
+            ),
+            FeedVisibility::Hidden
         );
     }
 

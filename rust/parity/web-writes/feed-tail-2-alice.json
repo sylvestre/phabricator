@@ -320,6 +320,102 @@
   }
  },
  {
+  "name": "feed tail 2 (alice): /feed/ with a project description edited",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New <b>text</b>\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/7714659476409760030/ with a project description edited",
+  "path": "/feed/7714659476409760030/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New <b>text</b>\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /project/profile/38/ with a project description edited",
+  "path": "/project/profile/38/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New <b>text</b>\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a project description set at creation",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = 'null', newValue = '\"First\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.create\": true, \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/7714659476409760030/ with a project description set at creation",
+  "path": "/feed/7714659476409760030/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = 'null', newValue = '\"First\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.create\": true, \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /project/profile/38/ with a project description set at creation",
+  "path": "/project/profile/38/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = 'null', newValue = '\"First\"', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.create\": true, \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with a project description cleared",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = 'null', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/7714659476409760030/ with a project description cleared",
+  "path": "/feed/7714659476409760030/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = 'null', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /project/profile/38/ with a project description cleared",
+  "path": "/project/profile/38/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = 'null', metadata = '{\"customfield:key\": \"std:project:internal:description\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/ with another project custom field",
+  "path": "/feed/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"user:custom\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /feed/7714659476409760030/ with another project custom field",
+  "path": "/feed/7714659476409760030/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"user:custom\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
+  "name": "feed tail 2 (alice): /project/profile/38/ with another project custom field",
+  "path": "/project/profile/38/",
+  "method": "GET",
+  "sql": [
+   "UPDATE phabricator_project.project_transaction SET transactionType = 'core:customfield', oldValue = '\"Old\"', newValue = '\"New\"', metadata = '{\"customfield:key\": \"user:custom\", \"core.groupID\": \"feedtail2proj\"}' WHERE id = 114"
+  ]
+ },
+ {
   "name": "feed tail 2 (alice): /home/menu/view/3/, the home menu's Home item",
   "path": "/home/menu/view/3/",
   "method": "GET"

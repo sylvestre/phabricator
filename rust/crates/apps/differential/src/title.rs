@@ -499,8 +499,20 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
         })),
         "core:create" | "core:view-policy" | "core:edit-policy" | "core:join-policy"
         | "core:subscribers" | "core:edge" | "core:mfa" => core_title(transaction),
-        // Icons, colors and slugs read configuration; the description is a
-        // custom field.
+        // The description field's `getApplicationTransactionTitleForFeed()`
+        // (`PhabricatorStandardCustomFieldRemarkup`).
+        "core:customfield"
+            if transaction
+                .metadata_value("customfield:key")
+                .and_then(Value::as_str)
+                == Some(crate::feed::PROJECT_DESCRIPTION) =>
+        {
+            Ok(Some(pht(
+                "%s edited %s on %s.",
+                &[author, text("Description"), object],
+            )))
+        }
+        // Icons, colors and slugs read configuration.
         _ => Err(Unsupported(
             "feed title of this project transaction type is not ported",
         )),
@@ -1117,6 +1129,24 @@ mod tests {
                 json!({"edge:type": "13"})
             )),
             "[PHID-USER-alice] removed a member for [PHID-PROJ-1]: [PHID-USER-bob]."
+        );
+        assert_eq!(
+            text_of(project(
+                "core:customfield",
+                json!("a"),
+                json!("b"),
+                json!({"customfield:key": "std:project:internal:description"})
+            )),
+            "[PHID-USER-alice] edited Description on [PHID-PROJ-1]."
+        );
+        assert!(
+            project(
+                "core:customfield",
+                json!("a"),
+                json!("b"),
+                json!({"customfield:key": "user:other"})
+            )
+            .is_err()
         );
         assert!(project("project:icon", json!("a"), json!("b"), json!({})).is_err());
     }
