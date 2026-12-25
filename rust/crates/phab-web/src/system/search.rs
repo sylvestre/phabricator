@@ -795,6 +795,7 @@ async fn handle_phabricator<S: WebState>(
                 uri: names.uri.clone(),
                 closed: names.closed,
                 is_user: false,
+                availability: crate::hovercard::Availability::Full,
             },
             false,
         )

@@ -130,7 +130,7 @@ fn names_unported_objects(text: &str) -> bool {
 /// for the Phabricator style, or a fallback for what Rust's engine draws
 /// otherwise: references to objects that exist (PHP draws tags with
 /// hovercards), code blocks (Pygments), images, icons and embeds, and
-/// mentions of users PHP marks with a dot. Mentions render as PHP's tags;
+/// mentions of users who are away (PHP's red or orange dot). Mentions render as PHP's tags;
 /// their hovercards are numbered marks ([`phab_remarkup::storage::META_MARK`])
 /// for the caller to replace with the metadata IDs.
 pub(crate) async fn render_phui<S: WebState>(
@@ -392,6 +392,41 @@ pub(crate) async fn render_phui_marked_in<S: WebState>(
     render_phui_in(state, viewer, texts, (early, code), (config, context)).await
 }
 
+/// A text panel's one-off has the panel as its engine's context object,
+/// which [`mark_exiled_users()`] doesn't check: mentions of disabled users
+/// there stay PHP's (as before `wip/shared-tail-2`), and the panel refuses
+/// mentions when its policy isn't one every user meets.
+async fn refuse_disabled_mentions<S: WebState>(
+    state: &S,
+    config: &phab_remarkup::Config,
+    texts: &[&str],
+) -> Result<(), PageError> {
+    let engine = phab_remarkup::phabricator::engine(config.clone());
+    let names: Vec<String> = texts
+        .iter()
+        .flat_map(|text| {
+            engine
+                .prepare(text.as_bytes(), Mode::Html)
+                .mentioned_usernames()
+        })
+        .filter_map(|name| String::from_utf8(name).ok())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if phab_auth::user::load_users_by_username(state.database(), &names)
+        .await?
+        .iter()
+        .any(|user| user.is_disabled)
+    {
+        return Err(PageError::Fallback(
+            "mentions of disabled users in a context",
+        ));
+    }
+    Ok(())
+}
+
 /// [`render_phui()`] of a README, with the `diffusion-readme` ruleset:
 /// without preserved line breaks, and with the headers' anchors.
 pub(crate) async fn render_phui_readme<S: WebState>(
@@ -424,23 +459,7 @@ pub(crate) async fn render_phui_oneoff<S: WebState>(
         preserve_linebreaks: false,
         ..phab_app_differential::markup::engine_config(state.config())
     };
-    let mentioned = phab_remarkup::phabricator::engine(config.clone())
-        .prepare(text.as_bytes(), Mode::Html)
-        .mentioned_usernames();
-    let names: Vec<String> = mentioned
-        .into_iter()
-        .filter_map(|name| String::from_utf8(name).ok())
-        .collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    if phab_auth::user::load_users_by_username(state.database(), &names)
-        .await?
-        .iter()
-        .any(|user| user.is_disabled)
-    {
-        return Err(PageError::Fallback(
-            "mentions of disabled users in a context",
-        ));
-    }
+    refuse_disabled_mentions(state, &config, &[text]).await?;
     let fragment = format!(
         "{}:oneoff",
         phab_core::hash::digest_for_index(text.as_bytes())
@@ -567,16 +586,13 @@ async fn render_phui_in<S: WebState>(
         .values()
         .map(|user| Phid::new(user.phid.as_str()))
         .collect();
-    let users = phab_auth::user::load_users_by_phid(state.database(), &mentioned).await?;
-    if users
-        .iter()
-        .any(|user| !user.is_disabled && (!user.is_approved || !user.is_email_verified))
-        || phab_auth::user::any_away(state.database(), &mentioned, state.now()).await?
-            != Some(false)
-    {
-        return Err(PageError::Fallback("mentions of users PHP marks"));
+    // Disabled users and users who can't be reached have their dots
+    // (`MentionedUser`); users who are away are PHP's.
+    if phab_auth::user::any_away(state.database(), &mentioned, state.now()).await? != Some(false) {
+        return Err(PageError::Fallback("mentions of users who are away"));
     }
     if let Some(revision) = context {
+        let users = phab_auth::user::load_users_by_phid(state.database(), &mentioned).await?;
         mark_exiled_users(state, revision, &users, &mut resolved).await?;
     }
     let mut finished: Vec<Markup> = prepared
@@ -1425,6 +1441,9 @@ async fn resolve_users<S: WebState>(
                 phid: user.phid.as_str().to_owned(),
                 user_name: user.user_name.clone().into_bytes(),
                 is_disabled: user.is_disabled,
+                // `!isResponsive()`: the address counts whatever
+                // `auth.require-email-verification` says.
+                is_unresponsive: !user.is_approved || !user.is_email_verified,
                 can_view_context: true,
             },
         );

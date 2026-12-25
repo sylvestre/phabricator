@@ -118,26 +118,7 @@ async fn transactions<S: WebState>(
 
 /// A user's token in a tokenizer's value (`getWireFormat()`).
 fn user_token(user: &phab_auth::User) -> Value {
-    let name = if user.real_name.is_empty() {
-        user.user_name.clone()
-    } else {
-        format!("{} ({})", user.user_name, user.real_name)
-    };
-    json!([
-        null,
-        null,
-        user.phid.as_str(),
-        null,
-        name,
-        null,
-        null,
-        null,
-        "fa-user",
-        null,
-        null,
-        "blue",
-        "object"
-    ])
+    crate::object_curtain::user_token(user)
 }
 
 /// An audit action of the comment form (`PhabricatorApplyEditField`).
@@ -203,6 +184,7 @@ fn commit_handle(context: &Context, commit: &Commit) -> Handle {
         uri: context.repository.commit_uri(&commit.identifier),
         closed: false,
         is_user: false,
+        availability: crate::hovercard::Availability::Full,
     }
 }
 
@@ -373,6 +355,7 @@ async fn load<S: WebState>(
                 uri: handle.uri.clone().unwrap_or_default(),
                 closed: handle.closed,
                 is_user: false,
+                availability: crate::hovercard::Availability::Full,
             })
         }
         _ => return Err(PageError::Fallback("commits with several revisions")),

@@ -9051,3 +9051,31 @@ by what moz-phab, reviewers and the revision pages still send to PHP.
   changeset page same, comparisons left to PHP; on a fresh public fab74: anonymous 61 / 0 / 0,
   realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2229
   passed / 0 failed of 2229 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (Shared rendering, second pass: users who can't be reached)
+Branch `wip/shared-tail-2`, from `rust-port` 76f4edf1aa. The top real-use fallback `wip/people-tail-2`
+left in Shared code: the shared handle loader sent to PHP every page naming a disabled, unapproved
+or unverified user. The dump has none: `seed-shared-tail-2.py` (new) disables bob, unapproves carol
+and unverifies dave; rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copy, alice, admin, emilio and valentin): unseeded, Shared reasons are 624 of
+  13,440 requests falling back (`/search/handle/` of other objects 472, the edit engine's
+  configuration pages 141, a few probes). Seeded, before: "users who can't be reached" 5,227
+  requests on 1,049 URLs (default 3,537, `--feed` 896, `--people` 311, `--search` 483), mentions
+  PHP marks 22, tokens of users Rust can't describe 32; after: none of them.
+- **Ported**: user handles' availability as `PhabricatorPeopleUserPHIDType::loadHandles()` sets it
+  (`disabled`, `no-email`) and `renderLink()` draws it (`handle-availability-*`, the bullet), for
+  every page through the shared loader; disabled users' and archived projects' tokens
+  (`TYPE_DISABLED`), unapproved and unverified users' plain tokens, disabled blocking reviewers'
+  function tokens; the violet dot of mentions of users who can't be reached; manual user links
+  which ignored the state (dashboards' authors, menu owners, the commit graph, identities, Conduit
+  logs) and a disabled user's profile menu picture item.
+- **After the independent review**: "no-email" kept as PHP's `isResponsive()` (the address counts whatever the configuration); exiled mentions on revisions are `wip/differential-tail-3`'s (merged in); texts with another context object are PHP's when they mention someone the object may hide from.
+- **Left to PHP**: users who are away (calendar; none in the dump), `/search/handle/` of commits,
+  files, diffs and Herald rules, the edit engine's configuration pages, comments mentioning inactive
+  users.
+- New: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` (pages, hovercards,
+  previews and a comment naming the three users, made unreachable by each scenario's `sql`),
+  `parity/ajax/shared-tail-2.json`, page-compare's `shared-tail-2` list.
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1613 / 49 / 0 (1662), web-writes 2503 / 97 / 0 (2600: shared-tail-2-alice 22 / 3 / 0, shared-tail-2 24 / 3 / 0), verdicts == scenarios; page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 33 / 4, people-tail 9 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 alice 29 / 3 / 0 and admin 28 / 4 / 0, then realdata 475 / 42 / 4, alice 841 / 25 / 4, admin 907 / 27 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both); on a fresh public fab69: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed of 2227 announced, nginx routing ok, fmt and clippy clean.
+- **Checks after the independent review** and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.

@@ -777,10 +777,8 @@ impl FuelHandles {
         }
         let refs = crate::object_curtain::load_user_refs(state, viewer, &users).await?;
         for user_ref in refs {
-            let handle = crate::hovercard::Handle {
-                closed: user_ref.user.is_disabled,
-                ..user_ref.handle.clone()
-            };
+            // A disabled user's link has its availability, not a status.
+            let handle = user_ref.handle.clone();
             items.insert(
                 handle.phid.clone(),
                 HandleItem {
@@ -823,6 +821,7 @@ impl FuelHandles {
                     uri: format!("/diffusion/identity/view/{}/", rows::int(row, "id")?),
                     closed: false,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 };
                 items.insert(
                     phid,
@@ -853,6 +852,7 @@ impl FuelHandles {
                 uri: handle.uri.clone().unwrap_or_default(),
                 closed: handle.closed,
                 is_user: false,
+                availability: crate::hovercard::Availability::Full,
             };
             items.insert(
                 edge.dst.clone(),
@@ -911,6 +911,7 @@ pub(super) async fn revision_items<S: WebState>(
             uri: handle.uri.clone().unwrap_or_default(),
             closed: handle.closed,
             is_user: false,
+            availability: crate::hovercard::Availability::Full,
         };
         by_commit
             .entry(edge.src.clone())

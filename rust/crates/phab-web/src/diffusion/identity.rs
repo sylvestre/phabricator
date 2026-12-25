@@ -385,8 +385,7 @@ pub(crate) async fn view<S: WebState>(
 /// `DiffusionIdentityViewController` in the Phabricator style: the
 /// curtain ("Edit Identity", which every user may, and the "Referenced
 /// Files" panel), the assignments and the timeline of an identity
-/// without transactions. Users Rust doesn't link like PHP's handles
-/// (disabled ones) go to PHP.
+/// without transactions. Users who are away go to PHP.
 #[expect(
     clippy::too_many_lines,
     reason = "PHP builds the page in one method, whose order the metadata follows"
@@ -401,19 +400,24 @@ async fn phabricator_view<S: WebState>(
     use crate::phui::Resources;
     use crate::phui::views::{Action, Crumb, Header, ObjectBox, Tag};
 
-    // `buildPropertyValue()`: `renderHandle()` of the users.
+    // `buildPropertyValue()`: `renderHandle()` of the users, disabled
+    // users and users who can't be reached with their availability;
+    // users who are away are PHP's.
+    let user_phids: Vec<Phid> = [&identity.effective, &identity.automatic, &identity.manual]
+        .into_iter()
+        .flatten()
+        .filter(|phid| phid.starts_with("PHID-USER-"))
+        .map(Phid::new)
+        .collect();
+    let users = crate::hovercard::load_handles(state, viewer, &user_phids).await?;
     let value = |phid: &Option<String>| -> Result<String, PageError> {
         Ok(match phid.as_deref() {
             Some(UNASSIGNED) => "<em>Explicitly Unassigned</em>".to_owned(),
             None => "<em>None</em>".to_owned(),
             Some(phid) => {
                 let handle = harbormaster::handle(handles, &Phid::new(phid));
-                match &handle.uri {
-                    Some(uri) if !handle.closed && phid.starts_with("PHID-USER-") => format!(
-                        "<a href=\"{}\" class=\"phui-handle phui-link-person\">{}</a>",
-                        crate::diff_html::escape(uri),
-                        crate::diff_html::escape(&handle.name)
-                    ),
+                match (&handle.uri, users.get(phid)) {
+                    (Some(_), Some(user)) => user.plain_link(),
                     _ => return Err(PageError::Fallback("identities of users Rust can't link")),
                 }
             }

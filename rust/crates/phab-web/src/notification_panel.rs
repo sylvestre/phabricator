@@ -1014,6 +1014,7 @@ mod tests {
             uri: uri.to_owned(),
             closed: false,
             is_user,
+            availability: crate::hovercard::Availability::Full,
         };
         let handles = StoryHandles::from_handles(
             [

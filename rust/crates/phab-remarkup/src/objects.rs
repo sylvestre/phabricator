@@ -173,6 +173,9 @@ pub struct MentionedUser {
     pub user_name: Vec<u8>,
     /// Whether the account is disabled.
     pub is_disabled: bool,
+    /// Whether an enabled account can't be reached (`!isResponsive()`:
+    /// not approved, or its address isn't verified).
+    pub is_unresponsive: bool,
     /// Whether the user can see the object the text belongs to; a user who
     /// can't is shown as such.
     pub can_view_context: bool,

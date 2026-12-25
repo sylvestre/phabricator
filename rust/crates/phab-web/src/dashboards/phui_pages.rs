@@ -453,27 +453,29 @@ async fn panel_usage<S: WebState>(
     Ok(rows)
 }
 
-/// The handle link of the owner of a personal item (`renderLink()`):
-/// users PHP marks (disabled, away) are PHP's.
+/// The handle link of the owner of a personal item (`renderLink()`),
+/// disabled owners and owners who can't be reached with their
+/// availability; owners who are away are PHP's.
 async fn owner_link<S: WebState>(state: &S, owner: &Phid) -> Result<String, PageError> {
     let database = state.database();
     let user = phab_auth::user::load_users_by_phid(database, std::slice::from_ref(owner))
         .await?
         .pop()
         .ok_or(PageError::Fallback("personal items of other objects"))?;
-    if user.is_disabled
-        || phab_auth::user::any_away(database, std::slice::from_ref(owner), state.now()).await?
-            != Some(false)
+    if phab_auth::user::any_away(database, std::slice::from_ref(owner), state.now()).await?
+        != Some(false)
     {
         return Err(PageError::Fallback("owners PHP marks"));
     }
-    Ok(phutil_tag(
-        "a",
-        &Attrs::new()
-            .with("href", format!("/p/{}/", user.user_name))
-            .with("class", "phui-handle phui-link-person"),
-        Some(&escape(&user.user_name)),
-    ))
+    Ok(crate::hovercard::Handle {
+        phid: user.phid.clone(),
+        uri: format!("/p/{}/", user.user_name),
+        availability: crate::hovercard::Availability::of(&user),
+        name: user.user_name,
+        closed: false,
+        is_user: true,
+    }
+    .plain_link())
 }
 
 /// `newUsageView()` of a dashboard: the menus with an item showing it,

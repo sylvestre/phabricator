@@ -379,14 +379,26 @@ fn token(handles: &Handles, phid: &Phid) -> Result<Value, PageError> {
             } else {
                 format!("{} ({})", user.user_name, user.real_name)
             };
-            (name, "fa-user".to_owned(), "blue".to_owned())
+            // A disabled user's token has no color (`TYPE_DISABLED`).
+            let color = (handles.link(phid)?.availability
+                != crate::hovercard::Availability::Disabled)
+                .then(|| "blue".to_owned());
+            (name, "fa-user".to_owned(), color)
         }
         PhidType::PROJECT => {
             let handle = handles.link(phid)?;
             let (icon, color) = handles.projects.get(phid).ok_or_else(unsupported)?;
-            (handle.name.clone(), icon.clone(), color.clone())
+            // An archived project's token is disabled too
+            // (`STATUS_CLOSED`).
+            let color = (!handle.closed).then(|| color.clone());
+            (handle.name.clone(), icon.clone(), color)
         }
         _ => return Err(unsupported()),
+    };
+    let kind = if color.is_some() {
+        "object"
+    } else {
+        "disabled"
     };
     Ok(json!([
         null,
@@ -401,7 +413,7 @@ fn token(handles: &Handles, phid: &Phid) -> Result<Value, PageError> {
         null,
         null,
         color,
-        "object"
+        kind
     ]))
 }
 

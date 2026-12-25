@@ -2,11 +2,12 @@
 //! (`PhabricatorObjectHandle::renderLink()` and `renderHovercardLink()`,
 //! `PHUIHandleView` and `PHUIHandleListView`): users, projects and
 //! repositories, and the objects the viewer can't see ("Restricted
-//! Project", with its lock icon).
+//! Project", with its lock icon); disabled users and users who can't be
+//! reached with their availability (`handle-availability-*` and its dot).
 //!
-//! Left to PHP (`421`): users who aren't fully available (disabled,
-//! unreachable or away, whose links PHP marks), objects which don't
-//! exist ("Unknown Object") and objects of other types.
+//! Left to PHP (`421`): users who are away (from calendar events),
+//! objects which don't exist ("Unknown Object") and objects of other
+//! types.
 
 use std::collections::HashMap;
 
@@ -114,6 +115,7 @@ impl PageHandles {
                         uri: repository.uri(),
                         closed: !repository.is_tracked(),
                         is_user: false,
+                        availability: crate::hovercard::Availability::Full,
                     }),
                 );
             }
@@ -137,8 +139,8 @@ impl PageHandles {
                 if !existing.contains(&phid) {
                     return Err(PageError::Fallback("handles of objects which don't exist"));
                 }
-                // Users are always visible: one missing here isn't
-                // available.
+                // Users are always visible and loaded: one missing here
+                // was read in between.
                 if phid.phid_type() == PhidType::USER {
                     return Err(PageError::Fallback("users who can't be reached"));
                 }
@@ -165,6 +167,7 @@ impl PageHandles {
                 uri,
                 closed,
                 is_user: false,
+                availability: crate::hovercard::Availability::Full,
             }),
             None => PageHandle::Restricted(restricted_name.to_owned()),
         };

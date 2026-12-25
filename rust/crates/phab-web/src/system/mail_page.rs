@@ -382,6 +382,7 @@ struct Link {
     uri: String,
     closed: bool,
     is_user: bool,
+    availability: crate::hovercard::Availability,
 }
 
 impl Link {
@@ -395,6 +396,7 @@ impl Link {
                 uri: self.uri.clone(),
                 closed: self.closed,
                 is_user: self.is_user,
+                availability: self.availability,
             },
             hovercard,
         )
@@ -439,6 +441,7 @@ async fn load_links<S: WebState>(
                 uri: handle.uri.clone(),
                 closed: handle.closed,
                 is_user: true,
+                availability: handle.availability,
             },
         );
     }
@@ -459,6 +462,7 @@ async fn load_links<S: WebState>(
                     uri,
                     closed: handle.closed,
                     is_user: false,
+                    availability: crate::hovercard::Availability::Full,
                 },
             );
         }

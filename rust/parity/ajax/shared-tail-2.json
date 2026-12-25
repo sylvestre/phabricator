@@ -1,0 +1,6 @@
+[
+  {"name": "the hovercards of bob (disabled), carol (unapproved) and dave (unverified), after seed-shared-tail-2.py", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{@bob}"}, "1": {"objectPHID": "{@carol}"}, "2": {"objectPHID": "{@dave}"}}}},
+  {"name": "the hovercards of D1 and D2 (bob, disabled, a blocking reviewer)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D1}"}, "1": {"objectPHID": "{D2}"}}}},
+  {"name": "the hovercards of D3 (bob's), D5 (carol's, dave a reviewer) and D7 (dave's)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "__metablock__": "2", "cards": {"a": {"objectPHID": "{D3}"}, "b": {"objectPHID": "{D5}"}, "c": {"objectPHID": "{D7}"}}}},
+  {"name": "the hovercard of D50 (carol's)", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "{D50}"}}}}
+]
