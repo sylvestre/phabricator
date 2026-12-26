@@ -1631,6 +1631,46 @@ What stays PHP's, and why: dialogs, edit forms and other pages PHP shows only to
 
 Checks (release build of the branch, `rust-port` b9acb3e7b2 merged): parity-all writes 1719 / 53 / 0, web-writes 2666 / 120 / 0; page-compare alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 485 / 31 / 4; as a visitor anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 227 / 128 / 0, diffusion-files 131 / 23 / 0 (102 / 52 / 0 before); the Ajax corpus 844 / 102 / 1; every DIFFERENT is D9115's. Details in RUST_PORT_STATUS.md.
 
+## Differential's tail 4: what the dump hides from the revision page (`wip/differential-tail-4`)
+
+From `rust-port` 1a1bdad248, then `rust-port` b9acb3e7b2 merged (`wip/search-tail-3`), on fresh copies of the dump (`cebu-20261216.sql`), release builds.
+
+Before (`rust-port` 1a1bdad248): `fallback-sweep.py --differential` (alice, admin, emilio, valentin), 34,545 requests, 1,380 fall back:
+
+| Reason | Requests |
+|---|---|
+| view state changes on a GET of changeset options (census artefact: no page links them) | 714 |
+| query parameters on a GET of a changeset (census artefact) | 476 |
+| `?reviewers=<username>` (saved query tokens Rust doesn't evaluate) | 120 |
+| `changeset.search` of diffs with a source control path (seeded data) | 44 |
+| the changesets of a diff without a revision | 9 |
+| empty raw diffs | 7 |
+| `?order=created`, `?limit=10` | 8 |
+| internal errors: deadlocks between the census's own concurrent writes | 2 |
+| total | 1,380 |
+
+`--ajax` (12,429 requests): 32 (D9124's inline contexts PHP fails on). Default sweep (24,788): 108, none of them revision pages (Mercurial, Harbormaster, unreadable Git commits, diffs without a revision, empty raw diffs). Realdata after `seed-herald-tail.py`: nothing of Differential left to PHP.
+
+What real data doesn't show: the dump has no merge conflict status (moz-extensions' worker stores one on every revision updated in a checked repository), no user preferences (the paths panel shown), no flag, no uplift request form, no revision updated in the last 30 days (the "Similar" tab), no revision with more than eight subscribers or a subscriber who can't see it, and no draft inline comment on a comparison. Each sent every such revision page of Mozilla's to PHP: "merge conflict statuses", "other open revisions on the same files", "the paths panel shown", "flagged revisions", "uplift requests", "subscribers other than a few users", "draft inline comments". `seed-differential-tail-4.py` (new) stores them.
+
+Ported (`revision_view/mod.rs` unless noted):
+
+1. **The merge conflict status row** (`DifferentialMergeConflictStatusField`, after "Bugzilla Bug ID"): the verdict (Recomputing, Clean, Conflict, Unknown) with its icon and tooltip, "Last checked" (or "at an unrecorded time"), the hint; the reason redacted when the viewer can't see the checked stack (`merge_conflict::property_view()`, already ported). Its stylesheet lists before PHP's own resources, as the controller requires it first (`celerity.rs`: `require_from_before_own()`), unless the secure revision's warnings rendered earlier.
+2. **The "Similar" tab** (`loadOtherRevisions()`, `renderOtherRevisions()`): the open revisions of the repository updated in the last 30 days affecting the diff's paths, `ORDER_MODIFIED`, the first ten the viewer sees page by page, then this revision stripped, as a `DifferentialRevisionListView` without box. Fixed on the way (`revision_list.rs`): such lists showed merge conflicts, which only the search engine's lists set (Diffusion's "Recent Open Revisions" and people profiles too).
+3. **Comparisons with the viewer's draft inline comments** (`versus.rs`, `changeset_inlines.rs`): void drafts (`isVoidComment()`, with versioned drafts) dropped as the inline query drops them, so the hidden files are PHP's.
+4. **The paths panel shown** (`nav-collapsed` truthy): the formation's flank visible and "History" selected (PHI811, `contents.rs`).
+5. **Flags** (`PhabricatorFlagsUIEventListener`): "Remove <Color> Flag" (`/flag/delete/<id>/`, workflow), the eight `PhabricatorFlagColor` names and icons; other colors stay PHP's.
+6. **Uplift request forms** (moz-extensions' `DifferentialUpliftRequestCustomField`): the "- **question** answer" remarkup (true "yes", false "no") as a `PHUIRemarkupView`, after "Merge Conflict Status"; empty forms show nothing; values PHP's view would read otherwise stay PHP's.
+7. **Subscribers** (`PhabricatorSubscriptionsCurtainExtension`): more than eight (the first seven and "View All N Subscribers"), and subscribers who can't see the revision (`loadHandleViewCapabilities()`, each user's own policy check: the crossed eye and "No View Permission"); project subscribers and more than 100 stay PHP's.
+
+After (release build of the branch, fresh copies): `--differential` 1,378 of 34,545 (the census artefacts 1,190, `?reviewers=` 120, seeded diffs 44, the 16 others; the deadlocks were the census's own); `--ajax` 32; default 108: unchanged, the dump has none of the cases above. On the seeded pages (`differential-tail-4` list, 23 pages as alice and admin), the pages each case sent to PHP are now all Rust's and the same as PHP's, but `/D53` as admin (a single-user view policy, "policies other than global and custom ones").
+
+What stays PHP's, and why: `?reviewers=<username>` (PHP evaluates the token against users and projects; uncertain), `?order=created`, `?limit=`; the census's changeset view options; D9124's contexts (PHP fails); project subscribers (their profile images and sort), flags of unknown colors, uplift forms with unusual values; single-user view policies; large diffs and viewers with an external editor setting, which the dump doesn't exercise either.
+
+Evidence: `seed-differential-tail-4.py` (merge conflict statuses on D1, D9101 to D9104, D9111 and D51; alice's drafts on D9114; recent updates and `/README` paths for the "Similar" tab; alice's `nav-collapsed`; flags of alice and admin; uplift forms on D9103, D9111 and D2; twelve subscribers on D9103, five more on D1, admin on the secure D51) and page-compare's `differential-tail-4` list.
+
+**Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

@@ -350,30 +350,6 @@ async fn reviewers_warning<S: WebState>(
     })
 }
 
-/// Whether a query finds a row.
-async fn exists<S: WebState>(
-    state: &S,
-    database_name: &str,
-    table: &str,
-    condition: &str,
-    values: &[&str],
-) -> Result<bool, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE {condition} LIMIT 1",
-        database.table(database_name, table)
-    );
-    let mut query = phab_db::sqlx::query(&sql);
-    for value in values {
-        query = query.bind(*value);
-    }
-    Ok(query
-        .fetch_optional(database.pool())
-        .await
-        .map_err(DbError::from)?
-        .is_some())
-}
-
 /// A revision property (`differential_revision.properties`).
 async fn revision_properties<S: WebState>(state: &S, revision: &Phid) -> Result<Value, PageError> {
     let database = state.database();
@@ -1311,12 +1287,7 @@ pub(crate) async fn render<S: WebState>(
     // field key) and the others Rust shows.
     let bug_index = phab_core::hash::digest_for_index(b"differential:bugzilla-bug-id");
     let uplift_index = phab_core::hash::digest_for_index(b"differential:uplift-request");
-    if custom
-        .get(&uplift_index)
-        .is_some_and(|value| !value.is_empty() && value != "[]" && value != "{}")
-    {
-        return Err(PageError::Fallback("uplift requests"));
-    }
+    let uplift = uplift_remarkup(custom.get(&uplift_index).map(String::as_str))?;
     let bug_id: i64 = custom.get(&bug_index).map_or(0, |value| int_cast(value));
     // Mozilla's AI change: its box (`DifferentialAIChangeView`) and the
     // "Approve AI Change" comment action.
@@ -1324,17 +1295,29 @@ pub(crate) async fn render<S: WebState>(
     let ai_change_diff = crate::ai_change::approvable_diff(&ai_change, &revision, user);
     let ai_box = ai_box::load(state, viewer, &revision, &ai_change).await?;
     let files = referenced_files(state, &revision.phid).await?;
-    if exists(
-        state,
-        "flag",
-        "flag",
-        "ownerPHID = ? AND objectPHID = ?",
-        &[user.phid.as_str(), revision.phid.as_str()],
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("flagged revisions"));
-    }
+    // `PhabricatorFlagsUIEventListener`: the viewer's flag
+    // (`loadUserFlag()`), which "Remove <color> Flag" removes.
+    let flag = {
+        let sql = format!(
+            "SELECT id, color FROM {} WHERE ownerPHID = ? AND type = 'DREV' AND objectPHID = ?",
+            database.table("flag", "flag")
+        );
+        match phab_db::sqlx::query(&sql)
+            .bind(user.phid.as_str())
+            .bind(revision.phid.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(DbError::from)?
+        {
+            None => None,
+            Some(row) => {
+                let color = rows::int(&row, "color")?;
+                let (name, icon) =
+                    flag_color(color).ok_or(PageError::Fallback("flags of unusual colors"))?;
+                Some((rows::int(&row, "id")?, name, icon))
+            }
+        }
+    };
     let draft = comment::load_draft(state, &revision.phid, &user.phid).await?;
     let muted = !edges::load_destination_phids(
         database,
@@ -1353,19 +1336,25 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(internal)?;
     let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
-    if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
-        return Err(PageError::Fallback("the paths panel shown"));
+    // `getIsVisible()`: the paths panel the viewer chose to show. A
+    // visitor's is the global default (`getUserSetting()` reads
+    // `loadGlobalSettings()` for a viewer without a PHID): a global default
+    // showing it, whose panel for visitors Rust hasn't compared with PHP's,
+    // goes to PHP.
+    let paths_visible =
+        setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value));
+    if logged_out && paths_visible {
+        return Err(PageError::Fallback(
+            "a global default showing visitors the paths panel",
+        ));
     }
     // Mozilla's merge conflict status (`DifferentialMergeConflictStatusField`
     // in the details), which the worker stores on updated revisions.
     let scope = crate::harbormaster::Scope::new(state, viewer);
-    if phab_app_differential::merge_conflict::property_view(&scope.request(), &revision)
-        .await
-        .map_err(crate::harbormaster::method_error)?
-        .is_some()
-    {
-        return Err(PageError::Fallback("merge conflict statuses"));
-    }
+    let merge_conflict =
+        phab_app_differential::merge_conflict::property_view(&scope.request(), &revision)
+            .await
+            .map_err(crate::harbormaster::method_error)?;
     // `newEditorURIEngine()`: in a repository, the changesets carry the
     // viewer's external editor links (`editorURITemplate`), from PHP's
     // settings cache.
@@ -1406,13 +1395,18 @@ pub(crate) async fn render<S: WebState>(
     if changesets.len() + comparison.hidden > 100 {
         return Err(PageError::Fallback("large diffs"));
     }
+    // `loadOtherRevisions()`: the "Similar" tab.
+    let mut similar = None;
     let repository_view = match &repository {
         Some(repository) => {
             // The controller's `$repository` is the revision's by now
             // (whatever the diff's): the other revisions and the paths in
             // Diffusion follow it.
-            if other_revisions(state, &revision, repository, &target, changesets).await? {
-                return Err(PageError::Fallback("other revisions affecting the files"));
+            let others =
+                other_revisions(state, viewer, &revision, repository, &target, changesets).await?;
+            if !others.is_empty() {
+                similar =
+                    Some(crate::revision_list::RevisionList::load(state, viewer, others).await?);
             }
             Some(contents::RepositoryView::new(
                 state.config(),
@@ -1431,12 +1425,15 @@ pub(crate) async fn render<S: WebState>(
         None,
     )
     .await?;
-    if subscribers.len() > 8
+    // `PhabricatorSubscriptionsCurtainExtension` sorts with the handles
+    // of up to 100 subscribers; more, and projects (their profile
+    // images), are PHP's.
+    if subscribers.len() > 100
         || subscribers
             .iter()
             .any(|phid| phid.phid_type() != PhidType::USER)
     {
-        return Err(PageError::Fallback("subscribers other than a few users"));
+        return Err(PageError::Fallback("subscribers other than users"));
     }
     let projects = edges::load_destination_phids(
         database,
@@ -1539,6 +1536,16 @@ pub(crate) async fn render<S: WebState>(
     }
     let test_plan = blocks.pop().flatten();
     let summary = blocks.pop().flatten();
+    // The uplift request's `PHUIRemarkupView`, numbered as the property
+    // list renders it.
+    let uplift = match &uplift {
+        Some(text) => Some(
+            crate::remarkup::render_phui_views(state, &user.viewer(), &[text.as_str()])
+                .await?
+                .remove(0),
+        ),
+        None => None,
+    };
 
     let mut phids: Vec<Phid> = reviewers
         .iter()
@@ -1558,6 +1565,8 @@ pub(crate) async fn render<S: WebState>(
         phids.extend(builds.iter().cloned());
     }
     let handles = load_handles(state, viewer, &phids).await?;
+    let subscriber_panel =
+        subscriber_panel(state, &revision, &handles, &subscribers, &user.phid).await?;
     let storage = phab_app_files::storage::Engines::from_config(config)
         .map_err(|_| PageError::Fallback("file storage Rust can't describe"))?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -1620,6 +1629,12 @@ pub(crate) async fn render<S: WebState>(
         }
         Some(links.join("<br />"))
     };
+    // `DifferentialMergeConflictStatusField`, after the fields of
+    // `differential.fields`: its rows render now, their tooltips' metadata
+    // with them.
+    let merge_conflict = merge_conflict
+        .as_ref()
+        .map(|view| merge_conflict_status(&mut resources, &chrome, view, !secure));
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
     // `buildRevisionWarnings()`: the warnings' texts render now, with the
@@ -1656,7 +1671,7 @@ pub(crate) async fn render<S: WebState>(
     let formation = Formation {
         header_text: "Paths",
         width,
-        visible: false,
+        visible: paths_visible,
         min_width: 150,
         max_width: 512,
         // `DifferentialFileTreeEngine`: a logged-out visitor's panel has no
@@ -1728,6 +1743,8 @@ pub(crate) async fn render<S: WebState>(
                 test_plan: test_plan.clone(),
                 authority: &authority,
                 commits: commit_links.clone(),
+                merge_conflict: merge_conflict.clone(),
+                uplift: uplift.clone(),
             },
         ) {
             Ok(html) => main.push_str(&html),
@@ -1806,9 +1823,10 @@ pub(crate) async fn render<S: WebState>(
                 projects: &projects,
                 files: &files,
                 chrome: &chrome,
-                subscribers: &subscribers,
+                subscribers: &subscriber_panel,
                 viewer: &user.phid,
                 logged_out,
+                flag,
             },
         ) {
             Ok(html) => html,
@@ -1852,10 +1870,16 @@ pub(crate) async fn render<S: WebState>(
             (&target, vs_diff.as_ref()),
             &diffs,
             (changesets, &coverage),
-            (&chrome, revision.id),
+            // PHI811: with the paths panel shown, "History" is selected.
+            (
+                &chrome,
+                revision.id,
+                if paths_visible { "history" } else { "files" },
+            ),
             extra_tabs(
                 local_commits.as_ref(),
                 stack.as_ref().zip(stack_traces.as_deref()),
+                similar.as_ref(),
                 (&handles, &chrome),
             ),
         ) {
@@ -2040,6 +2064,141 @@ struct DetailFacts<'a> {
     authority: &'a [Phid],
     /// The commits' links (`DifferentialCommitsField`).
     commits: Option<String>,
+    /// The merge conflict status, rendered.
+    merge_conflict: Option<String>,
+    /// The uplift request's remarkup, with its metadata marks.
+    uplift: Option<String>,
+}
+
+/// `DifferentialUpliftRequestCustomField::getRemarkup()` of the stored
+/// value, `None` when it is empty (`renderPropertyViewValue()` shows
+/// nothing): each question in bold, then its answer (`yes` and `no` for
+/// booleans), one bullet each. Values PHP wouldn't decode to a list, and
+/// answers which are neither strings nor booleans, are PHP's.
+fn uplift_remarkup(stored: Option<&str>) -> Result<Option<String>, PageError> {
+    let unusual = || PageError::Fallback("uplift requests Rust can't read");
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_str(stored).map_err(|_| unusual())?;
+    let pairs: Vec<(String, &Value)> = match &value {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| (key.clone(), value))
+            .collect(),
+        Value::Array(list) => list
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect(),
+        _ => return Err(unusual()),
+    };
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    let mut lines = Vec::with_capacity(pairs.len());
+    for (question, answer) in pairs {
+        let answer = match answer {
+            Value::Bool(true) => "yes",
+            Value::Bool(false) => "no",
+            Value::String(text) => text.as_str(),
+            _ => return Err(unusual()),
+        };
+        lines.push(format!("- **{question}** {answer}"));
+    }
+    Ok(Some(lines.join("\n")))
+}
+
+/// `DifferentialMergeConflictStatusField::renderPropertyViewValue()`: the
+/// verdict, when it was checked and against what, then what to do.
+fn merge_conflict_status(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    view: &phab_app_differential::merge_conflict::PropertyView,
+    first: bool,
+) -> String {
+    use phab_app_differential::merge_conflict::Verdict;
+    // `require_celerity_resource()` runs as the controller builds the
+    // details: before the page requires anything of PHP's (moz-extensions'
+    // resources then list first) unless the security warnings, which
+    // render earlier (`createWarnings()`), required theirs (`first` false).
+    if first {
+        resources
+            .require_from_before_own(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    } else {
+        resources.require_from(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    }
+    let (icon, color) = match view.verdict {
+        Verdict::Recomputing => ("fa-clock-o", "blue"),
+        Verdict::Clean => ("fa-check-circle", "green"),
+        Verdict::Conflict => ("fa-times-circle", "red"),
+        Verdict::Unknown => ("fa-question-circle", "grey"),
+    };
+    let mut rows = vec![merge_conflict_row(
+        resources,
+        Some((icon, color, Some(view.verdict.label()))),
+        &escape(view.verdict.text()),
+        view.verdict_note.as_deref(),
+    )];
+    if let Some(epoch) = view.last_checked {
+        let target = match epoch {
+            Some(epoch) => format!("Last checked {}", chrome.datetime(epoch)),
+            None => "Last checked at an unrecorded time".to_owned(),
+        };
+        rows.push(merge_conflict_row(
+            resources,
+            None,
+            &escape(&target),
+            view.checked_against.as_deref(),
+        ));
+    }
+    if let Some(hint) = &view.hint {
+        rows.push(merge_conflict_row(
+            resources,
+            Some(("fa-info-circle", "blue", None)),
+            "What to do",
+            Some(hint),
+        ));
+    }
+    div("merge-conflict-status", &rows.concat())
+}
+
+/// `newStatusRow()`: the icon (with its tooltip when labelled), then the
+/// text and its note.
+fn merge_conflict_row(
+    resources: &mut Resources,
+    icon: Option<(&str, &str, Option<&str>)>,
+    target: &str,
+    note: Option<&str>,
+) -> String {
+    let icon = match icon {
+        None => String::new(),
+        Some((icon, color, label)) => {
+            let mut view = Icon::new(format!("{icon} {color}"));
+            if let Some(label) = label {
+                resources.init_behavior("phabricator-tooltips");
+                view = view
+                    .sigil("has-tooltip")
+                    .metadata(json!({ "tip": label, "size": 240 }));
+            }
+            view.render(resources)
+        }
+    };
+    let note = note
+        .filter(|note| !note.is_empty())
+        .map(|note| div("merge-conflict-status-note", &escape(note)))
+        .unwrap_or_default();
+    div(
+        "merge-conflict-status-row",
+        &format!(
+            "{}{}",
+            div("merge-conflict-status-icon", &icon),
+            div(
+                "merge-conflict-status-body",
+                &format!("{}{note}", phutil_tag("div", &Attrs::new(), Some(target)))
+            )
+        ),
+    )
 }
 
 /// `DifferentialReviewersView`: the reviewers' links render first, then
@@ -2138,6 +2297,8 @@ fn details_box(
     let bugzilla = facts.bugzilla.to_owned();
     let target = facts.target.clone();
     let commits = facts.commits.clone();
+    let merge_conflict = facts.merge_conflict.clone();
+    let uplift = facts.uplift.clone();
     let mut details = ObjectBox::new();
     details.header = Some(Header::new("Details"));
     details.background = Some("phui-box-blue-property".to_owned());
@@ -2171,6 +2332,14 @@ fn details_box(
                 )
             };
             properties.push(("Bugzilla Bug ID", bug));
+            if let Some(status) = merge_conflict {
+                properties.push(("Merge Conflict Status", status));
+            }
+            if let Some(mut text) = uplift {
+                crate::remarkup::number_marks(resources, &mut text);
+                resources.require("phabricator-remarkup-css");
+                properties.push(("Uplift Request form", div("phabricator-remarkup", &text)));
+            }
             let mut html = crate::phui::views::property_list(resources, &properties);
             // The list's sections: `property_list()` closes the section,
             // the blocks go inside it.
@@ -2292,16 +2461,13 @@ async fn load_repository<S: WebState>(
     Ok((repository, handle))
 }
 
-/// `loadOtherRevisions()`: whether other open revisions of the repository,
-/// updated in the last 30 days, affect the files of the diff shown (PHP
-/// lists them in a box, left to it).
-async fn other_revisions<S: WebState>(
+/// `loadPathIDs()` of the diff's paths (`DiffusionPathIDQuery`): none
+/// when the repository never recorded them.
+async fn affected_path_ids<S: WebState>(
     state: &S,
-    revision: &Revision,
-    (repository, _): &(Repository, Handle),
     target: &DiffRow,
     changesets: &[phab_diff::Changeset],
-) -> Result<bool, PageError> {
+) -> Result<Vec<i64>, PageError> {
     let database = state.database();
     let base = target.source_control_path.as_deref().unwrap_or("/");
     let mut hashes: Vec<String> = Vec::new();
@@ -2322,7 +2488,44 @@ async fn other_revisions<S: WebState>(
         hashes.push(hex::encode(Md5::digest(normal.as_bytes())));
     }
     if hashes.is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
+    }
+    // `loadPathIDs()`: without any, the query is empty.
+    let sql = format!(
+        "SELECT id FROM {} WHERE pathHash IN ({})",
+        database.table("repository", "repository_path"),
+        phab_db::placeholders(hashes.len()),
+    );
+    let path_ids = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        hashes.iter().map(String::as_str),
+    )
+    .fetch_all(database.pool())
+    .await
+    .map_err(DbError::from)?
+    .iter()
+    .map(|row| rows::int(row, "id"))
+    .collect::<Result<_, _>>()?;
+    Ok(path_ids)
+}
+
+/// `loadOtherRevisions()`: the other open revisions of the repository,
+/// updated in the last 30 days, which affect the files of the diff shown,
+/// as the viewer sees them (the "Similar" tab).
+async fn other_revisions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Revision,
+    (repository, _): &(Repository, Handle),
+    target: &DiffRow,
+    changesets: &[phab_diff::Changeset],
+) -> Result<Vec<Revision>, PageError> {
+    const LIMIT: usize = 10;
+    const PAGE: i64 = 100;
+    let database = state.database();
+    let path_ids = affected_path_ids(state, target, changesets).await?;
+    if path_ids.is_empty() {
+        return Ok(Vec::new());
     }
     let open = [
         "needs-review",
@@ -2331,31 +2534,65 @@ async fn other_revisions<S: WebState>(
         "accepted",
         "draft",
     ];
+    // `withIsOpen()`, `withUpdatedEpochBetween()` (30 days), the
+    // repository, `ORDER_MODIFIED` (updated, then ID, latest first), grouped
+    // by revision; the first ten the viewer sees, page by page as the
+    // policy-aware query loads them.
     let sql = format!(
-        "SELECT 1 FROM {} r JOIN {} paths ON paths.revisionID = r.id \
-         WHERE paths.pathID IN (SELECT id FROM {} WHERE pathHash IN ({})) \
-           AND paths.repositoryID = ? AND r.repositoryPHID = ? AND r.id != ? \
-           AND r.status IN ({}) AND r.dateModified >= ? LIMIT 1",
+        "SELECT r.id FROM {} r JOIN {} paths ON paths.revisionID = r.id \
+         WHERE paths.pathID IN ({}) AND paths.repositoryID = ? AND r.repositoryPHID = ? \
+           AND r.status IN ({}) AND r.dateModified >= ? \
+         GROUP BY r.id ORDER BY r.dateModified DESC, r.id DESC LIMIT ? OFFSET ?",
         database.table("differential", "differential_revision"),
         database.table("differential", "differential_affectedpath"),
-        database.table("repository", "repository_path"),
-        phab_db::placeholders(hashes.len()),
+        phab_db::placeholders(path_ids.len()),
         phab_db::placeholders(open.len()),
     );
-    let mut query = phab_db::bind_all(
-        phab_db::sqlx::query(&sql),
-        hashes.iter().map(String::as_str),
-    )
-    .bind(repository.id)
-    .bind(repository.phid.as_str())
-    .bind(revision.id);
-    query = phab_db::bind_all(query, open.iter().copied());
-    let found = query
-        .bind(state.now() - 30 * 86_400)
-        .fetch_optional(database.pool())
+    let recent = state.now() - 30 * 86_400;
+    let mut found: Vec<Revision> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let query = phab_db::bind_all(phab_db::sqlx::query(&sql), path_ids.iter().copied())
+            .bind(repository.id)
+            .bind(repository.phid.as_str());
+        let ids: Vec<i64> = phab_db::bind_all(query, open.iter().copied())
+            .bind(recent)
+            .bind(PAGE)
+            .bind(offset)
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .iter()
+            .map(|row| rows::int(row, "id"))
+            .collect::<Result<_, _>>()?;
+        let count = ids.len();
+        let loaded = phab_app_differential::storage::load_revisions_by_id(database, &ids).await?;
+        let visible = phab_app_differential::storage::visible_revisions(
+            database,
+            state.config(),
+            &viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
         .await
-        .map_err(DbError::from)?;
-    Ok(found.is_some())
+        .map_err(internal)?;
+        // In the page's order.
+        for id in ids {
+            if found.len() == LIMIT {
+                break;
+            }
+            if let Some(visible) = visible.iter().find(|visible| visible.id == id) {
+                found.push(visible.clone());
+            }
+        }
+        if found.len() == LIMIT || i64::try_from(count).unwrap_or(0) < PAGE {
+            break;
+        }
+        offset += PAGE;
+    }
+    // Strip out *this* revision.
+    found.retain(|other| other.id != revision.id);
+    Ok(found)
 }
 
 /// A tab of the diff detail box: a diff's repository and branch.
@@ -2571,11 +2808,85 @@ struct CurtainFacts<'a> {
     /// The "Referenced Files" panel's files.
     files: &'a ReferencedFiles,
     chrome: &'a Chrome,
-    subscribers: &'a [Phid],
+    /// The subscribers the panel shows.
+    subscribers: &'a SubscriberPanel,
     viewer: &'a Phid,
     /// A logged-out visitor: "New Changes", "Subscribe", "Mute
     /// Notifications" and "Flag For Later" are disabled.
     logged_out: bool,
+    /// The viewer's flag: its ID, color name and icon.
+    flag: Option<(i64, &'static str, &'static str)>,
+}
+
+/// What the "Subscribers" panel shows: the subscribers in its order, with
+/// whether each can't see the revision, and the count of "View All" when
+/// they don't all fit.
+struct SubscriberPanel {
+    visible: Vec<(Phid, bool)>,
+    show_all: Option<usize>,
+}
+
+/// `PhabricatorSubscriptionsCurtainExtension`: the subscribers sorted with
+/// their handles (`sortSubscriberPHIDs()`: the viewer first, then by
+/// name), the first eight, or seven and "View All" when there are more,
+/// each exiled when they can't see the revision
+/// (`loadHandleViewCapabilities()`, their own policy filter).
+async fn subscriber_panel<S: WebState>(
+    state: &S,
+    revision: &Revision,
+    handles: &Handles,
+    subscribers: &[Phid],
+    viewer: &Phid,
+) -> Result<SubscriberPanel, PageError> {
+    const VISIBLE: usize = 8;
+    let mut sorted: Vec<(bool, String, &Phid)> = Vec::new();
+    for subscriber in subscribers {
+        let handle = handles.link(subscriber)?;
+        sorted.push((subscriber != viewer, handle.name.to_lowercase(), subscriber));
+    }
+    sorted.sort();
+    let show_all = (sorted.len() > VISIBLE).then_some(sorted.len());
+    if show_all.is_some() {
+        sorted.truncate(VISIBLE - 1);
+    }
+    let shown: Vec<Phid> = sorted.iter().map(|(_, _, phid)| (*phid).clone()).collect();
+    let database = state.database();
+    let users = phab_auth::user::load_users_by_phid(database, &shown).await?;
+    let mut visible = Vec::with_capacity(shown.len());
+    for phid in shown {
+        let user = users
+            .iter()
+            .find(|user| user.phid == phid)
+            .ok_or(PageError::Fallback("subscribers Rust can't show"))?;
+        let sees = !phab_app_differential::storage::visible_revisions(
+            database,
+            state.config(),
+            &user.viewer(),
+            vec![revision.clone()],
+            state.now(),
+        )
+        .await
+        .map_err(internal)?
+        .is_empty();
+        visible.push((phid, !sees));
+    }
+    Ok(SubscriberPanel { visible, show_all })
+}
+
+/// `PhabricatorFlagColor::getColorName()` and `getIcon()` of the colors
+/// PHP names (others are "Unknown", without an icon).
+fn flag_color(color: i64) -> Option<(&'static str, &'static str)> {
+    Some(match color {
+        0 => ("Red", "fa-flag red"),
+        1 => ("Orange", "fa-flag orange"),
+        2 => ("Yellow", "fa-flag yellow"),
+        3 => ("Green", "fa-flag green"),
+        4 => ("Blue", "fa-flag blue"),
+        5 => ("Pink", "fa-flag pink"),
+        6 => ("Purple", "fa-flag violet"),
+        7 => ("Checkered", "fa-flag-checkered"),
+        _ => return None,
+    })
 }
 
 /// `buildCurtain()` with the action list's extensions (Mozilla's "New
@@ -2713,11 +3024,18 @@ fn curtain(
                 ..Action::link("Mute Notifications", format!("/subscriptions/mute/{phid}/"))
             }
         },
-        Action {
-            icon: Some("fa-flag".to_owned()),
-            workflow: true,
-            disabled: facts.logged_out,
-            ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
+        match facts.flag {
+            Some((id, name, icon)) => Action {
+                icon: Some(icon.to_owned()),
+                workflow: true,
+                ..Action::link(format!("Remove {name} Flag"), format!("/flag/delete/{id}/"))
+            },
+            None => Action {
+                icon: Some("fa-flag".to_owned()),
+                workflow: true,
+                disabled: facts.logged_out,
+                ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
+            },
         },
     ];
     resources.require("phui-curtain-view-css");
@@ -2809,23 +3127,12 @@ fn curtain(
         Some(&refs),
     );
     panels.push(("Referenced Files", files));
-    // `sortSubscriberPHIDs()`: the viewer first, then by name.
-    let mut subscribers: Vec<(bool, String, &Phid)> = Vec::new();
-    for subscriber in facts.subscribers {
-        let handle = handles.link(subscriber)?;
-        subscribers.push((
-            subscriber != facts.viewer,
-            handle.name.to_lowercase(),
-            subscriber,
-        ));
-    }
-    subscribers.sort();
     let mut refs = String::new();
-    for (_, _, subscriber) in &subscribers {
+    for (subscriber, exiled) in &facts.subscribers.visible {
         let handle = handles.link(subscriber)?;
         let user = handles
             .users
-            .get(*subscriber)
+            .get(subscriber)
             .ok_or(PageError::Fallback("subscribers Rust can't show"))?;
         let image = javelin_tag(
             resources,
@@ -2837,14 +3144,34 @@ fn curtain(
             None,
         );
         let title = crate::hovercard::handle_link(resources, handle, false);
+        // `setExiled()`: "No View Permission" under the name.
+        let exiled_row = exiled.then(|| {
+            let icon = Icon::new("fa-eye-slash red").render(resources);
+            phutil_tag(
+                "tr",
+                &Attrs::new(),
+                Some(&phutil_tag(
+                    "td",
+                    &Attrs::new().with("class", "phui-curtain-object-ref-view-exiled-cell"),
+                    Some(&format!("{icon} No View Permission")),
+                )),
+            )
+        });
+        let (rowspan, row_class) = if exiled_row.is_some() {
+            (Some("2"), "phui-curtain-object-ref-view-with-content")
+        } else {
+            (None, "phui-curtain-object-ref-view-without-content")
+        };
         let row = phutil_tag(
             "tr",
-            &Attrs::new().with("class", "phui-curtain-object-ref-view-without-content"),
+            &Attrs::new().with("class", row_class),
             Some(&format!(
                 "{}{}",
                 phutil_tag(
                     "td",
-                    &Attrs::new().with("class", "phui-curtain-object-ref-view-image-cell"),
+                    &Attrs::new()
+                        .with("rowspan", rowspan)
+                        .with("class", "phui-curtain-object-ref-view-image-cell"),
                     Some(&image),
                 ),
                 phutil_tag(
@@ -2857,13 +3184,19 @@ fn curtain(
         let table = phutil_tag(
             "table",
             &Attrs::new(),
-            Some(&phutil_tag("tbody", &Attrs::new(), Some(&row))),
+            Some(&phutil_tag(
+                "tbody",
+                &Attrs::new(),
+                Some(&format!("{row}{}", exiled_row.unwrap_or_default())),
+            )),
         );
-        let class = if *subscriber == facts.viewer {
-            "phui-curtain-object-ref-view phui-curtain-object-ref-view-highlighted"
-        } else {
-            "phui-curtain-object-ref-view"
-        };
+        let mut class = String::from("phui-curtain-object-ref-view");
+        if subscriber == facts.viewer {
+            class.push_str(" phui-curtain-object-ref-view-highlighted");
+        }
+        if *exiled {
+            class.push_str(" phui-curtain-object-ref-view-exiled");
+        }
         refs.push_str(&TagView::default().render(
             resources,
             "div",
@@ -2873,6 +3206,22 @@ fn curtain(
     }
     if refs.is_empty() {
         refs = div("phui-curtain-object-ref-list-view-empty", "None");
+    }
+    // `newTailLink()`: "View All N Subscribers".
+    if let Some(count) = facts.subscribers.show_all {
+        let link = javelin_tag(
+            resources,
+            "a",
+            Attrs::new()
+                .with(
+                    "href",
+                    format!("/subscriptions/list/{}/", facts.revision.phid),
+                )
+                .with("class", "")
+                .with("sigil", "workflow"),
+            Some(&escape(&format!("View All {count} Subscribers"))),
+        );
+        refs.push_str(&div("phui-curtain-object-ref-list-view-tail", &link));
     }
     let subscribers = TagView::default().render(
         resources,
@@ -2909,6 +3258,7 @@ fn curtain(
 fn extra_tabs<'a>(
     local_commits: Option<&'a crate::local_commits::LocalCommits>,
     stack: Option<(&'a stack::Stack, &'a [String])>,
+    similar: Option<&'a crate::revision_list::RevisionList>,
     (handles, chrome): (&'a Handles, &'a Chrome),
 ) -> Vec<contents::ExtraTab<'a>> {
     let mut tabs = vec![contents::ExtraTab {
@@ -2926,6 +3276,15 @@ fn extra_tabs<'a>(
             name,
             color,
             content: Box::new(move |resources| stack.table(resources, handles, traces)),
+        });
+    }
+    // `renderOtherRevisions()`: the list without a box (its header unused).
+    if let Some(similar) = similar {
+        tabs.push(contents::ExtraTab {
+            key: "similar",
+            name: "Similar".to_owned(),
+            color: None,
+            content: Box::new(move |resources| Ok(similar.render(resources, chrome))),
         });
     }
     tabs

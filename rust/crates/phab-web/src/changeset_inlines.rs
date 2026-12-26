@@ -514,6 +514,16 @@ async fn query<S: WebState>(
     viewer: &WebUser,
     revision: &Revision,
 ) -> Result<Vec<Inline>, PageError> {
+    query_revision(state, viewer, &revision.phid).await
+}
+
+/// [`query()`] by the revision's PHID: `DifferentialDiffInlineCommentQuery`
+/// with `withPublishableComments()` and `withPublishedComments()`.
+pub(crate) async fn query_revision<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    revision: &Phid,
+) -> Result<Vec<Inline>, PageError> {
     let database = state.database();
     let table = database.table("differential", "differential_transaction_comment");
     let sql = format!(
@@ -524,7 +534,7 @@ async fn query<S: WebState>(
          transactionPHID IS NULL)) ORDER BY id DESC"
     );
     let found = phab_db::sqlx::query(&sql)
-        .bind(revision.phid.as_str())
+        .bind(revision.as_str())
         .bind(viewer.user.phid.as_str())
         .fetch_all(database.pool())
         .await

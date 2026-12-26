@@ -2212,7 +2212,8 @@ async fn the_revision_page_renders_in_both_styles() {
     let response = get(&test_db, "/D2/new/?large=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
 
-    // Flagged revisions are PHP's.
+    // The viewer's flag: "Remove Red Flag" in place of "Flag For Later";
+    // colors `PhabricatorFlagColor` doesn't name are PHP's.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
@@ -2221,7 +2222,17 @@ async fn the_revision_page_renders_in_both_styles() {
         ))
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "flagged revisions");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    assert!(body.contains("Remove Red Flag"), "{body}");
+    assert!(!body.contains("Flag For Later"), "{body}");
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_flag`.flag SET color = 9 WHERE ownerPHID = '{ALICE_PHID}'"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "flags of unusual colors");
     test_db.drop_databases().await;
 }
 
@@ -3279,6 +3290,44 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
          notified until the revision is submitted for review."
     ));
     assert!(!page.contains("&quot;accept&quot;"));
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn visitors_paths_panel_follows_the_global_default() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 2; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    // Without a global default, the visitor's panel is hidden, as PHP's.
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    // A global default showing it (`getUserSetting()` reads the global
+    // settings for a viewer without a PHID): PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{\"nav-collapsed\":true}', 1, 1, 'global')",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a global default showing visitors the paths panel"
+    );
     test_db.drop_databases().await;
 }
 

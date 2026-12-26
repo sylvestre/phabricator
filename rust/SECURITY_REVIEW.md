@@ -1606,6 +1606,32 @@ Relecture indépendante de `git diff b9acb3e7b2...wip/logged-out-6 -- rust/crate
 - **Lien de connexion** : chemin de la requête, caractères restreints, `/`, `:` et `;` encodés dans `next` : aucune redirection ouverte ni injection.
 - **La différence du corpus Ajax** (844 / 102 / 1) : vraisemblablement « Show Older » de D9115, dont le commentaire à l'émoji stocké `?` dans la base de la copie est le problème de données connu.
 
+## Ajouts du 26 décembre, Differential, quatrième passe (`wip/differential-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/revision_view/{mod,contents,versus}.rs`, `rust/crates/phab-web/src/{changeset_inlines,revision_list,celerity}.rs` ; script `seed-differential-tail-4.py`, liste `differential-tail-4` de `page-compare.py`. Aucune écriture nouvelle : uniquement des pages de révision que Rust renvoyait à PHP.
+
+- **Statut de conflit de fusion** (`DifferentialMergeConflictStatusField`) : le calcul reste `merge_conflict::property_view()`, qui masquait déjà la raison quand le lecteur ne voit pas la pile vérifiée (révision de base chargée avec la politique du lecteur) ; Rust ne fait que dessiner la ligne. La révision elle-même est déjà chargée avec le lecteur.
+- **Onglet « Similar »** (`loadOtherRevisions()`) : chemins du diff affiché (déjà visible), révisions ouvertes du même dépôt chargées par pages de 100 et filtrées avec la politique du lecteur page par page (`visible_revisions`), comme la requête de PHP ; une révision cachée n'apparaît pas et ne compte pas dans les dix.
+- **Brouillons de commentaires en ligne sur les comparaisons** : uniquement les brouillons du lecteur (`changeset_inlines::query_revision()`, la requête des commentaires en ligne avec le lecteur), les brouillons vides retirés comme `isVoidComment()`.
+- **Drapeaux** : uniquement le drapeau du lecteur (`ownerPHID` = lecteur) sur cette révision ; couleurs inconnues à PHP.
+- **Formulaire de demande d'uplift** : le texte stocké de la révision (déjà visible) passe par le moteur remarkup avec le lecteur ; valeurs JSON que PHP ne lirait pas pareil à PHP.
+- **Panneau des abonnés** (plus de huit, « View All N Subscribers », et « No View Permission ») : l'exil est le filtre de politique de la révision avec chaque abonné comme lecteur (`user.viewer()`, comme `loadHandleViewCapabilities()` et les mentions exilées de `wip/differential-tail-3`) ; c'est l'oracle que PHP montre déjà à quiconque voit la révision. Abonnés autres que des utilisateurs (projets) et plus de 100 : PHP.
+- **Panneau des chemins** (réglage `nav-collapsed` du lecteur) : réglage du lecteur seulement, aucune donnée nouvelle.
+
+Pas de question ouverte.
+
+## Relecture de `wip/differential-tail-4` (2026-12-26)
+
+Relecture indépendante de `git diff 34b07900cb...wip/differential-tail-4 -- rust/crates rust/bins rust/nginx` : rien de grave ni de moyen, aucune écriture nouvelle ; deux écarts d'affichage faibles signalés, sans fuite : le premier est inexact, le second est corrigé après la fusion.
+
+- **Onglet « Similar »** : comme `loadOtherRevisions` (états ouverts, 30 jours, même dépôt et mêmes chemins, 10 révisions visibles puis celle-ci retirée) ; chaque page de 100 identifiants passe par `visible_revisions` avec le lecteur avant d'être gardée : une révision cachée n'occupe aucune place et son titre ni son auteur ne sont chargés.
+- **Ligne de conflit de fusion** : la rédaction (`is_checked_stack_visible`, `redact`) n'a pas changé et correspond à `newViewerSafeValue` ; « Last checked » ne montre que l'identifiant du diff et le commit de base, comme PHP ; tout est échappé.
+- **Brouillons et drapeaux** : brouillons liés à l'auteur lecteur, brouillons vides écartés ; drapeau du seul lecteur ; aucun pour un visiteur.
+- **Formulaire d'uplift** : montré à qui voit la révision, comme PHP, rendu en remarkup pour le lecteur sans écrire le cache ; valeurs inhabituelles à PHP.
+- **Abonnés** : plus de 100 ou des projets à PHP ; « No View Permission » ne révèle que ce que `loadHandleViewCapabilities` montre déjà à qui voit la révision.
+- **Préférences** : seulement celles du lecteur et les valeurs globales.
+- **Écarts faibles signalés (affichage seulement)** : (1) la requête du drapeau filtre `type = 'DREV'` : vérifié, `loadUserFlag()` filtre aussi le type (`withTypes(phid_get_type(...))`), donc pas d'écart ; (2) le panneau des chemins était toujours caché pour les visiteurs, alors que `DifferentialFileTreeEngine::getIsVisible()` suit pour eux la valeur globale de `nav-collapsed` (`getUserSetting()` lit `loadGlobalSettings()` sans PHID) : corrigé après la fusion, une valeur globale qui montre le panneau aux visiteurs renvoyant la page à PHP (le panneau des visiteurs n'étant pas comparé à PHP), avec un test.
+
 ## Ajouts du 26 décembre, Harbormaster, troisième passe (`wip/harbormaster-tail-3`)
 
 Fichiers : `rust/crates/phab-web/src/harbormaster/{log,log_render,phabricator,mod}.rs`, `rust/crates/phab-web/src/router.rs`, `rust/nginx/rust-web.conf` ; corpus `parity/ajax/harbormaster-tail-3.json`, liste `page-compare.py --viewer-pages harbormaster-tail-3`, `scripts/seed-harbormaster-tail-3.py`.

@@ -260,31 +260,17 @@ async fn commented_changesets<S: WebState>(
     revision_phid: &phab_core::Phid,
     comparison: &Comparison,
 ) -> Result<HashSet<i64>, PageError> {
+    // The viewer's void drafts are dropped (`isVoidComment()`).
+    let inlines: Vec<Inline> =
+        crate::changeset_inlines::query_revision(state, viewer, revision_phid)
+            .await?
+            .iter()
+            .map(|inline| Inline {
+                changeset: inline.changeset_id,
+                is_new_file: inline.is_new_file,
+            })
+            .collect();
     let database = state.database();
-    let sql = format!(
-        "SELECT changesetID, isNewFile, transactionPHID FROM {} \
-         WHERE revisionPHID = ? AND changesetID IS NOT NULL \
-           AND (transactionPHID IS NOT NULL \
-             OR (authorPHID = ? AND isDeleted = 0 AND transactionPHID IS NULL))",
-        database.table("differential", "differential_transaction_comment")
-    );
-    let found = phab_db::sqlx::query(&sql)
-        .bind(revision_phid.as_str())
-        .bind(viewer.user.phid.as_str())
-        .fetch_all(database.pool())
-        .await
-        .map_err(DbError::from)?;
-    let mut inlines = Vec::new();
-    for row in &found {
-        // Drafts may be empty, which the query drops (`isVoidComment()`).
-        if rows::opt_text(row, "transactionPHID")?.is_none() {
-            return Err(PageError::Fallback("draft inline comments"));
-        }
-        inlines.push(Inline {
-            changeset: rows::int(row, "changesetID")?,
-            is_new_file: rows::int(row, "isNewFile")? != 0,
-        });
-    }
     if inlines.is_empty() {
         return Ok(HashSet::new());
     }
