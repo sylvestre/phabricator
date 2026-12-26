@@ -805,6 +805,35 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         )
         .await;
     }
+    // A logged-out visitor of a public install gets the "Login Required"
+    // dialog for an Ajax request on a page PHP shows only to users, and
+    // for a workflow request whose controller raised a policy exception
+    // (the login controller's `processAjaxRequest()`), whether Rust login
+    // is on or not: it makes no session.
+    let ajax_login = match &error_page {
+        ErrorPage::LoginRequired => matches!(request_kind(&request), Ok(RequestKind::Ajax { .. })),
+        ErrorPage::Rejected(_) | ErrorPage::Denied => {
+            request_kind(&request) == Ok(RequestKind::Ajax { workflow: true })
+        }
+        _ => false,
+    };
+    if ajax_login
+        && matches!(drawn, Err(PageError::Fallback("logged out")))
+        && state.config().allow_public()
+    {
+        drawn = match WebUser::public_posting_from(
+            state.as_ref(),
+            (&method, &uri, &headers),
+            pending.as_ref(),
+        )
+        .await
+        {
+            Ok(visitor) => {
+                crate::login::ajax_login_required(state.as_ref(), &visitor, &request).await
+            }
+            Err(error) => Err(error),
+        };
+    }
     // A logged-out visitor of a public install gets the login page for an
     // object they can't see (`PhabricatorPolicyRequestExceptionHandler`),
     // when Rust login is on; PHP answers the others.

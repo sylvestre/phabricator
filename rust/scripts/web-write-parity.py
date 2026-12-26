@@ -30,7 +30,9 @@ the `filename` and the `data` of an upload, or its `data_base64`) posts a
 `multipart/form-data` form instead, as browsers post file inputs. A
 scenario with `raw` (`data_base64`, `type`) posts that data as the body,
 as Javelin sends dropped files, its `fields` in the query string and the
-CSRF token in the `X-Phabricator-Csrf` header. The optional `sql`
+CSRF token in the `X-Phabricator-Csrf` header. A scenario's `headers`
+(lines) are sent too, such as the `X-Phabricator-Via` header of Ajax
+requests. The optional `sql`
 statements run on both sides before the post, and are undone with the
 rest.
 
@@ -541,10 +543,13 @@ def phabricator_style(headers):
 
 
 def extra_headers(scenario, token):
-    """The headers the scenario adds: the CSRF header of Ajax requests."""
+    """The headers the scenario adds: the CSRF header of Ajax requests,
+    and its own (`headers`, lines such as `X-Phabricator-Via: /project/`,
+    which every `JX.Request` sends)."""
+    extra = list(scenario.get("headers", []))
     if scenario.get("csrf_header"):
-        return [f"X-Phabricator-Csrf: {token}"]
-    return []
+        extra.insert(0, f"X-Phabricator-Csrf: {token}")
+    return extra
 
 
 def post(side, scenario, phsid, token):

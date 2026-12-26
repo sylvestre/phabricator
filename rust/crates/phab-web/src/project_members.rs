@@ -639,10 +639,12 @@ async fn archive_as<S: WebState>(
 )]
 pub(crate) async fn lock<S: WebState>(
     State(state): State<Arc<S>>,
-    // `PhabricatorProjectLockController` allows logged-out visitors: they
-    // get the policy exception of its capability (the login page without
-    // `next_uri`), which PHP draws.
-    viewer: WebUser,
+    // `PhabricatorProjectLockController` allows logged-out visitors, posts
+    // included: they get the policy exception of its capability, which
+    // `crate::error_pages::render` draws as the login page without
+    // `next_uri` (when Rust login is on), or the "Login Required" dialog
+    // of a workflow request.
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path(id): Path<i64>,
     method: Method,
     style: Style,
@@ -693,6 +695,8 @@ async fn lock_as<S: WebState>(
         )
         .await);
     }
+    // An install whose capability visitors have: PHP's.
+    viewer.require_logged_in()?;
     let project = editable(state, viewer, id).await?;
     let done = format!("/project/members/{id}/");
     if !supports_edit_members(state, &project).await? {

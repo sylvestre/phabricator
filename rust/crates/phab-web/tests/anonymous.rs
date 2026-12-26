@@ -285,3 +285,118 @@ async fn logged_out_visitors() {
     search_requests_of_visitors(&test_db).await;
     test_db.drop_databases().await;
 }
+
+/// A visitor's post of `body`, with the session cookie `cookie` and the
+/// headers `headers`.
+async fn post_form(
+    test_db: &TestDatabase,
+    allow_public: bool,
+    path: &str,
+    (cookie, body): (Option<&str>, &str),
+    headers: &[(&str, &str)],
+) -> Response {
+    let config = config(allow_public);
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::HOST, "phab.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap()
+}
+
+/// A visitor's workflow request on a page PHP shows only to users (the
+/// project dialogs), or whose controller raises a policy exception (the
+/// lock dialog's capability): the login controller's "Login Required"
+/// dialog, the `X-Phabricator-Via` page becoming the `next_uri` cookie.
+/// PHP answers form posts without Ajax, visitors without a session,
+/// invalid tokens of the dialog's posts and private installs.
+#[tokio::test]
+async fn login_required_dialogs_of_visitors() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
+    const SESSION: &str = "phsid=A/visitortoken";
+    const VIA: (&str, &str) = ("X-Phabricator-Via", "/project/view/1/");
+    for path in [
+        "/project/update/1/join/",
+        "/project/watch/1/",
+        "/project/members/1/add/",
+        "/project/lock/1/",
+    ] {
+        let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            set_cookies(&response),
+            ["next_uri=1700000000%2C%2Fproject%2Fview%2F1%2F; path=/; domain=phab.test; HttpOnly"],
+            "{path}"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.starts_with("for (;;);{"), "{path}: {body}");
+        assert!(body.contains("Login Required"), "{path}: {body}");
+        assert!(
+            body.contains("You must log in to take this action."),
+            "{path}: {body}"
+        );
+        let action = format!("action=\\\"{}\\\"", path.replace('/', "\\/"));
+        assert!(body.contains(&action), "{path}: {body}");
+    }
+    // Without the via header: no cookie.
+    let response = post_form(
+        &test_db,
+        true,
+        "/project/silence/1/",
+        (Some(SESSION), WORKFLOW),
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(set_cookies(&response).is_empty());
+    for (allow_public, cookie, body, reason) in [
+        (true, None, WORKFLOW, "a visitor without a session"),
+        (true, Some(SESSION), "__form__=1&__dialog__=1", "logged out"),
+        (
+            true,
+            Some(SESSION),
+            "__wflow__=true&__ajax__=true&__form__=1&__dialog__=1&__csrf__=B@x",
+            "invalid CSRF tokens",
+        ),
+        (
+            true,
+            Some(SESSION),
+            "__wflow__=true&__ajax__=true&code=1",
+            "a restricted parameter",
+        ),
+        (false, Some(SESSION), WORKFLOW, "logged out"),
+    ] {
+        let response = post_form(
+            &test_db,
+            allow_public,
+            "/project/update/1/join/",
+            (cookie, body),
+            &[VIA],
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), Some(reason), "{body}");
+    }
+    test_db.drop_databases().await;
+}

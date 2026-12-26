@@ -28,6 +28,8 @@ const LOGIN_MESSAGE: &str = "auth.login";
 const CLIENT_ID_LENGTH: usize = 16;
 /// A next URI cookie younger than this is kept (`setNextURICookie()`).
 const NEXT_URI_GRACE: i64 = 120;
+/// `AphrontRequest::getViaHeaderName()`.
+const VIA_HEADER: &str = "x-phabricator-via";
 
 /// `GET /auth/start/` and `GET /login/`.
 pub async fn start<S: WebState>(
@@ -122,22 +124,147 @@ fn next_uri_cookie_time(cookie: &str) -> i64 {
 }
 
 /// A delegating controller's request URI, the next URI when the request
-/// has no `next` (`getRequestURI()`: Rust writes the paths without a query
-/// string or characters to escape).
+/// has no `next` ([`request_uri()`]).
 fn delegated_next(request: &LoginRequest, delegated: bool) -> Result<Option<String>, PageError> {
     if !delegated || request.nonempty_str("next").is_some() {
         return Ok(None);
     }
-    let uri = &request.uri;
-    if uri.query().is_some_and(|query| !query.is_empty())
-        || !uri
-            .path()
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte))
-    {
-        return Err(PageError::Fallback("a next URI Rust can't write"));
+    request_uri(&request.uri)
+        .map(Some)
+        .ok_or(PageError::Fallback("a next URI Rust can't write"))
+}
+
+/// `AphrontRequest::getRequestURI()`, when Rust writes it as PHP does:
+/// the path (`phutil_escape_uri()`) and the query string, which
+/// `PhutilURI` parses into pairs (nginx's `__path__` removed) and encodes
+/// again with `rawurlencode()`. Rust writes the paths without characters
+/// to escape, and the query strings of `key=value` pairs whose keys and
+/// values have none either (none empty, no `+`, which PHP decodes as a
+/// space): PHP's URI is then the request's.
+fn request_uri(uri: &Uri) -> Option<String> {
+    let plain = |text: &str, extra: &[u8]| {
+        text.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) || extra.contains(&byte)
+        })
+    };
+    let path = uri.path();
+    if !plain(path, b"/") {
+        return None;
     }
-    Ok(Some(uri.path().to_owned()))
+    let query = uri.query().unwrap_or_default();
+    if query.is_empty() {
+        return Some(path.to_owned());
+    }
+    let pairs_written_alike = query.split('&').all(|pair| {
+        pair.split_once('=').is_some_and(|(key, value)| {
+            !key.is_empty() && key != "__path__" && plain(key, b"") && plain(value, b"")
+        })
+    });
+    pairs_written_alike.then(|| format!("{path}?{query}"))
+}
+
+/// `processAjaxRequest()` of `PhabricatorAuthStartController`: what a
+/// logged-out visitor of a public install gets for an Ajax request PHP
+/// shows only to users (`willBeginExecution()` delegates to the login
+/// controller), or for a workflow request whose controller raised a
+/// policy exception (`PhabricatorPolicyRequestExceptionHandler` hands it
+/// to the login controller): the "Login Required" dialog, the page the
+/// request came from (`X-Phabricator-Via`, which every `JX.Request`
+/// sends) becoming the `next_uri` cookie, whatever its age. The dialog's
+/// "Log In" button posts it back (`isDialogFormPost()`, its CSRF token
+/// checked): a redirect to the request's URI, whose page is the login
+/// page.
+///
+/// No session is made or read and nothing is written. Left to PHP:
+/// restricted parameters (`code`, PHP's exception before the login
+/// controller), visitors without a session cookie (PHP makes the
+/// anonymous session first), invalid CSRF tokens of form posts (PHP's
+/// exception), redirects to request URIs Rust doesn't write as PHP does
+/// ([`request_uri()`]), and pages from which the cookie can't be set.
+pub(crate) async fn ajax_login_required<S: WebState>(
+    state: &S,
+    viewer: &crate::viewer::WebUser,
+    request: &LoginRequest,
+) -> Result<Response, PageError> {
+    if !viewer.is_anonymous() || !crate::workflow::is_ajax(request) {
+        return Err(PageError::Fallback("logged out"));
+    }
+    if crate::workflow::is_quicksand(request) {
+        return Err(PageError::Fallback("Quicksand requests"));
+    }
+    if request.exists("code") {
+        return Err(PageError::Fallback("a restricted parameter"));
+    }
+    if request.nonempty_cookie(SESSION_COOKIE).is_none() {
+        return Err(PageError::Fallback("a visitor without a session"));
+    }
+    // `isDialogFormPost()`: `isFormPost()` checks the token first.
+    if crate::workflow::is_form_post(request) {
+        if !crate::workflow::has_valid_csrf(state, viewer, request)? {
+            return Err(PageError::Fallback("invalid CSRF tokens"));
+        }
+        if request.str("__dialog__").is_some_and(php::is_truthy_str) {
+            let target = request_uri(&request.uri)
+                .ok_or(PageError::Fallback("a request URI Rust can't write"))?;
+            return crate::workflow::redirect(state, viewer, request, Some(&target)).await;
+        }
+    }
+    let config = state.config();
+    let via = match request
+        .headers()
+        .get_all(VIA_HEADER)
+        .iter()
+        .collect::<Vec<_>>()[..]
+    {
+        [] => None,
+        [value] => Some(
+            value
+                .to_str()
+                .map_err(|_| PageError::Fallback("a via header Rust can't read"))?,
+        ),
+        _ => return Err(PageError::Fallback("several via headers")),
+    }
+    .filter(|via| !via.is_empty());
+    let cookie = match via {
+        Some(via) => {
+            let (domain, secure) = request
+                .cookie_domain(config)
+                .ok_or(PageError::Fallback("a page without a cookie domain"))?;
+            let now = state.now();
+            Some(crate::cookies::set_cookie_line(
+                (NEXT_URI_COOKIE, &format!("{now},{via}")),
+                None,
+                now,
+                (&domain, secure),
+            ))
+        }
+        None => None,
+    };
+    let path = request.uri.path();
+    if !path
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte))
+    {
+        return Err(PageError::Fallback("a request path Rust can't write"));
+    }
+    let dialog = crate::phui::views::Dialog {
+        title: "Login Required".to_owned(),
+        submit_uri: Some(path.to_owned()),
+        paragraphs: vec!["You must log in to take this action.".to_owned()],
+        submit: Some("Log In".to_owned()),
+        cancel_uri: "/".to_owned(),
+        cancel_text: "Cancel".to_owned(),
+        ..crate::phui::views::Dialog::default()
+    };
+    let mut response = crate::workflow::dialog(state, viewer, request, &dialog).await?;
+    if let Some(cookie) = cookie {
+        let value = axum::http::HeaderValue::from_str(&cookie)
+            .map_err(|_| PageError::Fallback("a via header Rust can't write"))?;
+        response
+            .headers_mut()
+            .append(axum::http::header::SET_COOKIE, value);
+    }
+    Ok(response)
 }
 
 /// The `next_uri` cookie of a `next` parameter (unless one was set within
@@ -451,5 +578,32 @@ mod tests {
         assert_eq!(next_uri_cookie_time("1700000000,/D1"), 1_700_000_000);
         assert_eq!(next_uri_cookie_time("/D1"), 0);
         assert_eq!(next_uri_cookie_time("x,/D1"), 0);
+    }
+
+    #[test]
+    fn request_uris_rust_writes_as_php() {
+        let uri = |text: &'static str| request_uri(&Uri::from_static(text));
+        assert_eq!(uri("/project/lock/2/").as_deref(), Some("/project/lock/2/"));
+        assert_eq!(
+            uri("/project/lock/2/?").as_deref(),
+            Some("/project/lock/2/")
+        );
+        assert_eq!(
+            uri("/project/members/2/remove/?phid=PHID-USER-a1&x=y.z").as_deref(),
+            Some("/project/members/2/remove/?phid=PHID-USER-a1&x=y.z")
+        );
+        // Characters PHP decodes or encodes again, valueless and empty
+        // pairs, nginx's own parameter.
+        for text in [
+            "/project/members/2/remove/?phid=a+b",
+            "/project/members/2/remove/?phid=a%20b",
+            "/project/members/2/remove/?phid",
+            "/project/members/2/remove/?phid=a&&x=y",
+            "/project/members/2/remove/?=a",
+            "/project/members/2/remove/?__path__=/x",
+            "/R2:abc/",
+        ] {
+            assert_eq!(request_uri(&Uri::try_from(text).unwrap()), None, "{text}");
+        }
     }
 }
