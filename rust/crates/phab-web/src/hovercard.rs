@@ -10,7 +10,9 @@
 //! summary) and of projects the viewer can see
 //! (`PhabricatorProjectHovercardEngineExtension`, a
 //! `PhabricatorProjectCardView`: the name, the icon's tag, the status, the
-//! view policy and the profile image), in English, for viewers whose
+//! view policy and the profile image) and of commits the viewer can see
+//! (`DiffusionHovercardEngineExtension`, [`crate::diffusion::hovercard`]),
+//! in English, for viewers whose
 //! settings PHP's default resources serve.
 //!
 //! Left to PHP (`421`): requests which aren't Ajax (PHP's page of cards),
@@ -946,7 +948,7 @@ struct PlainHandle {
 /// of applications, repositories, files, diffs and Herald rules the viewer
 /// sees, and "Restricted ..." or "Unknown Object (...)" for the objects
 /// they can't see or which don't exist. Commits the viewer sees have
-/// Diffusion's card, which goes to PHP.
+/// Diffusion's card ([`crate::diffusion::hovercard`]).
 async fn plain_handles<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -994,7 +996,9 @@ async fn plain_handles<S: WebState>(
             )
         {
             // Drawn by an extension: only hidden and unknown ones are plain.
-            return Err(PageError::Fallback("hovercards of commits"));
+            return Err(PageError::Fallback(
+                "hovercards of objects an extension draws",
+            ));
         }
         found.insert(
             phid.clone(),
@@ -1151,6 +1155,8 @@ pub(crate) async fn hovercards<S: WebState>(
     let users = load_users(state, &of_type(PhidType::USER)).await?;
     let projects = load_projects(state, &viewer, &of_type(PhidType::PROJECT)).await?;
     let revisions = load_revisions(state, &viewer, &of_type(PhidType::REVISION)).await?;
+    let commits =
+        crate::diffusion::hovercard::load(state, &viewer, &of_type(PhidType::COMMIT)).await?;
     let exiled = exiled_cards(state, &viewer, &cards, &users).await?;
     // The cards of objects no extension draws (hidden or unknown ones, and
     // types without an extension): PHP's card of their handle.
@@ -1161,6 +1167,7 @@ pub(crate) async fn hovercards<S: WebState>(
             !users.contains_key(phid)
                 && !revisions.contains_key(phid)
                 && !projects.contains_key(phid)
+                && !commits.contains_key(phid)
         })
         .collect();
     let plain = plain_handles(state, &viewer, &plain).await?;
@@ -1187,6 +1194,8 @@ pub(crate) async fn hovercards<S: WebState>(
             revision_card(&mut resources, facts, &handles)?
         } else if let Some(facts) = projects.get(&card.phid) {
             project_card(&mut resources, facts)
+        } else if let Some(facts) = commits.get(&card.phid) {
+            crate::diffusion::hovercard::card(&mut resources, facts, &zone, state.now())?
         } else if let Some(handle) = plain.get(&card.phid) {
             plain_card(&mut resources, handle)
         } else {

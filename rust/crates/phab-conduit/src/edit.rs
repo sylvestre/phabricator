@@ -295,6 +295,44 @@ pub fn integer(kind: &str, value: &Value, strictly_typed: bool) -> Result<i64, M
     Err(refused(kind, "Expected integer, got something else."))
 }
 
+/// What the list parameter types of edit types (`list<string>`,
+/// `list<phid>`, `list<user>`, `list<project>`: `ConduitListParameterType`
+/// and `parseStringList()`) refuse in the value of a transaction of type
+/// `kind`: values which are not arrays, arrays whose keys are not a
+/// list's (a JSON object, unless its keys are `"0"`, `"1"`... in order,
+/// which PHP decodes to a list), and items which are not strings. The
+/// strings (PHIDs, names) are the caller's to read.
+pub fn list_value(kind: &str, value: &Value) -> Result<Vec<String>, MethodError> {
+    let items: Vec<&Value> = match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(map) => {
+            let natural = map
+                .keys()
+                .enumerate()
+                .all(|(index, key)| *key == index.to_string());
+            if !natural {
+                return Err(refused(kind, "Expected a list, but value is an object."));
+            }
+            map.values().collect()
+        }
+        _ => {
+            return Err(refused(kind, "Expected a list, but value is not a list."));
+        }
+    };
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            item.as_str().map(str::to_owned).ok_or_else(|| {
+                pager::core_error(format!(
+                    "Exception when processing transaction of type \"{kind}\": Error while \
+                     reading \"value[{index}]\": Expected string, got something else."
+                ))
+            })
+        })
+        .collect()
+}
+
 /// The value of a `list<string>` edit type (`ConduitStringListParameterType`).
 pub fn string_list(value: &Value) -> Result<Vec<String>, MethodError> {
     let Value::Array(items) = value else {
@@ -627,6 +665,36 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn reads_list_values_like_php() {
+        let prefix = "Exception when processing transaction of type \"subscribers.add\": Error \
+                      while reading";
+        let read = |value: Value| list_value("subscribers.add", &value);
+        assert_eq!(
+            info(read(json!("PHID-USER-x")).err()).unwrap(),
+            format!("{prefix} \"value\": Expected a list, but value is not a list.")
+        );
+        assert_eq!(
+            info(read(json!(null)).err()).unwrap(),
+            format!("{prefix} \"value\": Expected a list, but value is not a list.")
+        );
+        assert_eq!(
+            info(read(json!({"a": "b"})).err()).unwrap(),
+            format!("{prefix} \"value\": Expected a list, but value is an object.")
+        );
+        assert_eq!(
+            info(read(json!({"1": "b", "0": "a"})).err()).unwrap(),
+            format!("{prefix} \"value\": Expected a list, but value is an object.")
+        );
+        assert_eq!(
+            info(read(json!(["a", 1])).err()).unwrap(),
+            format!("{prefix} \"value[1]\": Expected string, got something else.")
+        );
+        assert_eq!(read(json!({"0": "a", "1": "b"})).unwrap(), ["a", "b"]);
+        assert_eq!(read(json!({})).unwrap(), Vec::<String>::new());
+        assert_eq!(read(json!(["x"])).unwrap(), ["x"]);
     }
 
     #[test]

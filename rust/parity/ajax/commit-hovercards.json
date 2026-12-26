@@ -1,0 +1,11 @@
+[
+  {"name": "the hovercard of an hg commit by a user", "path": "/search/hovercard/", "fields": {"__ajax__": "true", "__metablock__": "1", "cards": {"PHID-CMIT-3eggks6trcbkxwbswzns/": {"objectPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"}}}},
+  {"name": "the hovercard of an hg commit whose author is an identity without a user", "path": "/search/hovercard/", "fields": {"__ajax__": "true", "__metablock__": "1", "cards": {"PHID-CMIT-5c74hp4k2q2wuooxuvzs/": {"objectPHID": "PHID-CMIT-5c74hp4k2q2wuooxuvzs"}}}},
+  {"name": "the hovercard of an unreachable hg commit", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-cepxgumi2qreeyvpwcxh"}}}},
+  {"name": "the hovercards of five hg commits", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"}, "1": {"objectPHID": "PHID-CMIT-vqemp2qgus42cz67dsut"}, "2": {"objectPHID": "PHID-CMIT-cepxgumi2qreeyvpwcxh"}, "3": {"objectPHID": "PHID-CMIT-5c74hp4k2q2wuooxuvzs"}, "4": {"objectPHID": "PHID-CMIT-ud2h6npg3j27sqabkmxy"}}}},
+  {"name": "the hovercard of a git commit without identities", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-paritygit0000001"}}}},
+  {"name": "the hovercard of a git commit without an author", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-paritygit0000002"}}}},
+  {"name": "the hovercard of an unpublished git commit", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-paritygit0000003"}}}},
+  {"name": "the hovercards of a commit, its author and a revision", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-vqemp2qgus42cz67dsut"}, "1": {"objectPHID": "{@bob}"}, "2": {"objectPHID": "{D1}"}}}},
+  {"name": "the hovercard of a commit which doesn't exist", "path": "/search/hovercard/", "fields": {"__ajax__": "1", "cards": {"0": {"objectPHID": "PHID-CMIT-doesnotexist00000000"}}}}
+]

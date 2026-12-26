@@ -1079,6 +1079,38 @@ What stays PHP's, and why:
 - A tag's directory (its properties and message in remarkup) and the tags of a commit which has none (PHP's status message): 30 requests, rare.
 - Saved search queries of `/diffusion/query/<key>/`, JSON documents PHP formats with a message, Git failures PHP rethrows, binaries this host lacks: as before.
 
+## Diffusion's tail, second pass (`wip/diffusion-tail-2`)
+
+From `rust-port` db0b997da1, on fresh copies of the dump (`cebu-20261216.sql`), with the same census as `wip/diffusion-tail` (`fallback-sweep.py --diffusion --viewers alice,admin`), plus `fallback-sweep.py --search --only 'CMIT|REPO|IDNT|diffusion|Diffusion|/source/'` for the Diffusion objects of the search, hovercard, handle and policy endpoints. Real use first: Lando calls `diffusion.repository.search` (PHIDs, projects attachment) and `diffusion.looksoon`, moz-phab `diffusion.repository.search` (callsigns, short names, project hashtags): all already Rust's; neither calls `diffusion.commit.search`. What pages and bots ask that fell back: commit hovercards (every commit link of a revision, a feed or a history), commit policy dialogs, the auditor and identity typeaheads of audit and identity forms, and commit pages with a reviewer, identities, raw names or reverts.
+
+Before (`--diffusion`, 2,645 requests): 680 fall back (alice 335, admin 345); the reasons as at the end of `wip/diffusion-tail`, with hovercards of commits 16, (not routed) datasources 96, a repository without tags 18, a history without commits 8. `--search` (254 requests): 160 fall back: datasources not ported 80, policies of commits 32, hovercards of commits 26, `/search/handle/` of commits and repositories 22.
+
+Ported:
+
+1. **Commit hovercards** (`diffusion/hovercard.rs`, `DiffusionHovercardEngineExtension`): commits of repositories the viewer sees, Mercurial ones too (the card reads only the database): the name (with an unreachable commit's rewrite hint), the message cut at 512 glyphs with `<br />`, Repository, Author and Committer (users, or identities without a user), Commit Date and Audit Status. Hidden commits keep the plain "Restricted" card. Spaces, commits without data, unknown audit states and authors of other types stay PHP's.
+2. **Commit pages** (`commit_page.rs`): the "Reviewer" of the `reviewerPHID` detail (a user), authors and committers who are identities without a user or raw names (`DiffusionView::renderName()`, its tooltip's metadata allocated before the curtain's behaviors, as PHP), "Reverts" and "Reverted By" of commits the viewer sees. History graphs show identity authors (raw names stay PHP's: their tooltip's place in the metadata depends on the graph).
+3. **Commit policy explanations** (`system/policy.rs`): `/policy/explain/PHID-CMIT-…/{view,edit}/`, dialog and page: the repository's view policy, "All Users" to edit, and the special rule "Commits inherit the policies of the repository they belong to."; commits the viewer can't see (PHP's exception) and Spaces stay PHP's.
+4. **Typeaheads** (`datasource.rs`, `rust-web.conf`): `DiffusionAuditorDatasource` and `DiffusionAuditorFunctionDatasource` (people and projects), `DiffusionIdentityAssigneeDatasource` (people and `unassigned()`).
+5. **Tags pages without tags** ("No Tags", "This commit has no tags."/"This repository has no tags.") and **histories without commits** (a path a tag doesn't have: the empty list).
+
+Evidence:
+
+- `parity/ajax/commit-hovercards.json`: 9 same as alice, 9 same as admin. `parity/ajax/diffusion-typeaheads.json` (62 scenarios, 30 new): 59 same and 3 PHP's (`members(` of the new datasources: functions with arguments) as alice and as admin.
+- `parity/web-writes/diffusion-tail-2-alice.json` (34 scenarios, setup in SQL undone afterwards: hovercards with a committer, statuses, long messages, a disabled identity user, a hidden repository; commit pages with the import's rows inserted: reviewers, identities, raw names, reverts both ways, a hidden revert, a revision; commit policy dialogs and pages; tags and histories): 27 same, 7 left to PHP (unknown audit status, no data, project reviewer, hidden revert, revert of a revision, and the policies of commits alice can't see: a repository for admins, one visible to a project she isn't in).
+- page-compare as alice and admin on R2 imported (`bin/repository discover/refs`, the task queue): commits with a reviewer and reverts, identity authors, raw names, merges, histories and comparisons, same; the census's 13 tags pages and empty histories, same as alice and as admin.
+
+After (same requests on a fresh copy): `--diffusion` 590 of 2,645 fall back (alice 290, admin 300): Mercurial 243, R3's missing working copy 97, (not routed) datasources 64 (commits, refs, repository functions, tagged repositories), JSON documents with a message 30, saved queries 20, (not routed) `/diffusion/edit/` 18, a Git failure PHP rethrows 14, browsing a tag 12, repository forms 12, a Git command which fails 12, commits of other repositories (commit edit) 10, others 58. `--search`: 62 of 254: `DiffusionRepositoryFunctionDatasource` 40, `/search/handle/` of commits and repositories 22.
+
+Sites in `fallback-sites.py`: Diffusion 474 → 483 (two reasons gone, the narrower reasons of commit pages and cards added).
+
+What stays PHP's, and why:
+
+- Mercurial repositories, SSH and HTTP Git serving, cluster repositories: by rule.
+- A tag's directory (its message in Diffusion's remarkup): 12 requests, one test tag.
+- Commit, ref, repository function and tagged repository typeaheads: Herald and saved search forms, each its own source.
+- `/search/handle/` of commits and repositories (`wip/search-tail`'s area), Conduit form nits (`getlintmessages` with `files` `[]`, `lastmodifiedquery` with `paths` `{}` in a form, `getrecentcommitsbypath` with an empty callsign), `internal.commit.search`'s refs (read from the working copy): census artifacts or a handful of calls.
+- Raw-name authors in history graphs, reviewers which aren't users, reverts of hidden commits or revisions, commit cards on installs with Spaces: rare, and each changes what PHP draws.
+
 ## System, other applications and workers (`wip/system-tail`)
 
 From `rust-port` ec81c2dcd0. Mozilla's fork only has the applications Phabricator's core needs plus Differential, Diffusion, Herald, Harbormaster, Dashboards, Calendar, Almanac, Spaces and Files (no Maniphest, Phriction, Phame, Paste, Conpherence...). The dump has no space, no calendar event or import, no Almanac device, no bulk job, no invite, no `feed.http-hooks`; 3 `config_entry` rows, 4 application policy transactions (Differential's), 24,561 Conduit calls (every method Rust-routed). Its worker queue and archive hold only `PhabricatorSearchWorker` tasks of files (4, the uploads' `saveAndIndex()`), which `phab-worker` declined.
@@ -1431,6 +1463,44 @@ Evidence: `parity/web-writes/shared-tail-2-alice.json` and `shared-tail-2.json` 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab66, fab67): writes 1613 / 49 / 0 (1662), web-writes 2503 / 97 / 0 (2600: shared-tail-2-alice 22 / 3 / 0, shared-tail-2 24 / 3 / 0), verdicts == scenarios; page-compare on a fresh fab68: alice 861 / 5 / 4, admin 925 / 9 / 4, common 64 / 15 / 0, after `seed-herald-tail.py` realdata 484 / 33 / 4, people-tail 9 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 alice 29 / 3 / 0 and admin 28 / 4 / 0, then realdata 475 / 42 / 4, alice 841 / 25 / 4, admin 907 / 27 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both); on a fresh public fab69: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2227 passed / 0 failed of 2227 announced, nginx routing ok, fmt and clippy clean.
 
 Checks after the independent review and the merge of `rust-port` (differential-tail-3), release build: full `parity-all.sh` on two fresh copies (fab77, fab78): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699: shared-tail-2-alice 27 / 1 / 0 and shared-tail-2 29 / 1 / 0 with the previews of comments on D1 mentioning users who can and can't see it), verdicts == scenarios; page-compare on a fresh fab79: alice 861 / 5 / 4, admin 925 / 9 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 483 / 33 / 4, people-tail 13 / 0 / 0 (both), after `seed-shared-tail.py` shared-tail 2 / 1 / 0 (both), after `seed-shared-tail-2.py` shared-tail-2 30 / 2 / 0 (both; D5's exiled bob now Rust's), then realdata 475 / 41 / 4, alice 848 / 18 / 4, admin 913 / 21 / 4, timelines 3 / 0 / 0 (both), dashboards 199 / 9 / 0, diffusion-files 24 / 130 / 0, `ajax-compare.py` of `shared-tail-2.json` and `hovercards.json` 17 / 1 / 0 (both), after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (both); on a fresh public fab79: anonymous 61 / 0 / 0, realdata-anonymous 783 / 15 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2235 passed / 0 failed of 2235 announced, nginx routing ok, fmt and clippy clean.
+
+## Transactions, edit engines and Conduit core, second pass (`wip/transactions-tail-2`)
+
+From `rust-port` 3d16671038, on fresh copies of the dump (`cebu-20261216.sql`). Census: `fallback-sweep.py --transactions` as alice, admin, mak and sthompson (978 URLs, 2,467 requests), and `fallback-sweep.py --system` as alice, admin and mak (the Conduit console's method pages among 2,282 pages).
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| a page without its Phabricator style (the form lists of the five engines and their builtin queries) | 80 | 0 |
+| policy exceptions Rust doesn't explain (forms and sort pages non-administrators can't edit) | 48 | 0 |
+| edit engines with other create policies (sort pages of calendar events, files, projects) | 24 | 0 |
+| `*.edit` errors: plans the viewer can't edit 12, transactions not ported 11, unknown commits 8 and repositories 8, list values 6 (2 left: `differential.revision.edit`'s) | 45 | 2 |
+| (not routed) edit engine pages nginx sends to PHP (`view`, `edit/nocreate`, `defaults`, the form of forms) | 72 | 72 |
+| a saved search query (the form lists' advanced search and query editor) | 48 | 48 |
+| human-readable output (Conduit's console output, `output=human`) | 36 | 36 |
+| identifiers other than IDs and PHIDs (`diffusion.repository.edit` on `R1`) | 16 | 16 |
+| others (unknown methods, `phid.lookup` names, empty lists, an engine not ported) | 18 | 18 |
+| total (`--transactions`) | 387 | 192 |
+| the Conduit console: a method with documentation pages (`--system`, 46 methods) | 138 | 0 |
+| total (`--system`, every area) | 422 | 284 |
+
+Ported:
+
+1. **The form lists of the edit engines** (`/transactions/editengine/<engine>/[query/<key>/]`, `edit_engines/mod.rs` on `search_page.rs`) in the Phabricator style, byte for byte: PHP's `PhabricatorEditEngineConfigurationSearchEngine` page with the forms' states and icons, the "Form Order" navigation (`setNavigationItems()`, now in `search_page::Saved`) and the "Create Form" crumb (the `nocreate` dialog, disabled, for viewers who can't edit), for users and logged-out visitors of a public install.
+2. **PHP's policy exceptions of forms and engines** (`edit_engines/forms.rs`): the dialogs of a saved form a viewer sees but can't edit (`defaultcreate`, `defaultedit`, `disable`, `edit`, `lock`, `reorder`) and the sort pages raise `rejectObject()`'s page ("You Shall Not Pass: <form name>", the application's edit policy); each engine's create policy on the sort pages (calendar events: users; projects: `project.create`; files: no one, "Unknown Object (????)").
+3. **The documentation pages of the Conduit console** (`/conduit/method/<name>/`, `system/conduit_console.rs`): PHP's `getDocumentationPages()` rendered by `generate-catalogs.php conduitdocs` into `catalog/conduitdocs.json` for a user, an administrator and a visitor, with their resources and metadata (renumbered into the page's), the configuration and Spaces they depend on, and their indented navigation links (`setIndented()`, now `ListItem::indented`).
+4. **`*.edit` errors of build plans, commits and repositories**: unknown types and values the list, string and boolean types refuse (`phab_conduit::edit::list_value()`) after the object loads and before the editor's policy check, as `getConduitTransactions()` raises them; unknown commits and repositories (`newObjectFromIdentifier()`'s "No object exists with ID/PHID"); plans the viewer sees but can't edit, autoplans included, the editor's policy exception (global edit policies, the codex's active special rules).
+
+What stays PHP's, and why:
+
+- The pages nginx sends to PHP: the form preview (`view/<key>/`, every field of the engine), the field defaults form (`defaults/<key>/`), `edit/nocreate/` and the form of forms: administrators' configuration pages, rarely opened.
+- The form lists' advanced search and query editor (PHP saves a query on a GET), saved queries, configured forms of forms.
+- Conduit's console output, `output=human` and web-session calls (security-sensitive, as before); documentation pages of installs other than the catalog's, of viewers with saved queries of the method's engine, and the edit methods' pages for visitors (PHP fails rendering them).
+- `*.edit` on monograms (`R1`), on objects the viewer can't see, plans whose edit policy PHP explains with other objects, `diffusion.commit.edit` with an empty list, `differential.revision.edit` list values (revision code, another branch).
+- `conduit.connect`, `conduit.getcertificate`, tokens, MFA, passwords, OAuth: PHP's by rule.
+
+Evidence: `parity/writes/transactions-tail-2.json` (32 calls as admin) and `-alice.json` (35 as alice): all same; `parity/web-writes/transactions-tail-2-alice.json` (32 dialogs, posts and pages of forms alice can't edit): all same; page-compare's `transactions-tail-2` list (21 edit engine pages and the 46 method pages): all same as alice and admin. Full checks in RUST_PORT_STATUS.md (2026-12-25, transactions tail 2).
+
+Sites in `fallback-sites.py`: Transactions and edit engines 97 → 99 (the documentation pages' and form lists' install checks), Conduit core 58 → 58.
 
 ## System, other applications and workers, second pass (`wip/system-tail-2`)
 

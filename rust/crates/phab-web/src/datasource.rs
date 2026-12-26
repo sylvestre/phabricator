@@ -15,7 +15,9 @@
 //! `PhabricatorProjectMembersDatasource`, `PhabricatorViewerDatasource`),
 //! remarkup's emoji (`PhabricatorEmojiDatasource`), and the repositories
 //! and symbols of Diffusion (`DiffusionRepositoryDatasource`,
-//! `DiffusionSymbolDatasource`). The composite datasources'
+//! `DiffusionSymbolDatasource`), its auditors (`DiffusionAuditorDatasource`,
+//! `DiffusionAuditorFunctionDatasource`) and identities' assignees
+//! (`DiffusionIdentityAssigneeDatasource`, with `unassigned()`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. PHP keeps (421): other datasources, the browse dialog and
@@ -68,8 +70,9 @@ const PROJECT_OR_USER_FUNCTIONS: &str = "PhabricatorProjectOrUserFunctionDatasou
 const PROJECT_USER_FUNCTIONS: &str = "PhabricatorProjectUserFunctionDatasource";
 const REVIEWER_FUNCTIONS: &str = "DifferentialReviewerFunctionDatasource";
 const AUDITOR_FUNCTIONS: &str = "DiffusionAuditorFunctionDatasource";
-const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 const AUDITORS: &str = "DiffusionAuditorDatasource";
+const IDENTITY_ASSIGNEES: &str = "DiffusionIdentityAssigneeDatasource";
+const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 const OWNERS: &str = "PhabricatorPeopleOwnerDatasource";
 const STATUS_FUNCTIONS: &str = "DifferentialRevisionStatusFunctionDatasource";
 const REPOSITORY_FUNCTIONS: &str = "DiffusionRepositoryFunctionDatasource";
@@ -154,6 +157,8 @@ enum Function {
     OpenStatus,
     /// `DifferentialRevisionClosedStatusDatasource`: `closed()`.
     ClosedStatus,
+    /// `DiffusionIdentityUnassignedDatasource`: `unassigned()`.
+    Unassigned,
 }
 
 impl Function {
@@ -165,6 +170,7 @@ impl Function {
                 "PhabricatorDifferentialApplication"
             }
             Self::NoOwner | Self::AnyOwner => "PhabricatorPeopleApplication",
+            Self::Unassigned => "PhabricatorDiffusionApplication",
         }
     }
 
@@ -209,6 +215,12 @@ impl Function {
                 Some("Any Closed Status"),
                 "closed()",
                 "fa-asterisk",
+            ),
+            Self::Unassigned => (
+                "Unassigned unassigned",
+                Some("Unassigned"),
+                "unassigned()",
+                "fa-ban",
             ),
         };
         Item {
@@ -483,6 +495,12 @@ impl Source {
                     },
                     Self::Repositories,
                 ],
+            },
+            // No application of its own.
+            IDENTITY_ASSIGNEES => Self::Composite {
+                transform: Transform::None,
+                application: None,
+                children: vec![Self::people(), Self::Function(Function::Unassigned)],
             },
             RESPONSIBLE => Self::Composite {
                 transform: Transform::None,

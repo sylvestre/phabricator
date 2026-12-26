@@ -127,11 +127,18 @@ async fn load_form_with<S: WebState>(
         .await?
         .iter()
         .any(|visible| visible.identifier() == form.identifier());
-    if visible && need_edit && !can_edit && form.phid.is_none() {
-        // The builtin form, unsaved: the query's policy exception for
-        // `CAN_EDIT`, the application's edit policy
-        // (`PhabricatorEditEngineConfiguration::getPolicy()`), on an
-        // object without a PHID, whose handle is `PHID-VOID`'s.
+    // The handle's object name of a form the viewer sees: a saved form's
+    // name (`PhabricatorEditEngineConfigurationPHIDType`), or the builtin
+    // form's `PHID-VOID`, as it has no PHID.
+    let object_name = match &form.phid {
+        None => Some("Unknown Object (VOID)"),
+        Some(_) if !form.name.is_empty() => Some(form.name.as_str()),
+        Some(_) => None,
+    };
+    if let (true, true, false, Some(object_name)) = (visible, need_edit, can_edit, object_name) {
+        // The query's policy exception for `CAN_EDIT`: the application's
+        // edit policy (`PhabricatorEditEngineConfiguration::getPolicy()`),
+        // without special rules.
         let config = state.config();
         let policy = phab_policy::ApplicationPolicies::from_config(config)
             .policy(
@@ -143,7 +150,7 @@ async fn load_form_with<S: WebState>(
         return Err(crate::error_pages::edit_rejection(
             state,
             viewer,
-            ("Unknown Object (VOID)", &policy),
+            (object_name, &policy),
             &[],
             controller(engine),
         )
@@ -743,32 +750,80 @@ pub(crate) async fn save<S: WebState>(
 }
 
 /// `getCreateNewObjectPolicy()` of an engine, which `sort/` requires the
-/// viewer to satisfy: the users for revisions, the application's edit
-/// policy for the forms of forms; the others are PHP's.
-async fn can_edit_engine<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    engine: &Engine,
-) -> Result<bool, PageError> {
+/// viewer to satisfy (`PhabricatorEditEngineQuery` with `CAN_EDIT`): the
+/// users for revisions and events, the application's edit policy for the
+/// forms of forms, the "Can Create Projects" capability for projects, no
+/// one for files.
+fn engine_create_policy<S: WebState>(state: &S, engine: &Engine) -> String {
+    let config = state.config();
+    let applications = phab_policy::ApplicationPolicies::from_config(config);
     match engine.key {
-        "differential.revision" => Ok(true),
-        CONFIG_ENGINE => can_edit(state, viewer, engine).await,
-        _ => Err(PageError::Fallback(
-            "edit engines with other create policies",
-        )),
+        CONFIG_ENGINE => applications
+            .policy(
+                engine.application,
+                phab_policy::Capability::EDIT,
+                config.allow_public(),
+            )
+            .to_owned(),
+        "projects.project" => applications
+            .custom_policy(
+                engine.application,
+                phab_policy::Capability("project.create"),
+                "users",
+            )
+            .to_owned(),
+        "files.file" => "no-one".to_owned(),
+        _ => "users".to_owned(),
     }
 }
 
-/// The create or edit forms of `engine` in their order, for `sort/`.
+/// Whether the viewer satisfies [`engine_create_policy()`]; otherwise
+/// the query's policy exception, on the engine, whose PHID is its class
+/// name: its handle is an unknown object's.
+async fn require_engine_edit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine,
+) -> Result<(), PageError> {
+    let allowed = match engine.key {
+        CONFIG_ENGINE => can_edit(state, viewer, engine).await?,
+        "projects.project" => {
+            crate::favorites::has_application_capability(
+                state,
+                &viewer.user.viewer(),
+                engine.application,
+                ("project.create", "users"),
+            )
+            .await?
+        }
+        "files.file" => false,
+        // The users: every logged-in viewer.
+        _ => true,
+    };
+    if allowed {
+        return Ok(());
+    }
+    let policy = engine_create_policy(state, engine);
+    Err(crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        ("Unknown Object (????)", &policy),
+        &[],
+        controller(engine),
+    )
+    .await)
+}
+
+/// The create or edit forms of `engine` in their order, for `sort/`: the
+/// policy exception of the first form (in the query's order) the viewer
+/// can't edit, as PHP requires `CAN_EDIT` on each.
 async fn sorted_forms<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine: &Engine,
     is_create: bool,
 ) -> Result<Vec<Form>, PageError> {
-    if !can_edit_engine(state, viewer, engine).await? {
-        return Err(PageError::PolicyDenied);
-    }
+    require_engine_edit(state, viewer, engine).await?;
     let can_edit = can_edit(state, viewer, engine).await?;
     let mut forms: Vec<Form> = load_forms(state, viewer, engine, can_edit)
         .await?
@@ -781,8 +836,28 @@ async fn sorted_forms<S: WebState>(
             }
         })
         .collect();
-    if !forms.is_empty() && !can_edit {
-        return Err(PageError::PolicyDenied);
+    if let (Some(first), false) = (forms.first(), can_edit) {
+        let object_name = match &first.phid {
+            None => "Unknown Object (VOID)",
+            Some(_) if !first.name.is_empty() => first.name.as_str(),
+            Some(_) => return Err(PageError::PolicyDenied),
+        };
+        let config = state.config();
+        let policy = phab_policy::ApplicationPolicies::from_config(config)
+            .policy(
+                engine.application,
+                phab_policy::Capability::EDIT,
+                config.allow_public(),
+            )
+            .to_owned();
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            (object_name, &policy),
+            &[],
+            controller(engine),
+        )
+        .await);
     }
     // `msort()` is stable.
     forms.sort_by_key(|form| {

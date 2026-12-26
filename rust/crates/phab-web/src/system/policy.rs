@@ -232,6 +232,7 @@ async fn explain_object_policy<S: WebState>(
         "FILE" => explain_file(state, viewer, answer, request).await,
         "HRUL" => explain_herald_rule(state, viewer, answer, request).await,
         "REPO" => explain_repository(state, viewer, answer, request).await,
+        "CMIT" => explain_commit(state, viewer, answer, request).await,
         _ => return None,
     })
 }
@@ -1046,6 +1047,93 @@ async fn explain_repository<S: WebState>(
         (repository.monogram(), repository.uri(), "fa-code"),
         (capability_name, identifier),
         &[],
+    )
+    .await
+}
+
+/// `PhabricatorPolicyExplainController` for a commit
+/// (`/policy/explain/PHID-CMIT-.../{view|edit}/`): its repository's view
+/// policy, "All Users" to edit, and the special rule
+/// `describeAutomaticCapability()` always gives. Commits of repositories
+/// the viewer can't see, and installs with Spaces, go to PHP.
+async fn explain_commit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    // `PhabricatorObjectQuery` finds nothing in an application the viewer
+    // can't use.
+    if !harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let database = state.database();
+    let phids = [Phid::new(phid)];
+    let mut visible = phab_app_differential::commit::load_visible_by_phids(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &phids,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let Some(commit) = visible.remove(&phids[0]) else {
+        // `executeOne()` raises a policy exception for a commit which
+        // exists, which PHP explains.
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE phid = ?",
+            database.table("repository", "repository_commit")
+        );
+        let exists = phab_db::sqlx::query(&sql)
+            .bind(phid)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .is_some();
+        return Err(if exists {
+            PageError::Fallback("the policies of objects the viewer can't see")
+        } else {
+            PageError::NotFound
+        });
+    };
+    let (identifier, capability_name) = match capability {
+        "view" => (
+            commit
+                .repository
+                .subject()
+                .policy(Capability::VIEW)
+                .ok_or(PageError::Fallback("an unusual policy"))?
+                .to_owned(),
+            "Can View",
+        ),
+        // `PhabricatorPolicies::POLICY_USER`.
+        "edit" => ("users".to_owned(), "Can Edit"),
+        _ => return Err(PageError::NotFound),
+    };
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback(
+            "the space section of policy explanations",
+        ));
+    }
+    // The handle's name (with an unreachable commit's rewrite hint) and
+    // URI; the Diffusion application's icon, as the type has none.
+    let handles = harbormaster::load_handles(state, &Scope::new(state, viewer), &phids).await?;
+    let handle = handles
+        .get(&phids[0])
+        .filter(|handle| handle.uri.is_some())
+        .ok_or(PageError::Fallback("handles Rust can't render"))?;
+    explain_object(
+        state,
+        viewer,
+        answer,
+        (
+            handle.name.clone(),
+            handle.uri.clone().unwrap_or_default(),
+            "fa-code",
+        ),
+        (capability_name, identifier),
+        &["Commits inherit the policies of the repository they belong to."],
     )
     .await
 }

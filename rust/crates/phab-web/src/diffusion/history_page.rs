@@ -165,13 +165,27 @@ pub(super) async fn graph_items<S: WebState>(
         let Some(commit) = commit else {
             continue;
         };
+        // Users and identities; raw names (no identity, as before
+        // identities existed) stay PHP's.
         let author = commit
             .author_display_phid()
-            .filter(|phid| phid.phid_type() == PhidType::USER)
-            .ok_or(PageError::Fallback("commit authors who aren't users"))?;
+            .filter(|phid| {
+                phid.phid_type() == PhidType::USER || phid.phid_type() == super::hovercard::IDENTITY
+            })
+            .ok_or(PageError::Fallback(
+                "commit authors who aren't users or identities",
+            ))?;
         authors.push(author);
     }
-    let refs = author_handles(state, viewer, &authors).await?;
+    let (users, identities): (Vec<Phid>, Vec<Phid>) = authors
+        .iter()
+        .cloned()
+        .partition(|phid| phid.phid_type() == PhidType::USER);
+    let mut identities = identities;
+    identities.sort();
+    identities.dedup();
+    let mut refs = author_handles(state, viewer, &users).await?;
+    refs.extend(super::commit_list::identity_items(state, &identities).await?);
     let found: Vec<&Commit> = loaded.iter().collect();
     let builds = super::history::buildables(state, viewer, &context.scope, &found).await?;
     let mut items = Vec::new();
@@ -496,8 +510,11 @@ pub(super) async fn render<S: WebState>(
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
     let has_more = changes.len() > page_size;
     changes.truncate(page_size);
-    if changes.is_empty() {
-        return Err(PageError::Fallback("a history without commits"));
+    // A history without commits (a path the commit doesn't have yet) draws
+    // an empty graph, as PHP's view does; an empty page past the end (its
+    // pager) stays PHP's.
+    if changes.is_empty() && offset > 0 {
+        return Err(PageError::Fallback("a history page past the end"));
     }
     let hashes: Vec<String> = changes.iter().map(|(hash, _)| hash.clone()).collect();
     let items = graph_items(state, viewer, &context, &hashes).await?;

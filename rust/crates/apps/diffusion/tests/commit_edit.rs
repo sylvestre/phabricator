@@ -544,14 +544,43 @@ async fn leaves_the_rest_to_php() {
                 {"type": "accept", "value": true},
             ]),
         ),
-        // Inline comments.
-        (json!(2), json!([{"type": "inline", "value": {}}])),
     ] {
         assert!(
             fallback(call(&context, id.clone(), transactions.clone()).await),
             "{id} {transactions}"
         );
     }
+    // Inline comments are no Conduit type: PHP's exception.
+    let response = call(&context, json!(2), json!([{"type": "inline", "value": {}}])).await;
+    let Response::Envelope(Envelope {
+        error_code: Some(code),
+        error_info: Some(info),
+        ..
+    }) = response
+    else {
+        panic!("inline: expected an error, got {response:?}");
+    };
+    assert_eq!(code, "ERR-CONDUIT-CORE");
+    assert!(
+        info.starts_with(
+            "Transaction with key \"0\" has invalid type \"inline\". This type is not \
+             recognized. Valid types are: auditors.add, "
+        ),
+        "{info}"
+    );
+    // Unknown commits: newObjectFromIdentifier()'s exception.
+    assert_eq!(
+        call(
+            &context,
+            json!(999),
+            json!([{"type": "comment", "value": "x"}])
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            "No object exists with ID \"999\".",
+        ))
+    );
     // She is no auditor: PHP's validation error.
     assert_eq!(
         call(

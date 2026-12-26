@@ -266,13 +266,38 @@ async fn edits_names_and_behaviors() {
     let data: Value = serde_json::from_str(&data[0]).expect("JSON");
     assert_eq!(data["xactionPHIDs"], json!([]));
 
-    // Left to PHP: plans alice can't edit, autoplans, creations by alice
-    // (who may not create plans), other types.
+    // Plans alice sees but can't edit, autoplans (no one may edit them):
+    // the editor's policy exception.
+    for (id, name) in [(2, "Plan 2 "), (3, "Plan 3 arc lint + arc unit]")] {
+        let params =
+            json!({"objectIdentifier": id, "transactions": [{"type": "name", "value": "X"}]});
+        let response = call(&context, params.clone()).await;
+        let Response::Envelope(Envelope {
+            error_code: Some(code),
+            error_info: Some(info),
+            ..
+        }) = response
+        else {
+            panic!("{params}: expected an error, got {response:?}");
+        };
+        assert_eq!(code, "ERR-CONDUIT-CORE");
+        assert!(
+            info.starts_with(&format!("[You Shall Not Pass: {name}"))
+                && info.contains("(Can Edit)"),
+            "{info}"
+        );
+    }
+
+    // Left to PHP: creations by alice (who may not create plans), other
+    // types, and policy values on a plan alice can't edit, which PHP
+    // checks (with the values after them) before the edit capability.
     for params in [
-        json!({"objectIdentifier": 2, "transactions": [{"type": "name", "value": "X"}]}),
-        json!({"objectIdentifier": 3, "transactions": [{"type": "name", "value": "X"}]}),
         json!({"transactions": [{"type": "name", "value": "X"}]}),
         json!({"objectIdentifier": 1, "transactions": [{"type": "view", "value": "users"}]}),
+        json!({"objectIdentifier": 2, "transactions": [
+            {"type": "edit", "value": "users"},
+            {"type": "name", "value": ["not", "a", "string"]},
+        ]}),
     ] {
         let response = call(&context, params.clone()).await;
         assert!(

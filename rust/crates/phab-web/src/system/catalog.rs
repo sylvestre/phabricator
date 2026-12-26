@@ -134,6 +134,67 @@ pub(crate) fn methods() -> &'static [Method] {
     })
 }
 
+/// A documentation page of the Conduit console
+/// (`ConduitAPIDocumentationPage`), as PHP rendered it.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct DocumentationPage {
+    pub(crate) name: String,
+    pub(crate) anchor: String,
+    pub(crate) icon: String,
+    /// `newView()`: the anchor and the content, rendered.
+    pub(crate) html: String,
+    /// The resources the page requires, in order.
+    pub(crate) resources: Vec<String>,
+    /// The metadata the page added, in order: its `data-meta` attributes
+    /// name them `0_<index>`.
+    pub(crate) metadata: Vec<serde_json::Value>,
+    /// The behaviors the page initialized (none so far).
+    pub(crate) behaviors: Vec<String>,
+}
+
+/// The documentation pages of a method for each kind of viewer.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct MethodDocumentation {
+    pub(crate) name: String,
+    /// The search engine of a search method, whose named queries the
+    /// "Prebuilt Queries" page lists.
+    pub(crate) search_engine: Option<String>,
+    /// A logged-in user's pages.
+    pub(crate) user: Vec<DocumentationPage>,
+    /// An administrator's, when they differ (`None`: the user's).
+    pub(crate) admin: Option<Vec<DocumentationPage>>,
+    /// A logged-out visitor's: `None` for the user's, `false` when PHP
+    /// fails to render them for a visitor.
+    pub(crate) anonymous: Option<AnonymousPages>,
+}
+
+/// A logged-out visitor's pages, or `false`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum AnonymousPages {
+    Pages(Vec<DocumentationPage>),
+    Failed(bool),
+}
+
+/// `conduitdocs.json`: the documentation pages, and the configuration and
+/// data they were rendered with.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ConduitDocumentation {
+    pub(crate) config: serde_json::Map<String, serde_json::Value>,
+    /// `PhabricatorSpacesNamespaceQuery::getSpacesExist()`.
+    pub(crate) spaces: bool,
+    pub(crate) methods: Vec<MethodDocumentation>,
+}
+
+/// The documentation pages of the Conduit console, `None` when the
+/// catalog doesn't parse.
+pub(crate) fn conduit_documentation() -> Option<&'static ConduitDocumentation> {
+    static DOCUMENTATION: OnceLock<Option<ConduitDocumentation>> = OnceLock::new();
+    DOCUMENTATION
+        .get_or_init(|| serde_json::from_str(include_str!("../../catalog/conduitdocs.json")).ok())
+        .as_ref()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +205,9 @@ mod tests {
         assert_eq!(differential.name, "Differential");
         assert!(differential.is_pinned_by_default(false));
         assert!(methods().iter().any(|method| method.name == "conduit.ping"));
+        let documentation = conduit_documentation().unwrap();
+        assert!(documentation.methods.iter().any(|method| {
+            method.name == "differential.revision.search" && method.user.len() == 6
+        }));
     }
 }
