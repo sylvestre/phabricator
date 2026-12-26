@@ -12310,7 +12310,10 @@ async fn logged_out_visitors_get_harbormaster_and_changeset_list_404s() {
         assert!(page.contains("404 Not Found"), "{path}: {page}");
     }
     for (path, cookie) in [
-        ("/differential/diff/1/changesets/", Some("phab_style=modern")),
+        (
+            "/differential/diff/1/changesets/",
+            Some("phab_style=modern"),
+        ),
         ("/harbormaster/unit/1/", Some("phab_style=modern")),
         ("/harbormaster/build/restart/1/", None),
     ] {
