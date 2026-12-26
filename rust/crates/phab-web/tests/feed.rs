@@ -714,6 +714,83 @@ async fn application_stories() {
     test_db.drop_databases().await;
 }
 
+/// A story `id` by alice about bob, made of one user transaction.
+async fn add_user_story(
+    test_db: &TestDatabase,
+    id: u64,
+    kind: &str,
+    (old, new, metadata): (&str, &str, &str),
+) {
+    let transaction = format!("PHID-XACT-USER-{id}");
+    let data = json!({
+        "objectPHID": "PHID-USER-bob",
+        "transactionPHIDs": {&transaction: &transaction},
+    })
+    .to_string();
+    let key = chronological_key(id);
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('{transaction}', 'PHID-USER-alice', 'PHID-USER-bob', 'public', \
+               'PHID-USER-bob', NULL, 0, '{kind}', '{old}', '{new}', '{{}}', '{metadata}', 1, \
+               1); \
+             INSERT INTO `{{ns}}_feed`.feed_storydata (id, phid, chronologicalKey, storyType, \
+               storyData, authorPHID, dateCreated, dateModified) VALUES \
+             ({id}, 'PHID-STRY-{id}', {key}, '{STORY}', '{data}', 'PHID-USER-alice', 1, 1); \
+             INSERT INTO `{{ns}}_feed`.feed_storyreference (objectPHID, chronologicalKey) \
+             VALUES ('PHID-USER-bob', {key}), ('PHID-USER-alice', {key})"
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn user_stories() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // 22: a rename. 23: bob made an administrator. 24: a profile field.
+    // 25: bob disabled, never in feed. 26: a test notification, hidden
+    // from feed but not from notifications: PHP's. 27: a configured
+    // custom field, PHP's.
+    add_user_story(&test_db, 22, "user.rename", (r#""bobby""#, r#""bob""#, "{}")).await;
+    add_user_story(&test_db, 23, "user.admin", ("false", "true", "{}")).await;
+    add_user_story(
+        &test_db,
+        24,
+        "core:customfield",
+        (r#""""#, r#""Builder""#, r#"{"customfield:key":"user:title"}"#),
+    )
+    .await;
+    add_user_story(&test_db, 25, "user.disable", ("false", "true", "{}")).await;
+    add_user_story(&test_db, 26, "notify", ("null", r#""Hi""#, "{}")).await;
+    add_user_story(
+        &test_db,
+        27,
+        "core:customfield",
+        ("null", r#""x""#, r#"{"customfield:key":"std:user:other"}"#),
+    )
+    .await;
+
+    let (status, page) = get(&test_db, "/feed/").await;
+    assert_eq!(status, StatusCode::OK);
+    for expected in [
+        "<a href=\"/p/alice/\">alice</a> renamed <a href=\"/p/bob/\">bob</a> from <span \
+         class=\"title-value\">bobby</span> to <span class=\"title-value\">bob</span>.",
+        "<a href=\"/p/alice/\">alice</a> empowered <a href=\"/p/bob/\">bob</a> as an \
+         administrator.",
+        "<a href=\"/p/alice/\">alice</a> updated <a href=\"/p/bob/\">bob</a>.",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert!(!page.contains("disabled"), "{page}");
+    // The notification, the configured field, the edge and the commit
+    // story made of revision transactions are left out.
+    assert!(page.contains("4 stories are not shown here yet"), "{page}");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn notifications_mark_the_unread_ones() {
     let Some(test_db) = setup().await else {

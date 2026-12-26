@@ -519,6 +519,49 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
     }
 }
 
+/// `getTitleForFeed()` of a `PhabricatorUserTransaction`: the modular
+/// types shown in feed (`PhabricatorUserEmpowerTransaction`,
+/// `PhabricatorUserUsernameTransaction`) and the profile's custom fields,
+/// which keep `PhabricatorCustomField`'s "updated" title. Approvals and
+/// disabling are never in feed; the others are [`Unsupported`].
+pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsupported> {
+    let author = handle(&transaction.author_phid);
+    let object = handle(&transaction.object_phid);
+    let value = |value: &Value| {
+        value
+            .as_str()
+            .map(|text| Argument::Part(Part::Value(text.to_owned())))
+            .ok_or(Unsupported("username is not a string"))
+    };
+    match transaction.transaction_type.as_str() {
+        "user.admin" if truthy(Some(&transaction.new_value)) => Ok(Some(pht(
+            "%s empowered %s as an administrator.",
+            &[author, object],
+        ))),
+        "user.admin" => Ok(Some(pht("%s defrocked %s.", &[author, object]))),
+        "user.rename" => Ok(Some(pht(
+            "%s renamed %s from %s to %s.",
+            &[
+                author,
+                object,
+                value(&transaction.old_value)?,
+                value(&transaction.new_value)?,
+            ],
+        ))),
+        "core:customfield"
+            if transaction
+                .metadata_value("customfield:key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| crate::feed::USER_PROFILE_FIELDS.contains(&key)) =>
+        {
+            Ok(Some(pht("%s updated %s.", &[author, object])))
+        }
+        _ => Err(Unsupported(
+            "feed title of this user transaction type is not ported",
+        )),
+    }
+}
+
 /// The `audit:commit` title: who committed the commit, and who wrote it
 /// when someone else committed it. Names without a user are text.
 fn commit_title(transaction: &Transaction) -> Result<Title, Unsupported> {

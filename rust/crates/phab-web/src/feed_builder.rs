@@ -402,6 +402,7 @@ impl TitlePlan {
                 title::application_feed_title(primary),
                 Vec::new(),
             ),
+            PhidType::USER => (Vec::new(), title::user_feed_title(primary), Vec::new()),
             _ => return None,
         };
         let title = title.ok()??.0;
@@ -536,6 +537,7 @@ fn app_icon(object: &Phid) -> Option<&'static str> {
         PhidType::REVISION => "fa-cog",
         PhidType::COMMIT => "fa-code",
         PhidType::APPLICATION => "fa-globe",
+        PhidType::USER => "fa-users",
         _ => return None,
     })
 }

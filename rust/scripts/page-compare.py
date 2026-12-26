@@ -1728,10 +1728,14 @@ PEOPLE_TAIL_PAGES = [
 # `wip/people-tail-3`: the Manage pages of the users
 # `seed-people-tail-3.py` gives transactions (zybo 8, pmenzel 9,
 # waqar.ahmed 10, mferreiro 11, RuslanSemchenko 12), and of one without
-# (alice 4): `--viewer-pages people-tail-3 <phsid>`, as alice and admin.
+# (alice 4); the profiles and the feed which show their stories (renames,
+# administrators, profile edits; approvals and disabling are never in
+# feed): `--viewer-pages people-tail-3 <phsid>`, as alice and admin.
 PEOPLE_TAIL_3_PAGES = [
     "/people/manage/8/", "/people/manage/9/", "/people/manage/10/", "/people/manage/11/",
-    "/people/manage/12/", "/people/manage/4/",
+    "/people/manage/12/", "/people/manage/4/", "/p/RuslanSemchenko/", "/p/admin/",
+    "/p/mferreiro/", "/p/waqar.ahmed/", "/p/zybo/", "/p/pmenzel/", "/feed/",
+    "/feed/query/all/",
 ]
 # `wip/transactions-tail-2`: the form lists of every edit engine and their
 # builtin queries, the dialogs of saved forms and the sort pages (PHP's

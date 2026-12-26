@@ -232,6 +232,7 @@ async fn add_entries(
             PhidType::COMMIT => title::audit_feed_title(primary),
             PhidType::PROJECT => title::project_feed_title(primary),
             PhidType::APPLICATION => title::application_feed_title(primary),
+            PhidType::USER => title::user_feed_title(primary),
             _ => title::feed_title(primary),
         };
         match title {

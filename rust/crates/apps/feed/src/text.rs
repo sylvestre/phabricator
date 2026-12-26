@@ -53,6 +53,7 @@ fn story_title(story: &VisibleStory) -> Result<Option<Title>, StoryError> {
         PhidType::COMMIT => title::audit_feed_title(primary),
         PhidType::PROJECT => title::project_feed_title(primary),
         PhidType::APPLICATION => title::application_feed_title(primary),
+        PhidType::USER => title::user_feed_title(primary),
         _ => return Err(UNSUPPORTED),
     };
     title.map_err(|_| UNSUPPORTED)
