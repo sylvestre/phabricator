@@ -1,0 +1,163 @@
+[
+ {
+  "name": "visitor: the last modified column of R2's root",
+  "path": "/diffusion/2/lastmodified/master/",
+  "fields": {
+   "__wflow__": "true",
+   "paths": "[\"README\",\"dir\"]"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "cookies": "phsid=A/paritydiffusiontail3visitor",
+  "csrf_page": "/diffusion/2/browse/master/",
+  "csrf_header": true
+ },
+ {
+  "name": "visitor: the last modified column of a directory at a commit",
+  "path": "/diffusion/2/lastmodified/master/dir/;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+  "fields": {
+   "__wflow__": "true",
+   "paths": "[\"dir/a.txt\"]"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "cookies": "phsid=A/paritydiffusiontail3visitor",
+  "csrf_page": "/diffusion/2/browse/master/",
+  "csrf_header": true
+ },
+ {
+  "name": "visitor: the last modified column without a CSRF token (PHP's)",
+  "path": "/diffusion/2/lastmodified/master/",
+  "fields": {
+   "__wflow__": "true",
+   "paths": "[\"README\"]"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydiffusiontail3visitor",
+  "csrf_page": "/diffusion/2/browse/master/"
+ },
+ {
+  "name": "visitor: Clone Repository of R2",
+  "path": "/diffusion/2/clone/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: Compare Against of R2",
+  "path": "/diffusion/2/compare/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: a comparison of R2",
+  "path": "/diffusion/2/compare/",
+  "method": "GET",
+  "fields": {
+   "head": "feature",
+   "against": "master"
+  },
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: the refs of R2",
+  "path": "/diffusion/2/refs/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: the branches of a commit of R2",
+  "path": "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/branches/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: the tags of a commit of R2",
+  "path": "/diffusion/2/commit/20fb56cd8ff000f2f791dc647906b4c5a9bef267/tags/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: the diff endpoint of R2 (a redirect)",
+  "path": "/diffusion/2/diff/",
+  "method": "GET",
+  "fields": {
+   "ref": "master/README"
+  },
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: All Lint",
+  "path": "/diffusion/lint/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: an external commit of R2 (a redirect)",
+  "path": "/diffusion/external/",
+  "method": "GET",
+  "fields": {
+   "id": "20fb56cd8ff000f2f791dc647906b4c5a9bef267"
+  },
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: R2's path tree (the login page)",
+  "path": "/diffusion/2/pathtree/master/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: a URI of R2 (the login page)",
+  "path": "/diffusion/2/uri/view/101/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: R2's activation form (the login page)",
+  "path": "/diffusion/2/edit/activate/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: a commit edit form (the login page)",
+  "path": "/diffusion/commit/edit/1/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: an identity edit form (the login page)",
+  "path": "/diffusion/identity/edit/1/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: R2's picture form (the login page)",
+  "path": "/diffusion/picture/2/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ },
+ {
+  "name": "visitor: Clone Repository of R1, which visitors can't see",
+  "path": "/diffusion/1/clone/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail3visitor"
+ }
+]
