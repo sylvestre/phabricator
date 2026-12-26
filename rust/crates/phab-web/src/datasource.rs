@@ -73,6 +73,9 @@ const AUDITOR_FUNCTIONS: &str = "DiffusionAuditorFunctionDatasource";
 const AUDITORS: &str = "DiffusionAuditorDatasource";
 const IDENTITY_ASSIGNEES: &str = "DiffusionIdentityAssigneeDatasource";
 const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
+const OWNERS: &str = "PhabricatorPeopleOwnerDatasource";
+const STATUS_FUNCTIONS: &str = "DifferentialRevisionStatusFunctionDatasource";
+const REPOSITORY_FUNCTIONS: &str = "DiffusionRepositoryFunctionDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
@@ -127,6 +130,9 @@ enum Transform {
     UserProjects,
     /// `DifferentialExactUserFunctionDatasource`: `exact(...)`.
     Exact,
+    /// `DiffusionTaggedRepositoriesFunctionDatasource`: `tagged(...)`,
+    /// the project's icon kept.
+    Tagged,
 }
 
 /// The function sources whose one result is a fixed token, which
@@ -143,6 +149,14 @@ enum Function {
     Only,
     /// `DifferentialNoReviewersDatasource`: `none()`.
     NoReviewers,
+    /// `PhabricatorPeopleNoOwnerDatasource`: `none()`.
+    NoOwner,
+    /// `PhabricatorPeopleAnyOwnerDatasource`: `anyone()`.
+    AnyOwner,
+    /// `DifferentialRevisionOpenStatusDatasource`: `open()`.
+    OpenStatus,
+    /// `DifferentialRevisionClosedStatusDatasource`: `closed()`.
+    ClosedStatus,
     /// `DiffusionIdentityUnassignedDatasource`: `unassigned()`.
     Unassigned,
 }
@@ -152,7 +166,10 @@ impl Function {
     fn application(self) -> &'static str {
         match self {
             Self::NoProjects | Self::ViewerProjects | Self::Only => "PhabricatorProjectApplication",
-            Self::NoReviewers => "PhabricatorDifferentialApplication",
+            Self::NoReviewers | Self::OpenStatus | Self::ClosedStatus => {
+                "PhabricatorDifferentialApplication"
+            }
+            Self::NoOwner | Self::AnyOwner => "PhabricatorPeopleApplication",
             Self::Unassigned => "PhabricatorDiffusionApplication",
         }
     }
@@ -178,6 +195,26 @@ impl Function {
                 Some("No Reviewers"),
                 "none()",
                 "fa-ban",
+            ),
+            Self::NoOwner => ("No Owner none", Some("No Owner"), "none()", "fa-ban"),
+            Self::AnyOwner => (
+                "Any Owner anyone",
+                Some("Any Owner"),
+                "anyone()",
+                "fa-certificate",
+            ),
+            // `newFunctionResult()`'s icon, which they keep.
+            Self::OpenStatus => (
+                "Any Open Status open",
+                Some("Any Open Status"),
+                "open()",
+                "fa-asterisk",
+            ),
+            Self::ClosedStatus => (
+                "Any Closed Status closed",
+                Some("Any Closed Status"),
+                "closed()",
+                "fa-asterisk",
             ),
             Self::Unassigned => (
                 "Unassigned unassigned",
@@ -215,6 +252,9 @@ enum Source {
     Viewer,
     /// A source of one fixed function token.
     Function(Function),
+    /// `DifferentialRevisionStatusDatasource`: every revision status
+    /// (`DifferentialRevisionStatus::getAll()`), by display name.
+    Statuses,
     /// `PhabricatorEmojiDatasource`: the emoji of `resources/emoji/manifest.json`
     /// (copied as `catalog/emoji.json`), for remarkup's autocomplete.
     Emoji,
@@ -240,6 +280,7 @@ impl Source {
             Self::People { .. } | Self::Viewer => Some("PhabricatorPeopleApplication"),
             Self::Repositories | Self::Symbols => Some("PhabricatorDiffusionApplication"),
             Self::Applications => Some("PhabricatorApplicationsApplication"),
+            Self::Statuses => Some("PhabricatorDifferentialApplication"),
             Self::Monogram | Self::Emoji => None,
             Self::Function(function) => Some(function.application()),
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
@@ -355,6 +396,51 @@ impl Source {
         }
     }
 
+    /// `PhabricatorPeopleOwnerDatasource`: the owners of search forms.
+    fn owners() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Viewer,
+                Self::Function(Function::NoOwner),
+                Self::Function(Function::AnyOwner),
+                Self::people(),
+                Self::members(),
+            ],
+        }
+    }
+
+    /// `DifferentialRevisionStatusFunctionDatasource`.
+    fn status_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Statuses,
+                Self::Function(Function::ClosedStatus),
+                Self::Function(Function::OpenStatus),
+            ],
+        }
+    }
+
+    /// `DiffusionRepositoryFunctionDatasource`: its application is
+    /// Differential's, as PHP declares it.
+    fn repository_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: Some("PhabricatorDifferentialApplication"),
+            children: vec![
+                Self::Composite {
+                    transform: Transform::Tagged,
+                    application: Some("PhabricatorProjectApplication"),
+                    children: vec![Self::projects()],
+                },
+                Self::Repositories,
+            ],
+        }
+    }
+
     /// The datasource of a class, with its parameters.
     fn for_class(class: &str, parameters: &serde_json::Map<String, Value>) -> Option<Self> {
         let parameter = |name: &str| parameters.get(name).is_some_and(phab_core::php::is_truthy);
@@ -422,6 +508,9 @@ impl Source {
                 application: Some("PhabricatorDiffusionApplication"),
                 children: vec![Self::people(), Self::projects()],
             },
+            OWNERS => Self::owners(),
+            STATUS_FUNCTIONS => Self::status_functions(),
+            REPOSITORY_FUNCTIONS => Self::repository_functions(),
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {
                 transform: Transform::None,
@@ -627,6 +716,7 @@ impl<S: WebState> Run<'_, S> {
                 Source::Viewer => Ok(self.viewer_function()),
                 Source::Function(function) => Ok(self.function(*function)),
                 Source::Emoji => Ok(self.filter_against_tokens(emoji())),
+                Source::Statuses => Ok(self.filter_against_tokens(statuses())),
                 Source::Projects {
                     for_policy,
                     for_autocomplete,
@@ -1617,6 +1707,28 @@ fn is_php_integer_key(key: &str) -> bool {
     canonical && key.parse::<i64>().is_ok()
 }
 
+/// `DifferentialRevisionStatusDatasource::buildResults()`: each status of
+/// `DifferentialRevisionStatus::getMap()`, in its order, its key as PHID.
+fn statuses() -> Vec<Item> {
+    [
+        ("needs-review", "Needs Review", "fa-code"),
+        ("needs-revision", "Needs Revision", "fa-refresh"),
+        ("changes-planned", "Changes Planned", "fa-headphones"),
+        ("accepted", "Accepted", "fa-check"),
+        ("published", "Closed", "fa-check-square-o"),
+        ("abandoned", "Abandoned", "fa-plane"),
+        ("draft", "Draft", "fa-spinner"),
+    ]
+    .into_iter()
+    .map(|(key, name, icon)| Item {
+        name: name.to_owned(),
+        phid: key.to_owned(),
+        icon: Some(json!(icon)),
+        ..Item::default()
+    })
+    .collect()
+}
+
 /// `didLoadResults()` of a datasource.
 fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
     let Source::Composite { transform, .. } = source else {
@@ -1670,6 +1782,14 @@ fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
                     ];
                 }
                 Transform::UserProjects => function("projects", "User's Projects", &item),
+                Transform::Tagged => Item {
+                    color: None,
+                    token_type: Some("function"),
+                    phid: format!("tagged({})", item.phid),
+                    display_name: Some(format!("Tagged: {display}")),
+                    name: format!("tagged {}", item.name),
+                    ..item
+                },
                 Transform::Exact => Item {
                     color: None,
                     token_type: Some("function"),

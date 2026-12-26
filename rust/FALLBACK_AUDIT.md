@@ -1536,6 +1536,32 @@ Sites (`fallback-sites.py`): System and other apps 179 at the branch's base, 194
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies: writes 1652 / 53 / 0, web-writes 2589 / 110 / 0, verdicts == scenarios; page-compare on a fresh copy: alice 864 / 2 / 4, admin 928 / 6 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, system-tail 7 / 32 / 0, system-tail-2 84 / 5 / 0 (admin and alice); public copy: anonymous 61 / 0 / 0, realdata-anonymous 785 / 13 / 5, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Workspace tests 2237 / 2237.
 
+## Search, flags, subscriptions and policies, third pass (`wip/search-tail-3`)
+
+From `rust-port` 615064fa89 with `wip/system-tail-2` (its saved query store and fulltext results), then `rust-port` 17878ea6d9 merged (`wip/system-tail-2`, `wip/diffusion-tail-2`). Census on fresh copies with `fallback-sweep.py` (default, `--system`, `--search`, `--search-actions`; alice, admin, emilio, valentin), then, after `seed-public-install.sh`, a visitor with an anonymous session and one without any cookie. "Before" is the release build of `rust-port` 615064fa89 (before `wip/system-tail-2`), "after" the branch.
+
+| Sweep | Requests | PHP before | PHP after |
+|---|---|---|---|
+| default, users | 24,788 | 108 | 108 (none in this area) |
+| `--system`, users | 20,499 / 20,551 | 380 | 233 (132 of them the typeahead help's cold cache) |
+| `--search`, users | 21,887 / 21,941 | 10,074 | 9,712 |
+| `--search-actions`, users | 74,079 | 21,110 | 21,218 of 74,403 (unchanged: muting files PHP fails, file policies, policy dialogs of users and commits nginx sends to PHP) |
+| default, visitors | 12,382 | 514 | 514 |
+| `--system`, visitors | 9,542 / 9,520 | 398 | 236 |
+| `--search`, visitors | 10,112 / 10,090 | 10,112 (all "logged out") | 5,150 |
+
+Users, `--search` after: the policies of objects the viewer can't see 8,874 (Diffusion's cache files with the no-one policy attached to the test repository: not real traffic), handles of other objects 472, the policies of objects not ported 320 (diffs), handles of hidden objects 34, the admin-only user log type datasource 5. Visitors, `--search` after: the policies of files they can't see 4,570, handles of other objects 236, policies of objects not ported 160, hidden revisions and projects ("logged out") 128, handles of hidden objects 48, revision cards with reviewers which aren't users or projects 8.
+
+Ported:
+
+1. **`GET /search/?query=`** which isn't a jump (163 user requests and 96 visitor requests of `--system`, from the header's search box links and bookmarks): PHP's `buildSavedQueryFromRequest()` query (`query`, then empty `statuses`, `types`, `authorPHIDs`, `ownerPHIDs`, `subscriberPHIDs`, `projectPHIDs`), its key (`digestForIndex(engine class . serialize(parameters))`), inserted unless the key exists, and its results drawn at `/search/` as PHP draws them (form action, "Edit Query" without a key, the nav on `query/<key>`, the pager keeping the request's parameters). Other parameters, queries which might be jumps, control characters (PHP folds CR into LF), the modern style and read-only installs stay PHP's, before anything is written.
+2. **Logged-out visitors of public installs**: hovercards, typeahead results, objects' policy dialogs (pages and workflow requests), subscriber lists (pages and dialogs) and handle pages, with the anonymous viewer; private installs stay PHP's.
+3. **Search forms' typeaheads**: `PhabricatorPeopleOwnerDatasource` (`none()`, `anyone()`), `DifferentialRevisionStatusFunctionDatasource` (every status, `open()`, `closed()`) and `DiffusionRepositoryFunctionDatasource` (`tagged(...)`); nginx now routes them with the search forms' other sources Rust already answered (logical projects, reviewer and project-or-user functions, responsible users). `DiffusionAuditorDatasource` came with `wip/diffusion-tail-2`.
+
+What stays PHP's, and why: policy dialogs and handles of objects the viewer can't see (PHP's exception pages), of diffs and other objects not ported; custom policies for visitors; searches which might be jumps (commit hashes, PHIDs); fulltext searches with options (types, authors...); the admin-only user log type datasource; muting files (PHP fails); read-only installs.
+
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1718 / 53 / 1 (1772; the 1 is `herald-actions`' known flaky "Herald tags D50 while the edit tags it too", 48 / 0 / 0 on a fresh fab67), web-writes 2666 / 120 / 0 (2786: search-tail-3-alice 16 / 5 / 0), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Public corpora on a fresh public copy: search-tail-3-anonymous 63 / 10 / 0, the others unchanged with 0 DIFFERENT; `ajax/search-tail-3-typeaheads.json` 58 / 0 / 0 as alice, admin and a visitor. Workspace tests with MySQL 2243 passed / 0 failed of 2243 announced, nginx routing ok, fmt and clippy clean.
+
 ## Logged-out visitors of public installs, sixth pass (`wip/logged-out-6`)
 
 From `rust-port` 615064fa89 (then `rust-port` 17878ea6d9 merged). Row #4 above. Census on a fresh public copy (`seed-public-install.sh`) with every `fallback-sweep.py` mode as two visitors: one with PHP's anonymous session (`anonymous`, what a browser sends after its first page) and one without any cookie (`nobody`); `--ajax` now asks as visitors too, and every mode runs for `nobody` (no API token, no CSRF token).
@@ -1545,8 +1571,8 @@ Before (release build of the branch's base), the anonymous visitor: 36,830 reque
 Ported (Phabricator style, as PHP's anonymous viewer; the modern style stays PHP's):
 
 1. **Changeset Ajax** (`/differential/changeset/`, every renderer, view options, `?vs=`, `?id=`) with PHP's ephemeral view state: nothing read, nothing saved, no render cache write, as `PhabricatorChangesetViewStateEngine` and `saveCache()` do for viewers without a PHID.
-2. **Hovercards**, when the visitor may use every application whose cards Rust draws.
-3. **Typeaheads** of every datasource Rust runs.
+2. **Hovercards**, when the visitor may use every application whose cards Rust draws (`wip/search-tail-3`, merged before the checks, opened them to visitors too; this branch keeps the application condition).
+3. **Typeaheads** of every datasource Rust runs (the same change as `wip/search-tail-3`'s).
 4. **File document Ajax** (`/file/document/<engine>/<phid>/`) and **file pages with an engine** (`/file/view/N/<engine>/`, `$<lines>`); files a visitor can't see go to PHP (its login page).
 5. **Diff changeset lists** (`/differential/diff/N/changesets/` and its `all` query), with PHP's 404 for hidden diffs.
 6. **"Show Older"** of revisions' timelines (other objects' older events stay PHP's for visitors).
@@ -1672,24 +1698,25 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | pagers | 1 | more than a page of portals (1) |
 | pager edges | 1 | lists of more than ten pages (1) |
 
-### Search, flags, subscriptions, policies (199 sites)
+### Search, flags, subscriptions, policies (264 sites)
 
 | Family | Sites | Most frequent reasons (sites) |
 |---|---|---|
-| other | 51 | handles of other objects (3); users who are away (2); availability from calendar events (2); several flags of one object (2); subscribers other than users (1); subscribers who don't exist (1) |
-| malformed input | 35 | unusual project icons (3); unusual metadata blocks (2); unusual time zones (2); unusual flag colors (2); flags of objects whose handles aren't ported (2); object PHIDs which are not strings (2) |
-| visibility / policies | 34 | a policy value the form doesn't list (3); policies other than custom ones (2); the space section of policy explanations (2); flags of objects the viewer can't see (2); policies of other objects (1); policies of other object types (1) |
-| saved queries | 16 | unusual saved query parameters (8); saved search queries (3); a saved search query (1); saved queries of another search engine (1); named saved queries (1); saved query parameters not ported (1) |
-| not ported | 15 | profile images PHP must cache (3); project searches Rust doesn't run (3); a datasource not ported (2); subscribers Rust can't describe (1); subscribers of an object not ported (1); a project image Rust can't find (1) |
-| Ajax / workflow | 11 | a workflow request (3); the subscribers dialog (2); posts which aren't workflow requests (2); refusals of workflow requests (1); the dialog of a workflow request (1); a workflow request about an object the viewer can't see (1) |
-| forwarded | 11 | <reason> (10); <what> (1) |
-| install config | 10 | writes on a read-only install (6); a Celerity map Rust can't read (2); resources missing from the Celerity map (2) |
-| query strings | 8 | query parameters (4); a search query (3); parameters which aren't UTF-8 (1) |
+| other | 68 | logged out (6); several flags of one object (3); handles of other objects (3); availability from calendar events (2); a saved default query (2); hovercards with a context object (2) |
+| visibility / policies | 49 | the space section of policy explanations (4); the policies of objects the viewer can't see (4); a policy value the form doesn't list (3); policies other than custom ones (2); subscriptions to objects of applications the viewer can't use (2); subscriptions to objects the viewer can't see (2) |
+| malformed input | 40 | unusual project icons (3); an unusual policy (3); unusual flag colors (2); flags of objects whose handles aren't ported (2); unusual metadata blocks (2); unusual time zones (2) |
+| not ported | 24 | profile images PHP must cache (3); names of objects Rust doesn't look up (3); a datasource not ported (3); project searches Rust doesn't run (3); a project image Rust can't find (2); monograms of objects Rust doesn't jump to (2) |
+| saved queries | 21 | unusual saved query parameters (8); saved search queries (3); unusual pinned queries (3); a saved search query (1); named queries sharing a key (1); named saved queries (1) |
+| query strings | 15 | a search query (8); query parameters (4); parameters which aren't UTF-8 (3) |
+| forwarded | 13 | <reason> (12); <what> (1) |
+| install config | 11 | writes on a read-only install (7); a Celerity map Rust can't read (2); resources missing from the Celerity map (2) |
+| Ajax / workflow | 11 | a workflow request (3); the subscribers dialog (2); posts which aren't workflow requests (2); the dialog of a workflow request (1); a workflow request about an object the viewer can't see (1); refusals of workflow requests (1) |
+| pager edges | 3 | an unusual cursor (2); a cursor outside the list (1) |
+| PHP fails | 2 | rules PHP fails to read (1); muting files, which PHP fails (1) |
 | csrf | 2 | invalid CSRF tokens (2) |
 | PHP refuses | 2 | settings PHP refuses (1); a symbol prefix PHP refuses (1) |
 | pagers | 2 | more than a page of flags (2) |
 | order | 1 | order vectors (1) |
-| PHP fails | 1 | rules PHP fails to read (1) |
 
 ### Harbormaster (191 sites)
 
