@@ -1121,6 +1121,19 @@ const VISITOR_APPLICATIONS: [&str; 5] = [
     "PhabricatorDiffusionApplication",
 ];
 
+/// A logged-out visitor's cards are PHP's unless the visitor may use every
+/// application whose cards Rust draws.
+async fn check_visitor<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
+    if viewer.is_anonymous() {
+        for class in VISITOR_APPLICATIONS {
+            if !harbormaster::can_use(state, viewer, class).await? {
+                return Err(PageError::Fallback("logged out"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `/search/hovercard/` (`shouldAllowPublic()`): for logged-out visitors
 /// of public installs too, whose `JX.Request` posts the cards as users'
 /// do (no write: PHP checks no CSRF token).
@@ -1143,13 +1156,7 @@ pub(crate) async fn hovercards<S: WebState>(
     {
         return Err(PageError::Fallback("hovercards of object names"));
     }
-    if viewer.is_anonymous() {
-        for class in VISITOR_APPLICATIONS {
-            if !harbormaster::can_use(state, &viewer, class).await? {
-                return Err(PageError::Fallback("logged out"));
-            }
-        }
-    }
+    check_visitor(state, &viewer).await?;
     viewer
         .require_application(state, system::search::APPLICATION)
         .await?;

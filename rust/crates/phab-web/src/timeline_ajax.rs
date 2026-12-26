@@ -34,7 +34,6 @@ use serde_json::{Value, json};
 use crate::error::PageError;
 use crate::herald::rule_page::TimelineCursor;
 use crate::state::WebState;
-use crate::viewer::WebUser;
 
 /// `GET` or `POST /transactions/showolder/<phid>/`.
 #[expect(
@@ -43,7 +42,7 @@ use crate::viewer::WebUser;
 )]
 pub(crate) async fn show_older<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path(phid): Path<String>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
@@ -63,6 +62,11 @@ pub(crate) async fn show_older<S: WebState>(
     let other = is_rule || is_plan || is_step || is_build || is_dashboard || is_file;
     if !phid.starts_with("PHID-DREV-") && !other {
         return Err(PageError::Fallback("timelines of objects not ported"));
+    }
+    // A logged-out visitor (`shouldAllowPublic()`, no write: PHP checks no
+    // CSRF token): revisions' older events, as their page's timeline.
+    if other && viewer.is_anonymous() {
+        return Err(PageError::Fallback("logged out"));
     }
     if !other {
         viewer
