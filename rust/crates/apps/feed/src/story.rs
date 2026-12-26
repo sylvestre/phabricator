@@ -985,7 +985,8 @@ async fn published_comments<'a>(
     database: &Database,
     stories: impl Iterator<Item = &'a mut VisibleStory>,
 ) -> Result<(), StoryError> {
-    // The comments' transactions, by application: revisions and commits.
+    // The comments' transactions, by application: revisions, commits and
+    // files.
     let tables = [
         (
             PhidType::REVISION,
@@ -993,6 +994,7 @@ async fn published_comments<'a>(
             "differential_transaction",
         ),
         (PhidType::COMMIT, "audit", "audit_transaction"),
+        (PhidType::FILE, "file", "file_transaction"),
     ];
     let mut stories: Vec<&mut VisibleStory> = stories
         .filter(|story| !story.commented.is_empty())
@@ -1036,6 +1038,7 @@ async fn published_comments<'a>(
             };
             let table = match story.object.phid_type() {
                 PhidType::COMMIT => database.table("audit", "audit_transaction_comment"),
+                PhidType::FILE => database.table("file", "file_transaction_comment"),
                 _ => database.table("differential", "differential_transaction_comment"),
             };
             let sql = format!(
