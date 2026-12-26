@@ -1359,13 +1359,10 @@ pub(crate) async fn render<S: WebState>(
     // Mozilla's merge conflict status (`DifferentialMergeConflictStatusField`
     // in the details), which the worker stores on updated revisions.
     let scope = crate::harbormaster::Scope::new(state, viewer);
-    if phab_app_differential::merge_conflict::property_view(&scope.request(), &revision)
-        .await
-        .map_err(crate::harbormaster::method_error)?
-        .is_some()
-    {
-        return Err(PageError::Fallback("merge conflict statuses"));
-    }
+    let merge_conflict =
+        phab_app_differential::merge_conflict::property_view(&scope.request(), &revision)
+            .await
+            .map_err(crate::harbormaster::method_error)?;
     // `newEditorURIEngine()`: in a repository, the changesets carry the
     // viewer's external editor links (`editorURITemplate`), from PHP's
     // settings cache.
@@ -1620,6 +1617,12 @@ pub(crate) async fn render<S: WebState>(
         }
         Some(links.join("<br />"))
     };
+    // `DifferentialMergeConflictStatusField`, after the fields of
+    // `differential.fields`: its rows render now, their tooltips' metadata
+    // with them.
+    let merge_conflict = merge_conflict
+        .as_ref()
+        .map(|view| merge_conflict_status(&mut resources, &chrome, view));
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
     // `buildRevisionWarnings()`: the warnings' texts render now, with the
@@ -1728,6 +1731,7 @@ pub(crate) async fn render<S: WebState>(
                 test_plan: test_plan.clone(),
                 authority: &authority,
                 commits: commit_links.clone(),
+                merge_conflict: merge_conflict.clone(),
             },
         ) {
             Ok(html) => main.push_str(&html),
@@ -2040,6 +2044,90 @@ struct DetailFacts<'a> {
     authority: &'a [Phid],
     /// The commits' links (`DifferentialCommitsField`).
     commits: Option<String>,
+    /// The merge conflict status, rendered.
+    merge_conflict: Option<String>,
+}
+
+/// `DifferentialMergeConflictStatusField::renderPropertyViewValue()`: the
+/// verdict, when it was checked and against what, then what to do.
+fn merge_conflict_status(
+    resources: &mut Resources,
+    chrome: &Chrome,
+    view: &phab_app_differential::merge_conflict::PropertyView,
+) -> String {
+    use phab_app_differential::merge_conflict::Verdict;
+    resources.require_from(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    let (icon, color) = match view.verdict {
+        Verdict::Recomputing => ("fa-clock-o", "blue"),
+        Verdict::Clean => ("fa-check-circle", "green"),
+        Verdict::Conflict => ("fa-times-circle", "red"),
+        Verdict::Unknown => ("fa-question-circle", "grey"),
+    };
+    let mut rows = vec![merge_conflict_row(
+        resources,
+        Some((icon, color, Some(view.verdict.label()))),
+        &escape(view.verdict.text()),
+        view.verdict_note.as_deref(),
+    )];
+    if let Some(epoch) = view.last_checked {
+        let target = match epoch {
+            Some(epoch) => format!("Last checked {}", chrome.datetime(epoch)),
+            None => "Last checked at an unrecorded time".to_owned(),
+        };
+        rows.push(merge_conflict_row(
+            resources,
+            None,
+            &escape(&target),
+            view.checked_against.as_deref(),
+        ));
+    }
+    if let Some(hint) = &view.hint {
+        rows.push(merge_conflict_row(
+            resources,
+            Some(("fa-info-circle", "blue", None)),
+            "What to do",
+            Some(hint),
+        ));
+    }
+    div("merge-conflict-status", &rows.concat())
+}
+
+/// `newStatusRow()`: the icon (with its tooltip when labelled), then the
+/// text and its note.
+fn merge_conflict_row(
+    resources: &mut Resources,
+    icon: Option<(&str, &str, Option<&str>)>,
+    target: &str,
+    note: Option<&str>,
+) -> String {
+    let icon = match icon {
+        None => String::new(),
+        Some((icon, color, label)) => {
+            let mut view = Icon::new(format!("{icon} {color}"));
+            if let Some(label) = label {
+                resources.init_behavior("phabricator-tooltips");
+                view = view
+                    .sigil("has-tooltip")
+                    .metadata(json!({ "tip": label, "size": 240 }));
+            }
+            view.render(resources)
+        }
+    };
+    let note = note
+        .filter(|note| !note.is_empty())
+        .map(|note| div("merge-conflict-status-note", &escape(note)))
+        .unwrap_or_default();
+    div(
+        "merge-conflict-status-row",
+        &format!(
+            "{}{}",
+            div("merge-conflict-status-icon", &icon),
+            div(
+                "merge-conflict-status-body",
+                &format!("{}{note}", phutil_tag("div", &Attrs::new(), Some(target)))
+            )
+        ),
+    )
 }
 
 /// `DifferentialReviewersView`: the reviewers' links render first, then
@@ -2138,6 +2226,7 @@ fn details_box(
     let bugzilla = facts.bugzilla.to_owned();
     let target = facts.target.clone();
     let commits = facts.commits.clone();
+    let merge_conflict = facts.merge_conflict.clone();
     let mut details = ObjectBox::new();
     details.header = Some(Header::new("Details"));
     details.background = Some("phui-box-blue-property".to_owned());
@@ -2171,6 +2260,9 @@ fn details_box(
                 )
             };
             properties.push(("Bugzilla Bug ID", bug));
+            if let Some(status) = merge_conflict {
+                properties.push(("Merge Conflict Status", status));
+            }
             let mut html = crate::phui::views::property_list(resources, &properties);
             // The list's sections: `property_list()` closes the section,
             // the blocks go inside it.
