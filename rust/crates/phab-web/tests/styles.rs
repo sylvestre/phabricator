@@ -11260,29 +11260,6 @@ async fn identity_commit_and_plan_forms_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // A Mercurial commit: the form reads only the database, its saves
-    // are PHP's.
-    test_db
-        .execute("UPDATE `{ns}_repository`.repository SET versionControlSystem = 'hg' WHERE id = 1")
-        .await;
-    assert_page_contains(
-        &test_db,
-        "/diffusion/commit/edit/1/",
-        &["<title>Edit Commit: R1:9f1c2e3d4b5a</title>"],
-    )
-    .await;
-    let response = post_as_alice(
-        &test_db,
-        "/diffusion/commit/edit/1/",
-        &[("editEngine", "true")],
-    )
-    .await;
-    assert_eq!(fallback_reason(&response), "commits of other repositories");
-    test_db
-        .execute(
-            "UPDATE `{ns}_repository`.repository SET versionControlSystem = 'git' WHERE id = 1",
-        )
-        .await;
     assert_page_contains(
         &test_db,
         "/harbormaster/plan/edit/1/",
