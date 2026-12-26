@@ -1353,9 +1353,10 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(internal)?;
     let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
-    if setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value)) {
-        return Err(PageError::Fallback("the paths panel shown"));
-    }
+    // `getIsVisible()`: the paths panel the viewer chose to show (a
+    // visitor has no settings).
+    let paths_visible = !logged_out
+        && setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value));
     // Mozilla's merge conflict status (`DifferentialMergeConflictStatusField`
     // in the details), which the worker stores on updated revisions.
     let scope = crate::harbormaster::Scope::new(state, viewer);
@@ -1663,7 +1664,7 @@ pub(crate) async fn render<S: WebState>(
     let formation = Formation {
         header_text: "Paths",
         width,
-        visible: false,
+        visible: paths_visible,
         min_width: 150,
         max_width: 512,
         // `DifferentialFileTreeEngine`: a logged-out visitor's panel has no
@@ -1860,7 +1861,12 @@ pub(crate) async fn render<S: WebState>(
             (&target, vs_diff.as_ref()),
             &diffs,
             (changesets, &coverage),
-            (&chrome, revision.id),
+            // PHI811: with the paths panel shown, "History" is selected.
+            (
+                &chrome,
+                revision.id,
+                if paths_visible { "history" } else { "files" },
+            ),
             extra_tabs(
                 local_commits.as_ref(),
                 stack.as_ref().zip(stack_traces.as_deref()),

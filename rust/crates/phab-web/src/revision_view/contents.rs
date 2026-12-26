@@ -895,7 +895,7 @@ pub(super) fn contents_box(
     (target, versus): (&DiffRow, Option<&DiffRow>),
     diffs: &[DiffRow],
     (changesets, coverage): (&[Changeset], &HashMap<String, String>),
-    (chrome, revision_id): (&Chrome, i64),
+    (chrome, revision_id, selected_tab): (&Chrome, i64, &str),
     extra_tabs: Vec<ExtraTab<'_>>,
 ) -> Result<String, PageError> {
     let failure = std::cell::RefCell::new(None);
@@ -976,7 +976,7 @@ pub(super) fn contents_box(
                 color: extra.color,
             });
         }
-        layout::tab_group(resources, tabs, "files", false)
+        layout::tab_group(resources, tabs, selected_tab, false)
     });
     let html = contents.render(resources);
     match failure.into_inner() {

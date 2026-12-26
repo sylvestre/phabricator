@@ -39,7 +39,11 @@ D1 to D7, D52 to D54 and D9101 to D9111 are put in Parity Git, affecting
 known order (D9102 and D9103 at the same second: the ID decides), D7 40
 days ago (too old), D6 abandoned (closed), D53 visible to admin alone (and
 to alice, its author; D4's policy hides it from alice), D54 a draft: each revision's
-page lists the first ten the viewer sees, then strips itself. Run it last.
+page lists the first ten the viewer sees, then strips itself.
+
+Last, alice shows the paths panel (`nav-collapsed`, the setting "f"
+toggles, with a width of 300): her revision pages draw it open, admin's
+closed. Run it last.
 """
 
 import json
@@ -197,6 +201,19 @@ def similar_sql():
     return sql
 
 
+def preferences_sql():
+    """alice's paths panel shown, as `/settings/adjust/` saves it, and her
+    cached settings cleared."""
+    return ("INSERT INTO phabricator_user.user_preferences (userPHID, preferences, "
+            "dateCreated, dateModified, phid, builtinKey) VALUES "
+            f"({quote(ALICE)}, '{{}}', {EPOCH}, {EPOCH}, 'PHID-PSET-paritytail4alice', NULL) "
+            "ON DUPLICATE KEY UPDATE dateModified = VALUES(dateModified);\n"
+            "UPDATE phabricator_user.user_preferences SET preferences = JSON_SET("
+            "preferences, '$.\"nav-collapsed\"', '1', '$.\"filetree.width\"', '300') "
+            f"WHERE userPHID = {quote(ALICE)};\n"
+            f"DELETE FROM phabricator_user.user_cache WHERE userPHID = {quote(ALICE)};\n")
+
+
 def main():
     rows = ",\n".join(
         f"({quote(phid)}, {quote(INDEX)}, {quote(json.dumps(value, separators=(',', ':')))})"
@@ -206,6 +223,7 @@ def main():
            "\nON DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue);\n")
     sql += drafts_sql()
     sql += similar_sql()
+    sql += preferences_sql()
     subprocess.run(["docker", "exec", "-i", DB, "mysql", "-uroot", "-ppassword"],
                    input=sql, capture_output=True, text=True, check=True)
     print(f"{len(STATUSES)} merge conflict statuses and {len(DRAFTS)} draft inline "
