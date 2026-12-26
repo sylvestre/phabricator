@@ -282,6 +282,18 @@ fn is_probably_json(snippet: &[u8], byte_size: u64) -> Result<bool, PageError> {
                 "JSON documents nested too deeply or with numbers too large for Rust",
             ))
         }
+        // JsonLint reads an object or a list only from text which starts
+        // with one (after its lexer's `\s`): anything else isn't JSON.
+        Err(_)
+            if !matches!(
+                snippet
+                    .iter()
+                    .find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)),
+                Some(b'{' | b'[')
+            ) =>
+        {
+            Ok(false)
+        }
         Err(_) if snippet.len() > JSON_LINT_BYTE_LIMIT => Err(PageError::Fallback(
             "JSON documents PHP formats with a message",
         )),
@@ -302,8 +314,9 @@ const JSON_DECODE_FAILED: &str = "Unable to parse this document as JSON: Failed 
      \"json_decode(...)\" JSON document after successfully decoding it with \
      \"phutil_json_decode(...).";
 
-/// The largest invalid JSON document whose message Rust writes.
-const JSON_LINT_BYTE_LIMIT: usize = 1024 * 1024;
+/// The largest invalid JSON document Rust hands to its `JsonLint` (which runs
+/// on the request's task): larger ones are PHP's.
+const JSON_LINT_BYTE_LIMIT: usize = 64 * 1024;
 
 /// What the text engines render before the view is drawn: the source
 /// engine's document (`PhabricatorSourceDocumentEngine`), its messages
@@ -1355,6 +1368,12 @@ mod tests {
         assert!(is_probably_json(b"[\"\\ud800\"]", 10).unwrap());
         assert!(!is_probably_json(b"[1,]", 4).unwrap());
         assert!(is_probably_json(b"[1e400]", 7).is_err());
+        // Text which can't start an object or a list isn't linted, however
+        // large; large text which could goes to PHP.
+        let prose = "not JSON at all\n".repeat(10_000);
+        assert!(!is_probably_json(prose.as_bytes(), prose.len() as u64).unwrap());
+        let object = format!(" {{{}", "\"a\": 1, ".repeat(10_000));
+        assert!(is_probably_json(object.as_bytes(), object.len() as u64).is_err());
     }
 
     #[test]

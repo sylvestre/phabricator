@@ -678,62 +678,63 @@ fn parse(input: &[u8]) -> Result<Lint, pcre2::Error> {
             }
             Some(Reduce(production)) => {
                 let length = PRODUCTIONS[production].1;
-                let top = values.len() - 1;
-                // `$$ = $1`.
-                let mut value = values[values.len() - length.max(1)].clone();
-                match production {
-                    1 => {
-                        if let Value::String(text) = &value {
-                            value = Value::String(unescape(text));
-                        }
-                    }
-                    2 | 4 | 5 => value = Value::Scalar,
-                    3 => value = Value::Null,
+                // The right-hand side's values, moved off the stack (never
+                // copied: an object grows in place, so parsing stays linear).
+                let mut popped = values.split_off(values.len().saturating_sub(length));
+                states.truncate(states.len().saturating_sub(length));
+                // `$n` counted from the end: `take(&mut popped, 0)` is the last symbol.
+                let value = match production {
+                    1 => match take(&mut popped, 0) {
+                        Value::String(text) => Value::String(unescape(&text)),
+                        other => other,
+                    },
+                    2 | 4 | 5 => Value::Scalar,
+                    3 => Value::Null,
                     6 => {
                         return Ok(Lint::Parsed(matches!(
-                            values[top - 1],
+                            take(&mut popped, 1),
                             Value::Object(_) | Value::List
                         )));
                     }
-                    13 => value = Value::Object(HashMap::new()),
-                    14 | 19 => value = values[top - 1].clone(),
+                    13 => Value::Object(HashMap::new()),
+                    14 | 19 => take(&mut popped, 1),
                     15 => {
-                        let key = match &values[top - 2] {
-                            Value::String(key) => key.clone(),
+                        let set = take(&mut popped, 0).is_set();
+                        let key = match take(&mut popped, 2) {
+                            Value::String(key) => key,
                             _ => Vec::new(),
                         };
-                        value = Value::Member(key, values[top].is_set());
+                        Value::Member(key, set)
                     }
                     16 => {
                         let mut object = HashMap::new();
-                        if let Value::Member(key, set) = &values[top] {
-                            object.insert(key.clone(), *set);
+                        if let Value::Member(key, set) = take(&mut popped, 0) {
+                            object.insert(key, set);
                         }
-                        value = Value::Object(object);
+                        Value::Object(object)
                     }
                     17 => {
-                        let mut object = match &values[top - 2] {
-                            Value::Object(object) => object.clone(),
+                        let member = take(&mut popped, 0);
+                        let mut object = match take(&mut popped, 2) {
+                            Value::Object(object) => object,
                             _ => HashMap::new(),
                         };
-                        if let Value::Member(key, set) = &values[top] {
-                            if object.get(key).copied().unwrap_or(false) {
+                        if let Value::Member(key, set) = member {
+                            if object.get(&key).copied().unwrap_or(false) {
                                 let mut message =
                                     b"Parse error on line 1:\n^\nDuplicate key: ".to_vec();
-                                message.extend_from_slice(key);
+                                message.extend_from_slice(&key);
                                 return Ok(exception(None, &message));
                             }
-                            object.insert(key.clone(), *set);
+                            object.insert(key, set);
                         }
-                        value = Value::Object(object);
+                        Value::Object(object)
                     }
-                    18 | 20 | 21 => value = Value::List,
-                    _ => {}
-                }
-                for _ in 0..length {
-                    states.pop();
-                    values.pop();
-                }
+                    18 | 20 | 21 => Value::List,
+                    // `$$ = $1`.
+                    _ if length == 0 => values.last().cloned().unwrap_or(Value::Null),
+                    _ => popped.swap_remove(0),
+                };
                 let nonterminal = PRODUCTIONS[production].0;
                 let from = *states.last().unwrap_or(&0);
                 let Some(Goto(next)) = TABLE[from]
@@ -753,6 +754,17 @@ fn parse(input: &[u8]) -> Result<Lint, pcre2::Error> {
             }
         }
     }
+}
+
+/// `$n` of a reduction, counted from the end of its right-hand side
+/// (`0` is the last symbol), moved out.
+fn take(popped: &mut [Value], from_end: usize) -> Value {
+    popped
+        .len()
+        .checked_sub(from_end + 1)
+        .map_or(Value::Null, |index| {
+            std::mem::replace(&mut popped[index], Value::Null)
+        })
 }
 
 /// The message of a token `state` doesn't expect.
@@ -804,4 +816,37 @@ fn report(lexer: &Lexer<'_>, state: usize) -> Result<Vec<u8>, pcre2::Error> {
         out.extend_from_slice(b" - It appears you have an extra trailing comma");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Objects grow in place: a megabyte of distinct keys with a trailing
+    /// comma (or a lone surrogate) is linted in linear time, where copying
+    /// the object at each member took minutes.
+    #[test]
+    fn many_keys_are_linted_in_linear_time() {
+        let mut text = b"{".to_vec();
+        for index in 0..130_000_u32 {
+            text.extend_from_slice(format!("\"k{index:x}\":0,").as_bytes());
+        }
+        let started = std::time::Instant::now();
+        let trailing = decode_error(&[text.as_slice(), b"}"].concat()).unwrap();
+        let surrogate = decode_error(&[text.as_slice(), b"\"s\":\"\\ud800\"}"].concat()).unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        let Lint::Error(message) = trailing else {
+            panic!("{trailing:?}");
+        };
+        assert!(
+            message.ends_with(b"- It appears you have an extra trailing comma"),
+            "{}",
+            String::from_utf8_lossy(&message)
+        );
+        assert_eq!(surrogate, Lint::Parsed(true));
+    }
 }
