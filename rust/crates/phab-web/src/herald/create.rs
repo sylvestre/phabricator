@@ -31,7 +31,7 @@ pub(crate) struct Adapter {
     /// `getAdapterContentDescription()`, whose lines the menu breaks.
     description: &'static str,
     /// `getAdapterApplicationClass()`.
-    application: &'static str,
+    pub(crate) application: &'static str,
     /// `getAdapterContentIcon()`: the application's icon.
     icon: &'static str,
     /// `supportsRuleType()`: global, object, personal.

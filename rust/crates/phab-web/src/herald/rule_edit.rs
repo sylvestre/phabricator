@@ -603,6 +603,8 @@ async fn new_rule<S: WebState>(
         )
         .await?));
     }
+    // `getEnabledAdapterMap($viewer)`: PHP fails on an adapter whose
+    // application the viewer can't use.
     let Some(adapter) = ADAPTERS
         .iter()
         .find(|adapter| adapter.content_type == content_type)
@@ -618,6 +620,11 @@ async fn new_rule<S: WebState>(
         )
         .await?));
     };
+    if !crate::harbormaster::can_use(state, viewer, adapter.application).await? {
+        return Err(PageError::Fallback(
+            "Herald rules of an adapter the viewer can't use",
+        ));
+    }
     if !adapter.supports(&rule_type) {
         let paragraph = format!(
             "The selected rule type (\"{rule_type}\") is not supported by the selected \

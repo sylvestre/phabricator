@@ -5793,6 +5793,37 @@ async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style
         fallback_reason(&response),
         "a Herald rule of an adapter not ported"
     );
+    // An adapter whose application she can't use: PHP's
+    // (`getEnabledAdapterMap($viewer)`).
+    let projects_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorProjectApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(&test_db, path, Some(ALICE), &projects_hidden).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Herald rules of an adapter the viewer can't use"
+    );
+    // Names of a type whose application she can't use name nothing
+    // (`getAllInstalledTypes($viewer)`): `R1` resolves only while she may
+    // use Diffusion (a guard: Rust already filtered them).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity', NULL, 'git', \
+               '{\"tracking-enabled\":\"inactive\"}', 1, 1, 'users', 'users', 'users')",
+        )
+        .await;
+    let found = get_configured(&test_db, "/object/R1/", Some(ALICE), &[]).await;
+    assert_eq!(found.status(), StatusCode::FOUND, "{found:?}");
+    let diffusion_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let hidden = get_configured(&test_db, "/object/R1/", Some(ALICE), &diffusion_hidden).await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND, "{hidden:?}");
     let response = post_as_alice(
         &test_db,
         path,
