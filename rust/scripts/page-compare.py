@@ -1657,12 +1657,16 @@ DIFFERENTIAL_TAIL_3_PAGES = [
     99001, 99002, 99004, 99006, 99009, 99010, 99011, 99012, 99013, 99022, 99023)]
 # `wip/differential-tail-4`: revision pages with a merge conflict status
 # (each verdict, stale ones, redacted for alice, without a time, on a
-# draft and on a closed revision), their diffs and comparisons, after
+# draft and on a closed revision), their diffs, and comparisons with
+# draft inline comments on files they hide, after
 # `seed-differential-tail-4.py`: `--viewer-pages differential-tail-4
 # <phsid>`, as alice and admin.
 DIFFERENTIAL_TAIL_4_PAGES = [
     "/D1", "/D1?id=1", "/D9101", "/D9102", "/D9103", "/D9104", "/D9111", "/D51",
     "/D9102?id=9103", "/D9111/new/",
+    # Comparisons hiding unchanged files, with alice's drafts (void or
+    # not) on some of them; admin has none.
+    "/D9114?vs=9117&id=9118", "/D9114?vs=9117", "/D9114?id=9118",
 ]
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a

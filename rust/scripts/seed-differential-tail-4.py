@@ -24,6 +24,13 @@ index, JSON), one verdict of each kind:
 - D9101: a clean verdict on a draft, with a reason with markup characters
   and no diff ID (`Based on …`);
 - D51 (abandoned): a conflict, not shown on closed revisions.
+
+Then alice's draft inline comments on D9114, whose comparison of its two
+diffs hides the files they don't change between them (seven of eight):
+a draft on a hidden file of the last diff and one on a hidden file of the
+first (both shown again), a void draft (empty: the file stays hidden) and
+an empty draft she is editing whose versioned draft has text (not void:
+shown again).
 """
 
 import json
@@ -114,6 +121,45 @@ def quote(text):
     return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+ALICE = "PHID-USER-smtgbo5evsea6efnaz7m"
+D9114 = "PHID-DREV-th5eqmhregpkip6pw5cq"
+# (PHID, changeset, content, attributes, versioned draft text)
+DRAFTS = [
+    ("PHID-XCMT-paritytail4d01", 91156, "A draft on a hidden file.", "[]", None),
+    ("PHID-XCMT-paritytail4d02", 91149, "A draft on the first diff.", "[]", None),
+    ("PHID-XCMT-paritytail4d03", 91157, "", "[]", None),
+    ("PHID-XCMT-paritytail4d04", 91158, "", '{"editing":true}', "Being edited."),
+]
+
+
+def drafts_sql():
+    rows = []
+    for phid, changeset, content, attributes, _ in DRAFTS:
+        rows.append(
+            f"({quote(phid)}, NULL, {quote(ALICE)}, 'users', {quote(ALICE)}, 1, "
+            f"{quote(content)}, '{{\"source\":\"web\",\"params\":[]}}', 0, {EPOCH}, "
+            f"{EPOCH}, {quote(D9114)}, {changeset}, 1, 1, 1, NULL, 0, NULL, "
+            f"{quote(attributes)})")
+    sql = ("DELETE FROM phabricator_differential.differential_transaction_comment "
+           "WHERE phid LIKE 'PHID-XCMT-paritytail4d%';\n"
+           "INSERT INTO phabricator_differential.differential_transaction_comment "
+           "(phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, "
+           "content, contentSource, isDeleted, dateCreated, dateModified, revisionPHID, "
+           "changesetID, isNewFile, lineNumber, lineLength, fixedState, hasReplies, "
+           "replyToCommentPHID, attributes) VALUES\n" + ",\n".join(rows) + ";\n")
+    for phid, _, _, _, text in DRAFTS:
+        if text is None:
+            continue
+        properties = json.dumps({"inline.state": {
+            "text": text, "hasSuggestion": False, "suggestionText": ""}})
+        sql += ("DELETE FROM phabricator_draft.draft_versioneddraft WHERE objectPHID = "
+                f"{quote(phid)};\n"
+                "INSERT INTO phabricator_draft.draft_versioneddraft (objectPHID, authorPHID, "
+                f"version, properties, dateCreated, dateModified) VALUES ({quote(phid)}, "
+                f"{quote(ALICE)}, 1, {quote(properties)}, {EPOCH}, {EPOCH});\n")
+    return sql
+
+
 def main():
     rows = ",\n".join(
         f"({quote(phid)}, {quote(INDEX)}, {quote(json.dumps(value, separators=(',', ':')))})"
@@ -121,9 +167,11 @@ def main():
     sql = ("INSERT INTO phabricator_differential.differential_customfieldstorage "
            "(objectPHID, fieldIndex, fieldValue) VALUES\n" + rows +
            "\nON DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue);\n")
+    sql += drafts_sql()
     subprocess.run(["docker", "exec", "-i", DB, "mysql", "-uroot", "-ppassword"],
                    input=sql, capture_output=True, text=True, check=True)
-    print(f"{len(STATUSES)} merge conflict statuses stored")
+    print(f"{len(STATUSES)} merge conflict statuses and {len(DRAFTS)} draft inline "
+          "comments stored")
 
 
 if __name__ == "__main__":
