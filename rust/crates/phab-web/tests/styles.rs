@@ -12241,9 +12241,22 @@ async fn logged_out_visitors_get_the_login_page() {
             .iter()
             .all(|line| !line.to_str().unwrap().starts_with("phsid="))
     );
-    // A request URI with a query string is PHP's to write; the modern
-    // style, and every page without Rust login, too.
+    // A request URI with a plain query string is written as PHP writes
+    // it again; one PHP decodes and encodes again is PHP's to write; the
+    // modern style, and every page without Rust login, too.
     let response = get_logged_out_with(&test_db, "/notification/?a=b", None, true).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|line| line
+                .to_str()
+                .unwrap()
+                .starts_with("next_uri=1700000000%2C%2Fnotification%2F%3Fa%3Db;"))
+    );
+    let response = get_logged_out_with(&test_db, "/notification/?a=b+c", None, true).await;
     assert_eq!(fallback_reason(&response), "a next URI Rust can't write");
     let response =
         get_logged_out_with(&test_db, "/settings/", Some("phab_style=modern"), true).await;

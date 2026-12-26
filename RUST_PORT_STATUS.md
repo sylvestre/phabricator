@@ -9360,3 +9360,43 @@ and its review). rust/FALLBACK_AUDIT.md ("People and settings' tail, third pass"
   were the same); after `seed-feed-tail-3.py` feed-tail-3 13 / 0 / 0 (alice, admin); every
   DIFFERENT is D9115's. Workspace tests with MySQL 2251 passed / 0 failed (2251 announced), nginx
   routing 0 non-ok of 488 ok, fmt and clippy clean.
+
+## 2026-12-26 (Projects, third pass: visitors' workflow clicks, project.edit's refused policies)
+
+Branch `wip/projects-tail-3`, from `rust-port` e7aaa82013, merged with d5cf2a7cf6
+(`fabrique-20261226.7` and `wip/people-tail-3`). rust/FALLBACK_AUDIT.md ("Projects' tail 3") has
+the tables.
+
+- **"Login Required" dialog** (`login/start.rs`, `ajax_login_required()`): the login controller's
+  `processAjaxRequest()` for logged-out visitors of a public install: Ajax requests on pages PHP
+  shows only to users (`UsersOnly` now lets visitors' posts reach `require_login()`; the handler
+  never runs for them) and workflow requests raising a policy exception (the lock dialog, which
+  takes visitors' posts now); the `X-Phabricator-Via` page as the `next_uri` cookie; the Log In
+  post (token checked) redirects to the request's URI. Served without `PHAB_RUST_LOGIN` (no
+  session made). Form posts without Ajax, `code`, visitors without a session cookie, invalid
+  tokens and URIs Rust doesn't write as PHP stay PHP's.
+- **Delegated login pages**: `next_uri` with plain query strings (`request_uri()`), the removal
+  dialogs' `?phid=`.
+- **`project.edit`**: new view and edit policies which would exclude the actor get PHP's
+  validation errors (view first) when the edit changes only policies.
+- **What stays PHP's**: the picture form (builtin images in `find`'s order, GD), new projects with
+  policies (BMO's rare group creation), `project.query`'s offset, visitors' menu configuration,
+  refused policies with other transactions, subprojects, milestones, spaces, custom fields.
+- **Census** (fresh copies): `--projects` 6,698 requests, 151 → 147 fall back; visitors'
+  `--projects` 923, 465 → 77; project pages 1,288 and visitors' 322: 0 before and after.
+  `fallback-sites.py`: 3,798 → 3,810 (Projects 128 → 128).
+- New: `parity/web-writes-public/projects-tail-3-anonymous.json` (33 / 5 / 0 on a public copy),
+  `parity/writes/projects-tail-3-alice.json` (6 / 2 / 0); `web-write-parity.py` scenarios take
+  `headers`; tests `anonymous.rs` `login_required_dialogs_of_visitors`, `login::start`
+  `request_uris_rust_writes_as_php`, project `edit.rs`
+  `refuses_policies_which_exclude_the_actor_like_php`.
+- **Checks** (release build of the branch, d5cf2a7cf6 merged): `parity-all.sh` on two fresh copies
+  (fab65, fab66): writes 1758 / 56 / 0 (1814), web-writes 2774 / 128 / 0 (2902), verdicts ==
+  scenarios. page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common
+  65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4, projects-tail-2 13 / 0 / 0
+  (alice); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous
+  786 / 12 / 5, projects-tail-2-anonymous 26 / 0 / 0 (21 / 5 / 0 before), logged-out-6-anonymous
+  231 / 124 / 0, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every
+  public web-write corpus without DIFFERENT; every DIFFERENT is D9115's. Workspace tests with MySQL 2254 passed / 0 failed
+  (2254 announced; `styles.rs` now expects a plain query string in `next_uri`), nginx routing 0
+  non-ok of 488 ok, fmt and clippy clean.

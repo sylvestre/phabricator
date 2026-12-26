@@ -328,12 +328,12 @@ async fn post_form(
 /// invalid tokens of the dialog's posts and private installs.
 #[tokio::test]
 async fn login_required_dialogs_of_visitors() {
-    let Some(test_db) = setup().await else {
-        return;
-    };
     const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
     const SESSION: &str = "phsid=A/visitortoken";
     const VIA: (&str, &str) = ("X-Phabricator-Via", "/project/view/1/");
+    let Some(test_db) = setup().await else {
+        return;
+    };
     for path in [
         "/project/update/1/join/",
         "/project/watch/1/",
@@ -370,7 +370,7 @@ async fn login_required_dialogs_of_visitors() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(set_cookies(&response).is_empty());
+    assert_eq!(set_cookies(&response), Vec::<String>::new());
     for (allow_public, cookie, body, reason) in [
         (true, None, WORKFLOW, "a visitor without a session"),
         (true, Some(SESSION), "__form__=1&__dialog__=1", "logged out"),

@@ -1054,7 +1054,10 @@ async fn refuses_policies_which_exclude_the_actor_like_php() {
         .await,
         ["users users users"]
     );
-    assert!(transactions(&test_db, "PHID-PROJ-build").await.is_empty());
+    assert_eq!(
+        transactions(&test_db, "PHID-PROJ-build").await,
+        Vec::<String>::new()
+    );
     // A member keeps their view of a project whose view policy excludes
     // them otherwise.
     test_db
