@@ -840,7 +840,7 @@ Census after, on a fresh copy with `--files`, a rename, a promotion and two file
 
 Evidence: `parity/web-writes/feed-tail-3-alice.json` (45 scenarios: 41 same, 4 left to PHP) and `feed-tail-3.json` (admin, 34: 31 same, 3 left to PHP): `/feed/`, `/`, story pages and `?userPHIDs=` after each user and file story, a file alice can't see, a file shown through an attachment, a thumbnail, the menu and `/notification/` with file and user notifications read and unread, a phantom one, a hidden revision among the newest notifications; `parity/writes/feed-tail-3-text-alice.json` (34 `feed.query` calls, `text` and `data`: 29 same, 5 left to PHP); page-compare `feed-tail-3` (13 pages after `seed-feed-tail-3.py`), as alice and admin: all same.
 
-CHECKS_PLACEHOLDER
+Checks (release build of 50f48ee4f5, `rust-port` 84c3b6bd0f merged: `wip/harbormaster-tail-3`): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1748 / 58 / 0 (1806), web-writes 2738 / 127 / 0 (2865), verdicts == scenarios once `merge-checks`, whose run stopped on a failed request to the copy after 5 of 8 scenarios, was rerun on a fresh copy (8 / 0 / 0). page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 485 / 31 / 4, then `seed-feed-tail-3.py` and `feed-tail-3` 13 / 0 / 0 as alice and as admin; on a fresh copy after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 486 ok / 0 other, fmt and clippy clean.
 
 What stays PHP's, and why:
 
