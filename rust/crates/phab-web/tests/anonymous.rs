@@ -427,6 +427,9 @@ async fn diffusion_login_routes_of_visitors() {
         "/diffusion/commit/edit/7/",
         "/diffusion/identity/edit/2/",
         "/diffusion/picture/1/",
+        "/diffusion/edit/1/",
+        "/diffusion/edit/1/page/basics/",
+        "/diffusion/edit/1/page/nowhere/",
     ] {
         let response = get(&test_db, &format!("{path}?__ajax__=true"), Some(SESSION)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -443,6 +446,7 @@ async fn diffusion_login_routes_of_visitors() {
         (true, "/diffusion/abc/pathtree/"),
         (true, "/diffusion/commit/edit/abc/"),
         (false, "/diffusion/1/pathtree/master/"),
+        (false, "/diffusion/edit/1/page/basics/"),
     ] {
         let response = send(
             &test_db,
