@@ -387,6 +387,8 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
 /// `/search/`, filtered by each viewer's policies; queries which might be
 /// jumps and other parameters are PHP's, before anything is written.
 async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
+    const TAB: &str = "{\"query\":\"tab\",\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\
+                       \"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}";
     let count = |parameters: &'static str| async move {
         phab_db::sqlx::query_scalar::<_, i64>(&format!(
             "SELECT COUNT(*) FROM {} WHERE engineClassName = \
@@ -397,8 +399,6 @@ async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
         .await
         .unwrap()
     };
-    const TAB: &str = "{\"query\":\"tab\",\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\
-                       \"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}";
     assert_eq!(count(TAB).await, 0);
     let alice = page(test_db, "/search/?query=tab", ALICE).await;
     assert_eq!(

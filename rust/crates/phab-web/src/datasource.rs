@@ -396,6 +396,51 @@ impl Source {
         }
     }
 
+    /// `PhabricatorPeopleOwnerDatasource`: the owners of search forms.
+    fn owners() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Viewer,
+                Self::Function(Function::NoOwner),
+                Self::Function(Function::AnyOwner),
+                Self::people(),
+                Self::members(),
+            ],
+        }
+    }
+
+    /// `DifferentialRevisionStatusFunctionDatasource`.
+    fn status_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Statuses,
+                Self::Function(Function::ClosedStatus),
+                Self::Function(Function::OpenStatus),
+            ],
+        }
+    }
+
+    /// `DiffusionRepositoryFunctionDatasource`: its application is
+    /// Differential's, as PHP declares it.
+    fn repository_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: Some("PhabricatorDifferentialApplication"),
+            children: vec![
+                Self::Composite {
+                    transform: Transform::Tagged,
+                    application: Some("PhabricatorProjectApplication"),
+                    children: vec![Self::projects()],
+                },
+                Self::Repositories,
+            ],
+        }
+    }
+
     /// The datasource of a class, with its parameters.
     fn for_class(class: &str, parameters: &serde_json::Map<String, Value>) -> Option<Self> {
         let parameter = |name: &str| parameters.get(name).is_some_and(phab_core::php::is_truthy);
@@ -463,39 +508,9 @@ impl Source {
                 application: Some("PhabricatorDiffusionApplication"),
                 children: vec![Self::people(), Self::projects()],
             },
-            OWNERS => Self::Composite {
-                transform: Transform::None,
-                application: None,
-                children: vec![
-                    Self::Viewer,
-                    Self::Function(Function::NoOwner),
-                    Self::Function(Function::AnyOwner),
-                    Self::people(),
-                    Self::members(),
-                ],
-            },
-            STATUS_FUNCTIONS => Self::Composite {
-                transform: Transform::None,
-                application: None,
-                children: vec![
-                    Self::Statuses,
-                    Self::Function(Function::ClosedStatus),
-                    Self::Function(Function::OpenStatus),
-                ],
-            },
-            // Its application is Differential's, as PHP declares it.
-            REPOSITORY_FUNCTIONS => Self::Composite {
-                transform: Transform::None,
-                application: Some("PhabricatorDifferentialApplication"),
-                children: vec![
-                    Self::Composite {
-                        transform: Transform::Tagged,
-                        application: Some("PhabricatorProjectApplication"),
-                        children: vec![Self::projects()],
-                    },
-                    Self::Repositories,
-                ],
-            },
+            OWNERS => Self::owners(),
+            STATUS_FUNCTIONS => Self::status_functions(),
+            REPOSITORY_FUNCTIONS => Self::repository_functions(),
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {
                 transform: Transform::None,
