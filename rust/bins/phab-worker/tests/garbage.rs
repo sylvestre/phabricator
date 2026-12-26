@@ -467,8 +467,8 @@ async fn leaves_files_it_cannot_destroy_to_php() {
         (
             "INSERT INTO `{ns}_file`.file_transformedfile (originalPHID, transform, \
              transformedPHID, dateCreated, dateModified) VALUES ('PHID-FILE-2', 'thumb', \
-             'PHID-FILE-3', 1, 1)",
-            "transforms",
+             'PHID-FILE-3', 1, 1), ('PHID-FILE-3', 'thumb', 'PHID-FILE-9', 1, 1)",
+            "thumbnails of thumbnails",
             "DELETE FROM `{ns}_file`.file_transformedfile",
         ),
         (

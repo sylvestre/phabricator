@@ -13,9 +13,12 @@
 //! every later one (`rootLogID`), even across the objects of one garbage
 //! collection batch, as PHP's engine keeps it.
 //!
-//! Everything is planned before anything is written. Left to PHP
-//! ([`DestructionError::Unsupported`]): files with transforms (thumbnails
-//! of or for other files), storage engines other than MySQL and local disk
+//! `PhabricatorFile::delete()` deletes the file's transforms too (their
+//! rows and data, without the engine: no log row, no extension) and the
+//! rows which mark it as a transform. Everything is planned before
+//! anything is written. Left to PHP ([`DestructionError::Unsupported`]):
+//! thumbnails of thumbnails, files marked as the transform of several
+//! files, builtin transforms, storage engines other than MySQL and local disk
 //! (chunks, S3...), local disk storage this host doesn't have, objects with
 //! queued tasks, passwords or Herald transcripts, edges of types whose
 //! inverse isn't known here or towards objects without a known edge table,
@@ -103,14 +106,175 @@ struct Transaction {
     comments: Vec<(i64, Extensions)>,
 }
 
+/// A transform of the file (a thumbnail), which `delete()` deletes with
+/// it: its row, the row which marks it, and its data when unused.
+#[derive(Debug, Clone)]
+struct Thumbnail {
+    id: i64,
+    storage_engine: String,
+    storage_handle: String,
+    /// The `file_transformedfile` row marking it as the file's transform.
+    mark: i64,
+}
+
 /// A file, ready to be destroyed.
 #[derive(Debug, Clone)]
 pub struct FilePlan {
     id: i64,
     storage_engine: String,
     storage_handle: String,
+    /// Its transforms, deleted first (`PhabricatorFileQuery`'s order).
+    thumbnails: Vec<Thumbnail>,
+    /// The `file_transformedfile` rows marking it as a transform.
+    marks: Vec<i64>,
     extensions: Extensions,
     transactions: Vec<Transaction>,
+}
+
+/// How the file to destroy was loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loaded {
+    /// `PhabricatorFileQuery` with the omnipotent viewer
+    /// (`FileDeletionWorker`), which hides transforms whose original
+    /// doesn't load.
+    ThroughQuery,
+    /// `loadAllWhere()` (the garbage collectors), which doesn't.
+    Directly,
+}
+
+/// The storage checks of a file's data: what `deleteFileDataIfUnused()`
+/// can delete here.
+fn check_storage(config: &Config, engine: &str, handle: &str) -> Result<(), DestructionError> {
+    match engine {
+        ENGINE_BLOB => {
+            if handle.parse::<u64>().is_err() {
+                return Err(unsupported("MySQL storage handles which aren't IDs"));
+            }
+        }
+        ENGINE_LOCAL_DISK => {
+            if let Some(root) = local_disk_root(config)
+                && !std::path::Path::new(&root).is_dir()
+            {
+                return Err(unsupported("local disk storage this host doesn't have"));
+            }
+        }
+        _ => {
+            return Err(unsupported(
+                "storage engines other than MySQL and local disk",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The `file_transformedfile` rows marking `phid` as a transform: their
+/// IDs and originals.
+async fn marks_of(database: &Database, phid: &str) -> Result<Vec<(i64, String)>, DestructionError> {
+    let sql = format!(
+        "SELECT id, originalPHID FROM {} WHERE transformedPHID = ? ORDER BY id",
+        database.table("file", "file_transformedfile")
+    );
+    sqlx::query(&sql)
+        .bind(phid)
+        .fetch_all(database.pool())
+        .await?
+        .iter()
+        .map(|row| Ok((rows::int(row, "id")?, rows::text(row, "originalPHID")?)))
+        .collect()
+}
+
+/// `PHID_VOID`: the original of builtin thumbnails.
+const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
+
+/// Whether `PhabricatorFileQuery` loads the file `phid`, a transform of
+/// the originals of `marks`, for the omnipotent viewer: its original must
+/// load (`loadPage()`).
+async fn transform_loads(
+    database: &Database,
+    marks: &[(i64, String)],
+) -> Result<bool, DestructionError> {
+    let original = match marks {
+        [] => return Ok(true),
+        [(_, original)] => original,
+        // `mpull()` keeps the row MySQL returns last.
+        _ => {
+            return Err(unsupported(
+                "files marked as the transform of several files",
+            ));
+        }
+    };
+    if original == PHID_VOID {
+        return Ok(true);
+    }
+    let sql = format!(
+        "SELECT builtinKey FROM {} WHERE phid = ?",
+        database.table("file", "file")
+    );
+    let Some(row) = sqlx::query(&sql)
+        .bind(original)
+        .fetch_optional(database.pool())
+        .await?
+    else {
+        return Ok(false);
+    };
+    if rows::opt_text(&row, "builtinKey")?.is_none()
+        && !marks_of(database, original).await?.is_empty()
+    {
+        return Err(unsupported("thumbnails of thumbnails"));
+    }
+    Ok(true)
+}
+
+/// The transforms `delete()` deletes with the file `phid`
+/// (`withTransforms()`: the files the rows of `phid` name, which load).
+async fn plan_thumbnails(
+    database: &Database,
+    config: &Config,
+    phid: &str,
+) -> Result<Vec<Thumbnail>, DestructionError> {
+    let sql = format!(
+        "SELECT f.id, f.phid, f.storageEngine, f.storageHandle, f.builtinKey, t.id AS mark \
+         FROM {} f JOIN {} t ON t.transformedPHID = f.phid WHERE t.originalPHID = ? \
+         ORDER BY f.id DESC",
+        database.table("file", "file"),
+        database.table("file", "file_transformedfile")
+    );
+    let mut thumbnails = Vec::new();
+    for row in sqlx::query(&sql)
+        .bind(phid)
+        .fetch_all(database.pool())
+        .await?
+    {
+        let thumbnail_phid = rows::text(&row, "phid")?;
+        if rows::opt_text(&row, "builtinKey")?.is_some() {
+            return Err(unsupported("builtin files as transforms"));
+        }
+        if marks_of(database, &thumbnail_phid).await?.len() != 1 {
+            return Err(unsupported(
+                "files marked as the transform of several files",
+            ));
+        }
+        let outbound: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT 1 FROM {} WHERE originalPHID = ? LIMIT 1",
+            database.table("file", "file_transformedfile")
+        ))
+        .bind(&thumbnail_phid)
+        .fetch_optional(database.pool())
+        .await?;
+        if outbound.is_some() {
+            return Err(unsupported("thumbnails of thumbnails"));
+        }
+        let storage_engine = rows::text(&row, "storageEngine")?;
+        let storage_handle = rows::text(&row, "storageHandle")?;
+        check_storage(config, &storage_engine, &storage_handle)?;
+        thumbnails.push(Thumbnail {
+            id: rows::int(&row, "id")?,
+            storage_engine,
+            storage_handle,
+            mark: rows::int(&row, "mark")?,
+        });
+    }
+    Ok(thumbnails)
 }
 
 impl FilePlan {
@@ -233,16 +397,16 @@ async fn extensions(
     })
 }
 
-/// Plans the destruction of the file `phid`, as `FileDeletionWorker` loads
-/// it (`PhabricatorFileQuery` with the omnipotent viewer): `None` when no
-/// such file loads.
+/// Plans the destruction of the file `phid`, loaded as `loaded` says:
+/// `None` when no such file loads.
 pub async fn plan_file(
     database: &Database,
     config: &Config,
     phid: &str,
+    loaded: Loaded,
 ) -> Result<Option<FilePlan>, DestructionError> {
     let sql = format!(
-        "SELECT id, phid, storageEngine, storageHandle FROM {} WHERE phid = ?",
+        "SELECT id, phid, storageEngine, storageHandle, builtinKey FROM {} WHERE phid = ?",
         database.table("file", "file")
     );
     let Some(row) = sqlx::query(&sql)
@@ -255,40 +419,19 @@ pub async fn plan_file(
     let id = rows::int(&row, "id")?;
     let storage_engine = rows::text(&row, "storageEngine")?;
     let storage_handle = rows::text(&row, "storageHandle")?;
+    let builtin = rows::opt_text(&row, "builtinKey")?.is_some();
 
-    // The query hides transforms whose original doesn't load, and
-    // `delete()` deletes the transforms of the file with it.
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE originalPHID = ? OR transformedPHID = ? LIMIT 1",
-        database.table("file", "file_transformedfile")
-    );
-    let transformed: Option<i64> = sqlx::query_scalar(&sql)
-        .bind(phid)
-        .bind(phid)
-        .fetch_optional(database.pool())
-        .await?;
-    if transformed.is_some() {
-        return Err(unsupported("files with transforms"));
+    // The query hides transforms whose original doesn't load (builtins
+    // skip the check).
+    let marks = marks_of(database, phid).await?;
+    if loaded == Loaded::ThroughQuery && !builtin && !transform_loads(database, &marks).await? {
+        return Ok(None);
     }
-    match storage_engine.as_str() {
-        ENGINE_BLOB => {
-            if storage_handle.parse::<u64>().is_err() {
-                return Err(unsupported("MySQL storage handles which aren't IDs"));
-            }
-        }
-        ENGINE_LOCAL_DISK => {
-            if let Some(root) = local_disk_root(config)
-                && !std::path::Path::new(&root).is_dir()
-            {
-                return Err(unsupported("local disk storage this host doesn't have"));
-            }
-        }
-        _ => {
-            return Err(unsupported(
-                "storage engines other than MySQL and local disk",
-            ));
-        }
+    let thumbnails = plan_thumbnails(database, config, phid).await?;
+    if !thumbnails.is_empty() && !marks.is_empty() {
+        return Err(unsupported("thumbnails of thumbnails"));
     }
+    check_storage(config, &storage_engine, &storage_handle)?;
 
     let extensions = extensions(database, phid, true, Some("file")).await?;
     let sql = format!(
@@ -328,6 +471,8 @@ pub async fn plan_file(
         id,
         storage_engine,
         storage_handle,
+        thumbnails,
+        marks: marks.into_iter().map(|(id, _)| id).collect(),
         extensions,
         transactions,
     }))
@@ -384,7 +529,7 @@ pub async fn plan_external_request(
     if let Some(file_phid) = file_phid.filter(|phid| php::is_truthy_str(phid))
         && !destroyed.contains(file_phid)
     {
-        file = plan_file(database, config, file_phid).await?;
+        file = plan_file(database, config, file_phid, Loaded::Directly).await?;
         if file.is_some() {
             destroyed.insert(file_phid.to_owned());
         }
@@ -448,7 +593,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Destroys a file; returns the local disk file to remove once the
+    /// Destroys a file; returns the local disk files to remove once the
     /// rows are committed.
     async fn destroy_file_rows(
         &mut self,
@@ -457,7 +602,7 @@ impl Engine {
         config: &Config,
         plan: &FilePlan,
         now: i64,
-    ) -> Result<Option<std::path::PathBuf>, DestructionError> {
+    ) -> Result<Vec<std::path::PathBuf>, DestructionError> {
         self.log(
             connection,
             database,
@@ -469,49 +614,50 @@ impl Engine {
             now,
         )
         .await?;
-        // `PhabricatorFile::delete()`, then `deleteFileDataIfUnused()`.
+        // `PhabricatorFile::delete()`: the transforms first, each with the
+        // row marking it and its data when unused; then the rows marking
+        // the file, the file and its data.
+        let marks = database.table("file", "file_transformedfile");
         let file_table = database.table("file", "file");
+        let mut remove = Vec::new();
+        for thumbnail in &plan.thumbnails {
+            sqlx::query(&format!("DELETE FROM {marks} WHERE id = ?"))
+                .bind(thumbnail.mark)
+                .execute(&mut *connection)
+                .await?;
+            sqlx::query(&format!("DELETE FROM {file_table} WHERE id = ?"))
+                .bind(thumbnail.id)
+                .execute(&mut *connection)
+                .await?;
+            remove.extend(
+                delete_data_if_unused(
+                    connection,
+                    database,
+                    config,
+                    (&thumbnail.storage_engine, &thumbnail.storage_handle),
+                )
+                .await?,
+            );
+        }
+        for mark in &plan.marks {
+            sqlx::query(&format!("DELETE FROM {marks} WHERE id = ?"))
+                .bind(mark)
+                .execute(&mut *connection)
+                .await?;
+        }
         sqlx::query(&format!("DELETE FROM {file_table} WHERE id = ?"))
             .bind(plan.id)
             .execute(&mut *connection)
             .await?;
-        let used: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT 1 FROM {file_table} WHERE storageEngine = ? AND storageHandle = ? LIMIT 1"
-        ))
-        .bind(&plan.storage_engine)
-        .bind(&plan.storage_handle)
-        .fetch_optional(&mut *connection)
-        .await?;
-        let mut remove = None;
-        if used.is_none() {
-            match plan.storage_engine.as_str() {
-                ENGINE_BLOB => {
-                    // A missing blob throws, which PHP logs and ignores.
-                    sqlx::query(&format!(
-                        "DELETE FROM {} WHERE id = ?",
-                        database.table("file", "file_storageblob")
-                    ))
-                    .bind(&plan.storage_handle)
-                    .execute(&mut *connection)
-                    .await?;
-                }
-                ENGINE_LOCAL_DISK => {
-                    if let Some(root) = local_disk_root(config)
-                        && local_disk_handle(&plan.storage_handle)
-                    {
-                        remove = Some(std::path::PathBuf::from(format!(
-                            "{root}/{}",
-                            plan.storage_handle
-                        )));
-                    }
-                }
-                _ => {
-                    return Err(unsupported(
-                        "storage engines other than MySQL and local disk",
-                    ));
-                }
-            }
-        }
+        remove.extend(
+            delete_data_if_unused(
+                connection,
+                database,
+                config,
+                (&plan.storage_engine, &plan.storage_handle),
+            )
+            .await?,
+        );
         apply_extensions(connection, database, &plan.extensions).await?;
         // PhabricatorSearchNgramsDestructionEngineExtension
         sqlx::query(&format!(
@@ -640,7 +786,7 @@ impl Engine {
             now,
         )
         .await?;
-        let mut remove = None;
+        let mut remove = Vec::new();
         if let Some(file) = &plan.file {
             remove = self
                 .destroy_file_rows(&mut transaction, database, config, file, now)
@@ -661,14 +807,53 @@ impl Engine {
 
 /// `PhabricatorLocalDiskFileStorageEngine::deleteFile()`: errors are
 /// logged and ignored, as PHP's `deleteFileDataIfUnused()` does.
-fn remove_local_file(path: Option<std::path::PathBuf>) {
-    let Some(path) = path else {
-        return;
-    };
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(&path)
-    {
-        tracing::warn!(%error, path = %path.display(), "cannot remove the file's data");
+fn remove_local_file(paths: Vec<std::path::PathBuf>) {
+    for path in paths {
+        if path.exists()
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            tracing::warn!(%error, path = %path.display(), "cannot remove the file's data");
+        }
+    }
+}
+
+/// `deleteFileDataIfUnused()` of the data `(engine, handle)`: the blob row
+/// deleted, or the local disk file to remove once the rows are committed.
+async fn delete_data_if_unused(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    config: &Config,
+    (engine, handle): (&str, &str),
+) -> Result<Option<std::path::PathBuf>, DestructionError> {
+    let used: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT 1 FROM {} WHERE storageEngine = ? AND storageHandle = ? LIMIT 1",
+        database.table("file", "file")
+    ))
+    .bind(engine)
+    .bind(handle)
+    .fetch_optional(&mut *connection)
+    .await?;
+    if used.is_some() {
+        return Ok(None);
+    }
+    match engine {
+        ENGINE_BLOB => {
+            // A missing blob throws, which PHP logs and ignores.
+            sqlx::query(&format!(
+                "DELETE FROM {} WHERE id = ?",
+                database.table("file", "file_storageblob")
+            ))
+            .bind(handle)
+            .execute(&mut *connection)
+            .await?;
+            Ok(None)
+        }
+        ENGINE_LOCAL_DISK => Ok(local_disk_root(config)
+            .filter(|_| local_disk_handle(handle))
+            .map(|root| std::path::PathBuf::from(format!("{root}/{handle}")))),
+        _ => Err(unsupported(
+            "storage engines other than MySQL and local disk",
+        )),
     }
 }
 

@@ -596,7 +596,9 @@ async fn collect_files(database: &Database, config: &Config, now: i64) -> Result
     let mut plans = Vec::new();
     for file in &files {
         let phid = rows::text(file, "phid")?;
-        if let Some(plan) = destruction::plan_file(database, config, &phid).await? {
+        if let Some(plan) =
+            destruction::plan_file(database, config, &phid, destruction::Loaded::Directly).await?
+        {
             plans.push(plan);
         }
     }

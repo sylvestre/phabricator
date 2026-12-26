@@ -47,7 +47,7 @@ async fn load(
             "file PHIDs which aren't strings".to_owned(),
         ));
     };
-    destruction::plan_file(database, config, phid)
+    destruction::plan_file(database, config, phid, destruction::Loaded::ThroughQuery)
         .await
         .map_err(failure)?
         .ok_or_else(|| Failure::Permanent(format!("File \"{phid}\" does not exist.")))
