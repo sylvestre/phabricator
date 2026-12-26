@@ -1726,3 +1726,8 @@ Fichiers : `rust/crates/phab-web/src/login/{start,mod}.rs`, `rust/crates/phab-we
 - **`project.edit`, politiques qui excluraient l'acteur** : l'erreur de validation de PHP, sans écriture (PHP valide avant de vérifier les capacités et annule la transaction) ; seulement quand la modification ne change que des politiques (sinon les erreurs des autres transactions s'ajouteraient : PHP). Les politiques inconnues, en double, avec des changements de membres, les nouveaux projets, sous-projets et jalons vont toujours à PHP. Les membres gardent la vue du projet (capacité automatique), pas la modification, comme `hasAutomaticCapability()`.
 
 Pas de question ouverte.
+
+## Relecture de `wip/projects-tail-3` (2026-12-26)
+
+Relecture indépendante : rien de grave ni de moyen (`UsersOnly`, route du verrou, dialogue, cookie `next_uri` et redirections vérifiés). Un point faible de parité, corrigé : `project.edit` sautait la vérification d'exclusion pour une politique envoyée inchangée, alors que `validatePolicyTransaction()` vérifie chaque transaction du type ; un utilisateur qui voit le projet sans pouvoir le modifier et renvoie sa politique de modification reçoit désormais l'erreur de PHP (test et scénario `projects-tail-3-alice`). Aucune écriture dans les deux cas.
+

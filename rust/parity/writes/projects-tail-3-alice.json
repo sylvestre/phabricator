@@ -124,5 +124,21 @@
    ],
    "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
   }
+ },
+ {
+  "name": "alice sends again the edit policy of bmo-core-security, which only administrators edit (PHP validates every policy transaction, unchanged ones too)",
+  "method": "project.edit",
+  "sql": [
+   "UPDATE phabricator_project.project SET editPolicy = 'admin' WHERE id = 1"
+  ],
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "admin"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
  }
 ]

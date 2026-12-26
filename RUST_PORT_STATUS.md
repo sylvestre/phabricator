@@ -9386,7 +9386,7 @@ the tables.
   `--projects` 923, 465 → 77; project pages 1,288 and visitors' 322: 0 before and after.
   `fallback-sites.py`: 3,798 → 3,810 (Projects 128 → 128).
 - New: `parity/web-writes-public/projects-tail-3-anonymous.json` (33 / 5 / 0 on a public copy),
-  `parity/writes/projects-tail-3-alice.json` (6 / 2 / 0); `web-write-parity.py` scenarios take
+  `parity/writes/projects-tail-3-alice.json` (7 / 2 / 0); `web-write-parity.py` scenarios take
   `headers`; tests `anonymous.rs` `login_required_dialogs_of_visitors`, `login::start`
   `request_uris_rust_writes_as_php`, project `edit.rs`
   `refuses_policies_which_exclude_the_actor_like_php`.
@@ -9400,3 +9400,8 @@ the tables.
   public web-write corpus without DIFFERENT; every DIFFERENT is D9115's. Workspace tests with MySQL 2254 passed / 0 failed
   (2254 announced; `styles.rs` now expects a plain query string in `next_uri`), nginx routing 0
   non-ok of 488 ok, fmt and clippy clean.
+- **After the review** (one low parity point): `project.edit` checks policies sent unchanged too,
+  as `validatePolicyTransaction()` does (a user who can't edit the project and sends its edit
+  policy gets PHP's error); project corpora on a fresh copy writes 111 / 9 / 0, web-writes
+  131 / 1 / 0. `logged-out-6-anonymous` 231 / 124 / 0 is also what `rust-port` d5cf2a7cf6 gives
+  on a fresh public copy (the same pages PHP's): copy state, not the branch.
