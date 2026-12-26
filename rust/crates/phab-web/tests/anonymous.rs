@@ -184,11 +184,19 @@ fn set_cookies(response: &Response) -> Vec<String> {
 
 /// "users", a project's and "no-one": PHP's login page, with PHP's cookie.
 async fn restricted_objects(test_db: &TestDatabase) {
-    for path in ["/F2", "/F3", "/F4", "/F5"] {
+    for path in ["/F2", "/F3", "/F4"] {
         let response = get(test_db, path, None).await;
         assert_eq!(fallback_reason(&response), Some("logged out"), "{path}");
         assert!(set_cookies(&response).is_empty(), "{path}");
     }
+    // A file which doesn't exist is PHP's 404 (`wip/logged-out-7`), which
+    // needs the favicon PHP caches once: PHP's here, without a cookie.
+    let response = get(test_db, "/F5", None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        Some("a favicon template PHP creates")
+    );
+    assert!(set_cookies(&response).is_empty());
 }
 
 /// The pages PHP draws only for users, and the other ways a visitor goes
@@ -254,7 +262,9 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     assert!(body.contains("PHID-USER-alice"), "{body}");
     let response = send(test_db, false, Method::GET, path, None).await;
     assert_eq!(fallback_reason(&response), Some("logged out"));
-    // The policy dialog of a file the visitor can't see: PHP's.
+    // The policy dialog of a file the visitor can't see: PHP's policy
+    // exception, the "Login Required" dialog for a visitor with a session
+    // (`wip/logged-out-7`), PHP's without one.
     let response = send(
         test_db,
         true,
@@ -264,6 +274,29 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     )
     .await;
     assert_ne!(response.status(), StatusCode::OK);
+    let response = post_form(
+        test_db,
+        true,
+        "/policy/explain/PHID-FILE-2/view/",
+        (
+            Some("phsid=A/visitortoken"),
+            "__wflow__=true&__ajax__=true&__metablock__=1",
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(body.contains("Login Required"), "{body}");
+    assert!(!body.contains("users.txt"), "{body}");
     let response = send(
         test_db,
         false,
