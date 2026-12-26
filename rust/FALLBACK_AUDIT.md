@@ -1545,7 +1545,7 @@ From `rust-port` 615064fa89 with `wip/system-tail-2` (its saved query store and 
 | default, users | 24,788 | 108 | 108 (none in this area) |
 | `--system`, users | 20,499 / 20,551 | 380 | 233 (132 of them the typeahead help's cold cache) |
 | `--search`, users | 21,887 / 21,941 | 10,074 | 9,712 |
-| `--search-actions`, users | 74,079 | 21,110 | SEARCH_ACTIONS_AFTER |
+| `--search-actions`, users | 74,079 | 21,110 | 21,218 of 74,403 (unchanged: muting files PHP fails, file policies, policy dialogs of users and commits nginx sends to PHP) |
 | default, visitors | 12,382 | 514 | 514 |
 | `--system`, visitors | 9,542 / 9,520 | 398 | 236 |
 | `--search`, visitors | 10,112 / 10,090 | 10,112 (all "logged out") | 5,150 |
@@ -1560,7 +1560,7 @@ Ported:
 
 What stays PHP's, and why: policy dialogs and handles of objects the viewer can't see (PHP's exception pages), of diffs and other objects not ported; custom policies for visitors; searches which might be jumps (commit hashes, PHIDs); fulltext searches with options (types, authors...); the admin-only user log type datasource; muting files (PHP fails); read-only installs.
 
-Checks (release build of the branch): PARITY_CHECKS
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1718 / 53 / 1 (1772; the 1 is `herald-actions`' known flaky "Herald tags D50 while the edit tags it too", 48 / 0 / 0 on a fresh fab67), web-writes 2666 / 120 / 0 (2786: search-tail-3-alice 16 / 5 / 0), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Public corpora on a fresh public copy: search-tail-3-anonymous 63 / 10 / 0, the others unchanged with 0 DIFFERENT; `ajax/search-tail-3-typeaheads.json` 58 / 0 / 0 as alice, admin and a visitor. Workspace tests with MySQL 2243 passed / 0 failed of 2243 announced, nginx routing ok, fmt and clippy clean.
 
 ## Per area
 
