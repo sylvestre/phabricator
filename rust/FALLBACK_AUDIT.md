@@ -1754,7 +1754,7 @@ What stays PHP's, and why: the AnyOwner and NoOwner datasources (no page sends t
 
 Sites (`fallback-sites.py`): 3,785 → 3,798 (People 361 → 363: "a user transaction not ported", "an unusual user transaction" and "configured user fields" replace "a user with transactions"; Search 11 new in `datasource/browse.rs`, all narrow: other datasources, pages past the first, functions, unusual selections and parameters).
 
-Evidence: `parity/ajax/people-browse.json` (new, 14 scenarios: the dialog, results for prefixes, a real name, an administrator, exclusions, nobody, every user, two selections; later pages, a function and the project dialog left to PHP) 11 / 3 / 0 as alice and as admin; page-compare's new `people-tail-3` list (the six Manage pages, six profiles, `/feed/`, `/feed/query/all/`) after `seed-people-tail-3.py`, every page the same as alice and admin; tests `styles.rs` (the Manage page's titles, escaping, a transaction not ported), `feed.rs` `user_stories`, `typeahead.rs` `browse`.
+Evidence: `parity/ajax/people-browse.json` (new, 14 scenarios: the dialog, results for prefixes, a real name, an administrator, exclusions, nobody, every user, two selections; later pages, a function and the project dialog left to PHP) 11 / 3 / 0 as alice and as admin; page-compare's new `people-tail-3` list (the six Manage pages, six profiles, `/feed/`, `/feed/query/all/`) after `seed-people-tail-3.py`, every page the same as alice and admin; tests `styles.rs` (the Manage page's titles, escaping, a transaction not ported), `feed.rs` `user_stories`, `typeahead.rs` `browse`. Full `parity-all.sh` on two fresh copies: writes 1748 / 58 / 0, web-writes 2774 / 128 / 0.
 
 ## Per area
 
