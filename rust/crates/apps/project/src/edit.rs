@@ -178,20 +178,23 @@ async fn check_policies(
     }
     // `validatePolicyTransaction()`'s errors, by transaction type in the
     // editor's order (`getTransactionTypes()`: the view policy, then the
-    // edit policy).
+    // edit policy). PHP checks every transaction of the type, those which
+    // keep the current policy too (an edit policy the actor doesn't have).
     let (mut excluded_view, mut excluded_edit, mut scrambles) = (false, false, false);
     for change in policies {
         match change {
-            Change::ViewPolicy(policy) if *policy != project.view_policy => {
+            Change::ViewPolicy(policy) => {
                 if excludes(request, Capability::VIEW, policy).await?
                     && !is_member(request, project).await?
                 {
                     excluded_view = true;
-                } else if has_files_to_scramble(request, project).await? {
+                } else if *policy != project.view_policy
+                    && has_files_to_scramble(request, project).await?
+                {
                     scrambles = true;
                 }
             }
-            Change::EditPolicy(policy) if *policy != project.edit_policy => {
+            Change::EditPolicy(policy) => {
                 excluded_edit = excludes(request, Capability::EDIT, policy).await?;
             }
             Change::JoinPolicy(policy)

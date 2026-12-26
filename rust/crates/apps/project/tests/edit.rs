@@ -1045,6 +1045,19 @@ async fn refuses_policies_which_exclude_the_actor_like_php() {
             "{transactions}"
         );
     }
+    // A project alice sees but can't edit: its own edit policy, sent
+    // again, is refused too (PHP checks every transaction of the type).
+    assert_eq!(
+        error_info(
+            &context,
+            "project.edit",
+            json!({"objectIdentifier": "PHID-PROJ-locked", "transactions": [
+                {"type": "edit", "value": "admin"},
+            ]}),
+        )
+        .await,
+        format!("Validation errors:\n  - {}", message("edit"))
+    );
     assert_eq!(
         lines(
             &test_db,
