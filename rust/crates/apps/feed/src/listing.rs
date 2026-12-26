@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use phab_app_differential::title::{self, Title};
-use phab_core::{Config, Phid, PhidType};
+use phab_core::{Config, Phid};
 use phab_db::Database;
 use phab_policy::Viewer;
 
@@ -228,12 +228,7 @@ async fn add_entries(
             untitled += 1;
             continue;
         };
-        let title = match story.object.phid_type() {
-            PhidType::COMMIT => title::audit_feed_title(primary),
-            PhidType::PROJECT => title::project_feed_title(primary),
-            PhidType::APPLICATION => title::application_feed_title(primary),
-            _ => title::feed_title(primary),
-        };
+        let title = title::object_feed_title(&story.object, primary);
         match title {
             Ok(Some(title)) => listing.entries.push(Entry { story, title }),
             // PHP shows the story without a title; there is nothing to

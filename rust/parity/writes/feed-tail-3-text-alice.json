@@ -1,0 +1,546 @@
+[
+ {
+  "name": "feed.query as text after an administrator renames a user",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-5fhrwkaff4cbtd44svtw', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '\"dave\"', '\"dave2\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000001', 7859790151680000001, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-5fhrwkaff4cbtd44svtw\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000001\": \"PHID-XACT-USER-ft3a0000000001\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-5fhrwkaff4cbtd44svtw', 7859790151680000001)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000001)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an administrator renames a user",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-5fhrwkaff4cbtd44svtw', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '\"dave\"', '\"dave2\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000001', 7859790151680000001, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-5fhrwkaff4cbtd44svtw\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000001\": \"PHID-XACT-USER-ft3a0000000001\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-5fhrwkaff4cbtd44svtw', 7859790151680000001)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000001)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an administrator empowers a user",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000002', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-qtho2qargwhzuh5wzjaj', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.admin', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000002', 7859790151680000002, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-qtho2qargwhzuh5wzjaj\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000002\": \"PHID-XACT-USER-ft3a0000000002\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-qtho2qargwhzuh5wzjaj', 7859790151680000002)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000002)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an administrator empowers a user",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000002', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-qtho2qargwhzuh5wzjaj', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.admin', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000002', 7859790151680000002, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-qtho2qargwhzuh5wzjaj\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000002\": \"PHID-XACT-USER-ft3a0000000002\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-qtho2qargwhzuh5wzjaj', 7859790151680000002)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000002)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after an administrator defrocks a user",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000003', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-qtho2qargwhzuh5wzjaj', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.admin', 'true', 'false', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000003', 7859790151680000003, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-qtho2qargwhzuh5wzjaj\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000003\": \"PHID-XACT-USER-ft3a0000000003\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-qtho2qargwhzuh5wzjaj', 7859790151680000003)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000003)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after an administrator defrocks a user",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000003', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-qtho2qargwhzuh5wzjaj', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.admin', 'true', 'false', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000003', 7859790151680000003, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-qtho2qargwhzuh5wzjaj\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000003\": \"PHID-XACT-USER-ft3a0000000003\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-qtho2qargwhzuh5wzjaj', 7859790151680000003)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000003)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a user disabled (hidden from feed) then renamed in one story",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000004', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.disable', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000005', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '\"bob\"', '\"bobby\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000004', 7859790151680000004, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000004\": \"PHID-XACT-USER-ft3a0000000004\", \"PHID-XACT-USER-ft3a0000000005\": \"PHID-XACT-USER-ft3a0000000005\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000004)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000004)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a user disabled (hidden from feed) then renamed in one story",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000004', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.disable', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000005', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '\"bob\"', '\"bobby\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000004', 7859790151680000004, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000004\": \"PHID-XACT-USER-ft3a0000000004\", \"PHID-XACT-USER-ft3a0000000005\": \"PHID-XACT-USER-ft3a0000000005\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000004)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000004)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a user approved (hidden from feed)",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000006', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.approve', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000005', 7859790151680000005, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000006\": \"PHID-XACT-USER-ft3a0000000006\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000005)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000005)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a user approved (hidden from feed)",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000006', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.approve', 'false', 'true', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000005', 7859790151680000005, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-gjsswwcaxvzc2p3qhkkk\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000006\": \"PHID-XACT-USER-ft3a0000000006\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000005)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000005)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a rename whose old value isn't a string (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000007', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-5fhrwkaff4cbtd44svtw', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '12', '\"dave2\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000006', 7859790151680000006, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-5fhrwkaff4cbtd44svtw\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000007\": \"PHID-XACT-USER-ft3a0000000007\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-5fhrwkaff4cbtd44svtw', 7859790151680000006)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000006)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a rename whose old value isn't a string (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_user.user_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-USER-ft3a0000000007', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-USER-5fhrwkaff4cbtd44svtw', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'user.rename', '12', '\"dave2\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000006', 7859790151680000006, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-USER-5fhrwkaff4cbtd44svtw\", \"transactionPHIDs\": {\"PHID-XACT-USER-ft3a0000000007\": \"PHID-XACT-USER-ft3a0000000007\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-5fhrwkaff4cbtd44svtw', 7859790151680000006)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000006)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice renames a file",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000010', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:name', '\"logo.png\"', '\"logo-new.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000010', 7859790151680000010, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000010\": \"PHID-XACT-FILE-ft3b0000000010\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000010)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000010)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice renames a file",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000010', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:name', '\"logo.png\"', '\"logo-new.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000010', 7859790151680000010, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000010\": \"PHID-XACT-FILE-ft3b0000000010\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000010)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000010)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice sets a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000011', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', 'null', '\"A <b>logo</b> & \\\\\"co\\\\\"\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000011', 7859790151680000011, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000011\": \"PHID-XACT-FILE-ft3b0000000011\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000011)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000011)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice sets a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000011', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', 'null', '\"A <b>logo</b> & \\\\\"co\\\\\"\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000011', 7859790151680000011, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000011\": \"PHID-XACT-FILE-ft3b0000000011\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000011)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000011)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice removes a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000012', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', '\"Old text\"', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000012', 7859790151680000012, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000012\": \"PHID-XACT-FILE-ft3b0000000012\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000012)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000012)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice removes a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000012', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', '\"Old text\"', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000012', 7859790151680000012, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000012\": \"PHID-XACT-FILE-ft3b0000000012\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000012)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000012)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice changes a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000013', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', '\"Old\"', '\"New\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000013', 7859790151680000013, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000013\": \"PHID-XACT-FILE-ft3b0000000013\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000013)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000013)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice changes a file's alternate text",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000013', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:alt', '\"Old\"', '\"New\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000013', 7859790151680000013, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000013\": \"PHID-XACT-FILE-ft3b0000000013\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000013)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000013)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice deletes a file",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000014', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:delete', '\"active\"', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000014', 7859790151680000014, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000014\": \"PHID-XACT-FILE-ft3b0000000014\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000014)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000014)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice deletes a file",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000014', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'file:delete', '\"active\"', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000014', 7859790151680000014, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000014\": \"PHID-XACT-FILE-ft3b0000000014\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000014)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000014)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice changes a file's visibility",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000015', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:view-policy', '\"users\"', '\"public\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000015', 7859790151680000015, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000015\": \"PHID-XACT-FILE-ft3b0000000015\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000015)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000015)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice changes a file's visibility",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000015', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:view-policy', '\"users\"', '\"public\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000015', 7859790151680000015, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000015\": \"PHID-XACT-FILE-ft3b0000000015\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000015)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000015)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice subscribes bob to a file",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000016', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000016', 7859790151680000016, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000016\": \"PHID-XACT-FILE-ft3b0000000016\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000016)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice subscribes bob to a file",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3b0000000016', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', NULL, 0, 'core:subscribers', '[]', '[\"PHID-USER-gjsswwcaxvzc2p3qhkkk\"]', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000016', 7859790151680000016, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3b0000000016\": \"PHID-XACT-FILE-ft3b0000000016\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000016)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-gjsswwcaxvzc2p3qhkkk', 7859790151680000016)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after alice comments on a file",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified) VALUES ('PHID-XCMT-ft3c00000000000001', 'PHID-XACT-FILE-ft3c0000000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, 'Looks **good**, see D1.', '{\"source\":\"web\",\"params\":[]}', 0, 1830000000, 1830000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3c0000000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-XCMT-ft3c00000000000001', 1, 'core:comment', 'null', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000020', 7859790151680000020, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3c0000000001\": \"PHID-XACT-FILE-ft3c0000000001\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000020)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000020)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after alice comments on a file",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction_comment (phid, transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, contentSource, isDeleted, dateCreated, dateModified) VALUES ('PHID-XCMT-ft3c00000000000001', 'PHID-XACT-FILE-ft3c0000000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, 'Looks **good**, see D1.', '{\"source\":\"web\",\"params\":[]}', 0, 1830000000, 1830000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3c0000000001', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-FILE-ft3file000001', 'public', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-XCMT-ft3c00000000000001', 1, 'core:comment', 'null', 'null', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000020', 7859790151680000020, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000001\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3c0000000001\": \"PHID-XACT-FILE-ft3c0000000001\"}}', 'PHID-USER-smtgbo5evsea6efnaz7m', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000001', 7859790151680000020)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 7859790151680000020)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a story about a file alice can't see",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9302, 'PHID-FILE-ft3file000002', 'icon.bin', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'ft3key00000000000002', NULL, '{}', 'ft3mail0000000000002', 'no-one', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3d0000000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"icon.bin\"', '\"icon2.bin\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000021', 7859790151680000021, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000002\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3d0000000001\": \"PHID-XACT-FILE-ft3d0000000001\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000002', 7859790151680000021)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000021)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a story about a file alice can't see",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9302, 'PHID-FILE-ft3file000002', 'icon.bin', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'ft3key00000000000002', NULL, '{}', 'ft3mail0000000000002', 'no-one', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3d0000000001', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000002', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"icon.bin\"', '\"icon2.bin\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000021', 7859790151680000021, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000002\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3d0000000001\": \"PHID-XACT-FILE-ft3d0000000001\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000002', 7859790151680000021)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000021)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a story about a file visible through what it is attached to (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9303, 'PHID-FILE-ft3file000003', 'build.log', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, NULL, 'ft3key00000000000003', NULL, '{}', 'ft3mail0000000000003', 'no-one', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 'PHID-FILE-ft3file000003', NULL, 'attach', 1700000000, 1700000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3e0000000022', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"a.png\"', '\"b.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000022', 7859790151680000022, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000003\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3e0000000022\": \"PHID-XACT-FILE-ft3e0000000022\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000003', 7859790151680000022)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000022)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a story about a file visible through what it is attached to (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9303, 'PHID-FILE-ft3file000003', 'build.log', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, NULL, 'ft3key00000000000003', NULL, '{}', 'ft3mail0000000000003', 'no-one', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_attachment (objectPHID, filePHID, attacherPHID, attachmentMode, dateCreated, dateModified) VALUES ('PHID-REPO-tk2tekowvewl4wfqh24m', 'PHID-FILE-ft3file000003', NULL, 'attach', 1700000000, 1700000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3e0000000022', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000003', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"a.png\"', '\"b.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000022', 7859790151680000022, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000003\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3e0000000022\": \"PHID-XACT-FILE-ft3e0000000022\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000003', 7859790151680000022)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000022)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as text after a story about a thumbnail (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "text",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9304, 'PHID-FILE-ft3file000004', 'logo-thumb.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, NULL, 'ft3key00000000000004', NULL, '{}', 'ft3mail0000000000004', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, transformedPHID, dateCreated, dateModified) VALUES ('PHID-FILE-ft3file000001', 'thumb-280x210', 'PHID-FILE-ft3file000004', 1700000000, 1700000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3e0000000023', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000004', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"a.png\"', '\"b.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000023', 7859790151680000023, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000004\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3e0000000023\": \"PHID-XACT-FILE-ft3e0000000023\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000004', 7859790151680000023)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000023)"
+  ],
+  "result": true
+ },
+ {
+  "name": "feed.query as data after a story about a thumbnail (PHP's)",
+  "method": "feed.query",
+  "params": {
+   "view": "data",
+   "limit": 10
+  },
+  "sql": [
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9301, 'PHID-FILE-ft3file000001', 'logo.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'ft3key00000000000001', NULL, '{}', 'ft3mail0000000000001', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9304, 'PHID-FILE-ft3file000004', 'logo-thumb.png', 'image/png', 5, 'blob', 'raw', '1', 1700000000, 1700000000, NULL, 'ft3key00000000000004', NULL, '{}', 'ft3mail0000000000004', 'users', 1, NULL, 0, NULL, 0)",
+   "INSERT INTO phabricator_file.file_transformedfile (originalPHID, transform, transformedPHID, dateCreated, dateModified) VALUES ('PHID-FILE-ft3file000001', 'thumb-280x210', 'PHID-FILE-ft3file000004', 1700000000, 1700000000)",
+   "INSERT INTO phabricator_file.file_transaction (phid, authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES ('PHID-XACT-FILE-ft3e0000000023', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 'PHID-FILE-ft3file000004', 'public', 'PHID-USER-p2ejxxxls4jnndhjs4qb', NULL, 0, 'file:name', '\"a.png\"', '\"b.png\"', '{\"source\":\"web\",\"params\":[]}', '{}', 1830000000, 1830000000)",
+   "INSERT INTO phabricator_feed.feed_storydata (phid, chronologicalKey, storyType, storyData, authorPHID, dateCreated, dateModified) VALUES ('PHID-STRY-ft3s0000000000000023', 7859790151680000023, 'PhabricatorApplicationTransactionFeedStory', '{\"objectPHID\": \"PHID-FILE-ft3file000004\", \"transactionPHIDs\": {\"PHID-XACT-FILE-ft3e0000000023\": \"PHID-XACT-FILE-ft3e0000000023\"}}', 'PHID-USER-p2ejxxxls4jnndhjs4qb', 1830000000, 1830000000)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-FILE-ft3file000004', 7859790151680000023)",
+   "INSERT IGNORE INTO phabricator_feed.feed_storyreference (objectPHID, chronologicalKey) VALUES ('PHID-USER-p2ejxxxls4jnndhjs4qb', 7859790151680000023)"
+  ],
+  "result": true
+ }
+]

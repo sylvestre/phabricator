@@ -19,7 +19,7 @@ use std::pin::Pin;
 
 use phab_app_differential::title::{self, Part, Title};
 use phab_conduit::{ApiRequest, MethodError};
-use phab_core::{Phid, PhidType};
+use phab_core::Phid;
 
 use crate::handles::{self, Handle};
 use crate::story::{self, StoryError, StoryRow, Unported, VisibleStory};
@@ -48,14 +48,7 @@ const UNSUPPORTED: StoryError = StoryError::Unsupported("feed titles Rust can't 
 /// PHP's is `null`.
 fn story_title(story: &VisibleStory) -> Result<Option<Title>, StoryError> {
     let primary = story.primary_transaction().ok_or(UNSUPPORTED)?;
-    let title = match story.object.phid_type() {
-        PhidType::REVISION => title::feed_title(primary),
-        PhidType::COMMIT => title::audit_feed_title(primary),
-        PhidType::PROJECT => title::project_feed_title(primary),
-        PhidType::APPLICATION => title::application_feed_title(primary),
-        _ => return Err(UNSUPPORTED),
-    };
-    title.map_err(|_| UNSUPPORTED)
+    title::object_feed_title(&story.object, primary).map_err(|_| UNSUPPORTED)
 }
 
 /// `getPolicyDisplayName()` of a policy: `getFullName()` of
@@ -95,7 +88,7 @@ fn render(
     let mut text = String::new();
     for part in &title.0 {
         match part {
-            Part::Text(piece) => text.push_str(piece),
+            Part::Text(piece) | Part::Literal(piece) => text.push_str(piece),
             Part::Handle(phid) => text.push_str(&name(phid)?),
             Part::HandleList(list) => {
                 let names = list.iter().map(name).collect::<Result<Vec<_>, _>>()?;

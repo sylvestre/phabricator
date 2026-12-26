@@ -56,6 +56,7 @@ fn type_name(phid_type: PhidType) -> Option<&'static str> {
         PhidType::REVISION => Some("Differential Revision"),
         PhidType::PROJECT => Some("Project"),
         PhidType::COMMIT => Some("Diffusion Commit"),
+        PhidType::FILE => Some("File"),
         _ => None,
     }
 }
@@ -63,7 +64,8 @@ fn type_name(phid_type: PhidType) -> Option<&'static str> {
 /// Whether [`load_handles()`] knows the type of this object: a user, a
 /// revision or a project.
 pub fn is_supported(phid: &Phid) -> bool {
-    phid.phid_type() != PhidType::COMMIT && type_name(phid.phid_type()).is_some()
+    !matches!(phid.phid_type(), PhidType::COMMIT | PhidType::FILE)
+        && type_name(phid.phid_type()).is_some()
 }
 
 fn by_type(phids: &[Phid], phid_type: PhidType) -> Vec<Phid> {
@@ -95,12 +97,12 @@ pub async fn load_handles(
 }
 
 /// Whether [`load_title_handles()`] knows the type of this object: a user,
-/// a revision, a project or a commit.
+/// a revision, a project, a commit or a file.
 pub fn is_title_handle(phid: &Phid) -> bool {
     type_name(phid.phid_type()).is_some()
 }
 
-/// [`load_handles()`], commits too.
+/// [`load_handles()`], commits and files too.
 pub async fn load_title_handles(
     database: &Database,
     config: &Config,
@@ -111,6 +113,10 @@ pub async fn load_title_handles(
     load(database, config, viewer, phids, now).await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one block per type of handle, in the order PHP loads them"
+)]
 async fn load(
     database: &Database,
     config: &Config,
@@ -208,6 +214,27 @@ async fn load(
     }
 
     load_commits(database, config, viewer, phids, now, &mut handles).await?;
+
+    // `PhabricatorFileFilePHIDType`: "F<id>: <name>"; files the viewer
+    // can't see are restricted.
+    let file_phids = by_type(phids, PhidType::FILE);
+    for file in crate::story::visible_files(database, config, viewer, &file_phids, now).await? {
+        let full_name = format!("F{}: {}", file.id, file.name);
+        handles.insert(
+            file.phid.clone(),
+            Handle {
+                name: full_name.clone(),
+                short_name: format!("F{}", file.id),
+                full_name,
+                uri: Some(format!("/F{}", file.id)),
+            },
+        );
+    }
+    for file in phab_app_files::load_by_phids(database, &file_phids).await? {
+        handles
+            .entry(file.phid)
+            .or_insert_with(|| Handle::restricted("File"));
+    }
 
     for phid in phids {
         if !handles.contains_key(phid) {
