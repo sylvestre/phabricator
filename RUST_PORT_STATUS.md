@@ -9228,3 +9228,25 @@ from PHP; rust/FALLBACK_AUDIT.md has the tables, rust/SECURITY_REVIEW.md the cho
 - New: `page-compare.py --viewer-pages logged-out-6-anonymous` (355 pages), ajax corpus
   `parity/ajax/logged-out-6-anonymous.json` (947 requests, with an anonymous session).
 - **Checks** (release build of the branch, `rust-port` b9acb3e7b2 merged): full `parity-all.sh` on two fresh copies (fab73, fab74): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab70: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4; on a fresh public fab70 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, people-tail 5 / 8 / 0, projects-tail-2-anonymous 21 / 5 / 0, transactions-tail-2 35 / 32 / 0, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0, logged-out-6-anonymous 227 / 128 / 0, after `seed-diffusion-files.sh` diffusion-files 131 / 23 / 0 (102 / 52 / 0 before: the login links of paths with `;`); `ajax/logged-out-6-anonymous.json` with an anonymous session 844 / 102 / 1; every DIFFERENT is D9115's. Public corpora (`web-writes-public/`) on a fresh public copy: 156 / 14 / 0. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Harbormaster's tail 3: build logs, and what the worker leaves)
+Branch `wip/harbormaster-tail-3`, from `rust-port` 8ef8b5adae, merged with 34b07900cb
+(`wip/logged-out-6`). Census with `fallback-sweep.py --harbormaster` (alice, admin, emilio) and the
+dump's worker tables (no Harbormaster task queued or archived); rust/FALLBACK_AUDIT.md has the
+tables and the worker's analysis.
+
+- **Log pages with a line range** (`/harbormaster/log/view/N/$A[-B]`, the link of every line
+  number of a log): nginx didn't route them; now Rust's page, its behavior loading the range's
+  fragment first. Visitors: the 404 only, as the page without a range; modern style: PHP.
+- **Log fragments with "Show More" and "Follow Log" rows** (the Ajax of every log longer than 24
+  lines, and of live logs): PHP's markup, the links' metadata in PHP's order and the icons' CSS
+  package (`Resources::ajax_answer()`).
+- **What stays PHP's**: `HarbormasterTargetWorker` of "Make HTTP Request" steps (the engine plans
+  them, but no client reproduces cURL's answer as PHP logs it: header names as sent, gzip, 100
+  Continue, cURL's error numbers, CA bundle and proxy); a live log's poll past its end; pages asked
+  by hand (fragments, dialogs, step pages without an ID); the plan creation form for non-creators.
+- **Census**: 101 of 7,925 requests → 97 of 7,997 (log line ranges 24 → 0; logs 3 and 4 add their
+  render pages asked as pages). `fallback-sites.py`: Harbormaster 201 → 203 (3,760 → 3,762).
+- **Parity**: `parity/ajax/harbormaster-tail-3.json` (13, after the new `seed-harbormaster-tail-3.py`):
+  12 same, 1 left to PHP, as alice and admin; page-compare's new `harbormaster-tail-3` list: 13 / 0 / 0
+  as alice and admin, 13 / 0 / 0 for visitors of a public copy (all 404s).
