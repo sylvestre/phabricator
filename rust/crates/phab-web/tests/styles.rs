@@ -7276,7 +7276,31 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // A line range (each line number links there): the view loads it
+    // first; other segments are the route's 404.
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/log/view/1/$2-4",
+        &[
+            "<title>\u{267b} Build Log 1</title>",
+            "&quot;initialURI&quot;:&quot;\\/harbormaster\\/log\\/render\\/1\\/$2-4&quot;,\
+             &quot;renderURI&quot;:&quot;\\/harbormaster\\/log\\/render\\/1\\/&quot;",
+        ],
+    )
+    .await;
+    for path in [
+        "/harbormaster/log/view/1/$",
+        "/harbormaster/log/view/1/$2-",
+        "/harbormaster/log/view/1/2",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = get(&test_db, "/harbormaster/log/view/99/$2", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get(&test_db, "/harbormaster/log/view/2/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "logs without a line map");
+    let response = get(&test_db, "/harbormaster/log/view/2/$1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "logs without a line map");
     // Runs are of the build's generations: PHP's 404 for the others.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;

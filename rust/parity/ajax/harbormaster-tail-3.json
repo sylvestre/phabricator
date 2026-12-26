@@ -1,0 +1,141 @@
+[
+ {
+  "name": "log 3's first fragment: its head and tail, a \"Show More\" row between them (after seed-harbormaster-tail-3.py)",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3's first fragment around lines 150-152, as the log page with a line range loads it",
+  "path": "/harbormaster/log/render/3/$150-152",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3 around line 9: the highlighted range joins the head",
+  "path": "/harbormaster/log/render/3/$9",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3: \"Show More\" from the head's end, 128 lines each way",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "200",
+   "tailOffset": "9000",
+   "head": "128",
+   "tail": "128",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3: \"Show More Above\"",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "200",
+   "tailOffset": "9000",
+   "head": "128",
+   "tail": "0",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3: \"Show More Below\"",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "200",
+   "tailOffset": "9000",
+   "head": "0",
+   "tail": "128",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3: a range wider than its gap, no row between",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "200",
+   "tailOffset": "900",
+   "head": "128",
+   "tail": "128",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 4, live: its first fragment ends with \"Follow Log\"",
+  "path": "/harbormaster/log/render/4/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 4, live: \"Follow Log\" from its last line, as the row's metadata names it",
+  "path": "/harbormaster/log/render/4/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "1785",
+   "head": "0",
+   "tail": "1024",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 4, live: \"Follow Log\" from past its end (left to PHP: a read past the end)",
+  "path": "/harbormaster/log/render/4/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "headOffset": "1800",
+   "head": "0",
+   "tail": "1024",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 4, live, around line 60",
+  "path": "/harbormaster/log/render/4/$60-61",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 1 (the dump's), whole: lines only",
+  "path": "/harbormaster/log/render/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "2",
+   "__csrf__": "{csrf}"
+  }
+ },
+ {
+  "name": "log 3 without a metadata block",
+  "path": "/harbormaster/log/render/3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "",
+   "__csrf__": "{csrf}"
+  }
+ }
+]

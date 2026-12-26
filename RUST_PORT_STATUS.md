@@ -9254,6 +9254,39 @@ Branch `wip/differential-tail-4`, from `rust-port` 1a1bdad248, then `rust-port` 
 - New: `seed-differential-tail-4.py`, page-compare's `differential-tail-4` list (23 pages).
 - **Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
 
+## 2026-12-26 (Harbormaster's tail 3: build logs, and what the worker leaves)
+Branch `wip/harbormaster-tail-3`, from `rust-port` 8ef8b5adae, merged with 34b07900cb
+(`wip/logged-out-6`). Census with `fallback-sweep.py --harbormaster` (alice, admin, emilio) and the
+dump's worker tables (no Harbormaster task queued or archived); rust/FALLBACK_AUDIT.md has the
+tables and the worker's analysis.
+
+- **Log pages with a line range** (`/harbormaster/log/view/N/$A[-B]`, the link of every line
+  number of a log): nginx didn't route them; now Rust's page, its behavior loading the range's
+  fragment first. Visitors: the 404 only, as the page without a range; modern style: PHP.
+- **Log fragments with "Show More" and "Follow Log" rows** (the Ajax of every log longer than 24
+  lines, and of live logs): PHP's markup, the links' metadata in PHP's order and the icons' CSS
+  package (`Resources::ajax_answer()`).
+- **What stays PHP's**: `HarbormasterTargetWorker` of "Make HTTP Request" steps (the engine plans
+  them, but no client reproduces cURL's answer as PHP logs it: header names as sent, gzip, 100
+  Continue, cURL's error numbers, CA bundle and proxy); a live log's poll past its end; pages asked
+  by hand (fragments, dialogs, step pages without an ID); the plan creation form for non-creators.
+- **Census**: 101 of 7,925 requests → 97 of 7,997 (log line ranges 24 → 0; logs 3 and 4 add their
+  render pages asked as pages). `fallback-sites.py`: Harbormaster 201 → 203 (3,760 → 3,762).
+- **Parity**: `parity/ajax/harbormaster-tail-3.json` (13, after the new `seed-harbormaster-tail-3.py`):
+  12 same, 1 left to PHP, as alice and admin; page-compare's new `harbormaster-tail-3` list: 13 / 0 / 0
+  as alice and admin, 13 / 0 / 0 for visitors of a public copy (all 404s).
+- Checks (merged with `rust-port` 61fbe8d5cc, `wip/differential-tail-4`; release build of
+  0237d54d68): parity-all.sh on fresh fab72 and fab73, writes 1719 / 53 / 0 of 1772, web-writes
+  2666 / 120 / 0 of 2786, verdicts == scenarios (the same before the merge). page-compare on a fresh
+  fab74: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py`
+  realdata 484 / 32 / 4 (one more redirect counted as PHP's than the last baseline, 485 / 31 / 4,
+  stable over two runs, on the same pages both sides; the list has no Harbormaster page), after
+  `seed-harbormaster-tail.py` harbormaster-tail 33 / 0 / 0 (alice) and 32 / 1 / 0 (admin),
+  harbormaster-tail-2 29 / 0 / 0 (both, without its seed; was 26 / 3 / 0); harbormaster-tail-3 and
+  the Ajax corpus on a fresh fab70 (above); on a fresh public fab71 anonymous 61 / 0 / 0,
+  `realdata-anonymous` 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2245
+  passed / 0 failed (2245 announced), nginx routing ok, fmt and clippy clean.
+
 ## 2026-12-26 (Feed and notifications, third pass: stories about users and files)
 
 Branch `wip/feed-tail-3`, from `rust-port` b8ec64e489 (then 61fbe8d5cc, `wip/differential-tail-4` merged). The dump and every census write leave the feed to Rust but for `feed.for_email` without `lando.url`, the `html` views, project tokens and cursors (53 of 3,099 URLs after all the writes); two everyday PHP forms wrote stories Rust couldn't load: an administrator renaming or promoting a user (every feed, `/`, `/home/`, story pages, profiles and `feed.query` then went to PHP for everyone: 22 URLs per viewer) and a user editing a file (stories, and notifications for its subscribers). Details in FALLBACK_AUDIT.md, "Feed and notifications 3".
