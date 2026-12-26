@@ -592,6 +592,74 @@ async fn typeahead() {
         ),
         ["PHID-PROJ-beta", "members(PHID-PROJ-beta)"]
     );
+    // The auditors of commits, the owners, statuses and repositories of
+    // search forms.
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DiffusionAuditorDatasource",
+                "q=beta&raw=beta&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-PROJ-beta"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorPeopleOwnerDatasource",
+                "q=no&raw=no&__ajax__=1"
+            )
+            .await
+        ),
+        ["none()"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorPeopleOwnerDatasource",
+                "q=any&raw=any&__ajax__=1"
+            )
+            .await
+        ),
+        ["anyone()"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DifferentialRevisionStatusFunctionDatasource",
+                "q=needs&raw=needs&__ajax__=1"
+            )
+            .await
+        ),
+        ["needs-review", "needs-revision"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DifferentialRevisionStatusFunctionDatasource",
+                "q=any&raw=any&__ajax__=1"
+            )
+            .await
+        ),
+        ["closed()", "open()"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DiffusionRepositoryFunctionDatasource",
+                "q=beta&raw=beta&__ajax__=1"
+            )
+            .await
+        ),
+        ["tagged(PHID-PROJ-beta)"]
+    );
     test_db.drop_databases().await;
 }
 
