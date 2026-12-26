@@ -1534,3 +1534,26 @@ Relecture indépendante de `git diff db0b997da1...wip/system-tail-2 -- rust/crat
 - **Panneau des moteurs de stockage** : sans contrôle d'administrateur chez PHP non plus ; seulement clé, classe, inscriptible, limite de taille : aucun chemin, compartiment ni secret.
 - **Tâches en masse des visiteurs** : publiques chez PHP ; Rust ne dessine que la liste vide, PHP dès qu'une tâche existe.
 - **Points faibles** : (1) les demandes en dialogue (workflow) des visiteurs pour `PHID-APPS-*` sont aussi servies, avec le même contenu et les mêmes contrôles ; (2) la ligne de requête vide est écrite avant des contrôles qui peuvent encore renvoyer à PHP, qui écrit la même ligne ; (3) plusieurs cas sont plus stricts que PHP (renvoyés à PHP).
+
+## Ajouts du 25 décembre, Diffusion, deuxième passe (`wip/diffusion-tail-2`)
+
+Fichiers : `rust/crates/phab-web/src/diffusion/{hovercard,commit_page,commit_list,commits,history_page,refs_page,mod}.rs`, `rust/crates/phab-web/src/{hovercard,datasource}.rs`, `rust/crates/phab-web/src/system/policy.rs`, `rust/nginx/rust-web.conf` (trois sources de typeahead) ; corpus `parity/ajax/commit-hovercards.json`, `parity/ajax/diffusion-typeaheads.json`, `parity/web-writes/diffusion-tail-2-alice.json`.
+
+- **Cartes de survol des commits** : seuls les commits que `load_visible_by_phids` rend (politique de vue du dépôt, comme `PhabricatorRepositoryCommit::getPolicy()`) ont la carte ; les autres gardent la carte « Restricted Diffusion Commit » de la poignée, sans message ni dépôt. Installation avec Spaces : PHP (la politique d'espace n'est pas réimplémentée ici). La carte ne lit que la base (commit, données, identités, poignées) : aucune commande git, donc rien de nouveau pour Mercurial ni pour les copies de travail. Message tronqué à 512 glyphes / 2048 octets comme `PhutilUTF8StringTruncator`, échappé puis `<br />` (nl2br) ; auteurs et committers : utilisateurs (chargeur partagé) ou identités (nom brut échappé, lien vers `/diffusion/identity/view/N/`, page déjà réservée aux utilisateurs connectés) ; tout autre objet, données absentes ou statut d'audit inconnu : PHP.
+- **Page de commit** : le relecteur (`reviewerPHID` des détails) n'est montré que s'il est un utilisateur (poignée partagée : nom public) ; un projet ou autre objet : PHP. « Reverts » / « Reverted By » : arêtes 55/56 du commit déjà visible ; chaque cible doit être un commit visible par le lecteur (sinon PHP, qui dessinerait une poignée « Restricted ») ; une arête vers autre chose qu'un commit : PHP. Les noms bruts d'auteur et de committer sont ceux que PHP montre déjà (échappés, info-bulle Javelin échappée en JSON).
+- **Explication de politique d'un commit** (`/policy/explain/PHID-CMIT-…`) : le commit doit être visible du lecteur (sinon PHP, qui lève l'exception de politique ; un PHID inexistant donne le 404 de PHP — le contrôle d'existence ne distingue que ce que PHP distingue déjà : 404 contre dialogue de refus). Politique de vue : celle du dépôt ; édition : « All Users » (`POLICY_USER`), comme PHP. Spaces : PHP.
+- **Typeaheads des auditeurs et des assignés d'identités** : sources composées de personnes, projets (visibles du lecteur, comme les sources déjà portées) et de la fonction `unassigned()` ; rien de nouveau n'est exposé.
+- **Pages sans tags et historiques vides** : la même requête `diffusion.tagsquery` / `historyquery` qu'avant (arguments fixes, validés comme avant) ; seul le message de statut est nouveau.
+
+Pas de question ouverte.
+
+## Relecture de `wip/diffusion-tail-2` (2026-12-26)
+
+Relecture indépendante de `git diff db0b997da1...wip/diffusion-tail-2 -- rust/crates rust/bins rust/nginx` : aucun point, ni grave, ni moyen, ni faible ; partout Rust fait comme PHP ou renvoie à PHP.
+
+- **Cartes des commits** : commits chargés seulement par `load_visible_by_phids` (politique de vue du dépôt et application Diffusion) ; un commit caché garde la carte « Restricted » de PHP ; message, auteur, date et état d'audit lus seulement pour les commits visibles ; espaces à PHP après le chargement et avant tout dessin ; message échappé.
+- **« Reverts » / « Reverted By »** : cibles par le même chargeur ; une cible cachée, absente ou qui n'est pas un commit renvoie toute la page à PHP (plus strict que PHP).
+- **Identités et noms bruts** : les identités ont la politique la plus ouverte chez PHP et relèvent de Diffusion ; Rust montre le même `identityNameRaw` que PHP, échappé ; noms bruts comme `DiffusionView::renderName` ; relecteur accepté seulement s'il est un utilisateur.
+- **Explications de politique des commits** : 404 sans Diffusion ; commit caché à PHP, inexistant 404 : le même oracle que PHP ; texte de PHP ; espaces à PHP.
+- **Nouvelles sources de saisie** : mêmes composants que PHP (aucun paquet Owners), sources existantes avec leur filtrage, chacune omise sans son application ; la route nginx n'ajoute que les trois classes, ancrée.
+- **Écritures et git** : rien d'écrit ; aucune nouvelle commande git avec des arguments du visiteur.

@@ -75,6 +75,11 @@ impl Commit {
         }
     }
 
+    /// Whether the commit has its `repository_commitdata` row.
+    pub(crate) fn has_data(&self) -> bool {
+        self.data.is_some()
+    }
+
     /// The commit message.
     pub(crate) fn message(&self) -> Option<&str> {
         self.data.as_ref().map(|(_, message, _)| message.as_str())

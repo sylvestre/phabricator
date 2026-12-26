@@ -295,6 +295,59 @@ pub(super) async fn branches<S: WebState>(
     )
 }
 
+/// `renderStatusMessage()` of a repository, or a commit, without tags:
+/// "No Tags", under the header and the tabs.
+async fn no_tags<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    context: &Context,
+    is_commit: bool,
+) -> Result<Response, PageError> {
+    let chrome = phabricator::chrome(state, viewer, headers).await?;
+    let mut resources = Resources::new(0);
+    resources.require("diffusion-repository-css");
+    resources.require("diffusion-css");
+    // The message's icon takes its metadata before the header's (as in
+    // PHP's page, where the status message renders first).
+    let footer = crate::phui::layout::info_view_icon_flush(
+        &mut resources,
+        "notice",
+        Some("No Tags"),
+        Some(if is_commit {
+            "This commit has no tags."
+        } else {
+            "This repository has no tags."
+        }),
+        true,
+    );
+    let header = phabricator::header(context, "Tags", "fa-tags").render(&mut resources);
+    let tabs = phabricator::tabs(&mut resources, context, "tags");
+    let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
+    let repository = &context.repository;
+    let mut crumbs = phabricator::crumbs(context, &Last::List("Tags"));
+    if is_commit {
+        let stable = context.stable().await?;
+        if let Some(last) = crumbs.last_mut() {
+            last.name = format!("Tags for {}", super::local_name(repository, &stable.hash));
+            last.href = Some(repository.commit_uri(&stable.hash));
+        }
+    }
+    phabricator::render(
+        state,
+        headers,
+        &chrome,
+        &mut resources,
+        (
+            context,
+            "Tags",
+            crumbs,
+            vec!["diffusion-history-view".to_owned()],
+        ),
+        &body,
+    )
+}
+
 /// `GET /source/<x>/tags/` in the Phabricator style.
 #[expect(
     clippy::too_many_lines,
@@ -331,7 +384,7 @@ pub(super) async fn tags<S: WebState>(
         has_more,
     };
     if found.is_empty() {
-        return Err(PageError::Fallback("a repository without tags"));
+        return no_tags(state, viewer, headers, &context, symbolic.is_some()).await;
     }
     let text = |tag: &Value, key: &str| {
         tag.get(key)

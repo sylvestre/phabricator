@@ -457,3 +457,58 @@ async fn previews_of_logged_out_viewers_are_php_answers() {
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
 }
+
+/// Commit cards (`DiffusionHovercardEngineExtension`): drawn for commits
+/// of repositories the viewer sees, the plain "Restricted" card for the
+/// others, and PHP's for commits without data or of unknown audit states.
+#[tokio::test]
+async fn commit_cards_follow_their_repository() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-pub', 'Parity', 'PAR', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', 'admin', 'admin'), \
+             (2, 'PHID-REPO-sec', 'Partners', 'SEC', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'admin', 'admin', 'admin'); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-pub', 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 1794600000, \
+               'audited', 'Fix <b>it</b>', 1035, '{ALICE_PHID}'), \
+             (2, 2, 'PHID-CMIT-sec', 'b1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 1794600000, \
+               'none', 'Secret', 1035, NULL), \
+             (3, 1, 'PHID-CMIT-odd', 'c1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 1794600000, \
+               'strange', 'Odd', 1035, NULL), \
+             (4, 1, 'PHID-CMIT-bare', 'd1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 1794600000, \
+               'none', 'Bare', 1035, NULL); \
+             INSERT INTO `{{ns}}_repository`.repository_commitdata (commitID, authorName, \
+               commitMessage, commitDetails) VALUES \
+             (1, 'alice', 'Fix <b>it</b>\n\nDetails.', '{{}}'), \
+             (2, 'x', 'Secret', '{{}}'), (3, 'x', 'Odd', '{{}}')"
+        ))
+        .await;
+    let cards = r#"[{"objectPHID":"PHID-CMIT-pub"},{"objectPHID":"PHID-CMIT-sec"}]"#;
+    let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", cards)]).await).await;
+    for expected in [
+        r"Fix &lt;b&gt;it&lt;\/b&gt;\u003cbr \/\u003e\n\u003cbr \/\u003e\nDetails.",
+        r"\u003cstrong\u003eRepository\u003c\/strong\u003e",
+        r"\u003cstrong\u003eCommit Date\u003c\/strong\u003e",
+        r"\u003cstrong\u003eAudit Status\u003c\/strong\u003e: \u003cspan\u003eAudited",
+        r"Restricted Diffusion Commit",
+    ] {
+        assert!(answer.contains(expected), "{expected} in {answer}");
+    }
+    assert!(!answer.contains("Secret"), "{answer}");
+    for (phid, reason) in [
+        ("PHID-CMIT-odd", "commits of an unknown audit status"),
+        ("PHID-CMIT-bare", "commits without data"),
+    ] {
+        let cards = format!(r#"[{{"objectPHID":"{phid}"}}]"#);
+        let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+        assert_eq!(fallback_reason(&response), reason);
+    }
+}

@@ -739,10 +739,6 @@ struct FuelHandles {
 }
 
 impl FuelHandles {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the users, the identities and the revisions, as PHP loads their handles"
-    )]
     async fn load<S: WebState>(
         state: &S,
         viewer: &WebUser,
@@ -789,49 +785,7 @@ impl FuelHandles {
         }
         identities.sort();
         identities.dedup();
-        if !identities.is_empty() {
-            let map = crate::celerity::load()
-                .ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
-            let avatar = map
-                .uri_for_name(IDENTITY_AVATAR)
-                .ok_or(PageError::Fallback(
-                    "resources missing from the Celerity map",
-                ))?;
-            let avatar = state
-                .config()
-                .cdn_uri(&avatar)
-                .map_err(|error| PageError::Internal(Box::new(error)))?;
-            let sql = format!(
-                "SELECT id, phid, identityNameRaw FROM {} WHERE phid IN ({})",
-                database.table("repository", "repository_identity"),
-                phab_db::placeholders(identities.len())
-            );
-            let found = phab_db::bind_all(
-                phab_db::sqlx::query(&sql),
-                identities.iter().map(Phid::as_str),
-            )
-            .fetch_all(database.pool())
-            .await
-            .map_err(phab_db::DbError::from)?;
-            for row in &found {
-                let phid = Phid::new(rows::text(row, "phid")?);
-                let handle = crate::hovercard::Handle {
-                    phid: phid.clone(),
-                    name: rows::text(row, "identityNameRaw")?,
-                    uri: format!("/diffusion/identity/view/{}/", rows::int(row, "id")?),
-                    closed: false,
-                    is_user: false,
-                    availability: crate::hovercard::Availability::Full,
-                };
-                items.insert(
-                    phid,
-                    HandleItem {
-                        icon: Some(Icon::image(avatar.clone(), None)),
-                        link: handle_html(&handle),
-                    },
-                );
-            }
-        }
+        items.extend(identity_items(state, &identities).await?);
         // The revisions the viewer sees (`loadRevisionMapForCommits()`):
         // their handle's icon, which the list colors.
         let listed_phids: Vec<&Phid> = listed.iter().map(|commit| &commit.phid).collect();
@@ -871,6 +825,61 @@ impl FuelHandles {
             .cloned()
             .ok_or(PageError::Fallback("handles Rust can't render"))
     }
+}
+
+/// The handle items of identities (`PhabricatorRepositoryIdentityPHIDType`):
+/// the identity's avatar and its raw name, linking to it.
+pub(super) async fn identity_items<S: WebState>(
+    state: &S,
+    identities: &[Phid],
+) -> Result<HashMap<Phid, HandleItem>, PageError> {
+    let mut items = HashMap::new();
+    if identities.is_empty() {
+        return Ok(items);
+    }
+    let database = state.database();
+    let map =
+        crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+    let avatar = map
+        .uri_for_name(IDENTITY_AVATAR)
+        .ok_or(PageError::Fallback(
+            "resources missing from the Celerity map",
+        ))?;
+    let avatar = state
+        .config()
+        .cdn_uri(&avatar)
+        .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let sql = format!(
+        "SELECT id, phid, identityNameRaw FROM {} WHERE phid IN ({})",
+        database.table("repository", "repository_identity"),
+        phab_db::placeholders(identities.len())
+    );
+    let found = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        identities.iter().map(Phid::as_str),
+    )
+    .fetch_all(database.pool())
+    .await
+    .map_err(phab_db::DbError::from)?;
+    for row in &found {
+        let phid = Phid::new(rows::text(row, "phid")?);
+        let handle = crate::hovercard::Handle {
+            phid: phid.clone(),
+            name: rows::text(row, "identityNameRaw")?,
+            uri: format!("/diffusion/identity/view/{}/", rows::int(row, "id")?),
+            closed: false,
+            is_user: false,
+            availability: crate::hovercard::Availability::Full,
+        };
+        items.insert(
+            phid,
+            HandleItem {
+                icon: Some(Icon::image(avatar.clone(), None)),
+                link: handle_html(&handle),
+            },
+        );
+    }
+    Ok(items)
 }
 
 /// The revisions of the commits `commit_phids` the viewer sees
@@ -932,7 +941,7 @@ fn handle_html(handle: &crate::hovercard::Handle) -> String {
 
 /// `DiffusionView::renderName()`: the display name of an email address
 /// with the address as its tooltip, rendered now, or the name as it is.
-fn render_name(resources: &mut Resources, name: &str) -> String {
+pub(crate) fn render_name(resources: &mut Resources, name: &str) -> String {
     let trimmed = name.trim();
     if let Some(open) = trimmed.rfind('<').filter(|_| trimmed.ends_with('>')) {
         let display = trimmed[..open].trim_matches(['\'', '"', ' ']);

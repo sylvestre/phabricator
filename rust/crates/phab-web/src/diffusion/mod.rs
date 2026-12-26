@@ -36,6 +36,7 @@ mod history;
 mod history_page;
 mod home;
 mod home_page;
+pub(crate) mod hovercard;
 mod identity;
 mod identity_edit;
 pub(crate) mod identity_search;
