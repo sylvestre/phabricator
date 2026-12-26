@@ -1756,6 +1756,40 @@ Sites (`fallback-sites.py`): 3,785 → 3,798 (People 361 → 363: "a user transa
 
 Evidence: `parity/ajax/people-browse.json` (new, 14 scenarios: the dialog, results for prefixes, a real name, an administrator, exclusions, nobody, every user, two selections; later pages, a function and the project dialog left to PHP) 11 / 3 / 0 as alice and as admin; page-compare's new `people-tail-3` list (the six Manage pages, six profiles, `/feed/`, `/feed/query/all/`) after `seed-people-tail-3.py`, every page the same as alice and admin; tests `styles.rs` (the Manage page's titles, escaping, a transaction not ported), `feed.rs` `user_stories`, `typeahead.rs` `browse`. Full `parity-all.sh` on two fresh copies: writes 1748 / 58 / 0, web-writes 2774 / 128 / 0.
 
+## Files' tail 3: JsonLint's messages, name searches, files with transforms (`wip/files-tail-3`)
+
+From `rust-port` bac1c1b319 (`fabrique-20261226.6`), merged with e7aaa82013. `fallback-sweep.py --files` on fresh copies of `cebu-20261216.sql` (alice, admin, emilio, valentin; the same 11,689 requests before and after), and the default mode with `--file-ajax` (24,956 requests) tallied with `fallback-tally.py --area Files`:
+
+| Reason (requests left to PHP, `--files`) | before (fab70, `rust-port`) | after (fresh fab72, release build of d6479a6179) |
+|---|---|---|
+| a transform not made yet (thumbnails: GD) | 1,416 | 1,416 |
+| JSON documents PHP formats with a message (JsonLint) | 144 | 0 |
+| files visible through their objects (detach dialogs of files seen through repositories) | 28 | 28 |
+| saved query parameters not ported (`?name=`, `?createdStart=7 days ago`) | 8 | 4 (dates only) |
+| empty raw diffs (PHP answers 500) | 2 | 2 |
+| total | 1,598 of 11,689 | 1,450 of 11,689 |
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 2,796 | 439 | 2,871 | 364 |
+| admin | 2,781 | 413 | 2,832 | 362 |
+| emilio | 2,257 | 373 | 2,268 | 362 |
+| valentin | 2,257 | 373 | 2,268 | 362 |
+
+The default mode: 136 → 108 requests left to PHP (the 28 JSON documents Diffusion's file pages ask with `?as=json`). The Files tally over both censuses: 208 → 32 requests (JSON messages 172 → 0, `?name=` 4 → 0; detach dialogs 28 and dates 4 remain). The worker side isn't in the census: `FileDeletionWorker` and `files.ttl` left every file with a thumbnail to PHP, which on a real install is most deleted images.
+
+Ported:
+
+1. **The JSON engine's messages** (`files/jsonlint.rs`, `files/engines.rs`): `PhutilJSONParser`, Arcanist's JsonLint parser (its LALR table taken from PHP by reflection, in PHP's key order, which is the order of the expected tokens in messages) and lexer (its 14 PCRE rules through `pcre2`, `yylloc`, the falsy `done` check on `"0"`, past and upcoming input), the "Invalid string" and trailing comma hints, duplicate keys with `isset()` semantics, the BOM check, `html_entity_decode()` of `\u` escapes, and the engine's own message when `json_decode()` refuses what JsonLint read (NUL keys, lone surrogates, `[]`). On file pages, standalone and Ajax documents and Diffusion. `isProbablyJSON()` now reads what JsonLint reads after `json_decode()` refused it (lone surrogates: the JSON and Jupyter views offered as PHP's). Checked against `tests/oracle/jsonlint.php`: 673 texts (73 written, 600 made up from a seeded generator) run through PHP 8.4's engine logic; Rust gives each message byte for byte, or leaves the text to PHP (2: numbers beyond a float).
+2. **File name searches** (`apps/files/src/search.rs`): `withNameNgrams()` as `PhabricatorSearchNgramEngine`: every substring ngram of the trimmed value in `file_filename_ngrams`, each word of `tokenizeNgramString()` with `LIKE`; in `file.search`, the list's query strings and saved queries.
+3. **Files with transforms in `FileDeletionWorker` and `files.ttl`** (`bins/phab-worker/src/destruction.rs`): `PhabricatorFile::delete()`: each thumbnail (`withTransforms()`: rows naming files which exist) deleted with the row marking it and its data when unused, without destruction log or extensions; the rows marking the file as a transform; then the file as before. The worker treats a transform whose original doesn't load as missing (`PhabricatorFileQuery::loadPage()`, PHP's "does not exist"); the collector loads rows directly, as PHP's `loadAllWhere()`.
+
+What stays PHP's, and why: thumbnails not made yet (GD's bytes; made once by PHP, then Rust redirects), CDN and alternate-domain data (routing: no session cookie there, by design), `/file/imageproxy/` (outbound fetches) and `/file/compose/` (GD), invalid JSON documents over 64 KiB (the review: JsonLint runs on the request's task; it is linear since), with numbers beyond a float or nested deeper than serde reads, names with more than 16 ngrams (PHP joins 16 chosen at random), relative dates in searches (`strtotime()`), detach dialogs of files seen through repositories, empty raw diffs (PHP's 500), thumbnails of thumbnails, files marked as several files' transforms and builtin transforms, storage engines other than MySQL and local disk (S3 is the user's decision).
+
+Sites (`fallback-sites.py`): 3,785 → 3,790, Files 227 → 232: the new narrow guards (JSON limits and PCRE failures, more than 16 ngrams, the transforms' cases).
+
+Evidence: `parity/web-writes/files-tail-3.json` (50 scenarios: 14 texts through the JSON engine's page, the file page and the Ajax document; `?name=` on the list; a search form post with a name) as admin: 50 same; `parity/writes/files-tail-3.json` (10 `file.search` name constraints): 9 same, 1 left to PHP; `parity/workers/FileDeletionWorker.json` (12): 10 same, 2 left to PHP (S3, a thumbnail's thumbnail); tests in `phab-web` (`json_messages_are_phps` over the oracle, `is_probably_json`), `apps/files/tests/search.rs` (`filters_and_pages`), `phab-worker/tests/file_deletion.rs` (`destroys_transforms_with_the_file`) and `garbage.rs`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

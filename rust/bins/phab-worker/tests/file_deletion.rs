@@ -158,3 +158,118 @@ async fn fails_or_declines_like_php() {
     );
     test_db.drop_databases().await;
 }
+
+/// `PhabricatorFile::delete()` deletes the file's transforms with it
+/// (rows, marks and data, without log rows or extensions) and the rows
+/// marking it as a transform; a transform whose original is gone doesn't
+/// load; thumbnails of thumbnails are left to PHP.
+#[tokio::test]
+async fn destroys_transforms_with_the_file() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let file = |id: i64, blob: i64| {
+        format!(
+            "({id}, 'PHID-FILE-{id}', 't.png', 1, 'blob', 'raw', '{blob}', 1, 1, '{{}}', 'k', \
+             'public', 0)"
+        )
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file (id, phid, name, byteSize, storageEngine, \
+             storageFormat, storageHandle, dateCreated, dateModified, metadata, mailKey, \
+             viewPolicy, isDeleted) VALUES {}, {}, {}, {}, {}, {}, {}, {}; \
+             INSERT INTO `{{ns}}_file`.file_storageblob (id, data, dateCreated, dateModified) \
+             VALUES (13, 'c', 1, 1), (16, 'f', 1, 1), (17, 'g', 1, 1), (18, 'h', 1, 1); \
+             INSERT INTO `{{ns}}_file`.file_transformedfile (id, originalPHID, transform, \
+             transformedPHID, dateCreated, dateModified) VALUES \
+             (1, 'PHID-FILE-1', 'preview', 'PHID-FILE-3', 1, 1), \
+             (2, 'PHID-FILE-1', 'thumbgrid', 'PHID-FILE-4', 1, 1), \
+             (3, 'PHID-FILE-1', 'profile', 'PHID-FILE-404', 1, 1), \
+             (4, 'PHID-FILE-7', 'preview', 'PHID-FILE-6', 1, 1), \
+             (5, 'PHID-FILE-gone', 'preview', 'PHID-FILE-8', 1, 1), \
+             (6, 'PHID-FILE-9', 'preview', 'PHID-FILE-10', 1, 1), \
+             (7, 'PHID-FILE-10', 'preview', 'PHID-FILE-11', 1, 1)",
+            // F3 and F4, thumbnails of F1, F4 with F1's data.
+            file(3, 13),
+            file(4, 11),
+            // F6, a thumbnail of F7.
+            file(6, 16),
+            file(7, 17),
+            // F8, a thumbnail of a file which is gone.
+            file(8, 18),
+            // F10 and F11: a thumbnail of F9, and its thumbnail.
+            file(9, 18),
+            file(10, 18),
+            file(11, 18),
+        ))
+        .await;
+    let outcome = run(&test_db, &json!({"objectPHID": "PHID-FILE-1"})).await;
+    assert!(
+        matches!(outcome, Some(Executed::Succeeded(_))),
+        "{outcome:?}"
+    );
+    for (sql, expected) in [
+        (
+            "SELECT COUNT(*) FROM `{ns}_file`.file WHERE id IN (1, 3, 4)",
+            0,
+        ),
+        (
+            "SELECT COUNT(*) FROM `{ns}_file`.file_storageblob WHERE id IN (11, 13)",
+            0,
+        ),
+        // The row naming a file which is gone stays.
+        (
+            "SELECT COUNT(*) FROM `{ns}_file`.file_transformedfile \
+             WHERE originalPHID = 'PHID-FILE-1' AND id = 3",
+            1,
+        ),
+        (
+            "SELECT COUNT(*) FROM `{ns}_file`.file_transformedfile \
+             WHERE originalPHID = 'PHID-FILE-1'",
+            1,
+        ),
+        (
+            "SELECT COUNT(*) FROM `{ns}_system`.system_destructionlog",
+            2,
+        ),
+    ] {
+        assert_eq!(count(&test_db, sql).await, expected, "{sql}");
+    }
+    // A transform: its mark goes with it, its original stays.
+    let outcome = run(&test_db, &json!({"objectPHID": "PHID-FILE-6"})).await;
+    assert!(
+        matches!(outcome, Some(Executed::Succeeded(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        count(
+            &test_db,
+            "SELECT COUNT(*) FROM `{ns}_file`.file_transformedfile WHERE id = 4"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &test_db,
+            "SELECT COUNT(*) FROM `{ns}_file`.file WHERE id IN (6, 7)"
+        )
+        .await,
+        1
+    );
+    // A transform whose original is gone doesn't load.
+    let outcome = run(&test_db, &json!({"objectPHID": "PHID-FILE-8"})).await;
+    let Some(Executed::FailedPermanently { message, .. }) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(message, "File \"PHID-FILE-8\" does not exist.");
+    // Thumbnails of thumbnails, either way: PHP's.
+    for phid in ["PHID-FILE-9", "PHID-FILE-10", "PHID-FILE-11"] {
+        assert!(
+            run(&test_db, &json!({"objectPHID": phid})).await.is_none(),
+            "{phid}"
+        );
+    }
+    test_db.drop_databases().await;
+}

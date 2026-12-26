@@ -301,6 +301,16 @@ fn ngrams(text: &str, as_term: bool) -> Result<Vec<String>, Unsupported> {
     Ok(ngrams)
 }
 
+/// `PhabricatorSearchNgramEngine::tokenizeNgramString()`: the text,
+/// spaces trimmed, split at runs of Unicode white space (`/\s+/u`), the
+/// tokens an ngram query matches with `LIKE`.
+pub fn ngram_tokens(text: &str) -> Result<Vec<String>, Unsupported> {
+    Ok(split_unicode_space(text.trim_matches(' '))?
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
 /// `PhabricatorTypeaheadDatasource::tokenizeString()`: the distinct
 /// lowercase words, split at white space, brackets, parentheses and
 /// hyphens.

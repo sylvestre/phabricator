@@ -263,20 +263,60 @@ impl Kind {
 }
 
 /// `isProbablyJSON()` of text: the snippet is the whole file, and
-/// `phutil_json_decode()` reads an object or a list from it.
+/// `phutil_json_decode()` reads an object or a list from it, with
+/// `json_decode()` or else with `PhutilJSONParser` (which reads lone
+/// surrogates, for one).
 fn is_probably_json(snippet: &[u8], byte_size: u64) -> Result<bool, PageError> {
     if u64::try_from(snippet.len()).unwrap_or(u64::MAX) < byte_size {
         return Ok(false);
     }
     match serde_json::from_slice::<Value>(snippet) {
         Ok(value) => Ok(value.is_object() || value.is_array()),
-        // serde nests less deeply than PHP's `json_decode()`.
-        Err(error) if error.to_string().contains("recursion limit") => Err(PageError::Fallback(
-            "JSON documents nested too deeply for Rust",
+        // serde nests less deeply than PHP's `json_decode()`, and refuses
+        // numbers PHP reads as infinite.
+        Err(error)
+            if error.to_string().contains("recursion limit")
+                || error.to_string().starts_with("number out of range") =>
+        {
+            Err(PageError::Fallback(
+                "JSON documents nested too deeply or with numbers too large for Rust",
+            ))
+        }
+        // JsonLint reads an object or a list only from text which starts
+        // with one (after its lexer's `\s`): anything else isn't JSON.
+        Err(_)
+            if !matches!(
+                snippet
+                    .iter()
+                    .find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)),
+                Some(b'{' | b'[')
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(_) if snippet.len() > JSON_LINT_BYTE_LIMIT => Err(PageError::Fallback(
+            "JSON documents PHP formats with a message",
         )),
-        Err(_) => Ok(false),
+        Err(_) => match super::jsonlint::decode_error(snippet) {
+            Ok(super::jsonlint::Lint::Parsed(array)) => Ok(array),
+            Ok(super::jsonlint::Lint::Error(_)) => Ok(false),
+            Err(_) => Err(PageError::Fallback(
+                "JSON documents PHP formats with a message",
+            )),
+        },
     }
 }
+
+/// `PhabricatorDocumentEngineParserException`'s message of the JSON
+/// engine, for documents `json_decode($raw, false)` doesn't read after
+/// `phutil_json_decode()` did.
+const JSON_DECODE_FAILED: &str = "Unable to parse this document as JSON: Failed to \
+     \"json_decode(...)\" JSON document after successfully decoding it with \
+     \"phutil_json_decode(...).";
+
+/// The largest invalid JSON document Rust hands to its `JsonLint` (which runs
+/// on the request's task): larger ones are PHP's.
+const JSON_LINT_BYTE_LIMIT: usize = 64 * 1024;
 
 /// What the text engines render before the view is drawn: the source
 /// engine's document (`PhabricatorSourceDocumentEngine`), its messages
@@ -398,35 +438,14 @@ impl SourceText {
 
     /// `PhabricatorJSONDocumentEngine`: the document formatted by
     /// `PhutilJSON` and highlighted as JSON, floats as `json_encode()`
-    /// writes them, and an empty list with PHP's message. Other documents
-    /// PHP explains with a message (invalid JSON, whose message is
-    /// `PhutilJSONParser`'s) are left to it.
+    /// writes them, and an empty list with PHP's message; text which isn't
+    /// a JSON object or list with PHP's message (`PhutilJSONParser`'s, see
+    /// [`super::jsonlint`]). Numbers beyond a float, deep nesting and
+    /// large invalid documents are left to PHP.
     pub(crate) fn json(data: &[u8], config: &Config) -> Result<Self, PageError> {
-        let unusual = || PageError::Fallback("JSON documents PHP formats with a message");
-        let value: Value = serde_json::from_slice(data).map_err(|_| unusual())?;
-        let formatted = match &value {
-            // `if (!$data)`: an empty list is PHP's parse error, the text
-            // shown as it is under the message.
-            Value::Array(items) if items.is_empty() => {
-                let text = std::str::from_utf8(data).map_err(|_| unusual())?;
-                return Ok(Self {
-                    messages: div(
-                        "document-engine-error",
-                        &escape(
-                            "Unable to parse this document as JSON: Failed to \
-                             \"json_decode(...)\" JSON document after successfully \
-                             decoding it with \"phutil_json_decode(...).",
-                        ),
-                    ),
-                    lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(text)),
-                    ..Self::default()
-                });
-            }
-            // `json_decode($raw, false)` refuses object properties which
-            // start with a NUL byte.
-            _ if has_nul_key(&value) => return Err(unusual()),
-            Value::Array(_) | Value::Object(_) => json_formatted(&value, 0)?,
-            _ => return Err(unusual()),
+        let formatted = match json_outcome(data)? {
+            JsonOutcome::Message(message) => return Self::with_message(data, &message),
+            JsonOutcome::Format(value) => json_formatted(&value, 0)?,
         };
         // `preg_match('/^\s*\[/')` chooses `encodeAsList()`, which the
         // value's own kind gives here.
@@ -436,6 +455,17 @@ impl SourceText {
             .map_err(|unsupported| PageError::Fallback(unsupported.0))?;
         Ok(Self {
             lines: crate::phui::source::split_lines(&content),
+            ..Self::default()
+        })
+    }
+
+    /// `newMessage()` of `message` over the text as it is.
+    fn with_message(data: &[u8], message: &str) -> Result<Self, PageError> {
+        let text = std::str::from_utf8(data)
+            .map_err(|_| PageError::Fallback("JSON documents PHP formats with a message"))?;
+        Ok(Self {
+            messages: div("document-engine-error", &escape(message)),
+            lines: crate::phui::source::split_lines(&phab_remarkup::Markup::text(text)),
             ..Self::default()
         })
     }
@@ -457,6 +487,77 @@ impl SourceText {
             ..Self::default()
         }
     }
+}
+
+/// What `PhabricatorJSONDocumentEngine::newDocumentContent()` does with
+/// a text.
+#[derive(Debug)]
+enum JsonOutcome {
+    /// `PhutilJSON` formats the object or list.
+    Format(Value),
+    /// The message shown over the text as it is.
+    Message(String),
+}
+
+/// `phutil_json_decode()`, then `json_decode($raw, false)`, of `data`: the
+/// value to format, or the message PHP shows instead (an empty list,
+/// which `json_decode()` reads as falsy; text `json_decode()` doesn't read
+/// as an array, with `PhutilJSONParser`'s message, see
+/// [`super::jsonlint`]).
+fn json_outcome(data: &[u8]) -> Result<JsonOutcome, PageError> {
+    let unusual = || PageError::Fallback("JSON documents PHP formats with a message");
+    let value: Value = match serde_json::from_slice(data) {
+        Ok(value) => value,
+        Err(error) => {
+            // serde refuses what `json_decode()` reads: numbers beyond a
+            // float (INF) and nesting deeper than 128 (PHP's limit is
+            // 512).
+            let reason = error.to_string();
+            if reason.starts_with("number out of range")
+                || reason.starts_with("recursion limit exceeded")
+            {
+                return Err(unusual());
+            }
+            return json_error(data);
+        }
+    };
+    match &value {
+        // `if (!$data)`: an empty list is PHP's parse error.
+        Value::Array(items) if items.is_empty() => {
+            Ok(JsonOutcome::Message(JSON_DECODE_FAILED.to_owned()))
+        }
+        // `json_decode($raw, false)` refuses object properties which start
+        // with a NUL byte: the engine's own error.
+        _ if has_nul_key(&value) => Ok(JsonOutcome::Message(JSON_DECODE_FAILED.to_owned())),
+        Value::Array(_) | Value::Object(_) => Ok(JsonOutcome::Format(value)),
+        // A number, a string, a boolean or null: `phutil_json_decode()`
+        // hands it to `PhutilJSONParser`, which refuses it.
+        _ => json_error(data),
+    }
+}
+
+/// The JSON engine's message over text `json_decode()` doesn't read as an
+/// array (`phutil_json_decode()`'s `PhutilJSONParser`): `JsonLint`'s error
+/// ("This document is not valid JSON: ..."), or for text `JsonLint` reads
+/// as an object or a list, the engine's own error (`json_decode($raw,
+/// false)` fails as well).
+fn json_error(data: &[u8]) -> Result<JsonOutcome, PageError> {
+    let unusual = || PageError::Fallback("JSON documents PHP formats with a message");
+    // PHP's lexer copies the rest of the input at each token, and PCRE's
+    // limits differ from PHP's: large documents stay PHP's.
+    if data.len() > JSON_LINT_BYTE_LIMIT {
+        return Err(unusual());
+    }
+    Ok(JsonOutcome::Message(
+        match super::jsonlint::decode_error(data).map_err(|_| unusual())? {
+            super::jsonlint::Lint::Parsed(_) => JSON_DECODE_FAILED.to_owned(),
+            super::jsonlint::Lint::Error(message) => {
+                // `htmlspecialchars()` drops a message which isn't UTF-8.
+                let message = String::from_utf8(message).map_err(|_| unusual())?;
+                format!("This document is not valid JSON: {message}")
+            }
+        },
+    ))
 }
 
 /// Whether an object of `value` has a key starting with a NUL byte.
@@ -1090,6 +1191,46 @@ fn view_options(
 mod tests {
     use super::*;
 
+    /// The messages over texts the JSON engine can't format are PHP's,
+    /// as `tests/oracle/jsonlint.php` wrote them; Rust leaves to PHP only
+    /// numbers beyond a float.
+    #[test]
+    fn json_messages_are_phps() {
+        use base64::Engine as _;
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/oracle/jsonlint.json")).unwrap();
+        let decode = |text: &Value| {
+            base64::engine::general_purpose::STANDARD
+                .decode(text.as_str().unwrap())
+                .unwrap()
+        };
+        let mut left = Vec::new();
+        for case in &cases {
+            let text = decode(&case["text"]);
+            let shown = String::from_utf8_lossy(&text).into_owned();
+            match json_outcome(&text) {
+                Ok(JsonOutcome::Format(_)) => {
+                    assert_eq!(case["message"], Value::Null, "{shown:?}");
+                }
+                Ok(JsonOutcome::Message(message)) => {
+                    assert_eq!(
+                        case["message"].as_str(),
+                        Some(message.as_str()),
+                        "{shown:?}"
+                    );
+                }
+                Err(_) => left.push(shown),
+            }
+        }
+        // serde refuses numbers beyond a float, which `json_decode()`
+        // reads: left to PHP, even when the text is invalid anyway.
+        assert_eq!(
+            left,
+            vec!["[1e400]".to_owned(), "1e501\"a\"]://".to_owned()]
+        );
+        assert!(cases.len() > 600);
+    }
+
     #[test]
     fn json_is_formatted_as_phutil_json_formats_it() {
         let value: Value =
@@ -1222,6 +1363,17 @@ mod tests {
         assert!(is_probably_json(b"{\"a\": [1]}", 10).unwrap());
         assert!(!is_probably_json(b"3", 1).unwrap());
         assert!(!is_probably_json(b"{}", 100).unwrap());
+        // `json_decode()` refuses lone surrogates, `PhutilJSONParser`
+        // reads them.
+        assert!(is_probably_json(b"[\"\\ud800\"]", 10).unwrap());
+        assert!(!is_probably_json(b"[1,]", 4).unwrap());
+        assert!(is_probably_json(b"[1e400]", 7).is_err());
+        // Text which can't start an object or a list isn't linted, however
+        // large; large text which could goes to PHP.
+        let prose = "not JSON at all\n".repeat(10_000);
+        assert!(!is_probably_json(prose.as_bytes(), prose.len() as u64).unwrap());
+        let object = format!(" {{{}", "\"a\": 1, ".repeat(10_000));
+        assert!(is_probably_json(object.as_bytes(), object.len() as u64).is_err());
     }
 
     #[test]
