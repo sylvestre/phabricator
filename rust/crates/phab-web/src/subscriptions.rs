@@ -349,7 +349,7 @@ fn is_workflow_request(method: &Method, uri: &Uri, headers: &HeaderMap, body: &B
 /// dialog (Ajax posts, in either style).
 pub(crate) async fn list<S: WebState>(
     state: State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     phid: Path<String>,
     query: RawQuery,
     style: crate::style::Style,

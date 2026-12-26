@@ -1026,6 +1026,20 @@ pub(crate) fn pager_links(
     page_size: usize,
     has_more: bool,
 ) -> Vec<(String, String, bool)> {
+    pager_links_on((path, &[]), offset, page_size, has_more)
+}
+
+/// [`pager_links()`] of a page whose request URI has other parameters
+/// (`getRequestURI()`, decoded): each link removes `offset` and appends
+/// it again but on the first page (`replaceQueryParam()`,
+/// `removeQueryParam()`), and `PhutilURI` writes them back with
+/// `rawurlencode()`.
+fn pager_links_on(
+    (path, parameters): (&str, &[(String, String)]),
+    offset: usize,
+    page_size: usize,
+    has_more: bool,
+) -> Vec<(String, String, bool)> {
     let page = offset / page_size;
     let count = offset + page_size + usize::from(has_more);
     let last = count.div_ceil(page_size).saturating_sub(1);
@@ -1049,13 +1063,27 @@ pub(crate) fn pager_links(
         max = last_i;
     }
     let uri = |index: i64| {
-        if index == 0 {
+        let mut pairs: Vec<String> = parameters
+            .iter()
+            .filter(|(key, _)| key != "offset")
+            .map(|(key, value)| {
+                format!(
+                    "{}={}",
+                    phab_auth::oauth::rawurlencode(key),
+                    phab_auth::oauth::rawurlencode(value)
+                )
+            })
+            .collect();
+        if index != 0 {
+            pairs.push(format!(
+                "offset={}",
+                index * i64::try_from(page_size).unwrap_or_default()
+            ));
+        }
+        if pairs.is_empty() {
             path.to_owned()
         } else {
-            format!(
-                "{path}?offset={}",
-                index * i64::try_from(page_size).unwrap_or_default()
-            )
+            format!("{path}?{}", pairs.join("&"))
         }
     };
     let mut links = Vec::new();
@@ -1181,19 +1209,7 @@ impl Results {
         raw: Option<&str>,
     ) -> Result<Self, PageError> {
         let offset = offset(raw)?;
-        viewer
-            .require_application(state, ENGINE.application.class)
-            .await?;
-        if phab_app_harbormaster::web::has_named_queries(
-            state.database(),
-            &viewer.user.phid,
-            ENGINE_CLASS,
-        )
-        .await?
-            || ENGINE.has_pinned_queries(state, viewer).await?
-        {
-            return Err(PageError::Fallback("saved search queries"));
-        }
+        Self::check(state, viewer).await?;
         let (saved, builtin) = match ENGINE.builtin(Some(key)) {
             Some((builtin_key, title)) => {
                 let mut saved = SavedQuery::empty();
@@ -1210,6 +1226,37 @@ impl Results {
                 None,
             ),
         };
+        Self::run(state, viewer, saved, builtin, offset).await
+    }
+
+    /// What every results page leaves to PHP before running a query: the
+    /// application, and viewers with named or pinned queries (whose
+    /// navigation lists them).
+    async fn check<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
+        viewer
+            .require_application(state, ENGINE.application.class)
+            .await?;
+        if phab_app_harbormaster::web::has_named_queries(
+            state.database(),
+            &viewer.user.phid,
+            ENGINE_CLASS,
+        )
+        .await?
+            || ENGINE.has_pinned_queries(state, viewer).await?
+        {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        Ok(())
+    }
+
+    /// Runs `saved` at `offset`.
+    async fn run<S: WebState>(
+        state: &S,
+        viewer: &WebUser,
+        saved: SavedQuery,
+        builtin: Option<&'static str>,
+        offset: usize,
+    ) -> Result<Self, PageError> {
         let search = Search::from_saved(&saved)?;
         let page_size = saved.page_size();
         let mut items = document_query(state, viewer, &search, offset, page_size + 1).await?;
@@ -1335,6 +1382,82 @@ pub(crate) async fn default_page<S: WebState>(
     render(state, viewer, headers, ENGINE.base, key, None).await
 }
 
+/// `GET /search/?query=...` which isn't a jump: `processSearchRequest()`
+/// without a query key and with query data builds the query from the
+/// request (`buildSavedQueryFromRequest()`: the query, every list
+/// empty), saves it (`saveQuery()`, a repeated search keeps its row) and
+/// shows its results at `/search/`, the controller's own key unset ("Edit
+/// Query" opens the empty advanced form) and the pager keeping the
+/// request's parameters. `parameters` are the request's, decoded, in
+/// order (`query`, `offset` and `jump` only, checked by the caller).
+/// Everything Rust leaves to PHP is checked before the query is saved:
+/// the query is run, and the page's frame loaded, first.
+pub(crate) async fn from_request<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: &str,
+    parameters: &[(String, String)],
+) -> Result<Response, PageError> {
+    let offset_raw = parameters
+        .iter()
+        .filter(|(key, _)| key == "offset")
+        .map(|(key, value)| {
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair(key, value)
+                .finish()
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let offset = offset((!offset_raw.is_empty()).then_some(offset_raw.as_str()))?;
+    Results::check(state, viewer).await?;
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "query".to_owned(),
+        serde_json::Value::String(query.to_owned()),
+    );
+    for list in [
+        "statuses",
+        "types",
+        "authorPHIDs",
+        "ownerPHIDs",
+        "subscriberPHIDs",
+        "projectPHIDs",
+    ] {
+        map.insert(list.to_owned(), serde_json::json!([]));
+    }
+    let key = crate::saved_query_store::query_key(ENGINE_CLASS, &map).ok_or(
+        PageError::Fallback("saved query parameters Rust doesn't serialize"),
+    )?;
+    let saved = SavedQuery {
+        key,
+        parameters: map,
+    };
+    let results = Results::run(state, viewer, saved, None, offset).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let saved_key = crate::saved_query_store::save(
+        state.database(),
+        ENGINE_CLASS,
+        &results.saved.parameters,
+        None,
+        state.now(),
+    )
+    .await?;
+    debug_assert_eq!(saved_key, results.saved.key);
+    render_results(
+        state,
+        viewer,
+        headers,
+        (ENGINE.base, parameters),
+        results,
+        &frame,
+        true,
+    )
+}
+
 /// `/search/query/advanced/`: the form alone (`$run_query` is false), of
 /// the saved query `?query=` names, or of the empty query, which PHP saves
 /// first (`buildSavedQueryFromRequest()` of an empty request). The
@@ -1437,6 +1560,23 @@ async fn render<S: WebState>(
     key: &str,
     raw: Option<&str>,
 ) -> Result<Response, PageError> {
+    let results = Results::load(state, viewer, key, raw).await?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    render_results(state, viewer, headers, (path, &[]), results, &frame, false)
+}
+
+/// The results page of `results` at `path`, whose request URI has the
+/// other `parameters` (the pager keeps them); `from_request` for a query
+/// built from the request, which the controller saved without a key.
+fn render_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    (path, parameters): (&str, &[(String, String)]),
+    results: Results,
+    frame: &search_page::Frame,
+    from_request: bool,
+) -> Result<Response, PageError> {
     let Results {
         saved,
         builtin,
@@ -1445,13 +1585,14 @@ async fn render<S: WebState>(
         tokens,
         offset,
         page_size,
-    } = Results::load(state, viewer, key, raw).await?;
-
-    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    } = results;
+    let key = saved.key.clone();
+    let key = key.as_str();
     // `renderResultList()`, before the page renders.
     let mut resources = Resources::new(0);
     let (list, tags_html) = result_list(&items, &tokens, &mut resources)?;
-    let pager = (offset > 0 || has_more).then(|| pager_links(path, offset, page_size, has_more));
+    let pager = (offset > 0 || has_more)
+        .then(|| pager_links_on((path, parameters), offset, page_size, has_more));
 
     let query = search_page::Query {
         key: builtin.map_or("", |_| ENGINE.builtin(Some(key)).map_or("", |(key, _)| key)),
@@ -1482,12 +1623,13 @@ async fn render<S: WebState>(
         headers,
         path,
         &ENGINE,
-        &frame,
+        frame,
         resources,
         query,
         search_page::Saved {
             key: (builtin.is_none()).then(|| key.to_owned()),
             offset_pager: pager,
+            from_request,
             ..search_page::Saved::default()
         },
     )

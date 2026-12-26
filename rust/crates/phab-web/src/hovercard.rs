@@ -1111,7 +1111,7 @@ fn cards_value(rendered: Vec<(&str, String)>) -> Value {
 
 pub(crate) async fn hovercards<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
     body: Bytes,

@@ -448,10 +448,14 @@ async fn spaces_mail_help_and_search(test_db: &TestDatabase) {
         ALICE,
     )
     .await;
+    // No jump: a fulltext search, whose results are drawn in the
+    // Phabricator style only (`tests/fulltext.rs`).
     assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/?query=D5", ALICE).await;
     assert_eq!(fallback_reason(&response), "a fulltext search");
     let response = get(test_db, "/search/?query=", ALICE).await;
+    assert_eq!(fallback_reason(&response), "a fulltext search");
+    let response = get(test_db, "/search/?jump=no", ALICE).await;
     assert_eq!(fallback_reason(&response), "the search page");
 }
 
