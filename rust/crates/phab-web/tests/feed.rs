@@ -751,9 +751,9 @@ async fn user_stories() {
         return;
     };
     // 22: a rename. 23: bob made an administrator. 24: a profile field.
-    // 25: bob disabled, never in feed. 26: a test notification, hidden
-    // from feed but not from notifications: PHP's. 27: a configured
-    // custom field, PHP's.
+    // 25: bob disabled and 26: a test notification, never in feed (the
+    // notification lists leave test notifications to PHP). 27: a
+    // configured custom field, PHP's.
     add_user_story(&test_db, 22, "user.rename", (r#""bobby""#, r#""bob""#, "{}")).await;
     add_user_story(&test_db, 23, "user.admin", ("false", "true", "{}")).await;
     add_user_story(
@@ -785,9 +785,9 @@ async fn user_stories() {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
     assert!(!page.contains("disabled"), "{page}");
-    // The notification, the configured field, the edge and the commit
-    // story made of revision transactions are left out.
-    assert!(page.contains("4 stories are not shown here yet"), "{page}");
+    // The configured field, the edge and the commit story made of
+    // revision transactions are left out.
+    assert!(page.contains("3 stories are not shown here yet"), "{page}");
     test_db.drop_databases().await;
 }
 

@@ -56,7 +56,7 @@ fn title_html(title: &Title, handles: &HashMap<Phid, Handle>) -> String {
     let mut html = String::new();
     for part in &title.0 {
         match part {
-            Part::Text(text) => html.push_str(&escape(text)),
+            Part::Text(text) | Part::Literal(text) => html.push_str(&escape(text)),
             Part::Handle(phid) => html.push_str(&handle_html(handles.get(phid))),
             Part::HandleList(phids) => {
                 let list: Vec<String> = phids

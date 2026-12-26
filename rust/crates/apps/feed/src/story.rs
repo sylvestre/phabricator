@@ -325,6 +325,8 @@ pub enum StoryObject {
     Application,
     /// A user, with `PhabricatorUserTransaction`s.
     User,
+    /// A file, with `PhabricatorFileTransaction`s.
+    File,
 }
 
 impl StoryObject {
@@ -335,6 +337,7 @@ impl StoryObject {
             PhidType::PROJECT => Some(Self::Project),
             PhidType::APPLICATION => Some(Self::Application),
             PhidType::USER => Some(Self::User),
+            PhidType::FILE => Some(Self::File),
             _ => None,
         }
     }
@@ -347,6 +350,7 @@ impl StoryObject {
             Self::Project => "PROJ",
             Self::Application => "APPS",
             Self::User => "USER",
+            Self::File => "FILE",
         }
     }
 
@@ -366,7 +370,10 @@ impl StoryObject {
             Self::Commit => feed::audit_feed_visibility(transaction, comment),
             Self::Project => feed::project_feed_visibility(transaction, comment),
             Self::Application => feed::application_feed_visibility(transaction, comment),
-            Self::User => feed::user_feed_visibility(transaction, comment),
+            Self::User => feed::user_feed_visibility(transaction),
+            // No file transaction type overrides `shouldHideForFeed()`.
+            Self::File => feed::hidden_for_feed_before_should_hide(transaction)
+                .unwrap_or_else(|| feed::should_hide(transaction, comment)),
         }
     }
 }
@@ -417,7 +424,7 @@ impl Candidate {
             .filter(|kind| transactions.iter().all(|phid| kind.has_transaction(phid)))
             .ok_or(StoryError::Unsupported(
                 "feed story about objects other than revisions, commits, projects, \
-                 applications and users",
+                 applications, users and files",
             ))?;
         Ok(Some(Self {
             row,
@@ -446,7 +453,7 @@ impl From<storage::VisibilityError> for StoryError {
 
 /// The objects of a page's stories the viewer can see.
 struct VisibleObjects {
-    /// The revisions, commits, projects, applications and users.
+    /// The revisions, commits, projects and applications.
     objects: HashSet<Phid>,
     /// Transactions whose object is visible too.
     transactions: HashMap<Phid, Transaction>,
@@ -490,13 +497,6 @@ async fn load_transactions(
         &of_kind(StoryObject::Application),
     )
     .await?;
-    let user_transactions = storage::load_application_transactions(
-        database,
-        "user",
-        "user_transaction",
-        &of_kind(StoryObject::User),
-    )
-    .await?;
     let comment_phids = |transactions: &[Transaction]| {
         sorted(
             transactions
@@ -515,32 +515,36 @@ async fn load_transactions(
         )
         .await?,
     );
+    let user_transactions = storage::load_application_transactions(
+        database,
+        "user",
+        "user_transaction",
+        &of_kind(StoryObject::User),
+    )
+    .await?;
+    let file_transactions = storage::load_application_transactions(
+        database,
+        "file",
+        "file_transaction",
+        &of_kind(StoryObject::File),
+    )
+    .await?;
     let mut transactions = revision_transactions;
     transactions.extend(commit_transactions);
     transactions.extend(project_transactions);
     transactions.extend(application_transactions);
-    transactions.extend(user_transactions);
-    Ok((transactions, comments))
-}
-
-/// The users of `phids` which exist.
-async fn existing_users(database: &Database, phids: &[Phid]) -> Result<Vec<Phid>, StoryError> {
-    if phids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let sql = format!(
-        "SELECT phid FROM {} WHERE phid IN ({})",
-        database.table("user", "user"),
-        phab_db::placeholders(phids.len())
+    comments.extend(
+        storage::load_application_comments(
+            database,
+            "file",
+            "file_transaction_comment",
+            &comment_phids(&file_transactions),
+        )
+        .await?,
     );
-    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
-        .fetch_all(database.pool())
-        .await
-        .map_err(DbError::from)?;
-    found
-        .iter()
-        .map(|row| Ok(Phid::new(rows::text(row, "phid")?)))
-        .collect()
+    transactions.extend(user_transactions);
+    transactions.extend(file_transactions);
+    Ok((transactions, comments))
 }
 
 /// The projects of `phids` the viewer can see (`PhabricatorProjectQuery`).
@@ -562,7 +566,82 @@ async fn visible_projects(
     Ok(projects.into_iter().map(|project| project.phid).collect())
 }
 
+/// The files of `phids` `viewer` can see (`PhabricatorFileQuery` and the
+/// policy filter), as far as their own policy, author and builtin or
+/// profile status show them. A file they don't show to the viewer which is
+/// attached to objects, or a thumbnail of another file, is
+/// [`StoryError::Unsupported`]: its attachments or its original might.
+pub async fn visible_files(
+    database: &Database,
+    config: &Config,
+    viewer: &Viewer,
+    phids: &[Phid],
+    now: i64,
+) -> Result<Vec<phab_app_files::File>, StoryError> {
+    let files = phab_app_files::load_by_phids(database, phids).await?;
+    if files.is_empty() {
+        return Ok(files);
+    }
+    // `PHID-VOID` marks the thumbnails of builtin files, which have none.
+    let originals = phab_app_files::originals(database, &files).await?;
+    if originals
+        .values()
+        .any(|original| original.phid_type() != PhidType::VOID)
+    {
+        return Err(StoryError::Unsupported("feed stories about thumbnails"));
+    }
+    let shown = phab_app_files::visible(
+        database,
+        config,
+        viewer,
+        files.clone(),
+        &HashSet::<Phid>::new(),
+        now,
+    )
+    .await
+    .map_err(|error| match error {
+        phab_app_files::VisibilityError::Loader(error) => StoryError::Loader(error),
+        phab_app_files::VisibilityError::Policy(error) => StoryError::Policy(error),
+    })?;
+    let hidden: Vec<phab_app_files::File> = files
+        .into_iter()
+        .filter(|file| !shown.iter().any(|seen| seen.phid == file.phid))
+        .collect();
+    if !phab_app_files::attached_objects(database, &hidden)
+        .await?
+        .is_empty()
+    {
+        return Err(StoryError::Unsupported(
+            "feed stories about files attached to objects",
+        ));
+    }
+    Ok(shown)
+}
+
+/// The users of `phids` which exist.
+async fn existing_users(database: &Database, phids: &[Phid]) -> Result<Vec<Phid>, DbError> {
+    if phids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT phid FROM {} WHERE phid IN ({})",
+        database.table("user", "user"),
+        phab_db::placeholders(phids.len())
+    );
+    let found = phab_db::bind_all(phab_db::sqlx::query(&sql), phids.iter().map(Phid::as_str))
+        .fetch_all(database.pool())
+        .await?;
+    found
+        .iter()
+        .map(|row| Ok(Phid::new(rows::text(row, "phid")?)))
+        .collect()
+}
+
 impl VisibleObjects {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one query per type of object, filtered as PHP's object queries filter them"
+    )]
     async fn load(
         database: &Database,
         config: &Config,
@@ -612,14 +691,23 @@ impl VisibleObjects {
                     .is_some_and(|class| APPLICATIONS.contains(&class))
             })
             .collect();
-        // `PhabricatorPeopleQuery` drops no user which exists; their
-        // transactions have the users' public view policy, which the
-        // filter below checks.
+        // `PhabricatorPeopleQuery`: every user which exists, whose view
+        // policy is public (`PhabricatorUser::getPolicy()`).
         let users = existing_users(database, &object_phids(PhidType::USER)).await?;
+        let files: Vec<Phid> =
+            visible_files(database, config, viewer, &object_phids(PhidType::FILE), now)
+                .await?
+                .into_iter()
+                .map(|file| file.phid)
+                .collect();
         let policies = ApplicationPolicies::from_config(config);
         let subjects: Vec<PolicySubject> = revisions
             .iter()
             .map(Revision::subject)
+            .chain(users.iter().map(|phid| {
+                PolicySubject::new(Some(phid.clone()), phab_policy::ObjectKind::Other)
+                    .with_policy(Capability::VIEW, phab_policy::POLICY_PUBLIC)
+            }))
             .chain(applications.iter().filter_map(|phid| {
                 let class = phid.as_str().strip_prefix("PHID-APPS-")?;
                 Some(policies.subject(class, config.allow_public()))
@@ -657,7 +745,8 @@ impl VisibleObjects {
                     .into_iter()
                     .filter(|phid| can_see.contains(phid)),
             )
-            .chain(users)
+            .chain(users.into_iter().filter(|phid| can_see.contains(phid)))
+            .chain(files)
             .collect();
         // The transaction query drops transactions whose object is not
         // visible, and attaches the comments the viewer can see.
@@ -719,7 +808,7 @@ pub enum Unported {
 pub struct VisibleStory {
     /// The story row.
     pub row: StoryRow,
-    /// The revision, commit, project, application or user it is about.
+    /// The revision, commit, project or application it is about.
     pub object: Phid,
     /// Its transactions, in order, and whether each is hidden from feed
     /// (`shouldHideForFeed()`).
@@ -767,6 +856,27 @@ pub struct Stories {
     /// stories are or not (`PhabricatorObjectQuery` of
     /// `loadAllFromRows()`), sorted.
     pub objects: Vec<Phid>,
+}
+
+impl Stories {
+    /// `PhabricatorNotificationQuery` keeps the stories visible in
+    /// notifications (`isVisibleInNotifications()`), which Rust takes as
+    /// those visible in feed: they differ only for a user's test
+    /// notification (`PhabricatorUserNotifyTransaction`, hidden from feed,
+    /// shown in notifications with an arbitrary title), which is PHP's.
+    pub fn check_notifications(&self) -> Result<(), StoryError> {
+        let differs = self.visible.iter().chain(&self.hidden).any(|story| {
+            story.object.phid_type() == PhidType::USER
+                && story
+                    .transactions
+                    .iter()
+                    .any(|(transaction, _)| transaction.transaction_type == "notify")
+        });
+        if differs {
+            return Err(StoryError::Unsupported("test notifications"));
+        }
+        Ok(())
+    }
 }
 
 /// The stories of a page `viewer` can see, in order: `willFilterPage()` of
@@ -875,7 +985,8 @@ async fn published_comments<'a>(
     database: &Database,
     stories: impl Iterator<Item = &'a mut VisibleStory>,
 ) -> Result<(), StoryError> {
-    // The comments' transactions, by application: revisions and commits.
+    // The comments' transactions, by application: revisions, commits and
+    // files.
     let tables = [
         (
             PhidType::REVISION,
@@ -883,6 +994,7 @@ async fn published_comments<'a>(
             "differential_transaction",
         ),
         (PhidType::COMMIT, "audit", "audit_transaction"),
+        (PhidType::FILE, "file", "file_transaction"),
     ];
     let mut stories: Vec<&mut VisibleStory> = stories
         .filter(|story| !story.commented.is_empty())
@@ -926,6 +1038,7 @@ async fn published_comments<'a>(
             };
             let table = match story.object.phid_type() {
                 PhidType::COMMIT => database.table("audit", "audit_transaction_comment"),
+                PhidType::FILE => database.table("file", "file_transaction_comment"),
                 _ => database.table("differential", "differential_transaction_comment"),
             };
             let sql = format!(

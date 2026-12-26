@@ -24,7 +24,13 @@
 //!   the title shows in another order;
 //! - application stories (`application.policy`): the capability's label
 //!   and the policies as `PhabricatorPolicyRef::newTransactionLink()`
-//!   draws them.
+//!   draws them;
+//! - user stories of the administrators' renames and (de)promotions
+//!   (`PhabricatorUserTransaction`): the usernames as values;
+//! - file stories (`PhabricatorFileTransaction`: names, alternate texts,
+//!   deletions, visibility, subscribers, comments), about files the
+//!   viewer sees by their own policy (files shown only through what they
+//!   are attached to, and thumbnails, are PHP's).
 //!
 //! Actors are users (their profile image), repository identities (the
 //! default avatar, linking to the identity) and applications (their icon).
@@ -403,11 +409,16 @@ impl TitlePlan {
                 Vec::new(),
             ),
             PhidType::USER => (Vec::new(), title::user_feed_title(primary), Vec::new()),
+            PhidType::FILE => (Vec::new(), title::file_feed_title(primary), Vec::new()),
             _ => return None,
         };
         let title = title.ok()??.0;
         let supported = title.iter().all(|part| match part {
-            Part::Text(_) | Part::Handle(_) | Part::HandleList(_) | Part::Value(_) => true,
+            Part::Text(_)
+            | Part::Literal(_)
+            | Part::Handle(_)
+            | Part::HandleList(_)
+            | Part::Value(_) => true,
             Part::Capability(capability) => crate::feed::capability_label(capability).is_some(),
             Part::Policy { policy, .. } => {
                 matches!(policy.as_str(), "public" | "users" | "admin" | "no-one")
@@ -538,6 +549,7 @@ fn app_icon(object: &Phid) -> Option<&'static str> {
         PhidType::COMMIT => "fa-code",
         PhidType::APPLICATION => "fa-globe",
         PhidType::USER => "fa-users",
+        PhidType::FILE => "fa-file",
         _ => return None,
     })
 }
@@ -925,6 +937,34 @@ impl StoryHandles {
             }
         }
 
+        // `PhabricatorFileFilePHIDType`: "F<id>: <name>", linking to the
+        // file's page.
+        let files = phab_app_feed::story::visible_files(
+            database,
+            config,
+            &viewer.user.viewer(),
+            &of_type(PhidType::FILE),
+            state.now(),
+        )
+        .await
+        .map_err(|error| match error {
+            StoryError::Unsupported(reason) => PageError::Fallback(reason),
+            other => crate::feed::page_error(other),
+        })?;
+        for file in files {
+            handles.insert(
+                file.phid.clone(),
+                Handle {
+                    phid: file.phid,
+                    name: format!("F{}: {}", file.id, file.name),
+                    uri: format!("/F{}", file.id),
+                    closed: false,
+                    is_user: false,
+                    availability: crate::hovercard::Availability::Full,
+                },
+            );
+        }
+
         // `HarbormasterBuildablePHIDType`: the buildable and what it builds.
         let buildables = of_type(BUILDABLE);
         if !buildables.is_empty() {
@@ -1065,7 +1105,10 @@ impl StoryHandles {
             )
         };
         Ok(match part {
-            Part::Text(text) => crate::diff_html::escape(text),
+            // PHP's titles write their quotes raw; anything else a literal
+            // might ever carry is escaped.
+            Part::Literal(text) if text == "\"" => text.clone(),
+            Part::Text(text) | Part::Literal(text) => crate::diff_html::escape(text),
             Part::Handle(phid) => self.link(resources, phid, !plain.contains(phid))?,
             // `renderHandleList()`: links separated by commas, in an inline
             // `PHUIHandleListView` for modular types.

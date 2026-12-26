@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use phab_app_differential::title::{self, Title};
-use phab_core::{Config, Phid, PhidType};
+use phab_core::{Config, Phid};
 use phab_db::Database;
 use phab_policy::Viewer;
 
@@ -206,7 +206,8 @@ pub async fn story(
     .await?;
     let mut listing = Listing::default();
     // PHP shows a story without a title too, which Rust doesn't.
-    listing.skipped += add_entries(database, config, viewer, rows, now, &mut listing).await?;
+    listing.skipped +=
+        add_entries(database, config, viewer, rows, (now, false), &mut listing).await?;
     Ok(listing)
 }
 
@@ -217,10 +218,15 @@ async fn add_entries(
     config: &Config,
     viewer: &Viewer,
     rows: Vec<StoryRow>,
-    now: i64,
+    (now, notifications): (i64, bool),
     listing: &mut Listing,
 ) -> Result<usize, StoryError> {
     let stories = story::load_visible(database, config, viewer, rows, now, Unported::Skip).await?;
+    // Test notifications are hidden from feeds but shown in notification
+    // lists (`shouldHideForNotifications()`): those lists are PHP's.
+    if notifications {
+        stories.check_notifications()?;
+    }
     listing.skipped += stories.skipped;
     let mut untitled = 0;
     for story in stories.visible {
@@ -228,13 +234,7 @@ async fn add_entries(
             untitled += 1;
             continue;
         };
-        let title = match story.object.phid_type() {
-            PhidType::COMMIT => title::audit_feed_title(primary),
-            PhidType::PROJECT => title::project_feed_title(primary),
-            PhidType::APPLICATION => title::application_feed_title(primary),
-            PhidType::USER => title::user_feed_title(primary),
-            _ => title::feed_title(primary),
-        };
+        let title = title::object_feed_title(&story.object, primary);
         match title {
             Ok(Some(title)) => listing.entries.push(Entry { story, title }),
             // PHP shows the story without a title; there is nothing to
@@ -291,11 +291,20 @@ async fn list_from(
     let mut listing = Listing::default();
     let mut exhausted = false;
     for _ in 0..MAX_ROUNDS {
+        let notifications = matches!(source, Source::Notifications { .. });
         let (rows, unread) = source.load(database, after, order).await?;
         exhausted = rows.len() < ROUND_ROWS;
         after = rows.last().map(|row| row.chronological_key).or(after);
         listing.unread.extend(unread);
-        add_entries(database, config, viewer, rows, now, &mut listing).await?;
+        add_entries(
+            database,
+            config,
+            viewer,
+            rows,
+            (now, notifications),
+            &mut listing,
+        )
+        .await?;
         if listing.entries.len() > limit || exhausted {
             break;
         }

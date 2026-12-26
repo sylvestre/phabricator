@@ -18,6 +18,10 @@ use crate::storage::Transaction;
 pub enum Part {
     /// Plain text.
     Text(String),
+    /// Text of the format itself, which `pht()` leaves as it is when an
+    /// argument is HTML (it escapes only the arguments): `"` around a
+    /// value, which an escaped [`Part::Text`] would write as `&quot;`.
+    Literal(String),
     /// `renderHandleLink()`: an object, user or project.
     Handle(Phid),
     /// `renderHandleList()`: handles separated by commas.
@@ -60,7 +64,11 @@ impl Title {
                 {
                     phids.push(Phid::new(policy.as_str()));
                 }
-                Part::Text(_) | Part::Value(_) | Part::Policy { .. } | Part::Capability(_) => {}
+                Part::Text(_)
+                | Part::Literal(_)
+                | Part::Value(_)
+                | Part::Policy { .. }
+                | Part::Capability(_) => {}
             }
         }
         phids
@@ -72,7 +80,7 @@ impl Title {
         let mut text = String::new();
         for part in &self.0 {
             match part {
-                Part::Text(piece) => text.push_str(piece),
+                Part::Text(piece) | Part::Literal(piece) => text.push_str(piece),
                 Part::Handle(phid) => text.push_str(&name(phid)),
                 Part::HandleList(list) => {
                     text.push_str(&list.iter().map(&name).collect::<Vec<_>>().join(", "));
@@ -519,26 +527,23 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
     }
 }
 
-/// `getTitleForFeed()` of a `PhabricatorUserTransaction`: the modular
-/// types shown in feed (`PhabricatorUserEmpowerTransaction`,
-/// `PhabricatorUserUsernameTransaction`) and the profile's custom fields,
-/// which keep `PhabricatorCustomField`'s "updated" title. Approvals and
-/// disabling are never in feed; the others are [`Unsupported`].
+/// `getTitleForFeed()` of a `PhabricatorUserTransaction`: the modular types
+/// which show in feed (`PhabricatorUserUsernameTransaction`,
+/// `PhabricatorUserEmpowerTransaction`); approvals, disabling and test
+/// notifications are hidden from feed (`shouldHideForFeed()`); the
+/// profile's custom fields (real name, title, icon, blurb) keep
+/// `PhabricatorCustomField`'s "updated" title.
 pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsupported> {
     let author = handle(&transaction.author_phid);
     let object = handle(&transaction.object_phid);
+    // Usernames: `renderValue()` of anything else is PHP's.
     let value = |value: &Value| {
         value
             .as_str()
-            .map(|text| Argument::Part(Part::Value(text.to_owned())))
-            .ok_or(Unsupported("username is not a string"))
+            .map(|name| Argument::Part(Part::Value(name.to_owned())))
+            .ok_or(Unsupported("a username which isn't a string"))
     };
     match transaction.transaction_type.as_str() {
-        "user.admin" if truthy(Some(&transaction.new_value)) => Ok(Some(pht(
-            "%s empowered %s as an administrator.",
-            &[author, object],
-        ))),
-        "user.admin" => Ok(Some(pht("%s defrocked %s.", &[author, object]))),
         "user.rename" => Ok(Some(pht(
             "%s renamed %s from %s to %s.",
             &[
@@ -548,6 +553,12 @@ pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsup
                 value(&transaction.new_value)?,
             ],
         ))),
+        // `if ($new)`: a boolean, as `generateNewValue()` casts it.
+        "user.admin" if truthy(Some(&transaction.new_value)) => Ok(Some(pht(
+            "%s empowered %s as an administrator.",
+            &[author, object],
+        ))),
+        "user.admin" => Ok(Some(pht("%s defrocked %s.", &[author, object]))),
         "core:customfield"
             if transaction
                 .metadata_value("customfield:key")
@@ -558,6 +569,96 @@ pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsup
         }
         _ => Err(Unsupported(
             "feed title of this user transaction type is not ported",
+        )),
+    }
+}
+
+/// `getTitleForFeed()` of a `PhabricatorFileTransaction`: its modular types
+/// (`PhabricatorFileNameTransaction`, `PhabricatorFileAltTextTransaction`,
+/// `PhabricatorFileDeleteTransaction`) and the core types the file edit
+/// form and the comment form write.
+pub fn file_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsupported> {
+    let author = handle(&transaction.author_phid);
+    let object = handle(&transaction.object_phid);
+    // `renderValue()` of a string; anything else is PHP's.
+    let value = |value: &Value| {
+        value
+            .as_str()
+            .map(|text| Argument::Part(Part::Value(text.to_owned())))
+            .ok_or(Unsupported("a file value which isn't a string"))
+    };
+    // `phutil_nonempty_string()`, which throws on anything but a string
+    // or null.
+    let nonempty = |value: &Value| match value {
+        Value::Null => Ok(false),
+        Value::String(text) => Ok(!text.is_empty()),
+        _ => Err(Unsupported("a file value which isn't a string")),
+    };
+    let (old, new) = (&transaction.old_value, &transaction.new_value);
+    match transaction.transaction_type.as_str() {
+        "file:name" => {
+            let quote = || Argument::Part(Part::Literal("\"".to_owned()));
+            Ok(Some(pht(
+                "%s updated the name of %s from %s%s%s to %s%s%s.",
+                &[
+                    author,
+                    object,
+                    quote(),
+                    value(old)?,
+                    quote(),
+                    quote(),
+                    value(new)?,
+                    quote(),
+                ],
+            )))
+        }
+        "file:alt" => Ok(Some(if !nonempty(old)? {
+            nonempty(new)?;
+            pht(
+                "%s set the alternate text for %s to %s.",
+                &[
+                    author,
+                    object,
+                    Argument::Part(Part::Value(phab_core::php::string_cast(new).into_owned())),
+                ],
+            )
+        } else if !nonempty(new)? {
+            pht(
+                "%s removed the alternate text for %s (was %s).",
+                &[author, object, value(old)?],
+            )
+        } else {
+            pht(
+                "%s changed the alternate text for %s from %s to %s.",
+                &[author, object, value(old)?, value(new)?],
+            )
+        })),
+        "file:delete" => Ok(Some(pht("%s deleted %s.", &[author, object]))),
+        "core:view-policy" | "core:subscribers" | "core:comment" | "core:mfa" => {
+            core_title(transaction)
+        }
+        _ => Err(Unsupported(
+            "feed title of this file transaction type is not ported",
+        )),
+    }
+}
+
+/// `getTitleForFeed()` of the primary transaction of a story about
+/// `object`, by the object's transaction class; `Ok(None)` where PHP's
+/// title is `null`.
+pub fn object_feed_title(
+    object: &Phid,
+    transaction: &Transaction,
+) -> Result<Option<Title>, Unsupported> {
+    match object.phid_type() {
+        phab_core::PhidType::REVISION => feed_title(transaction),
+        phab_core::PhidType::COMMIT => audit_feed_title(transaction),
+        phab_core::PhidType::PROJECT => project_feed_title(transaction),
+        phab_core::PhidType::APPLICATION => application_feed_title(transaction),
+        phab_core::PhidType::USER => user_feed_title(transaction),
+        phab_core::PhidType::FILE => file_feed_title(transaction),
+        _ => Err(Unsupported(
+            "feed titles of this object type are not ported",
         )),
     }
 }
@@ -1010,6 +1111,98 @@ mod tests {
             ]
             .map(Phid::new)
         );
+    }
+
+    fn plain_text(title: &Title) -> String {
+        title.to_text(|phid| phid.as_str().to_owned())
+    }
+
+    #[test]
+    fn user_titles_are_php_s() {
+        let user = "PHID-USER-dave";
+        let rename = of(
+            user,
+            "user.rename",
+            json!("dave"),
+            json!("dave2"),
+            json!({}),
+        );
+        let title = user_feed_title(&rename).unwrap().unwrap();
+        assert_eq!(
+            plain_text(&title),
+            "PHID-USER-alice renamed PHID-USER-dave from \"dave\" to \"dave2\"."
+        );
+        let promoted = of(user, "user.admin", json!(false), json!(true), json!({}));
+        assert_eq!(
+            plain_text(&user_feed_title(&promoted).unwrap().unwrap()),
+            "PHID-USER-alice empowered PHID-USER-dave as an administrator."
+        );
+        let demoted = of(user, "user.admin", json!(true), json!(false), json!({}));
+        assert_eq!(
+            plain_text(&user_feed_title(&demoted).unwrap().unwrap()),
+            "PHID-USER-alice defrocked PHID-USER-dave."
+        );
+        let odd = of(user, "user.rename", json!(1), json!("x"), json!({}));
+        assert!(user_feed_title(&odd).is_err());
+        assert!(
+            user_feed_title(&of(
+                user,
+                "user.disable",
+                json!(false),
+                json!(true),
+                json!({})
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            object_feed_title(&Phid::new(user), &rename).unwrap(),
+            Some(title)
+        );
+    }
+
+    #[test]
+    fn file_titles_are_php_s() {
+        let file = "PHID-FILE-f";
+        let titled = |kind: &str, old: Value, new: Value| {
+            file_feed_title(&of(file, kind, old, new, json!({})))
+                .map(|title| title.map(|t| plain_text(&t)))
+        };
+        assert_eq!(
+            titled("file:name", json!("a.png"), json!("b.png"))
+                .unwrap()
+                .unwrap(),
+            "PHID-USER-alice updated the name of PHID-FILE-f from \"\"a.png\"\" to \"\"b.png\"\"."
+        );
+        assert_eq!(
+            titled("file:alt", Value::Null, json!("A logo"))
+                .unwrap()
+                .unwrap(),
+            "PHID-USER-alice set the alternate text for PHID-FILE-f to \"A logo\"."
+        );
+        assert_eq!(
+            titled("file:alt", json!("A logo"), Value::Null)
+                .unwrap()
+                .unwrap(),
+            "PHID-USER-alice removed the alternate text for PHID-FILE-f (was \"A logo\")."
+        );
+        assert_eq!(
+            titled("file:alt", json!("a"), json!("b")).unwrap().unwrap(),
+            "PHID-USER-alice changed the alternate text for PHID-FILE-f from \"a\" to \"b\"."
+        );
+        assert_eq!(
+            titled("file:delete", json!("active"), Value::Null)
+                .unwrap()
+                .unwrap(),
+            "PHID-USER-alice deleted PHID-FILE-f."
+        );
+        assert_eq!(
+            titled("core:view-policy", json!("users"), json!("no-one"))
+                .unwrap()
+                .unwrap(),
+            "PHID-USER-alice changed the visibility for PHID-FILE-f."
+        );
+        assert!(titled("file:alt", json!(1), json!("b")).is_err());
+        assert!(titled("core:edge", json!([]), json!([])).is_err());
     }
 
     fn of(object: &str, kind: &str, old: Value, new: Value, metadata: Value) -> Transaction {

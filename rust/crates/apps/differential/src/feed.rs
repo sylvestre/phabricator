@@ -317,39 +317,35 @@ pub fn application_feed_visibility(
         .unwrap_or_else(|| should_hide(transaction, comment))
 }
 
-/// The profile's custom fields (`PhabricatorUserCustomField`s which
+/// The profile's custom fields (the `PhabricatorUserCustomField`s which
 /// appear in transactions): the real name, title, icon and blurb.
 pub const USER_PROFILE_FIELDS: [&str; 4] =
     ["user:realname", "user:title", "user:icon", "user:blurb"];
 
-/// `shouldHideForFeed()` of a `PhabricatorUserTransaction`, given its
-/// comment if the viewer can see it: approving and disabling users are
-/// never in feed; test notifications are hidden from feed but not from
-/// notifications, which read the same stories, so they stay PHP's; the
-/// profile's custom fields keep `shouldHideInApplicationTransactions()`'s
-/// default, and fields configured by `user.custom-field-definitions` aren't
-/// ported.
-pub fn user_feed_visibility(transaction: &Transaction, comment: Option<&Comment>) -> FeedVisibility {
-    match transaction.transaction_type.as_str() {
-        "user.approve" | "user.disable" => return FeedVisibility::Hidden,
-        "notify" => return FeedVisibility::Unknown,
-        _ => {}
+/// `shouldHideForFeed()` of a `PhabricatorUserTransaction`: approving and
+/// disabling users and test notifications are never in feed, and users
+/// have no comments. The profile's custom fields keep
+/// `shouldHideInApplicationTransactions()`'s default; fields configured by
+/// `user.custom-field-definitions` aren't ported.
+pub fn user_feed_visibility(transaction: &Transaction) -> FeedVisibility {
+    if matches!(
+        transaction.transaction_type.as_str(),
+        "user.approve" | "user.disable" | "notify"
+    ) {
+        return FeedVisibility::Hidden;
     }
     if let Some(decided) = hidden_for_feed_before_should_hide(transaction) {
         return decided;
     }
-    match transaction.transaction_type.as_str() {
-        "user.admin" | "user.rename" => should_hide(transaction, comment),
-        "core:customfield"
-            if transaction
-                .metadata_value("customfield:key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| USER_PROFILE_FIELDS.contains(&key)) =>
-        {
-            should_hide(transaction, comment)
-        }
-        _ => FeedVisibility::Unknown,
+    if transaction.transaction_type == "core:customfield"
+        && !transaction
+            .metadata_value("customfield:key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| USER_PROFILE_FIELDS.contains(&key))
+    {
+        return FeedVisibility::Unknown;
     }
+    should_hide(transaction, None)
 }
 
 #[cfg(test)]
