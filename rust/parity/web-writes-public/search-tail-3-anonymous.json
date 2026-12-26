@@ -1,0 +1,1035 @@
+[
+ {
+  "name": "visitor: searches from the URI (a word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity visitor crash"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (the results of a common word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a phrase)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "\"reviewers tests\""
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a negated word)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "-test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a field)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "title:test"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a prefix)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "tes*"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a substring, with the pager)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "~e"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a substring, second page)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "~e",
+   "offset": "100"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (the offset first)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "offset": "100",
+   "query": "~s"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (without jumps)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "D1",
+   "jump": "no"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a revision which doesn't exist)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "D999999"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (an empty query)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": ""
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a user name, which isn't a jump)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "alice"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI (a bug number)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "bug 1234567"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: repeats a search from the URI (the query is saved already)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity get repeated"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{\"query\":\"parity get repeated\",\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}', 1, 1, 'pUWS7Da6rVAL')"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a type (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity typed",
+   "types": "DREV"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI for a commit hash (PHP's: it might jump)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "152e0f678058"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a query PHP's compiler rejects (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "\"parity unclosed"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with text Rust can't fold (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "Ölmühle"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches from the URI with a carriage return (PHP's)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "parity\rreturn",
+   "jump": "no"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor: jumps from the URI (Differential)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "d"
+  },
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard revision: /search/hovercard/ cards={'PHID-DREV-edjtusnk22iepdwjfktk/': {'objectPHID': 'PHID-DREV-edjtusnk22iepdwjfktk'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DREV-edjtusnk22iepdwjfktk/": {
+     "objectPHID": "PHID-DREV-edjtusnk22iepdwjfktk"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard revision: /search/hovercard/ cards={'PHID-DREV-pw4eh5zhfr66pkgngvgf/': {'objectPHID': 'PHID-DREV-pw4eh5zhfr66pkgngvgf'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DREV-pw4eh5zhfr66pkgngvgf/": {
+     "objectPHID": "PHID-DREV-pw4eh5zhfr66pkgngvgf"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy revision workflow: /policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/view/",
+  "path": "/policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy revision workflow: /policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/edit/",
+  "path": "/policy/explain/PHID-DREV-hscfqol4k5fdjgiy6sel/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard user: /search/hovercard/ cards={'PHID-USER-p2ejxxxls4jnndhjs4qb/': {'objectPHID': 'PHID-USER-p2ejxxxls4jnndhjs4qb'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-USER-p2ejxxxls4jnndhjs4qb/": {
+     "objectPHID": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard user: /search/hovercard/ cards={'PHID-USER-h4aqihzqsnytz7nsegsr/': {'objectPHID': 'PHID-USER-h4aqihzqsnytz7nsegsr'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-USER-h4aqihzqsnytz7nsegsr/": {
+     "objectPHID": "PHID-USER-h4aqihzqsnytz7nsegsr"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard project: /search/hovercard/ cards={'PHID-PROJ-cvurjiwfvh756mv2vhvi/': {'objectPHID': 'PHID-PROJ-cvurjiwfvh756mv2vhvi'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-PROJ-cvurjiwfvh756mv2vhvi/": {
+     "objectPHID": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard project: /search/hovercard/ cards={'PHID-PROJ-ny4vv46ou3q6czrebiig/': {'objectPHID': 'PHID-PROJ-ny4vv46ou3q6czrebiig'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-PROJ-ny4vv46ou3q6czrebiig/": {
+     "objectPHID": "PHID-PROJ-ny4vv46ou3q6czrebiig"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy project workflow: /policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/view/",
+  "path": "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy project workflow: /policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/edit/",
+  "path": "/policy/explain/PHID-PROJ-ny4vv46ou3q6czrebiig/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard repository: /search/hovercard/ cards={'PHID-REPO-tk2tekowvewl4wfqh24m/': {'objectPHID': 'PHID-REPO-tk2tekowvewl4wfqh24m'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-REPO-tk2tekowvewl4wfqh24m/": {
+     "objectPHID": "PHID-REPO-tk2tekowvewl4wfqh24m"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard repository: /search/hovercard/ cards={'PHID-REPO-paritygit000000/': {'objectPHID': 'PHID-REPO-paritygit000000'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-REPO-paritygit000000/": {
+     "objectPHID": "PHID-REPO-paritygit000000"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy repository workflow: /policy/explain/PHID-REPO-paritygit000000/view/",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy repository workflow: /policy/explain/PHID-REPO-paritygit000000/edit/",
+  "path": "/policy/explain/PHID-REPO-paritygit000000/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard commit: /search/hovercard/ cards={'PHID-CMIT-3eggks6trcbkxwbswzns/': {'objectPHID': 'PHID-CMIT-3eggks6trcbkxwbswzns'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-CMIT-3eggks6trcbkxwbswzns/": {
+     "objectPHID": "PHID-CMIT-3eggks6trcbkxwbswzns"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard commit: /search/hovercard/ cards={'PHID-CMIT-vqemp2qgus42cz67dsut/': {'objectPHID': 'PHID-CMIT-vqemp2qgus42cz67dsut'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-CMIT-vqemp2qgus42cz67dsut/": {
+     "objectPHID": "PHID-CMIT-vqemp2qgus42cz67dsut"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy file workflow: /policy/explain/PHID-FILE-wfc432ssxavtfxf3agq4/view/",
+  "path": "/policy/explain/PHID-FILE-wfc432ssxavtfxf3agq4/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy file workflow: /policy/explain/PHID-FILE-wfc432ssxavtfxf3agq4/edit/",
+  "path": "/policy/explain/PHID-FILE-wfc432ssxavtfxf3agq4/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard file: /search/hovercard/ cards={'PHID-FILE-wfc432ssxavtfxf3agq4/': {'objectPHID': 'PHID-FILE-wfc432ssxavtfxf3agq4'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-FILE-wfc432ssxavtfxf3agq4/": {
+     "objectPHID": "PHID-FILE-wfc432ssxavtfxf3agq4"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard file: /search/hovercard/ cards={'PHID-FILE-jqp4zddldkhpsxrptizl/': {'objectPHID': 'PHID-FILE-jqp4zddldkhpsxrptizl'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-FILE-jqp4zddldkhpsxrptizl/": {
+     "objectPHID": "PHID-FILE-jqp4zddldkhpsxrptizl"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy herald rule workflow: /policy/explain/PHID-HRUL-qfiuh4wcceqot7c3zeoq/view/",
+  "path": "/policy/explain/PHID-HRUL-qfiuh4wcceqot7c3zeoq/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy herald rule workflow: /policy/explain/PHID-HRUL-qfiuh4wcceqot7c3zeoq/edit/",
+  "path": "/policy/explain/PHID-HRUL-qfiuh4wcceqot7c3zeoq/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard herald rule: /search/hovercard/ cards={'PHID-HRUL-qfiuh4wcceqot7c3zeoq/': {'objectPHID': 'PHID-HRUL-qfiuh4wcceqot7c3zeoq'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-HRUL-qfiuh4wcceqot7c3zeoq/": {
+     "objectPHID": "PHID-HRUL-qfiuh4wcceqot7c3zeoq"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard herald rule: /search/hovercard/ cards={'PHID-HRUL-ra3gvxfqfrm7h4tidmci/': {'objectPHID': 'PHID-HRUL-ra3gvxfqfrm7h4tidmci'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-HRUL-ra3gvxfqfrm7h4tidmci/": {
+     "objectPHID": "PHID-HRUL-ra3gvxfqfrm7h4tidmci"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard diff: /search/hovercard/ cards={'PHID-DIFF-s3xez73v3aqkqvxjxwag/': {'objectPHID': 'PHID-DIFF-s3xez73v3aqkqvxjxwag'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DIFF-s3xez73v3aqkqvxjxwag/": {
+     "objectPHID": "PHID-DIFF-s3xez73v3aqkqvxjxwag"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard diff: /search/hovercard/ cards={'PHID-DIFF-aaj3brq525jd7f7od6j6/': {'objectPHID': 'PHID-DIFF-aaj3brq525jd7f7od6j6'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DIFF-aaj3brq525jd7f7od6j6/": {
+     "objectPHID": "PHID-DIFF-aaj3brq525jd7f7od6j6"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard reviewer: /search/hovercard/ cards={'PHID-USER-gjsswwcaxvzc2p3qhkkk/PHID-DIFF-f5lg6rbaoabsxfxwgbp3': {'objectPHID': 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'contextPHID': '",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-USER-gjsswwcaxvzc2p3qhkkk/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard reviewer: /search/hovercard/ cards={'PHID-PROJ-fw4ppopw3mj73juscyek/PHID-DIFF-f5lg6rbaoabsxfxwgbp3': {'objectPHID': 'PHID-PROJ-fw4ppopw3mj73juscyek', 'contextPHID': 'PHID-DIFF-f5lg6",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-PROJ-fw4ppopw3mj73juscyek/PHID-DIFF-f5lg6rbaoabsxfxwgbp3": {
+     "objectPHID": "PHID-PROJ-fw4ppopw3mj73juscyek",
+     "contextPHID": "PHID-DIFF-f5lg6rbaoabsxfxwgbp3"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: policy application workflow: /policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/",
+  "path": "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy application workflow: /policy/explain/PHID-APPS-PhabricatorDifferentialApplication/edit/",
+  "path": "/policy/explain/PHID-APPS-PhabricatorDifferentialApplication/edit/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: subscribers DREV workflow: /subscriptions/list/PHID-DREV-47vmqwaqznndbhoczzhu/",
+  "path": "/subscriptions/list/PHID-DREV-47vmqwaqznndbhoczzhu/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: subscribers DREV workflow: /subscriptions/list/PHID-DREV-5fgap3ce554j55iyper7/",
+  "path": "/subscriptions/list/PHID-DREV-5fgap3ce554j55iyper7/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorPeopleDatasource: /typeahead/class/PhabricatorPeopleDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorPeopleDatasource: /typeahead/class/PhabricatorPeopleDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorProjectDatasource: /typeahead/class/PhabricatorProjectDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorProjectDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorProjectDatasource: /typeahead/class/PhabricatorProjectDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorProjectDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorMetaMTAMailableDatasource: /typeahead/class/PhabricatorMetaMTAMailableDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorMetaMTAMailableDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorMetaMTAMailableDatasource: /typeahead/class/PhabricatorMetaMTAMailableDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorMetaMTAMailableDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorViewerDatasource: /typeahead/class/PhabricatorViewerDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorViewerDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorViewerDatasource: /typeahead/class/PhabricatorViewerDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorViewerDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorSearchDatasource: /typeahead/class/PhabricatorSearchDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorSearchDatasource: /typeahead/class/PhabricatorSearchDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorSearchDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: typeahead PhabricatorEmojiDatasource: /typeahead/class/PhabricatorEmojiDatasource/ q= raw=",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "raw": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: typeahead PhabricatorEmojiDatasource: /typeahead/class/PhabricatorEmojiDatasource/ q=a raw=a",
+  "path": "/typeahead/class/PhabricatorEmojiDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "raw": "a"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard APPS: /search/hovercard/ cards={'PHID-APPS-PhabricatorHeraldApplication/': {'objectPHID': 'PHID-APPS-PhabricatorHeraldApplication'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-APPS-PhabricatorHeraldApplication/": {
+     "objectPHID": "PHID-APPS-PhabricatorHeraldApplication"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard APPS: /search/hovercard/ cards={'PHID-APPS-PhabricatorDifferentialApplication/': {'objectPHID': 'PHID-APPS-PhabricatorDifferentialApplication'}}",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-APPS-PhabricatorDifferentialApplication/": {
+     "objectPHID": "PHID-APPS-PhabricatorDifferentialApplication"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor with a session: hovercard USER in context: /search/hovercard/ cards={'PHID-USER-cqdhzix2gdrkegxqxk7e/PHID-DREV-th5eqmhregpkip6pw5cq': {'objectPHID': 'PHID-USER-cqdhzix2gdrkegxqxk7e', 'contextP",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-USER-cqdhzix2gdrkegxqxk7e/PHID-DREV-th5eqmhregpkip6pw5cq": {
+     "objectPHID": "PHID-USER-cqdhzix2gdrkegxqxk7e",
+     "contextPHID": "PHID-DREV-th5eqmhregpkip6pw5cq"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard USER in context: /search/hovercard/ cards={'PHID-USER-mockit22mov4ia7e5fbz/PHID-DREV-uh7zcok3bair7nfd2tgc': {'objectPHID': 'PHID-USER-mockit22mov4ia7e5fbz', 'contextPHID': 'PHID-DRE",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-USER-mockit22mov4ia7e5fbz/PHID-DREV-uh7zcok3bair7nfd2tgc": {
+     "objectPHID": "PHID-USER-mockit22mov4ia7e5fbz",
+     "contextPHID": "PHID-DREV-uh7zcok3bair7nfd2tgc"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: policy revision workflow (PHP's)",
+  "path": "/policy/explain/PHID-DREV-edjtusnk22iepdwjfktk/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: hovercard commit (PHP's)",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-CMIT-paritygit0000001/": {
+     "objectPHID": "PHID-CMIT-paritygit0000001"
+    }
+   }
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: policy diff workflow (PHP's)",
+  "path": "/policy/explain/PHID-DIFF-s3xez73v3aqkqvxjxwag/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ },
+ {
+  "name": "visitor: subscribers DREV workflow (PHP's)",
+  "path": "/subscriptions/list/PHID-DREV-edjtusnk22iepdwjfktk/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritysearchtail3visitor"
+ }
+]

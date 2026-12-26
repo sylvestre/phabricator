@@ -382,6 +382,107 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
     assert_ne!(response.status(), StatusCode::OK);
 }
 
+/// `GET /search/?query=...` which isn't a jump: the query is saved as
+/// `buildSavedQueryFromRequest()` builds it, and its results shown at
+/// `/search/`, filtered by each viewer's policies; queries which might be
+/// jumps and other parameters are PHP's, before anything is written.
+async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
+    const TAB: &str = "{\"query\":\"tab\",\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\
+                       \"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}";
+    let count = |parameters: &'static str| async move {
+        phab_db::sqlx::query_scalar::<_, i64>(&format!(
+            "SELECT COUNT(*) FROM {} WHERE engineClassName = \
+             'PhabricatorSearchApplicationSearchEngine' AND parameters = '{parameters}'",
+            test_db.database().table("search", "search_savedquery")
+        ))
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap()
+    };
+    assert_eq!(count(TAB).await, 0);
+    let alice = page(test_db, "/search/?query=tab", ALICE).await;
+    assert_eq!(
+        results(&alice),
+        ["D1: Make the tab padding configurable"],
+        "{alice}"
+    );
+    assert!(alice.contains("<title>Query: Advanced Search</title>"));
+    assert!(
+        alice.contains(r#"action="/search/" method="POST""#),
+        "{alice}"
+    );
+    // The controller's own key is unset: "Edit Query" opens the empty form.
+    assert!(
+        alice.contains(r#"href="/search/query/advanced/?query=""#),
+        "{alice}"
+    );
+    assert_eq!(count(TAB).await, 1);
+    let key = phab_web_key("tab");
+    assert!(
+        alice.contains(&format!(r#"href="/search/edit/key/{key}/""#)),
+        "{alice}"
+    );
+    // A repeated search keeps the row; bob sees his own revision.
+    let bob = page(test_db, "/search/?query=tab", BOB).await;
+    assert_eq!(
+        results(&bob),
+        [
+            "D2: Secret tab work",
+            "D1: Make the tab padding configurable"
+        ]
+    );
+    assert_eq!(count(TAB).await, 1);
+    let response = get(test_db, &format!("/search/query/{key}/"), ALICE).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // `jump=no` and a first page's offset are read, not saved.
+    let again = page(test_db, "/search/?query=tab&jump=no&offset=0", ALICE).await;
+    assert_eq!(results(&again).len(), 1, "{again}");
+    assert_eq!(count(TAB).await, 1);
+    // What PHP answers, before saving anything.
+    let rows = || async {
+        phab_db::sqlx::query_scalar::<_, i64>(&format!(
+            "SELECT COUNT(*) FROM {}",
+            test_db.database().table("search", "search_savedquery")
+        ))
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap()
+    };
+    let before = rows().await;
+    for (path, reason) in [
+        ("/search/?query=tab&types=DREV", "a search with options"),
+        ("/search/?query=tab&query=pad", "a search with options"),
+        ("/search/?query=%22tab", "a query PHP's compiler rejects"),
+        (
+            "/search/?query=PHID-USER-nobody",
+            "searches which might be jumps",
+        ),
+        ("/search/?query=a%0Db&jump=no", "unusual search parameters"),
+        ("/search/?offset=100", "the search page"),
+    ] {
+        assert_eq!(
+            fallback_reason(test_db, path, ALICE).await,
+            reason,
+            "{path}"
+        );
+    }
+    assert_eq!(rows().await, before);
+}
+
+/// The key `PhabricatorSavedQuery::save()` gives the query `text` with the
+/// other fields empty.
+fn phab_web_key(text: &str) -> String {
+    let serialized = format!(
+        "a:7:{{s:5:\"query\";s:{}:\"{text}\";s:8:\"statuses\";a:0:{{}}s:5:\"types\";a:0:{{}}\
+         s:11:\"authorPHIDs\";a:0:{{}}s:10:\"ownerPHIDs\";a:0:{{}}s:15:\"subscriberPHIDs\";a:0:{{}}\
+         s:12:\"projectPHIDs\";a:0:{{}}}}",
+        text.len()
+    );
+    phab_core::hash::digest_for_index(
+        format!("PhabricatorSearchApplicationSearchEngine{serialized}").as_bytes(),
+    )
+}
+
 const ALICE_MODERN: &str = "phsid=alice-token; phab_ui=rust; phab_style=modern";
 
 /// The modern style: the same results, filtered by the same policies,
@@ -452,6 +553,7 @@ async fn fulltext_results() {
     results_are_ranked_and_escaped(&test_db).await;
     other_requests_go_to_php(&test_db).await;
     advanced_search_shows_the_form(&test_db).await;
+    searches_from_the_request_are_saved(&test_db).await;
     results_render_in_the_modern_style(&test_db).await;
     test_db.drop_databases().await;
 }

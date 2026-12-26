@@ -9181,3 +9181,25 @@ rust/FALLBACK_AUDIT.md has the tables. Lando's and moz-phab's calls (`diffusion.
   Workspace tests with MySQL 2238 passed / 0 failed of 2238 announced (after the checks, an
   empty history page past the end, `?offset=`, put back to PHP as before, and `styles.rs` updated
   for identity authors), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Search, flags, subscriptions and policies, third pass)
+
+Branch `wip/search-tail-3`, from `rust-port` 615064fa89 with `wip/system-tail-2`, then `rust-port`
+17878ea6d9 merged: a third pass on "Search, flags, subscriptions, policies"; rust/FALLBACK_AUDIT.md
+has the tables.
+
+- **Census** (fresh copies, alice, admin, emilio and valentin, then visitors of a public install):
+  `--search` users 10,074 of 21,887 requests fell back, 9,712 after (almost all Diffusion cache
+  files with the no-one policy, not real traffic); visitors 10,112 of 10,112 (all "logged out"),
+  5,150 after; `--system` users 380 → 233, visitors 398 → 236 (with `wip/system-tail-2`).
+- **Ported**: `GET /search/?query=` which isn't a jump (PHP's saved query from the request, same
+  key, insert-only, its results at `/search/`); hovercards, typeahead results, objects' policy
+  dialogs, subscriber lists and handle pages for logged-out visitors of public installs; the owner,
+  revision status and repository-function typeaheads of search forms, and nginx routes for the
+  search forms' typeaheads Rust already answered.
+- **Left to PHP**: objects the viewer can't see, diffs' policies, custom policies for visitors,
+  searches which might be jumps, fulltext searches with options, read-only installs, muting files.
+- New: `parity/web-writes/search-tail-3-alice.json`, `parity/web-writes-public/search-tail-3-anonymous.json`,
+  `parity/ajax/search-tail-3-typeaheads.json`, page-compare lists `search-tail-3` and
+  `search-tail-3-anonymous`.
+- **Checks**: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1718 / 53 / 1 (1772; the 1 is `herald-actions`' known flaky "Herald tags D50 while the edit tags it too", 48 / 0 / 0 on a fresh fab67), web-writes 2666 / 120 / 0 (2786: search-tail-3-alice 16 / 5 / 0), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Public corpora on a fresh public copy: search-tail-3-anonymous 63 / 10 / 0, the others unchanged with 0 DIFFERENT; `ajax/search-tail-3-typeaheads.json` 58 / 0 / 0 as alice, admin and a visitor. Workspace tests with MySQL 2243 passed / 0 failed of 2243 announced, nginx routing ok, fmt and clippy clean.
