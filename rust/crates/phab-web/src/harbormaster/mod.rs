@@ -55,7 +55,7 @@ pub(crate) use lists::{
     build_query, buildable_query, buildables as buildable_list, builds as build_list, plan_query,
     plans as plan_list,
 };
-pub(crate) use log::{download as log_download, show as log};
+pub(crate) use log::{download as log_download, show as log, show_lines as log_lines};
 pub(crate) use log_render::{show as log_render, show_lines as log_render_lines};
 pub(crate) use phabricator::{
     PhuiTimeline, Title as TimelineTitle, buildable_page as buildable_phabricator, hidden_creation,

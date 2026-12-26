@@ -5,10 +5,9 @@
 //! highlighted range (`$12-14`), with "Show More" rows between them and
 //! a "Follow Log" row at the end of a live log.
 //!
-//! The Ajax answer is PHP's JSON, markup included. Rows with icons (the
-//! "Show More" and "Follow Log" rows) make PHP's answer list the CSS
-//! package of the icons, which Rust can't name: those answers are left to
-//! PHP (`421`). Without `__ajax__`, PHP shows the fragment in a page
+//! The Ajax answer is PHP's JSON, markup included: the "Show More" and
+//! "Follow Log" rows with their metadata, and the CSS of their icons
+//! (`javelin_resources`, as `buildAjaxResponse()` names it). Without `__ajax__`, PHP shows the fragment in a page
 //! ("Standalone Log Fragment"), which Rust renders in its own interface,
 //! its rows linking to the fragments they would load. Also left to PHP:
 //! what PHP fails on (logs without a line map, reads of bytes no chunk
@@ -31,6 +30,8 @@ use super::{Scope, method_error};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::Resources;
+use crate::phui::views::Icon;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
@@ -605,14 +606,26 @@ fn line_range(lines: Option<&str>) -> Option<(i64, i64)> {
     Some((first, last))
 }
 
+/// The largest offset a fragment request may carry (2^53, where PHP's
+/// integers and the page's JavaScript numbers still agree).
+const MAX_OFFSET: i64 = 1 << 53;
+
 impl Request {
     fn parse(request: &LoginRequest, lines: Option<&str>) -> Result<Self, PageError> {
         let clamp = |value: Option<i64>, default: i64| value.unwrap_or(default).clamp(0, 1024);
+        // Offsets the page never sends (negative, or so large that the byte
+        // counts would overflow where PHP turns to floats): PHP's.
+        let offset = |value: Option<i64>| match value {
+            Some(value) if !(0..=MAX_OFFSET).contains(&value) => {
+                Err(PageError::Fallback("log fragments with unusual offsets"))
+            }
+            value => Ok(value),
+        };
         Ok(Self {
             head_lines: clamp(int_param(request, "head")?, 8),
             tail_lines: clamp(int_param(request, "tail")?, 16),
-            head_offset: int_param(request, "headOffset")?.unwrap_or(0),
-            tail_offset: int_param(request, "tailOffset")?,
+            head_offset: offset(int_param(request, "headOffset")?)?.unwrap_or(0),
+            tail_offset: offset(int_param(request, "tailOffset")?)?,
             highlight: line_range(lines),
         })
     }
@@ -769,42 +782,121 @@ fn rows<S>(
     Ok(rows)
 }
 
-/// The markup of PHP's Ajax answer, with the table's metadata ID, for
-/// rows of lines only.
-fn ajax_markup(rows: &[Row], log_uri: &str, meta_id: &str) -> Result<String, PageError> {
-    let mut markup = format!(
-        "<table class=\"harbormaster-log-table PhabricatorMonospaced\" \
-         data-sigil=\"phabricator-source\" data-meta=\"{meta_id}\">"
-    );
+/// `renderActionTable()`: a row holding a table of action cells.
+fn action_table(cells: &str) -> String {
+    format!(
+        "<tr><th></th><td class=\"harbormaster-log-expand-cell\"><table \
+         class=\"harbormaster-log-expand-table\"><tr>{cells}</tr></table></td></tr>"
+    )
+}
+
+/// `renderExpandRow()`: "Show More Above", "Show More (N Bytes)" and
+/// "Show More Below" between the bytes `head` and `tail`, each link with
+/// the fragment it loads as its metadata. A link's metadata comes before
+/// its icon's: `javelin_tag()` adds it before rendering its content.
+fn expand_row(resources: &mut Resources, head: i64, tail: i64) -> String {
+    let mut link = |head_lines: i64, tail_lines: i64, text: &dyn Fn(&mut Resources) -> String| {
+        let meta = resources.add_metadata(json!({
+            "headOffset": head,
+            "tailOffset": tail,
+            "head": head_lines,
+            "tail": tail_lines,
+        }));
+        let text = text(resources);
+        format!("<a data-sigil=\"harbormaster-log-expand\" data-meta=\"{meta}\">{text}</a>")
+    };
+    let up = link(128, 0, &|resources| {
+        format!(
+            "Show More Above {}",
+            Icon::new("fa-chevron-up").render(resources)
+        )
+    });
+    let bytes = escape(&format!(
+        "Show More ({} Bytes)",
+        crate::system::thousands(tail - head)
+    ));
+    let mid = link(128, 128, &|_| bytes.clone());
+    let down = link(0, 128, &|resources| {
+        format!(
+            "{} Show More Below",
+            Icon::new("fa-chevron-down").render(resources)
+        )
+    });
+    action_table(&format!(
+        "<td class=\"harbormaster-log-expand-up\">{up}</td><td \
+         class=\"harbormaster-log-expand-mid\">{mid}</td><td \
+         class=\"harbormaster-log-expand-down\">{down}</td>"
+    ))
+}
+
+/// `renderLiveRow()`: "Follow Log" from the byte `offset`, and "Stop
+/// Following Log" (the icons are created first, but render with their
+/// links, after the links' metadata).
+fn live_row(resources: &mut Resources, offset: i64) -> String {
+    let follow = resources.add_metadata(json!({
+        "headOffset": offset,
+        "head": 0,
+        "tail": 1024,
+        "live": true,
+    }));
+    let down_icon = Icon::new("fa-angle-double-down").render(resources);
+    let stop = resources.add_metadata(json!({ "stop": true }));
+    let pause_icon = Icon::new("fa-pause").render(resources);
+    action_table(&format!(
+        "<td class=\"harbormaster-log-follow\"><a class=\"harbormaster-log-follow-start\" \
+         data-sigil=\"harbormaster-log-expand harbormaster-log-live\" \
+         data-meta=\"{follow}\">{down_icon} Follow Log</a><a \
+         class=\"harbormaster-log-follow-stop\" data-sigil=\"harbormaster-log-expand\" \
+         data-meta=\"{stop}\">{pause_icon} Stop Following Log</a></td>"
+    ))
+}
+
+/// The markup of PHP's Ajax answer: the rows in order (their metadata
+/// and icons added to `resources` as PHP renders them), then the table
+/// with its own metadata, the log's URI.
+fn ajax_markup(
+    rows: &[Row],
+    log_uri: &str,
+    resources: &mut Resources,
+) -> Result<String, PageError> {
+    let mut body = String::new();
     for row in rows {
-        let Row::Line {
-            number,
-            text,
-            highlighted,
-        } = row
-        else {
-            return Err(PageError::Fallback(
-                "log fragments with expand or follow rows",
-            ));
+        let (number, text, highlighted) = match row {
+            Row::Line {
+                number,
+                text,
+                highlighted,
+            } => (number, text, highlighted),
+            Row::Spacer { head, tail } => {
+                body.push_str(&expand_row(resources, *head, *tail));
+                continue;
+            }
+            Row::Live { offset } => {
+                body.push_str(&live_row(resources, *offset));
+                continue;
+            }
         };
         if text.contains('\u{7f}') {
             // `json_encode()` leaves DEL as it is.
             return Err(PageError::Fallback("log lines with DEL characters"));
         }
-        markup.push_str(if *highlighted {
+        body.push_str(if *highlighted {
             "<tr class=\"phabricator-source-highlight\">"
         } else {
             "<tr>"
         });
         let _ = write!(
-            markup,
+            body,
             "<th><a href=\"{}\" data-n=\"{number}\"></a></th><td>{}</td></tr>",
             escape(&format!("{log_uri}${number}")),
             escape(text)
         );
     }
-    markup.push_str("</table>");
-    Ok(markup)
+    let meta = resources.add_metadata(json!({ "uri": log_uri }));
+    Ok(format!(
+        "<table class=\"harbormaster-log-table PhabricatorMonospaced\" \
+         data-sigil=\"phabricator-source\" data-meta=\"{meta}\">{body}</table>"
+    ))
 }
 
 /// A row of the standalone page.
@@ -950,13 +1042,17 @@ async fn handle<S: WebState>(
                 .parse::<i64>()
                 .map_err(|_| PageError::Fallback("unusual metadata blocks"))?,
         };
-        let markup = ajax_markup(&rows, &log_uri, &format!("{block}_0"))?;
-        let answer = json!({
-            "error": null,
-            "payload": {"markup": markup},
-            "javelin_metadata": [{"uri": log_uri}],
-        });
-        let body = format!("for (;;);{}", phab_conduit::json::encode(&answer));
+        let mut resources = Resources::new(block);
+        let markup = ajax_markup(&rows, &log_uri, &mut resources)?;
+        let map =
+            crate::celerity::load().ok_or(PageError::Fallback("a Celerity map Rust can't read"))?;
+        let answer = resources
+            .ajax_answer(&map, state.config(), "default", json!({ "markup": markup }))
+            .ok_or(PageError::Fallback("resources Rust can't find"))?;
+        let body = format!(
+            "for (;;);{}",
+            phab_conduit::json::encode(&Value::Object(answer))
+        );
         return Ok(crate::datasource::ajax_response(state, &headers, body));
     }
     let title = format!("Build Log {id} - Standalone Fragment");
@@ -1128,14 +1224,43 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            ajax_markup(&rows[..2], "/harbormaster/log/view/1/", "3_0").unwrap(),
+            ajax_markup(
+                &rows[..2],
+                "/harbormaster/log/view/1/",
+                &mut Resources::new(3)
+            )
+            .unwrap(),
             "<table class=\"harbormaster-log-table PhabricatorMonospaced\" \
              data-sigil=\"phabricator-source\" data-meta=\"3_0\"><tr><th><a \
              href=\"/harbormaster/log/view/1/$1\" data-n=\"1\"></a></th><td>one\n</td></tr><tr \
              class=\"phabricator-source-highlight\"><th><a href=\"/harbormaster/log/view/1/$2\" \
              data-n=\"2\"></a></th><td>two\n</td></tr></table>"
         );
-        assert!(ajax_markup(&[Row::Live { offset: 0 }], "/x/", "0_0").is_err());
+        // "Show More" and "Follow Log": their links' metadata come first,
+        // in the order PHP renders them, the table's last.
+        let mut resources = Resources::new(0);
+        let markup = ajax_markup(
+            &[
+                Row::Spacer {
+                    head: 4,
+                    tail: 1234,
+                },
+                Row::Live { offset: 9 },
+            ],
+            "/x/",
+            &mut resources,
+        )
+        .unwrap();
+        assert!(markup.contains(
+            "<td class=\"harbormaster-log-expand-mid\"><a data-sigil=\"harbormaster-log-expand\" \
+             data-meta=\"0_2\">Show More (1,230 Bytes)</a></td>"
+        ));
+        assert!(markup.contains(
+            "<a class=\"harbormaster-log-follow-start\" data-sigil=\"harbormaster-log-expand \
+             harbormaster-log-live\" data-meta=\"0_5\">"
+        ));
+        assert!(markup.contains("Stop Following Log</a></td></tr></table></td></tr></table>"));
+        assert!(markup.contains("data-meta=\"0_9\"><tr><th></th>"));
     }
 
     /// A view starting inside a line drops the line's first bytes, and a

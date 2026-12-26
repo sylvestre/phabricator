@@ -366,6 +366,10 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
             "/harbormaster/step/edit/{id}/",
             routing::get(harbormaster::step_edit::<S>).post(harbormaster::step_edit::<S>),
         )
+        .route(
+            "/harbormaster/log/view/{id}/{lines}",
+            routing::get(harbormaster::log_lines::<S>),
+        )
 }
 
 fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
