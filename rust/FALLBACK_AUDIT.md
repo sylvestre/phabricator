@@ -1598,7 +1598,7 @@ The visitor without any cookie gets the same pages; its Ajax posts carry no CSRF
 
 What stays PHP's, and why: dialogs, edit forms and other pages PHP shows only to users (`shouldAllowPublic()` false: its login page; people 1,785, projects 465, dashboards 185, Herald 135, edit engines, file edit/delete/detach/transforms); policy dialogs, subscriber lists and handles (Search's area, `wip/search-tail-3`); Harbormaster pages Rust would draw (the plan policy check above), the log Ajax and command dialogs; `/file/transforms/N/` (the visitor chrome's IDs differ); Diffusion's `lastmodified` (Rust's dates aren't PHP's `formatShortDateTime`), commit refs fragments and repository edit pages; changeset view state changes and parameters (as for users); "quote" (`/transactions/quote/`, not public in PHP); revisions' comment previews (edit engine drafts).
 
-Checks: see RUST_PORT_STATUS.md.
+Checks (release build of the branch, `rust-port` b9acb3e7b2 merged): parity-all writes 1719 / 53 / 0, web-writes 2666 / 120 / 0; page-compare alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 485 / 31 / 4; as a visitor anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 227 / 128 / 0, diffusion-files 131 / 23 / 0 (102 / 52 / 0 before); the Ajax corpus 844 / 102 / 1; every DIFFERENT is D9115's. Details in RUST_PORT_STATUS.md.
 
 ## Per area
 
