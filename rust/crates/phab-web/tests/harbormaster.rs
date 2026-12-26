@@ -1827,6 +1827,23 @@ async fn log_fragments(test_db: &TestDatabase) {
         status(test_db, "/harbormaster/log/render/3/$x", ALICE).await,
         StatusCode::NOT_FOUND
     );
+    // Offsets the page never sends, whose byte counts would overflow: PHP's.
+    for query in [
+        "headOffset=-9223372036854775808",
+        "tailOffset=-1",
+        "headOffset=9223372036854775807",
+    ] {
+        assert_eq!(
+            fallback(
+                test_db,
+                &format!("/harbormaster/log/render/3/?__ajax__=1&{query}"),
+                Some(ALICE)
+            )
+            .await,
+            "log fragments with unusual offsets",
+            "{query}"
+        );
+    }
     // Only the head, from the second line: the rest is behind "Show More",
     // whose links' metadata come before the table's, each before its
     // icon's, and whose icons' CSS PHP's answer lists.

@@ -606,14 +606,26 @@ fn line_range(lines: Option<&str>) -> Option<(i64, i64)> {
     Some((first, last))
 }
 
+/// The largest offset a fragment request may carry (2^53, where PHP's
+/// integers and the page's JavaScript numbers still agree).
+const MAX_OFFSET: i64 = 1 << 53;
+
 impl Request {
     fn parse(request: &LoginRequest, lines: Option<&str>) -> Result<Self, PageError> {
         let clamp = |value: Option<i64>, default: i64| value.unwrap_or(default).clamp(0, 1024);
+        // Offsets the page never sends (negative, or so large that the byte
+        // counts would overflow where PHP turns to floats): PHP's.
+        let offset = |value: Option<i64>| match value {
+            Some(value) if !(0..=MAX_OFFSET).contains(&value) => {
+                Err(PageError::Fallback("log fragments with unusual offsets"))
+            }
+            value => Ok(value),
+        };
         Ok(Self {
             head_lines: clamp(int_param(request, "head")?, 8),
             tail_lines: clamp(int_param(request, "tail")?, 16),
-            head_offset: int_param(request, "headOffset")?.unwrap_or(0),
-            tail_offset: int_param(request, "tailOffset")?,
+            head_offset: offset(int_param(request, "headOffset")?)?.unwrap_or(0),
+            tail_offset: offset(int_param(request, "tailOffset")?)?,
             highlight: line_range(lines),
         })
     }
