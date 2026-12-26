@@ -2678,7 +2678,9 @@ def ask_diffusion(viewers, minted, jobs, conduit=True):
     reason, weight)` rows."""
     patterns = nginx_locations()
     users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
-    tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
+    # A visitor with an anonymous session sends its token too, as a
+    # browser does (the session's token on PHP's pages).
+    tokens = {viewer: csrf_token(minted[viewer]) for viewer in viewers if minted[viewer]}
     keys = api_tokens(users)
     asked, shown = [], []
     for viewer in viewers:
