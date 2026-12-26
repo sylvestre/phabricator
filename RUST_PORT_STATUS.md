@@ -9181,3 +9181,27 @@ rust/FALLBACK_AUDIT.md has the tables. Lando's and moz-phab's calls (`diffusion.
   Workspace tests with MySQL 2238 passed / 0 failed of 2238 announced (after the checks, an
   empty history page past the end, `?offset=`, put back to PHP as before, and `styles.rs` updated
   for identity authors), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Logged-out visitors of public installs, sixth pass)
+Branch `wip/logged-out-6`, from `rust-port` 615064fa89 (then `rust-port` 17878ea6d9 merged): row #4
+of rust/FALLBACK_AUDIT.md's ranking, what visitors of a `policy.allow-public` install still got
+from PHP; rust/FALLBACK_AUDIT.md has the tables, rust/SECURITY_REVIEW.md the choices.
+
+- **Census** (`fallback-sweep.py`, every mode, as a visitor with PHP's anonymous session and one
+  without any cookie, on a fresh public copy; `--ajax` and every mode now run as visitors): the
+  anonymous visitor's requests to PHP 36,830 → 20,211 ("logged out" 35,680 → 18,992; "a login
+  link Rust can't encode" 162 → 0); pages 257 → 56, Ajax 2,956 → 411, files 24,535 → 12,125,
+  Diffusion 414 → 223, Differential 586 → 421, Harbormaster 81 → 56.
+- **Ported** (Phabricator style, PHP's anonymous viewer): changeset Ajax with PHP's ephemeral
+  view state (nothing read or saved, no render cache write); hovercards (when the visitor may use
+  every application whose cards Rust draws); typeaheads; file document Ajax and file pages with an
+  engine; diff changeset lists (and their 404s); revisions' "Show Older"; Harbormaster plans and
+  steps, builds, logs and results only for their 404s (PHP checks the plan's policy after loading
+  the builds); login links of paths with a semicolon (`%3B`).
+- **Left to PHP**: what PHP shows only to users (its login page: dialogs, edit forms, menus,
+  file edit/delete/detach), policy dialogs, subscribers and handles (Search's area), Harbormaster
+  pages Rust would draw, the log Ajax and commands, `/file/transforms/N/` (the visitor chrome's
+  IDs differ), Diffusion's `lastmodified` (dates), commit refs and repository edit pages, view
+  state changes, quotes and comment previews; visitors without a cookie post no CSRF token (PHP).
+- New: `page-compare.py --viewer-pages logged-out-6-anonymous` (355 pages), ajax corpus
+  `parity/ajax/logged-out-6-anonymous.json` (947 requests, with an anonymous session).
