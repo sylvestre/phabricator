@@ -9286,3 +9286,32 @@ tables and the worker's analysis.
   the Ajax corpus on a fresh fab70 (above); on a fresh public fab71 anonymous 61 / 0 / 0,
   `realdata-anonymous` 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2245
   passed / 0 failed (2245 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Herald's tail 3: the test console, other adapters' forms, transcripts)
+Branch `wip/herald-tail-3`, from `rust-port` 6e7bbaeb86 (`fabrique-20261226.5`), merged with
+84c3b6bd0f (`wip/harbormaster-tail-3`). The census (`fallback-sweep.py --herald`) still finds 27
+enabled rules, all revision rules, all evaluated by Rust: what Herald traffic sent to PHP was its
+own pages. rust/FALLBACK_AUDIT.md ("Herald's tail 3") has the tables.
+
+- **Test console**: objects no adapter tests (projects, users, repositories, files, buildables,
+  panels) get PHP's "There are no available Herald events for this object."; Herald rules get the
+  event "Herald Rules" and the dry run of `HeraldRuleAdapter` (`rule_dry_run()`: the transcript
+  only) when no enabled rule is about rules. Phabricator style only.
+- **Rule editor**: the creation forms of every adapter's global and personal rules from the
+  catalog (their saves stay PHP's), PHP's "Invalid Rule Type", "Invalid Content Type" and
+  "Rule/Content Mismatch" dialogs as pages, the "Can Manage Global Rules" policy exception.
+- **Transcripts**: voids (`differential.revision.void`) titled with `getTitle()`'s default;
+  other adapters' empty transaction lists.
+- **What stays PHP's**: commits in the test console, rules about rules, saves of other adapters'
+  rules, object rule forms, rule transaction titles in transcripts.
+- **Census**: 484 → 21 of 13,158 requests (fresh copies). `fallback-sites.py`: 3,761 → 3,770
+  (Herald 187 → 195, narrow guards).
+- **Parity**: `parity/web-writes/herald-tail-3.json` 18 / 1 / 0 (19), `herald-tail-3-alice.json`
+  18 / 0 / 0; page-compare's new `herald-tail-3` list 33 / 0 / 0 as alice and admin.
+- Checks (merged tree, release build): parity-all.sh on fresh fab72 and fab73, writes 1719 / 53 / 0
+  of 1772, web-writes 2702 / 121 / 0 of 2823 (2666 / 120 / 0 plus the new corpora), verdicts ==
+  scenarios. page-compare on a fresh fab74: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0,
+  after `seed-herald-tail.py` realdata 517 / 32 / 4 (484 / 32 / 4 as `wip/harbormaster-tail-3`
+  counted it, plus the 33 new pages), herald-tail-3 33 / 0 / 0 (alice, admin); every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 0
+  non-ok of 486 ok, fmt and clippy clean.
