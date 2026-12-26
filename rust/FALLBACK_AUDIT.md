@@ -1671,6 +1671,38 @@ Evidence: `seed-differential-tail-4.py` (merge conflict statuses on D1, D9101 to
 
 **Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
 
+## Herald's tail 3: the test console, other adapters' forms, transcripts (`wip/herald-tail-3`)
+
+From `rust-port` 6e7bbaeb86 (`fabrique-20261226.5`), merged with 84c3b6bd0f (`wip/harbormaster-tail-3`). Real rules first (`fallback-sweep.py --herald`'s census): still 27 enabled rules, all of the revision adapter (22 global, 5 personal), 27 / 27 evaluated by Rust; no rule of another adapter, no webhook. What real Herald traffic still sent to PHP was therefore not rule evaluation, in editors or workers, but Herald's own pages: the test console about anything but a revision, the rule editor's creation forms of the other adapters and their dialogs, and the transaction views of transcripts.
+
+`--herald` on fresh copies of `cebu-20261216.sql` (alice, admin, emilio, valentin; 13,158 requests):
+
+| Reason (requests left to PHP) | before (fab70) | after (fresh fab71) |
+|---|---|---|
+| objects other than revisions (test console: projects 304, rules 40, commits 16) | 360 | 16 (commits: "names of objects Rust doesn't look up") |
+| a Herald rule of an adapter not ported (new rule forms of the other adapters) | 44 | 0 |
+| transaction titles Rust can't render (transcripts' transaction views: `differential.revision.void`) | 44 | 0 |
+| a page without its Phabricator style (dialogs of rule types an adapter doesn't support) | 28 | 0 |
+| an object Herald rule (`/herald/edit/?content_type=commit&rule_type=object`: PHP's exception, no target) | 4 | 4 |
+| policy exceptions Rust doesn't explain (a global rule's form for users who can't manage them) | 3 | 0 |
+| an action the Herald adapter doesn't have (H21, a parity seed: a self action on a global rule) | 1 | 1 |
+| total | 484 | 21 |
+
+A second run on the same copy (17,718 requests: the first run's test console and rule saves wrote 1,040 transcripts) leaves 53: the same 21, and the transaction views of the 8 rule dry runs whose rules have transactions (H1, H2: rule transaction titles in transcripts aren't ported). Before the empty-list fix below, the 88 transaction views of the transcripts of the rules the census saves unchanged fell back too.
+
+Ported:
+
+1. **The test console about objects no adapter tests** (`herald/test_console.rs`, Phabricator style): projects, users, repositories, files, buildables and panels, named as `PhabricatorObjectQuery::withNames()` reads them (`datasource::named_phid()`, the monogram datasource's resolver, with visibility), get PHP's "There are no available Herald events for this object." and a lone cancel button (`AphrontFormSubmitControl` without value draws no submit button: `SubmitCancelText` now follows it), whatever event is posted; no write.
+2. **The test console about Herald rules** (`HeraldRuleAdapter`): the event form ("Herald Rules") and the dry run (`phab_app_herald::editor::rule_dry_run()`): with no enabled rule about rules, the transcript PHP writes (`dryRun` 1, the rule's monogram, the newest group of its public transactions without Herald's, no field, no rule, no effect, no saved header) and the redirect to it. Any enabled rule about rules, transactions which aren't public and unusual groups go to PHP before anything is written.
+3. **New rule forms of every adapter** (`herald/rule_edit.rs`): commits, projects, outbound mail, calendar events, Herald rules and diffs, global and personal, drawn by `rule_form.rs` from `catalog/herald.json` as revisions' were; their saves (a post with `save`) go to PHP, as do the modern style's forms. PHP's dialogs of bad choices ("Invalid Rule Type", "Invalid Content Type", "Rule/Content Mismatch") as pages in the Phabricator style, and the "Can Manage Global Rules" policy exception (`error_pages::application_rejection()`) for users who can't manage global rules.
+4. **Transcripts** (`herald/transcript.rs`, `revision_view/timeline.rs`): the void (`differential.revision.void`, which timelines hide) titled "<author> edited this Differential Revision.", `PhabricatorApplicationTransaction::getTitle()`'s default outside developer mode (in developer mode, PHP's); the transaction view of other adapters' transcripts with an empty list (a rule saved without effect).
+
+What stays PHP's, and why: the test console about commits (Rust's name resolver doesn't read commit names; the commit adapter's dry run would also need its fields), calendar events and mail; dry runs with rules about rules (their fields aren't evaluated by Rust); the saves of rules of other adapters (the editor validates revision fields and actions only); object rules' forms (PHP's target step, and its exception without target); rule transaction titles in transcripts; H21's form (a seed PHP draws with an unknown action).
+
+Sites (`fallback-sites.py`): 3,761 → 3,770, Herald 187 → 195: the new narrow guards (rules about rules, transactions which aren't public, unusual groups, huge groups, saves of other adapters, the modern style's forms and objects, developer mode's void titles).
+
+Evidence: `parity/web-writes/herald-tail-3.json` (19 scenarios: projects with and without event, a hashtag in capitals and with spaces, a missing project, a user, repositories by callsign and ID, a file, a buildable, a name of no object, rules' event forms, three dry runs, another user's personal rule, a missing rule, a rule about rules) as admin: 18 same, 1 left to PHP, 0 DIFFERENT, transcript rows compared; `herald-tail-3-alice.json` (18) as alice: 18 same. page-compare's new `herald-tail-3` list (the 11 transcripts' transaction views, 13 creation forms, 7 mismatch dialogs, an invalid content type and an escaped invalid rule type: 33 pages): every page the same as alice and as admin (the form of global revision rules is PHP's policy exception for alice); added to `realdata`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

@@ -443,7 +443,7 @@ async fn post<S: WebState>(
         }
         return other_object(state, viewer, request, &name)
             .await
-            .map(|posted| posted.unwrap_or_else(|event| form(event)));
+            .map(|posted| posted.unwrap_or_else(&form));
     };
     if !sees_revision(state, viewer, id).await? {
         return Ok(form(Form::NameInvalid));

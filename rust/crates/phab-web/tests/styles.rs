@@ -5631,6 +5631,10 @@ async fn text_rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
 /// Herald's test console tells objects no adapter tests (users), and
 /// runs the rules about rules dry on a rule.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the console's steps about a user, then a rule"
+)]
 async fn the_herald_test_console_tests_rules_and_objects_without_events() {
     let Some(test_db) = setup().await else {
         return;
@@ -5665,9 +5669,7 @@ async fn the_herald_test_console_tests_rules_and_objects_without_events() {
         assert_eq!(response.status(), StatusCode::OK, "{pairs:?} {response:?}");
         let page = text(response).await;
         assert!(
-            page.contains(
-                "<p><em>There are no available Herald events for this object.</em></p>"
-            ),
+            page.contains("<p><em>There are no available Herald events for this object.</em></p>"),
             "{page}"
         );
         assert!(!page.contains("name=\"__submit__\""), "{page}");
@@ -5677,8 +5679,8 @@ async fn the_herald_test_console_tests_rules_and_objects_without_events() {
             "{page}"
         );
     }
-    let page = text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "nothing")]).await)
-        .await;
+    let page =
+        text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "nothing")]).await).await;
     assert!(page.contains("No object exists with that name."), "{page}");
     // The modern style leaves objects other than revisions to PHP.
     let response = post_as_alice_in(
@@ -5691,8 +5693,7 @@ async fn the_herald_test_console_tests_rules_and_objects_without_events() {
     assert_eq!(fallback_reason(&response), "objects other than revisions");
 
     // A rule: the event "Herald Rules", then the dry run.
-    let page =
-        text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "H1")]).await).await;
+    let page = text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "H1")]).await).await;
     assert!(
         page.contains("name=\"adapter\" value=\"HeraldRuleAdapter\""),
         "{page}"
@@ -5728,13 +5729,13 @@ async fn the_herald_test_console_tests_rules_and_objects_without_events() {
         assert!(rows[0].contains(expected), "{expected}: {}", rows[0]);
     }
     // A dry run saves no header.
-    assert!(
+    assert_eq!(
         text_rows(
             &test_db,
             "SELECT CAST(phid AS CHAR) FROM `{ns}_herald`.herald_savedheader"
         )
-        .await
-        .is_empty()
+        .await,
+        Vec::<String>::new()
     );
     // An enabled rule about rules: PHP's, before anything is written.
     test_db
@@ -6863,7 +6864,12 @@ async fn other_adapter_transcripts(test_db: &TestDatabase) {
         fallback_reason(&response),
         "a transcript of an adapter not ported"
     );
-    // A rule saved without effect: an empty list of transactions.
+    empty_rule_transcript(test_db).await;
+}
+
+/// The transcript of a rule saved without effect renders its empty list
+/// of transactions.
+async fn empty_rule_transcript(test_db: &TestDatabase) {
     let rule_object = hex::encode(phab_db::phpser::serialize(
         &phab_db::phpser::Value::Object {
             class: "HeraldObjectTranscript".to_owned(),

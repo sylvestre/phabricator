@@ -699,6 +699,33 @@ fn require_plain_page(request: &LoginRequest) -> Result<(), PageError> {
     Ok(())
 }
 
+/// The editor saves rules of revisions only: the others go to PHP.
+fn require_revision_rule(edited: &Edited) -> Result<(), PageError> {
+    if edited.content_type != REVISIONS {
+        return Err(PageError::Fallback(
+            "a Herald rule of an adapter not ported",
+        ));
+    }
+    Ok(())
+}
+
+/// `requireApplicationCapability()` of "Can Manage Global Rules": PHP's
+/// policy exception.
+async fn global_rules_rejection<S: WebState>(state: &S, viewer: &WebUser) -> PageError {
+    crate::error_pages::application_rejection(
+        state,
+        viewer,
+        (APPLICATION, "Herald"),
+        (herald::MANAGE_GLOBAL_RULES, phab_policy::POLICY_ADMIN),
+        (
+            "Can Manage Global Rules",
+            "You do not have permission to manage global Herald rules.",
+        ),
+        crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+    )
+    .await
+}
+
 async fn handle<S: WebState>(
     state: &S,
     viewer: WebUser,
@@ -723,19 +750,7 @@ async fn handle<S: WebState>(
         if !phabricator {
             return Err(PageError::PolicyDenied);
         }
-        // `requireApplicationCapability()`: PHP's policy exception.
-        return Err(crate::error_pages::application_rejection(
-            state,
-            &viewer,
-            (APPLICATION, "Herald"),
-            (herald::MANAGE_GLOBAL_RULES, phab_policy::POLICY_ADMIN),
-            (
-                "Can Manage Global Rules",
-                "You do not have permission to manage global Herald rules.",
-            ),
-            crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
-        )
-        .await);
+        return Err(global_rules_rejection(state, &viewer).await);
     }
     let mut page = form_page(state, &viewer, &uri, &edited);
     if request.is_post() {
@@ -753,12 +768,7 @@ async fn handle<S: WebState>(
         return Ok(Page(page).into_response());
     }
 
-    // The editor saves rules of revisions only.
-    if edited.content_type != REVISIONS {
-        return Err(PageError::Fallback(
-            "a Herald rule of an adapter not ported",
-        ));
-    }
+    require_revision_rule(&edited)?;
     // saveRule().
     let name = request.str("name").unwrap_or_default().to_owned();
     let match_all = request.str("must_match") == Some("all");
