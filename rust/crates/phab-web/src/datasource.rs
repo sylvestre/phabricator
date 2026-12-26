@@ -1719,7 +1719,7 @@ pub(crate) fn parameters(query: Option<&str>, body: &[u8]) -> HashMap<String, St
 /// `GET` or `POST /typeahead/class/<class>/`.
 pub(crate) async fn class<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path(class): Path<String>,
     RawQuery(query): RawQuery,
     request: HeaderMap,

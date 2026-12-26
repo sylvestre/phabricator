@@ -769,7 +769,9 @@ impl Chrome {
         let login_uri = format!(
             "{}?next={}",
             config.uri("/auth/start/").map_err(internal)?,
-            next.replace('/', "%2F").replace(':', "%3A")
+            next.replace('/', "%2F")
+                .replace(':', "%3A")
+                .replace(';', "%3B")
         );
         Self::logged_out_with(
             state,

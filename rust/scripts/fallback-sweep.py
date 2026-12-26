@@ -1056,7 +1056,7 @@ def ask_projects(viewers, minted, jobs):
         results.extend((viewer, kind, url, status, reason)
                        for (viewer, kind, url), (status, reason) in zip(shown, answers))
 
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     run([(viewer, r) for viewer in viewers for r in listed if r[0] == "read"], jobs)
     run([(viewer, r) for viewer in users for r in listed if r[0] == "conduit"], jobs)
     for viewer in users:
@@ -1337,7 +1337,7 @@ def ask_people(viewers, minted, jobs):
     viewer, each change posted back to its first value. Returns
     `(viewer, kind, url, status, reason)` rows."""
     listed = people_requests(viewers)
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
     keys = api_tokens(users)
     ids = {}
@@ -1387,7 +1387,7 @@ def ask_people(viewers, minted, jobs):
     answers = ask_rust(
         [(f"/api/{method}", None, urllib.parse.urlencode({
             "params": json_text({**json.loads(fill(json_text(params), viewer)),
-                                 "__conduit__": {"token": keys[viewer]}}),
+                                 "__conduit__": {"token": keys.get(viewer)}}),
             "output": "json", "__conduit__": "1"}), None)
          for viewer, kind, method, params in calls], jobs)
     for (viewer, kind, method, params), (status, reason) in zip(calls, answers):
@@ -1779,7 +1779,7 @@ def json_text(value):
 
 def api_tokens(names):
     """Conduit API tokens minted for the users `names` on the copy."""
-    names = [name for name in names if name != "anonymous"]
+    names = [name for name in names if name not in ("anonymous", "nobody")]
     if not names:
         return {}
     done = subprocess.run(
@@ -1950,7 +1950,7 @@ def ask_remarkup(viewers, minted, jobs):
     `(viewer, kind, url, status, reason)` rows, the URL naming the text's
     label."""
     texts = remarkup_requests()
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
     api = api_tokens(users)
     print(f"{len(texts)} texts", file=sys.stderr)
@@ -1982,7 +1982,7 @@ def ask_feed(viewers, minted, jobs):
     """Asks `feed_requests()` of every viewer: `(viewer, kind, url,
     status, reason)` rows."""
     gets, ajax, conduit, writes = feed_requests()
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
     keys = api_tokens(users)
     print(f"{len(gets)} pages, {len(ajax)} Ajax, {len(conduit)} Conduit, {len(writes)} writes "
@@ -2010,7 +2010,7 @@ def ask_feed(viewers, minted, jobs):
              for kind, method, params in conduit]
     answers = ask_rust(
         [(f"/api/{method}", None, urllib.parse.urlencode({
-            "params": json.dumps({**params, "__conduit__": {"token": keys[viewer]}},
+            "params": json.dumps({**params, "__conduit__": {"token": keys.get(viewer)}},
                                  separators=(",", ":")),
             "output": "json", "__conduit__": "1"}), None)
          for viewer, kind, method, params in calls], jobs)
@@ -2177,7 +2177,7 @@ def conduit_body(encoding, params, token, csrf=""):
             "params": json.dumps({**params, "__conduit__": {"token": "api-nope"}}),
             "output": "json", "__conduit__": "1"})
     if encoding in ("form", "get"):
-        return urllib.parse.urlencode([("api.token", token)] + php_form(params))
+        return urllib.parse.urlencode(([("api.token", token)] if token else []) + php_form(params))
     if encoding == "human":
         return urllib.parse.urlencode({
             "params": json.dumps({**params, "__conduit__": {"token": token}}),
@@ -2276,7 +2276,7 @@ def ask_transactions(viewers, minted, jobs):
     doesn't route to it. Returns `(viewer, kind, url, status, reason,
     pages)` rows."""
     patterns = nginx_locations()
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
     keys = api_tokens(users)
     phids = dict(
@@ -2304,7 +2304,7 @@ def ask_transactions(viewers, minted, jobs):
                 shown.append((viewer, kind, f"POST {path}", weight))
     for viewer in users:
         for kind, method, encoding, params in conduit_core_calls(phids):
-            body = conduit_body(encoding, params, keys[viewer], tokens[viewer])
+            body = conduit_body(encoding, params, keys.get(viewer), tokens[viewer])
             path = f"/api/{method}"
             if encoding == "get":
                 asked.append((f"{path}?{body}", None))
@@ -2677,7 +2677,7 @@ def ask_diffusion(viewers, minted, jobs, conduit=True):
     those nginx doesn't route to it. Returns `(viewer, kind, url, status,
     reason, weight)` rows."""
     patterns = nginx_locations()
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
     keys = api_tokens(users)
     asked, shown = [], []
@@ -2696,7 +2696,7 @@ def ask_diffusion(viewers, minted, jobs, conduit=True):
     for viewer in users:
         for kind, method, params in calls:
             for encoding in ("json", "form"):
-                body = conduit_body(encoding, params, keys[viewer])
+                body = conduit_body(encoding, params, keys.get(viewer))
                 asked.append((f"/api/{method}", None, body, None))
                 shown.append((viewer, f"conduit {kind} {encoding}", f"{method} {encoding} "
                               + json.dumps(params, separators=(",", ":")), 1))
@@ -3025,7 +3025,7 @@ def ask_differential(viewers, minted, jobs, writes=True):
     (`differential_writes()`, a copy only). Returns `(viewer, kind, url,
     status, reason)` rows."""
     patterns = nginx_locations()
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     keys = api_tokens(users)
     listed = differential_pages()
     print(f"{len(listed)} Differential pages", file=sys.stderr)
@@ -3039,7 +3039,7 @@ def ask_differential(viewers, minted, jobs, writes=True):
         for kind, method, params in calls:
             for encoding in ("json", "form"):
                 asked.append((f"/api/{method}", None,
-                              conduit_body(encoding, params, keys[viewer]), None))
+                              conduit_body(encoding, params, keys.get(viewer)), None))
                 shown.append((viewer, f"conduit {kind} {encoding}", f"{method} {encoding} "
                               + json.dumps(params, separators=(",", ":"))))
     print(f"{len(asked)} requests in all", file=sys.stderr)
@@ -3268,7 +3268,7 @@ def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
             for kind, method, params in calls:
                 for encoding in ("json", "form"):
                     asked.append((f"/api/{method}", None,
-                                  conduit_body(encoding, params, keys[viewer]), None))
+                                  conduit_body(encoding, params, keys.get(viewer)), None))
                     shown.append((viewer, f"{phase}conduit {kind} {encoding}",
                                   f"{method} {encoding} "
                                   + json.dumps(params, separators=(",", ":"))))
@@ -3639,7 +3639,7 @@ def files_census(viewers, minted, jobs):
     of attachments, as each viewer, and the Conduit reads of each file as
     alice and admin. Returns `(viewer, kind, url, status, reason)` rows."""
     results = []
-    users = [viewer for viewer in viewers if viewer != "anonymous"]
+    users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
     tokens = {"alice": os.environ.get("PARITY_ALICE_TOKEN"),
               "admin": os.environ.get("PARITY_ADMIN_TOKEN")}
     csrfs = {viewer: csrf_token(minted[viewer]) for viewer in users}
@@ -4023,7 +4023,7 @@ def ask_system(viewers, minted, jobs):
     for viewer in users:
         for kind, method, params in conduit:
             body = urllib.parse.urlencode({
-                "params": json.dumps({**params, "__conduit__": {"token": keys[viewer]}}),
+                "params": json.dumps({**params, "__conduit__": {"token": keys.get(viewer)}}),
                 "output": "json", "__conduit__": "1"})
             status, reason, _ = rust_head(f"/api/{method}", None, body)
             rows.append((viewer, kind, f"{method} {json.dumps(params)}", status, reason))
@@ -4578,7 +4578,7 @@ def main():
         urls = [(kind, url) for kind, listed in kinds.items() for url in listed
                 if not args.only or re.search(args.only, url)]
         jobs = [(viewer, kind, url) for viewer in viewers for kind, url in urls]
-        users = [viewer for viewer in viewers if viewer != "anonymous"]
+        users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
         shown = [url for kind, url in urls
                  if kind in ("home and lists", "dashboard", "panel", "portal", "menu items")
                  and ("/view/" in url or url.startswith("/W") or url in ("/", "/home/"))]

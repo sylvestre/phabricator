@@ -1109,9 +1109,24 @@ fn cards_value(rendered: Vec<(&str, String)>) -> Value {
     }
 }
 
+/// The applications whose objects the cards of a logged-out visitor
+/// show (`canViewerUseQueryApplication()` of their queries): a visitor who
+/// can't use one of them gets PHP's cards, which draw those objects from
+/// their handles.
+const VISITOR_APPLICATIONS: [&str; 5] = [
+    system::search::APPLICATION,
+    "PhabricatorPeopleApplication",
+    "PhabricatorDifferentialApplication",
+    "PhabricatorProjectApplication",
+    "PhabricatorDiffusionApplication",
+];
+
+/// `/search/hovercard/` (`shouldAllowPublic()`): for logged-out visitors
+/// of public installs too, whose `JX.Request` posts the cards as users'
+/// do (no write: PHP checks no CSRF token).
 pub(crate) async fn hovercards<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
     body: Bytes,
@@ -1127,6 +1142,13 @@ pub(crate) async fn hovercards<S: WebState>(
         .is_some_and(|names| !crate::revision_edit::str_list(names).is_empty())
     {
         return Err(PageError::Fallback("hovercards of object names"));
+    }
+    if viewer.is_anonymous() {
+        for class in VISITOR_APPLICATIONS {
+            if !harbormaster::can_use(state, &viewer, class).await? {
+                return Err(PageError::Fallback("logged out"));
+            }
+        }
     }
     viewer
         .require_application(state, system::search::APPLICATION)
