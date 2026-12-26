@@ -1605,3 +1605,12 @@ Relecture indépendante de `git diff b9acb3e7b2...wip/logged-out-6 -- rust/crate
 - **Écritures** : état d'affichage jamais écrit pour un visiteur (les trois appels d'enregistrement passent par `changed_view_state`) ; aucun cache de rendu ; la seule écriture est celle de `?view=old|new`, identique à PHP.
 - **Lien de connexion** : chemin de la requête, caractères restreints, `/`, `:` et `;` encodés dans `next` : aucune redirection ouverte ni injection.
 - **La différence du corpus Ajax** (844 / 102 / 1) : vraisemblablement « Show Older » de D9115, dont le commentaire à l'émoji stocké `?` dans la base de la copie est le problème de données connu.
+
+## Ajouts du 26 décembre, Harbormaster, troisième passe (`wip/harbormaster-tail-3`)
+
+Fichiers : `rust/crates/phab-web/src/harbormaster/{log,log_render,phabricator,mod}.rs`, `rust/crates/phab-web/src/router.rs`, `rust/nginx/rust-web.conf` ; corpus `parity/ajax/harbormaster-tail-3.json`, liste `page-compare.py --viewer-pages harbormaster-tail-3`, `scripts/seed-harbormaster-tail-3.py`.
+
+- **Page d'un journal avec un intervalle de lignes** (`/harbormaster/log/view/N/$A[-B]`, le lien de chaque numéro de ligne) : mêmes contrôles que la page sans intervalle (application, journal chargé avec le lecteur par `HarbormasterBuildLogQuery`, donc la politique de son build et de son buildable ; cible et build visibles, sinon PHP). L'intervalle n'est accepté que s'il a la forme de la route de PHP (`\d+(-\d+)?`, sinon 404) et n'est recopié que dans l'URI du rendu (`initialURI`, encodée en JSON comme le reste de la configuration du comportement). Visiteurs : comme la page sans intervalle depuis `wip/logged-out-6` (seul le 404 est à Rust ; toute page dessinée va à PHP, qui vérifie la politique du plan). Style moderne : PHP.
+- **Fragments de journal avec « Show More » et « Follow Log »** (Ajax de `/harbormaster/log/render/N/`) : les contrôles ne changent pas (session connectée, jeton CSRF, application, journal visible). Les métadonnées ajoutées ne contiennent que des positions dans le journal (octets, nombres de lignes) et un drapeau ; les ressources listées sont le paquet CSS des icônes, nommé par la carte Celerity comme pour les autres réponses Ajax. Une lecture au-delà de la fin du journal reste à PHP.
+
+Pas de question ouverte. Les étapes « Make HTTP Request » restent à PHP dans le worker (aucun client HTTP n'est donné à `HarbormasterTargetWorker`) : voir `FALLBACK_AUDIT.md` (« Harbormaster's tail 3 ») pour les raisons.

@@ -1276,6 +1276,37 @@ What stays PHP's, and why:
 
 Evidence: `parity/writes/harbormaster-tail-2.json` (admin, 14: duplicate artifact keys on a target, a sibling target, a later generation, markup; `queryautotargets` of a Git diff, of both keys on a failed buildable, with the autoplan there, without its unit step, with its build there, on a passed buildable which becomes building; a diff without revision of another author, a monogram and a run editing the revision left to PHP; an unknown key): 11 same, 3 left to PHP; `harbormaster-tail-2-alice.json` (3: alice initiating a build of admin's diff, her diff without revision, B2's diff with the autoplan): 3 same; `worker-parity.py --harbormaster` gained the start and restart of builds 1 and 2 with the revision in R1 (hg), R2 and R3 (git): 49 same; page-compare's `harbormaster-tail-2` list after `seed-harbormaster-tail-2.py` (PHP creates the autotargets of D1 and D9104 and sends their lint, unit and coverage results; the bot's results and URI artifacts on builds 1 and 2): 29 same as admin and as alice.
 
+## Harbormaster's tail 3: build logs, and what the worker leaves (`wip/harbormaster-tail-3`)
+
+From `rust-port` 8ef8b5adae (merged with 34b07900cb, `wip/logged-out-6`), on fresh copies of the dump. The dump's worker queue and archive still hold no Harbormaster task (only four `PhabricatorSearchWorker` tasks of files): which worker tasks real traffic queues comes from the code. Every diff Herald builds queues `HarbormasterBuildWorker` (Rust's), then one `HarbormasterTargetWorker` per target: Arcanist autotargets are Rust's; a "Make HTTP Request" step (Mozilla's way of starting its CI) is left to PHP, because `phab-worker` registers `TargetWorker::default()`, without an HTTP client; the bots' `harbormaster.sendmessage` then queues `HarbormasterBuildWorker` again (Rust's), and closed logs `HarbormasterLogWorker` (Rust's).
+
+`fallback-sweep.py --harbormaster` (alice, admin, emilio; the pages, the bots' reads in JSON and form encoding, their writes on 40 diffs, everything again):
+
+| Reason (requests left to PHP) | before (fab70, `rust-port`) | after (fab71, after `seed-harbormaster-tail-3.py`) |
+|---|---|---|
+| log views with a line range (nginx didn't route them: every line number of a log links there) | 24 | 0 |
+| step edit, add and delete pages without an ID (not routed: PHP's 404), plan edit pages (the sweep's reading of nginx's quoted regex; they are routed) | 29 | 29 |
+| log renderings, a live log's download and behavior dialogs asked as pages | 26 | 46 (logs 3 and 4 added) |
+| `queryautotargets` racing another for the new autoplan (census artefact) | 3 | 3 |
+| the plan creation form for non-creators, its `form/default/` edit action, a saved query name, the autoplan's page | 19 | 19 |
+| total | 101 of 7,925 | 97 of 7,997 |
+
+The sweep only sends GETs: what a log page's own script asks (`/harbormaster/log/render/N/` as Ajax posts) was checked with a corpus. Before this branch, a log's first fragment went to PHP as soon as the log had more lines than the view's head and tail (8 and 16: a "Show More" row), and a live log's always ("Follow Log").
+
+Ported:
+
+1. **Log pages with a line range** (`/harbormaster/log/view/N/$A[-B]`, `log.rs`, `phabricator.rs`): `setHighlightedLineRange()`, the behavior's `initialURI` the range's fragment (`getRenderURI()`), the rest of the page as without a range; nginx routes `\$N` and `\$N-M`; other segments are the route's 404. Visitors as on the page without a range (`wip/logged-out-6`: only the 404); the modern style's page with a range 421.
+2. **Log fragments with "Show More" and "Follow Log" rows** (`log_render.rs`): `renderExpandRow()` and `renderLiveRow()` in PHP's markup, the links' metadata in `javelin_metadata` in PHP's order (each link's before its icon's, the table's last), and the icons' CSS package in `javelin_resources` (`Resources::ajax_answer()`).
+
+Sites in `fallback-sites.py`: Harbormaster 201 → 203 (at 34b07900cb; 3,760 → 3,762 in all): "log fragments with expand or follow rows" went; "log views with a line range in the modern style", and the Ajax answer's own guards ("a Celerity map Rust can't read", "resources Rust can't find") came.
+
+What stays PHP's, and why:
+
+- **HTTP steps in the worker** (`HarbormasterTargetWorker` of "Make HTTP Request"): the engine plans them (`engine/http.rs`, `engine/target.rs`), but sending the request needs a client which answers as cURL does for `HTTPSFuture`: the `http.head` log lists the answer's headers with their names as the server wrote them, in order (`parseRawHTTPResponse()`), which `reqwest` (lower-cased header names) can't give; gzip bodies are decoded (`Accept-Encoding: gzip`), 100 Continue blocks dropped, cURL's error numbers logged for failures (DNS, TLS, timeouts: each must map to cURL's), and PHP's CA bundle and any `http_proxy` cURL honours decide which requests succeed. A request sent can't be taken back, so a guess is worse than PHP; a raw HTTP/1.1 client with these rules is the way to port it.
+- A live log's "Follow Log" poll past the log's end (PHP draws only the row again: a read Rust refuses), the standalone fragment page and behavior dialogs asked as pages (Rust's own interface; census artefacts), a live log's download dialog asked as a page, step pages without an ID (PHP's 404), the plan creation form for non-creators and its `form/default/` spelling (administrators' quick-create menu), `queryautotargets` losing the race for the new autoplan (once per install: Rust's transaction rolls back and PHP answers).
+
+Evidence: `parity/ajax/harbormaster-tail-3.json` (13 requests after `seed-harbormaster-tail-3.py`, which writes log 3, closed and finalized by the log worker, and log 4, live, through PHP's `HarbormasterBuildLog`): 12 same, 1 left to PHP (the poll past the end), as alice and as admin; page-compare's `harbormaster-tail-3` list (13 pages: line ranges of the dump's logs and of the new ones, a range wider than the log, line 0, an unknown log, build 1 and B1): RESULTS_PAGES.
+
 ## Herald's tail, second pass (`wip/herald-tail-2`)
 
 From `rust-port` 5c29cd389d. Real rules first, from the census `fallback-sweep.py --herald` now prints before it asks the pages (`rule_census()`: rules by adapter and type, the verdict of each enabled rule, the fields, conditions and actions they use and whether Rust has them): the dump still has 27 enabled rules, all of the revision adapter (22 global, 5 personal; H1 and H2 are Mozilla's, the rest parity seeds), no object, diff, commit or project rule, no webhook; 27 / 27 "Rust evaluates it", before and after. Transcripts: 723 (552 revisions, 163 projects, 5 commits, 3 rules).
