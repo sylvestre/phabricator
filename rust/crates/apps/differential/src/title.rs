@@ -607,9 +607,11 @@ pub fn file_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsup
             nonempty(new)?;
             pht(
                 "%s set the alternate text for %s to %s.",
-                &[author, object, Argument::Part(Part::Value(
-                    phab_core::php::string_cast(new).into_owned(),
-                ))],
+                &[
+                    author,
+                    object,
+                    Argument::Part(Part::Value(phab_core::php::string_cast(new).into_owned())),
+                ],
             )
         } else if !nonempty(new)? {
             pht(
@@ -1102,32 +1104,47 @@ mod tests {
         );
     }
 
-    fn text_of(title: &Title) -> String {
+    fn plain_text(title: &Title) -> String {
         title.to_text(|phid| phid.as_str().to_owned())
     }
 
     #[test]
     fn user_titles_are_php_s() {
         let user = "PHID-USER-dave";
-        let rename = of(user, "user.rename", json!("dave"), json!("dave2"), json!({}));
+        let rename = of(
+            user,
+            "user.rename",
+            json!("dave"),
+            json!("dave2"),
+            json!({}),
+        );
         let title = user_feed_title(&rename).unwrap().unwrap();
         assert_eq!(
-            text_of(&title),
+            plain_text(&title),
             "PHID-USER-alice renamed PHID-USER-dave from \"dave\" to \"dave2\"."
         );
         let promoted = of(user, "user.admin", json!(false), json!(true), json!({}));
         assert_eq!(
-            text_of(&user_feed_title(&promoted).unwrap().unwrap()),
+            plain_text(&user_feed_title(&promoted).unwrap().unwrap()),
             "PHID-USER-alice empowered PHID-USER-dave as an administrator."
         );
         let demoted = of(user, "user.admin", json!(true), json!(false), json!({}));
         assert_eq!(
-            text_of(&user_feed_title(&demoted).unwrap().unwrap()),
+            plain_text(&user_feed_title(&demoted).unwrap().unwrap()),
             "PHID-USER-alice defrocked PHID-USER-dave."
         );
         let odd = of(user, "user.rename", json!(1), json!("x"), json!({}));
         assert!(user_feed_title(&odd).is_err());
-        assert!(user_feed_title(&of(user, "user.disable", json!(false), json!(true), json!({}))).is_err());
+        assert!(
+            user_feed_title(&of(
+                user,
+                "user.disable",
+                json!(false),
+                json!(true),
+                json!({})
+            ))
+            .is_err()
+        );
         assert_eq!(
             object_feed_title(&Phid::new(user), &rename).unwrap(),
             Some(title)
@@ -1138,18 +1155,25 @@ mod tests {
     fn file_titles_are_php_s() {
         let file = "PHID-FILE-f";
         let titled = |kind: &str, old: Value, new: Value| {
-            file_feed_title(&of(file, kind, old, new, json!({}))).map(|title| title.map(|t| text_of(&t)))
+            file_feed_title(&of(file, kind, old, new, json!({})))
+                .map(|title| title.map(|t| plain_text(&t)))
         };
         assert_eq!(
-            titled("file:name", json!("a.png"), json!("b.png")).unwrap().unwrap(),
+            titled("file:name", json!("a.png"), json!("b.png"))
+                .unwrap()
+                .unwrap(),
             "PHID-USER-alice updated the name of PHID-FILE-f from \"\"a.png\"\" to \"\"b.png\"\"."
         );
         assert_eq!(
-            titled("file:alt", Value::Null, json!("A logo")).unwrap().unwrap(),
+            titled("file:alt", Value::Null, json!("A logo"))
+                .unwrap()
+                .unwrap(),
             "PHID-USER-alice set the alternate text for PHID-FILE-f to \"A logo\"."
         );
         assert_eq!(
-            titled("file:alt", json!("A logo"), Value::Null).unwrap().unwrap(),
+            titled("file:alt", json!("A logo"), Value::Null)
+                .unwrap()
+                .unwrap(),
             "PHID-USER-alice removed the alternate text for PHID-FILE-f (was \"A logo\")."
         );
         assert_eq!(
@@ -1157,11 +1181,15 @@ mod tests {
             "PHID-USER-alice changed the alternate text for PHID-FILE-f from \"a\" to \"b\"."
         );
         assert_eq!(
-            titled("file:delete", json!("active"), Value::Null).unwrap().unwrap(),
+            titled("file:delete", json!("active"), Value::Null)
+                .unwrap()
+                .unwrap(),
             "PHID-USER-alice deleted PHID-FILE-f."
         );
         assert_eq!(
-            titled("core:view-policy", json!("users"), json!("no-one")).unwrap().unwrap(),
+            titled("core:view-policy", json!("users"), json!("no-one"))
+                .unwrap()
+                .unwrap(),
             "PHID-USER-alice changed the visibility for PHID-FILE-f."
         );
         assert!(titled("file:alt", json!(1), json!("b")).is_err());

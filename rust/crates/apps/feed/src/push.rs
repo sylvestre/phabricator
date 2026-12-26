@@ -493,7 +493,10 @@ mod tests {
             json!({"edge:type": 61}),
         );
         assert_eq!(project_feed_visibility(&silenced), FeedVisibility::Hidden);
-        assert_eq!(feed::user_feed_visibility(&silenced), FeedVisibility::Visible);
+        assert_eq!(
+            feed::user_feed_visibility(&silenced),
+            FeedVisibility::Visible
+        );
         let name = transaction("project:name", json!("a"), json!("b"), json!({}));
         assert_eq!(project_feed_visibility(&name), FeedVisibility::Visible);
         let created = transaction(

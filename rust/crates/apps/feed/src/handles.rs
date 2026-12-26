@@ -113,6 +113,10 @@ pub async fn load_title_handles(
     load(database, config, viewer, phids, now).await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one block per type of handle, in the order PHP loads them"
+)]
 async fn load(
     database: &Database,
     config: &Config,

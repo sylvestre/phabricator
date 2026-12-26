@@ -142,15 +142,12 @@ async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), 
         .iter()
         .map(|row| rows::text(row, "primaryObjectPHID").map(Phid::new))
         .collect::<Result<_, _>>()?;
-    if objects
-        .iter()
-        .any(|phid| {
-            !matches!(
-                phid.phid_type(),
-                PhidType::REVISION | PhidType::USER | PhidType::FILE
-            )
-        })
-    {
+    if objects.iter().any(|phid| {
+        !matches!(
+            phid.phid_type(),
+            PhidType::REVISION | PhidType::USER | PhidType::FILE
+        )
+    }) {
         return Err(PageError::Fallback(
             "unread notifications about objects other than revisions, users and files",
         ));
@@ -451,7 +448,9 @@ async fn load_notifications<S: WebState>(
     let mut next = 0;
     'rounds: loop {
         let raw = PANEL_SIZE - count;
-        let round = keys.get(next..(next + raw).min(keys.len())).unwrap_or_default();
+        let round = keys
+            .get(next..(next + raw).min(keys.len()))
+            .unwrap_or_default();
         if round.len() < raw && !exhausted {
             return Err(PageError::Fallback("more than a page of notifications"));
         }

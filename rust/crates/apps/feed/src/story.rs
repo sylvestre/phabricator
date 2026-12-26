@@ -638,6 +638,10 @@ async fn existing_users(database: &Database, phids: &[Phid]) -> Result<Vec<Phid>
 }
 
 impl VisibleObjects {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one query per type of object, filtered as PHP's object queries filter them"
+    )]
     async fn load(
         database: &Database,
         config: &Config,
