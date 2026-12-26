@@ -4162,6 +4162,55 @@ async fn commit_lists_render_in_the_phabricator_style() {
     assert_eq!(response.status(), StatusCode::OK);
     let response = get(&test_db, "/diffusion/commit/query/abcdef/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // "Saved Queries" (`processEditRequest()`), under the "Commits" crumb.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/commit/query/edit/",
+        &[
+            "<title>Saved Queries</title>",
+            r#"<a href="/diffusion/commit/" class="phui-crumb-view"><span class="phui-crumb-name"> Commits</span> </a>"#,
+            r#"<a href="/diffusion/commit/query/edit/" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Saved Queries</span> </a>"#,
+            "Personal Saved Queries",
+            "Global Saved Queries",
+        ],
+    )
+    .await;
+    // "Advanced Search": the empty query, saved as PHP saves it, and its
+    // form without results; builtin queries' forms are PHP's.
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/diffusion/commit/query/advanced/",
+        &[
+            "<title>Query: Advanced Search</title>",
+            r#"<button type="submit" name="__submit__">Search</button>"#,
+        ],
+    )
+    .await;
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'PhabricatorCommitSearchEngine'",
+    )
+    .await;
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    let page = text(get(&test_db, "/diffusion/commit/query/advanced/", Some(ALICE)).await).await;
+    assert!(!page.contains("Save Query"), "{page}");
+    let response = get(
+        &test_db,
+        "/diffusion/commit/query/advanced/?query=all",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a builtin query"
+    );
     test_db.drop_databases().await;
 }
 
@@ -5277,10 +5326,21 @@ async fn identity_lists_render_in_the_phabricator_style() {
     for (path, reason) in [
         ("/diffusion/identity/?match=a", "a search query"),
         ("/diffusion/identity/query/nope/", "a saved search query"),
+        ("/diffusion/identity/query/edit/?x=1", "a search query"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    assert_page_contains(
+        &test_db,
+        "/diffusion/identity/query/edit/",
+        &[
+            "<title>Saved Queries</title>",
+            r#"<span class="phui-crumbs-action-name">Create Identity</span>"#,
+            "Personal Saved Queries",
+        ],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 
@@ -10235,6 +10295,31 @@ async fn all_lint_renders_in_both_styles() {
     .await;
     let response = get(&test_db, "/diffusion/lint/?owner%5B%5D=x", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "lint of another owner or code");
+    // A logged-out visitor of a public install (`DiffusionLintController`
+    // is public): their `null` PHID is the token of a handle which doesn't
+    // load, and finds no lint.
+    test_db
+        .execute(
+            "INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/diffusion/lint/", None).await;
+    assert_eq!(response.status(), StatusCode::OK, "{:?}", response.headers());
+    let body = String::from_utf8(
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    for expected in [
+        r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="owner[]" value="" />"#,
+        r#"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;},&quot;icons&quot;:{&quot;&quot;:null}"#,
+        r#"<tr class="no-data"><td colspan="7">No data available.</td></tr>"#,
+    ] {
+        assert!(body.contains(expected), "{expected}\n{body}");
+    }
     test_db.drop_databases().await;
 }
 

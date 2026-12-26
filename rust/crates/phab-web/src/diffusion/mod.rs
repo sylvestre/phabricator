@@ -1643,3 +1643,47 @@ fn bare_request(
         body: (method == axum::http::Method::POST).then(Bytes::new),
     }
 }
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn users_only_routes_as_php_matches_them() {
+        for (action, blob) in [
+            ("pathtree", ""),
+            ("pathtree", "master/dir/"),
+            ("uri", "view/1/"),
+            ("uri", "disable/0/"),
+            ("uri", "edit/"),
+            ("uri", "edit/12/"),
+            ("uri", "edit/nocreate/"),
+            ("uri", "edit/12/page/basics/"),
+            ("uri", "edit/form/default/page/basics/"),
+            ("edit", "activate/"),
+            ("edit", "update/"),
+        ] {
+            assert!(users_only_route(action, blob), "{action}/{blob}");
+        }
+        for (action, blob) in [
+            ("uri", "view/"),
+            ("uri", "view/x/"),
+            ("uri", "view/1"),
+            ("uri", "edit/12"),
+            ("uri", "edit/page/"),
+            ("uri", "edit/12/form/a/b/"),
+            ("uri", "edit/12/nocreate/page/x/"),
+            ("edit", "activate/x/"),
+            ("edit", ""),
+            ("browse", "master/"),
+            ("clone", ""),
+        ] {
+            assert!(!users_only_route(action, blob), "{action}/{blob}");
+        }
+        assert!(routed_identifier(Prefix::Diffusion, "VCT"));
+        assert!(routed_identifier(Prefix::Diffusion, "12"));
+        assert!(!routed_identifier(Prefix::Diffusion, "012"));
+        assert!(!routed_identifier(Prefix::Diffusion, "vct"));
+        assert!(routed_identifier(Prefix::Source, "vct"));
+    }
+}
