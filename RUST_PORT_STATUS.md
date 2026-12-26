@@ -9203,3 +9203,28 @@ has the tables.
   `parity/ajax/search-tail-3-typeaheads.json`, page-compare lists `search-tail-3` and
   `search-tail-3-anonymous`.
 - **Checks**: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1718 / 53 / 1 (1772; the 1 is `herald-actions`' known flaky "Herald tags D50 while the edit tags it too", 48 / 0 / 0 on a fresh fab67), web-writes 2666 / 120 / 0 (2786: search-tail-3-alice 16 / 5 / 0), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Public corpora on a fresh public copy: search-tail-3-anonymous 63 / 10 / 0, the others unchanged with 0 DIFFERENT; `ajax/search-tail-3-typeaheads.json` 58 / 0 / 0 as alice, admin and a visitor. Workspace tests with MySQL 2243 passed / 0 failed of 2243 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Differential, fourth pass: what the dump hides from the revision page)
+
+Branch `wip/differential-tail-4`, from `rust-port` 1a1bdad248, then `rust-port` b9acb3e7b2 merged
+(`wip/search-tail-3`); rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copies, release builds; alice, admin, emilio, valentin): `--differential`
+  1,380 of 34,545 before, 1,378 after (the census's changeset view options 1,190, `?reviewers=`
+  120, seeded diffs 44, others 24; the 2 gone were deadlocks between the census's own writes);
+  `--ajax` 32 (D9124's contexts); default 108, none of them revision pages; realdata: nothing of
+  Differential. The dump has none of what sends Mozilla's revision pages to PHP: merge conflict
+  statuses, preferences, flags, uplift forms, recent updates, many subscribers, drafts on
+  comparisons. `seed-differential-tail-4.py` (new) stores them.
+- **Ported** (the revision page, byte for byte): the merge conflict status row (its stylesheet
+  first, as PHP's controller requires it); the "Similar" tab (`loadOtherRevisions()`); comparisons
+  hiding files with the viewer's draft inline comments (void drafts dropped); the paths panel
+  shown (`nav-collapsed`, "History" selected); "Remove <color> Flag"; Mozilla's uplift request
+  form; more than eight subscribers ("View All N Subscribers") and subscribers who can't see the
+  revision ("No View Permission"). Fixed on the way: revision lists outside the search engine
+  (Diffusion's "Recent Open Revisions", people profiles) showed merge conflicts PHP doesn't.
+- **Left to PHP**: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's changeset
+  view options; D9124's contexts; project subscribers, flags of unknown colors, unusual uplift
+  values; single-user view policies.
+- New: `seed-differential-tail-4.py`, page-compare's `differential-tail-4` list (23 pages).
+CHECKS_PLACEHOLDER

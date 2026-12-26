@@ -1578,3 +1578,17 @@ Relecture indépendante de `git diff 17878ea6d9...wip/search-tail-3 -- rust/crat
 - **Sources de saisie** : sources existantes filtrées ; `tagged(...)` n'enveloppe que les projets visibles ; saisies avec `(` à PHP ; la route nginx reste ancrée, avec seulement des classes que Rust sert déjà.
 - **Écritures** : aucune autre que la requête enregistrée, que PHP écrit aussi.
 - **Incohérence sans exposition** : les listes d'abonnés servent les visiteurs aussi dans le style moderne, alors que les dialogues de politique et de transactions les limitent au style Phabricator.
+
+## Ajouts du 26 décembre, Differential, quatrième passe (`wip/differential-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/revision_view/{mod,contents,versus}.rs`, `rust/crates/phab-web/src/{changeset_inlines,revision_list,celerity}.rs` ; script `seed-differential-tail-4.py`, liste `differential-tail-4` de `page-compare.py`. Aucune écriture nouvelle : uniquement des pages de révision que Rust renvoyait à PHP.
+
+- **Statut de conflit de fusion** (`DifferentialMergeConflictStatusField`) : le calcul reste `merge_conflict::property_view()`, qui masquait déjà la raison quand le lecteur ne voit pas la pile vérifiée (révision de base chargée avec la politique du lecteur) ; Rust ne fait que dessiner la ligne. La révision elle-même est déjà chargée avec le lecteur.
+- **Onglet « Similar »** (`loadOtherRevisions()`) : chemins du diff affiché (déjà visible), révisions ouvertes du même dépôt chargées par pages de 100 et filtrées avec la politique du lecteur page par page (`visible_revisions`), comme la requête de PHP ; une révision cachée n'apparaît pas et ne compte pas dans les dix.
+- **Brouillons de commentaires en ligne sur les comparaisons** : uniquement les brouillons du lecteur (`changeset_inlines::query_revision()`, la requête des commentaires en ligne avec le lecteur), les brouillons vides retirés comme `isVoidComment()`.
+- **Drapeaux** : uniquement le drapeau du lecteur (`ownerPHID` = lecteur) sur cette révision ; couleurs inconnues à PHP.
+- **Formulaire de demande d'uplift** : le texte stocké de la révision (déjà visible) passe par le moteur remarkup avec le lecteur ; valeurs JSON que PHP ne lirait pas pareil à PHP.
+- **Panneau des abonnés** (plus de huit, « View All N Subscribers », et « No View Permission ») : l'exil est le filtre de politique de la révision avec chaque abonné comme lecteur (`user.viewer()`, comme `loadHandleViewCapabilities()` et les mentions exilées de `wip/differential-tail-3`) ; c'est l'oracle que PHP montre déjà à quiconque voit la révision. Abonnés autres que des utilisateurs (projets) et plus de 100 : PHP.
+- **Panneau des chemins** (réglage `nav-collapsed` du lecteur) : réglage du lecteur seulement, aucune donnée nouvelle.
+
+Pas de question ouverte.
