@@ -1557,3 +1557,14 @@ Relecture indépendante de `git diff db0b997da1...wip/diffusion-tail-2 -- rust/c
 - **Explications de politique des commits** : 404 sans Diffusion ; commit caché à PHP, inexistant 404 : le même oracle que PHP ; texte de PHP ; espaces à PHP.
 - **Nouvelles sources de saisie** : mêmes composants que PHP (aucun paquet Owners), sources existantes avec leur filtrage, chacune omise sans son application ; la route nginx n'ajoute que les trois classes, ancrée.
 - **Écritures et git** : rien d'écrit ; aucune nouvelle commande git avec des arguments du visiteur.
+
+## Ajouts du 26 décembre, recherche, abonnements et politiques, troisième passe (`wip/search-tail-3`)
+
+Fichiers : `rust/crates/phab-web/src/system/{search,fulltext,policy}.rs`, `rust/crates/phab-web/src/{hovercard,datasource,subscriptions}.rs`, `rust/nginx/rust-web.conf` (sources de saisie des formulaires de recherche) ; corpus `parity/web-writes/search-tail-3-alice.json`, `parity/web-writes-public/search-tail-3-anonymous.json`, `parity/ajax/search-tail-3-typeaheads.json`.
+
+- **`GET /search/?query=`** (hors sauts) : la requête enregistrée est celle de `buildSavedQueryFromRequest()` (`query` et six listes vides), clé `digestForIndex(classe . serialize(paramètres))` comme PHP ; les requêtes enregistrées n'ont pas de propriétaire et sont globales par clé chez PHP : Rust insère et ignore une clé existante (jamais d'écrasement, jamais la requête d'un autre). Les résultats passent par le même filtrage que `/search/query/<clé>/` (politique de chaque objet, application de chaque type). Tout ce qui n'est pas porté (autres paramètres, recherches qui pourraient être des sauts, caractères de contrôle que PHP réécrit, style moderne, installation en lecture seule) renvoie à PHP avant d'écrire, donc une seule écriture au rejeu. Pas de CSRF chez PHP pour ce GET : idem.
+- **Visiteurs d'installations publiques** (cartes de survol, résultats des sources de saisie, dialogues de politique des objets en page et en requête de workflow, listes d'abonnés, pages de poignées) : le lecteur est le visiteur anonyme (`PublicPostViewer` : POST anonyme accepté parce que ces contrôleurs ne lisent rien d'autre et n'écrivent rien ; `AphrontWriteGuard` ne demande pas de CSRF sans écriture). Installations privées : PHP (« logged out »). Les objets cachés au visiteur, les fichiers qu'il ne voit pas et les politiques personnalisées restent à PHP ; aucune page ne nomme un objet caché (même chargeurs et mêmes contrôles qu'avec un utilisateur).
+- **Nouvelles sources de saisie** (propriétaires avec `none()`/`anyone()`, états de révision avec `open()`/`closed()`, dépôts avec `tagged(...)`) : mêmes composantes que PHP, chacune omise sans son application ; personnes, projets et dépôts par les chargeurs existants (visibles du lecteur) ; les états sont une liste fixe. La route nginx n'ajoute que des classes nommées, ancrée ; rien n'est écrit.
+
+Pas de question ouverte.
+
