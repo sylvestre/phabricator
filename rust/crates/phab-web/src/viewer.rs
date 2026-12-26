@@ -165,10 +165,13 @@ impl<S: WebState> FromRequestParts<Arc<S>> for PublicPostViewer {
 
 /// The viewer of a page PHP shows only to logged-in users
 /// (`shouldAllowPublic()` false): a logged-out visitor of a public install
-/// (a `GET` or `HEAD`) gets the login page `willBeginExecution()`
-/// delegates to before anything else ([`PageError::LoginRequired`]), as
-/// [`WebUser::require_login()`] gives it; every other logged-out request
-/// goes to PHP, as with [`WebUser`]. The handler only ever sees users.
+/// gets what `willBeginExecution()` delegates to before anything else
+/// ([`PageError::LoginRequired`]), as [`WebUser::require_login()`] gives
+/// it, whatever the method: the login page for a `GET` or `HEAD`, the
+/// "Login Required" dialog for an Ajax request
+/// ([`crate::login::ajax_login_required()`]); PHP answers the
+/// other logged-out requests (form posts), as with [`WebUser`]. The
+/// handler only ever sees users.
 #[derive(Debug, Clone)]
 pub struct UsersOnly(pub WebUser);
 
@@ -176,7 +179,9 @@ impl<S: WebState> FromRequestParts<Arc<S>> for UsersOnly {
     type Rejection = PageError;
 
     async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, PageError> {
-        let viewer = WebUser::public_from_parts(state.as_ref(), parts).await?;
+        // A visitor's post reaches `require_login()` too: the handler
+        // never runs for them.
+        let viewer = WebUser::public_from_parts_with(state.as_ref(), parts, true).await?;
         viewer.require_login()?;
         Ok(Self(viewer))
     }
@@ -255,6 +260,16 @@ impl WebUser {
         pending: Option<&PendingAnonymousSession>,
     ) -> Result<Self, PageError> {
         Self::public_from_with(state, (method, uri, headers), pending, false).await
+    }
+
+    /// [`Self::public_from()`] for a visitor's posts too: the answers
+    /// which don't depend on the method (the "Login Required" dialog).
+    pub(crate) async fn public_posting_from<S: WebState>(
+        state: &S,
+        (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),
+        pending: Option<&PendingAnonymousSession>,
+    ) -> Result<Self, PageError> {
+        Self::public_from_with(state, (method, uri, headers), pending, true).await
     }
 
     /// [`Self::public_from()`], for a visitor's posts too when `posts`.

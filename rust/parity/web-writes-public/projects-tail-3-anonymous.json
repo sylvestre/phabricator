@@ -1,0 +1,663 @@
+[
+ {
+  "name": "visitor: join dialog workflow of project 2 (Login Required)",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: leave dialog workflow of project 2 (Login Required)",
+  "path": "/project/update/2/leave/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: watch dialog workflow of project 2 (Login Required)",
+  "path": "/project/watch/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: unwatch dialog workflow of project 2 (Login Required)",
+  "path": "/project/unwatch/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: silence dialog workflow of project 2 (Login Required)",
+  "path": "/project/silence/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: archive dialog workflow of project 2 (Login Required)",
+  "path": "/project/archive/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: add members dialog workflow of project 2 (Login Required)",
+  "path": "/project/members/2/add/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: subproject warning dialog workflow of project 2 (Login Required)",
+  "path": "/project/warning/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: edit dialog workflow of project 2 (Login Required)",
+  "path": "/project/edit/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: picture dialog workflow of project 2 (Login Required)",
+  "path": "/project/picture/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: join dialog workflow of project 6 (Login Required)",
+  "path": "/project/update/6/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: leave dialog workflow of project 6 (Login Required)",
+  "path": "/project/update/6/leave/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: watch dialog workflow of project 6 (Login Required)",
+  "path": "/project/watch/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: unwatch dialog workflow of project 6 (Login Required)",
+  "path": "/project/unwatch/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: silence dialog workflow of project 6 (Login Required)",
+  "path": "/project/silence/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: archive dialog workflow of project 6 (Login Required)",
+  "path": "/project/archive/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: add members dialog workflow of project 6 (Login Required)",
+  "path": "/project/members/6/add/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: subproject warning dialog workflow of project 6 (Login Required)",
+  "path": "/project/warning/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: edit dialog workflow of project 6 (Login Required)",
+  "path": "/project/edit/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: picture dialog workflow of project 6 (Login Required)",
+  "path": "/project/picture/6/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: join dialog workflow without the via header",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: join dialog workflow of a project the visitor can't see",
+  "path": "/project/update/3/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: join dialog workflow of a project which doesn't exist",
+  "path": "/project/update/99999/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: watch dialog workflow from a page with a query string",
+  "path": "/project/watch/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/query/all/?order=name&x=a b#frag"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: remove member dialog workflow",
+  "path": "/project/members/2/remove/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "phid": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/members/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: remove watcher dialog workflow",
+  "path": "/project/watchers/6/remove/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "phid": "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/members/6/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: lock dialog workflow (policy exception, Login Required)",
+  "path": "/project/lock/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/members/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: Log In on the Login Required dialog of the join workflow",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: Log In on the Login Required dialog of a removal (the query string kept)",
+  "path": "/project/members/2/remove/?phid=PHID-USER-p2ejxxxls4jnndhjs4qb",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/members/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: Log In on the lock dialog's Login Required",
+  "path": "/project/lock/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/members/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: a dialog form post without __dialog__ (the dialog again)",
+  "path": "/project/silence/2/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: Log In with an invalid CSRF token (PHP's exception)",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1",
+   "__csrf__": "B@invalid"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ]
+ },
+ {
+  "name": "visitor: a workflow with the restricted code parameter",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "code": "x"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor without a session: join dialog workflow",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ]
+ },
+ {
+  "name": "visitor: join form post without Ajax (the login page)",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "csrf_page": "/project/"
+ },
+ {
+  "name": "visitor: the lock page (the login page, no next URI)",
+  "path": "/project/lock/2/",
+  "fields": {},
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a removal dialog's page with its query string (the login page)",
+  "path": "/project/members/2/remove/",
+  "fields": {
+   "phid": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a removal dialog's page with an unusual query string (PHP's)",
+  "path": "/project/members/2/remove/",
+  "fields": {
+   "phid": "PHID USER"
+  },
+  "cookies": "phsid=A/parityprojectstail3visitor",
+  "method": "GET"
+ }
+]
