@@ -1403,13 +1403,17 @@ pub(crate) async fn render<S: WebState>(
     if changesets.len() + comparison.hidden > 100 {
         return Err(PageError::Fallback("large diffs"));
     }
+    // `loadOtherRevisions()`: the "Similar" tab.
+    let mut similar = None;
     let repository_view = match &repository {
         Some(repository) => {
             // The controller's `$repository` is the revision's by now
             // (whatever the diff's): the other revisions and the paths in
             // Diffusion follow it.
-            if other_revisions(state, &revision, repository, &target, changesets).await? {
-                return Err(PageError::Fallback("other revisions affecting the files"));
+            let others =
+                other_revisions(state, viewer, &revision, repository, &target, changesets).await?;
+            if !others.is_empty() {
+                similar = Some(crate::revision_list::RevisionList::load(state, viewer, others).await?);
             }
             Some(contents::RepositoryView::new(
                 state.config(),
@@ -1860,6 +1864,7 @@ pub(crate) async fn render<S: WebState>(
             extra_tabs(
                 local_commits.as_ref(),
                 stack.as_ref().zip(stack_traces.as_deref()),
+                similar.as_ref(),
                 (&handles, &chrome),
             ),
         ) {
@@ -2394,16 +2399,17 @@ async fn load_repository<S: WebState>(
     Ok((repository, handle))
 }
 
-/// `loadOtherRevisions()`: whether other open revisions of the repository,
-/// updated in the last 30 days, affect the files of the diff shown (PHP
-/// lists them in a box, left to it).
+/// `loadOtherRevisions()`: the other open revisions of the repository,
+/// updated in the last 30 days, which affect the files of the diff shown,
+/// as the viewer sees them (the "Similar" tab).
 async fn other_revisions<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     revision: &Revision,
     (repository, _): &(Repository, Handle),
     target: &DiffRow,
     changesets: &[phab_diff::Changeset],
-) -> Result<bool, PageError> {
+) -> Result<Vec<Revision>, PageError> {
     let database = state.database();
     let base = target.source_control_path.as_deref().unwrap_or("/");
     let mut hashes: Vec<String> = Vec::new();
@@ -2424,7 +2430,24 @@ async fn other_revisions<S: WebState>(
         hashes.push(hex::encode(Md5::digest(normal.as_bytes())));
     }
     if hashes.is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
+    }
+    // `loadPathIDs()`: without any, the query is empty.
+    let sql = format!(
+        "SELECT id FROM {} WHERE pathHash IN ({})",
+        database.table("repository", "repository_path"),
+        phab_db::placeholders(hashes.len()),
+    );
+    let path_ids: Vec<i64> =
+        phab_db::bind_all(phab_db::sqlx::query(&sql), hashes.iter().map(String::as_str))
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .iter()
+            .map(|row| rows::int(row, "id"))
+            .collect::<Result<_, _>>()?;
+    if path_ids.is_empty() {
+        return Ok(Vec::new());
     }
     let open = [
         "needs-review",
@@ -2433,31 +2456,67 @@ async fn other_revisions<S: WebState>(
         "accepted",
         "draft",
     ];
+    // `withIsOpen()`, `withUpdatedEpochBetween()` (30 days), the
+    // repository, `ORDER_MODIFIED` (updated, then ID, latest first), grouped
+    // by revision; the first ten the viewer sees, page by page as the
+    // policy-aware query loads them.
     let sql = format!(
-        "SELECT 1 FROM {} r JOIN {} paths ON paths.revisionID = r.id \
-         WHERE paths.pathID IN (SELECT id FROM {} WHERE pathHash IN ({})) \
-           AND paths.repositoryID = ? AND r.repositoryPHID = ? AND r.id != ? \
-           AND r.status IN ({}) AND r.dateModified >= ? LIMIT 1",
+        "SELECT r.id FROM {} r JOIN {} paths ON paths.revisionID = r.id \
+         WHERE paths.pathID IN ({}) AND paths.repositoryID = ? AND r.repositoryPHID = ? \
+           AND r.status IN ({}) AND r.dateModified >= ? \
+         GROUP BY r.id ORDER BY r.dateModified DESC, r.id DESC LIMIT ? OFFSET ?",
         database.table("differential", "differential_revision"),
         database.table("differential", "differential_affectedpath"),
-        database.table("repository", "repository_path"),
-        phab_db::placeholders(hashes.len()),
+        phab_db::placeholders(path_ids.len()),
         phab_db::placeholders(open.len()),
     );
-    let mut query = phab_db::bind_all(
-        phab_db::sqlx::query(&sql),
-        hashes.iter().map(String::as_str),
-    )
-    .bind(repository.id)
-    .bind(repository.phid.as_str())
-    .bind(revision.id);
-    query = phab_db::bind_all(query, open.iter().copied());
-    let found = query
-        .bind(state.now() - 30 * 86_400)
-        .fetch_optional(database.pool())
+    const LIMIT: usize = 10;
+    const PAGE: i64 = 100;
+    let recent = state.now() - 30 * 86_400;
+    let mut found: Vec<Revision> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let query = phab_db::bind_all(phab_db::sqlx::query(&sql), path_ids.iter().copied())
+            .bind(repository.id)
+            .bind(repository.phid.as_str());
+        let ids: Vec<i64> = phab_db::bind_all(query, open.iter().copied())
+            .bind(recent)
+            .bind(PAGE)
+            .bind(offset)
+            .fetch_all(database.pool())
+            .await
+            .map_err(DbError::from)?
+            .iter()
+            .map(|row| rows::int(row, "id"))
+            .collect::<Result<_, _>>()?;
+        let count = ids.len();
+        let loaded = phab_app_differential::storage::load_revisions_by_id(database, &ids).await?;
+        let visible = phab_app_differential::storage::visible_revisions(
+            database,
+            state.config(),
+            &viewer.user.viewer(),
+            loaded,
+            state.now(),
+        )
         .await
-        .map_err(DbError::from)?;
-    Ok(found.is_some())
+        .map_err(internal)?;
+        // In the page's order.
+        for id in ids {
+            if found.len() == LIMIT {
+                break;
+            }
+            if let Some(visible) = visible.iter().find(|visible| visible.id == id) {
+                found.push(visible.clone());
+            }
+        }
+        if found.len() == LIMIT || i64::try_from(count).unwrap_or(0) < PAGE {
+            break;
+        }
+        offset += PAGE;
+    }
+    // Strip out *this* revision.
+    found.retain(|other| other.id != revision.id);
+    Ok(found)
 }
 
 /// A tab of the diff detail box: a diff's repository and branch.
@@ -3011,6 +3070,7 @@ fn curtain(
 fn extra_tabs<'a>(
     local_commits: Option<&'a crate::local_commits::LocalCommits>,
     stack: Option<(&'a stack::Stack, &'a [String])>,
+    similar: Option<&'a crate::revision_list::RevisionList>,
     (handles, chrome): (&'a Handles, &'a Chrome),
 ) -> Vec<contents::ExtraTab<'a>> {
     let mut tabs = vec![contents::ExtraTab {
@@ -3028,6 +3088,15 @@ fn extra_tabs<'a>(
             name,
             color,
             content: Box::new(move |resources| stack.table(resources, handles, traces)),
+        });
+    }
+    // `renderOtherRevisions()`: the list without a box (its header unused).
+    if let Some(similar) = similar {
+        tabs.push(contents::ExtraTab {
+            key: "similar",
+            name: "Similar".to_owned(),
+            color: None,
+            content: Box::new(move |resources| Ok(similar.render(resources, chrome))),
         });
     }
     tabs

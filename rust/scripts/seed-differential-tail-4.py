@@ -31,6 +31,15 @@ a draft on a hidden file of the last diff and one on a hidden file of the
 first (both shown again), a void draft (empty: the file stays hidden) and
 an empty draft she is editing whose versioned draft has text (not void:
 shown again).
+
+Then "Similar" (`loadOtherRevisions()`): the development revisions have no
+recent update, and the real ones no repository, so no page shows the tab.
+D1 to D7, D52 to D54 and D9101 to D9111 are put in Parity Git, affecting
+`/README` (`differential_affectedpath`), updated in the last hours in a
+known order (D9102 and D9103 at the same second: the ID decides), D7 40
+days ago (too old), D6 abandoned (closed), D53 visible to admin alone (and
+to alice, its author; D4's policy hides it from alice), D54 a draft: each revision's
+page lists the first ten the viewer sees, then strips itself. Run it last.
 """
 
 import json
@@ -160,6 +169,34 @@ def drafts_sql():
     return sql
 
 
+ADMIN = "PHID-USER-p2ejxxxls4jnndhjs4qb"
+REPOSITORY = "PHID-REPO-paritygit000000"
+# Revision ID: hours since its last update.
+SIMILAR = {9111: 1, 9104: 2, 9103: 3, 9102: 3, 53: 3.5, 9101: 4, 1: 5, 2: 6, 3: 7, 4: 8,
+           5: 9, 6: 10, 7: 40 * 24, 52: 12, 54: 14}
+
+
+def similar_sql():
+    ids = ",".join(str(revision) for revision in SIMILAR)
+    sql = ("INSERT IGNORE INTO phabricator_repository.repository_path (path, pathHash) "
+           "VALUES ('/README', MD5('/README'));\n"
+           "SELECT id INTO @readme FROM phabricator_repository.repository_path "
+           "WHERE pathHash = MD5('/README');\n"
+           "SELECT id INTO @repository FROM phabricator_repository.repository "
+           f"WHERE phid = {quote(REPOSITORY)};\n"
+           "DELETE FROM phabricator_differential.differential_affectedpath "
+           f"WHERE pathID = @readme AND revisionID IN ({ids});\n")
+    for revision, hours in SIMILAR.items():
+        sql += ("INSERT INTO phabricator_differential.differential_affectedpath "
+                f"(repositoryID, pathID, revisionID) VALUES (@repository, @readme, {revision});\n"
+                "UPDATE phabricator_differential.differential_revision SET repositoryPHID = "
+                f"{quote(REPOSITORY)}, dateModified = UNIX_TIMESTAMP() - {int(hours * 3600)} "
+                f"WHERE id = {revision};\n")
+    sql += ("UPDATE phabricator_differential.differential_revision SET viewPolicy = "
+            f"{quote(ADMIN)} WHERE id = 53;\n")
+    return sql
+
+
 def main():
     rows = ",\n".join(
         f"({quote(phid)}, {quote(INDEX)}, {quote(json.dumps(value, separators=(',', ':')))})"
@@ -168,10 +205,11 @@ def main():
            "(objectPHID, fieldIndex, fieldValue) VALUES\n" + rows +
            "\nON DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue);\n")
     sql += drafts_sql()
+    sql += similar_sql()
     subprocess.run(["docker", "exec", "-i", DB, "mysql", "-uroot", "-ppassword"],
                    input=sql, capture_output=True, text=True, check=True)
     print(f"{len(STATUSES)} merge conflict statuses and {len(DRAFTS)} draft inline "
-          "comments stored")
+          "comments stored, the \"Similar\" revisions set")
 
 
 if __name__ == "__main__":
