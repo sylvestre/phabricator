@@ -821,6 +821,33 @@ What stays PHP's, and why:
 - Project custom fields other than the description (none on Mozilla's install), Harbormaster story titles (`wip/harbormaster-tail-2`'s area).
 - `/feed/transactions/` (no page links it; it merges every application's transactions, whose titles Rust has for few types): not ported. This fork has no `/notification/individual/` (Aphlict was removed).
 
+## Feed and notifications 3 (`wip/feed-tail-3`)
+
+From `rust-port` b8ec64e489 (then 61fbe8d5cc, `wip/differential-tail-4` merged), on fresh copies of the dump. The dump's feed holds stories about revisions, commits, projects and applications only, and every census write (`--people`, `--files`, `--search-actions`, `--projects`, `--differential`, `--harbormaster`, `--herald`) adds more of the same: after all of them `--feed` asks 3,099 URLs (12,396 requests) and 53 fall back (201: `feed.for_email` without `lando.url` 42, the `html` views 4, cursors on hidden stories 4, project tokens the viewer can't see 3); `--dashboards` 0 of 192. Profile edits write no user transactions. Two everyday actions do write stories Rust couldn't load, through PHP's forms:
+
+- an administrator renaming, empowering or defrocking a user (`/people/rename/`, `/people/empower/`): a USER story, which every feed shows; `/`, `/home/`, `/feed/`, `/feed/query/all/`, the story pages, the profiles' feeds and `feed.query` went to PHP for everyone ("feed stories Rust can't load", "feed story about objects other than revisions, commits, projects and applications"; 22 URLs per viewer with one rename);
+- a user editing a file from its form (name, alternate text, visibility, subscribers): a FILE story, and notifications for the file's subscribers; once the file is hidden, those notifications are ones PHP discards.
+
+Ported:
+
+1. **User stories** (`title::user_feed_title`, `feed::user_feed_visibility`, shared with the publisher): "renamed %s from %s to %s.", "empowered %s as an administrator.", "defrocked %s."; approvals, disabling and test notifications hidden as `PhabricatorUserTransaction` hides them; the People icon. Renames whose old value isn't a string stay PHP's; test notifications (`notify`, shown in notifications only) too.
+2. **File stories** (`title::file_feed_title`): names (the quotes are `pht()`'s format text, left raw by PHP: `Part::Literal`), alternate texts (set, changed, removed, with `phutil_nonempty_string()`), deletion, visibility, subscribers, comments; file handles (`F<id>: <name>`, "Restricted File"); the Files icon. Files shown only through what they are attached to, and thumbnails (whose visibility is their original's), stay PHP's.
+3. **In every reader**: `/`, `/home/`, `/feed/` and its queries, story pages, profiles' and project feeds, the notification menu (`/notification/panel/`), `/notification/` and its queries, `feed.query`'s `data` and `text` views.
+4. **Notification lists' rounds** (bug): `PhabricatorNotificationQuery::willFilterPage()` returns a list, so `PhabricatorPolicyAwareQuery::execute()` stores a later round's results at the positions of the earlier ones: with a hidden story in the first round, PHP shows fewer notifications than it found. The pager keeps that behaviour for notifications (`RESULTS_BY_POSITION`) and the menu replays PHP's rounds; a round past 100 rows goes to PHP.
+5. **Home page** (bug found by the comparison): the empty "No revisions found." list initializes its tooltips when PHP renders it, before the feed panel (the behaviours' order in the page).
+
+Census after, on a fresh copy with `--files`, a rename, a promotion and two file edits made through PHP: `--feed --unread 15` asks 942 URLs (3,768 requests) and 19 fall back (73: `feed.for_email` without `lando.url` 10 and stories about users 2 there, the `html` views 4, project tokens 3); the rename and file stories send nothing else to PHP. Sites (`fallback-sites.py`, "Feed and notifications"): 166 → 174, the new guards being the cases above that stay PHP's (attachments, thumbnails, phantom user and file notifications, test notifications, an overheated notification query).
+
+Evidence: `parity/web-writes/feed-tail-3-alice.json` (45 scenarios: 41 same, 4 left to PHP) and `feed-tail-3.json` (admin, 34: 31 same, 3 left to PHP): `/feed/`, `/`, story pages and `?userPHIDs=` after each user and file story, a file alice can't see, a file shown through an attachment, a thumbnail, the menu and `/notification/` with file and user notifications read and unread, a phantom one, a hidden revision among the newest notifications; `parity/writes/feed-tail-3-text-alice.json` (34 `feed.query` calls, `text` and `data`: 29 same, 5 left to PHP); page-compare `feed-tail-3` (13 pages after `seed-feed-tail-3.py`), as alice and admin: all same.
+
+Checks (release build of 50f48ee4f5, `rust-port` 84c3b6bd0f merged: `wip/harbormaster-tail-3`): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1748 / 58 / 0 (1806), web-writes 2738 / 127 / 0 (2865), verdicts == scenarios once `merge-checks`, whose run stopped on a failed request to the copy after 5 of 8 scenarios, was rerun on a fresh copy (8 / 0 / 0). page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 485 / 31 / 4, then `seed-feed-tail-3.py` and `feed-tail-3` 13 / 0 / 0 as alice and as admin; on a fresh copy after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 486 ok / 0 other, fmt and clippy clean.
+
+What stays PHP's, and why:
+
+- `feed.for_email` (a pending decision; its user stories too), the `html` views, project tokens the viewer can't see, cursors on hidden stories: as before.
+- Files visible only through their attachments and thumbnails (PHP's file query loads the objects and originals; no such story on the install), renames with a non-string value, test notifications (`notify`, sent from `/people/manage/` by administrators), phantom notifications (PHP deletes them when it reads).
+- `FeedPublisherHTTPWorker`: queued only with `feed.http-hooks`, which Mozilla's install leaves empty; not ported. This fork has no notification aggregation worker (Aphlict was removed).
+
 ## Projects' tail: what users do on projects (`wip/projects-tail`)
 
 From `rust-port` 5c8997635b. The 125 project sites are guards; what decides is what the real projects make users reach. The dump holds 38 projects (Mozilla's review groups, `secure-revision` and four BMO security groups): no subproject, milestone, space, subtype, custom field, workboard or project picture, icons `project` and `group`, colors `blue` and `red`, three projects visible only to `secure-revision`'s members, timelines with their creation, policies, icons, colors, members and descriptions only. So the "subprojects and milestones", "subtypes", "spaces" and "custom fields" guards are never reached by real data, and Mozilla's install doesn't use workboards (the fork removed them).
@@ -1670,6 +1697,38 @@ What stays PHP's, and why: `?reviewers=<username>` (PHP evaluates the token agai
 Evidence: `seed-differential-tail-4.py` (merge conflict statuses on D1, D9101 to D9104, D9111 and D51; alice's drafts on D9114; recent updates and `/README` paths for the "Similar" tab; alice's `nav-collapsed`; flags of alice and admin; uplift forms on D9103, D9111 and D2; twelve subscribers on D9103, five more on D1, admin on the secure D51) and page-compare's `differential-tail-4` list.
 
 **Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
+
+## Herald's tail 3: the test console, other adapters' forms, transcripts (`wip/herald-tail-3`)
+
+From `rust-port` 6e7bbaeb86 (`fabrique-20261226.5`), merged with 84c3b6bd0f (`wip/harbormaster-tail-3`). Real rules first (`fallback-sweep.py --herald`'s census): still 27 enabled rules, all of the revision adapter (22 global, 5 personal), 27 / 27 evaluated by Rust; no rule of another adapter, no webhook. What real Herald traffic still sent to PHP was therefore not rule evaluation, in editors or workers, but Herald's own pages: the test console about anything but a revision, the rule editor's creation forms of the other adapters and their dialogs, and the transaction views of transcripts.
+
+`--herald` on fresh copies of `cebu-20261216.sql` (alice, admin, emilio, valentin; 13,158 requests):
+
+| Reason (requests left to PHP) | before (fab70) | after (fresh fab71) |
+|---|---|---|
+| objects other than revisions (test console: projects 304, rules 40, commits 16) | 360 | 16 (commits: "names of objects Rust doesn't look up") |
+| a Herald rule of an adapter not ported (new rule forms of the other adapters) | 44 | 0 |
+| transaction titles Rust can't render (transcripts' transaction views: `differential.revision.void`) | 44 | 0 |
+| a page without its Phabricator style (dialogs of rule types an adapter doesn't support) | 28 | 0 |
+| an object Herald rule (`/herald/edit/?content_type=commit&rule_type=object`: PHP's exception, no target) | 4 | 4 |
+| policy exceptions Rust doesn't explain (a global rule's form for users who can't manage them) | 3 | 0 |
+| an action the Herald adapter doesn't have (H21, a parity seed: a self action on a global rule) | 1 | 1 |
+| total | 484 | 21 |
+
+A second run on the same copy (17,718 requests: the first run's test console and rule saves wrote 1,040 transcripts) leaves 53: the same 21, and the transaction views of the 8 rule dry runs whose rules have transactions (H1, H2: rule transaction titles in transcripts aren't ported). Before the empty-list fix below, the 88 transaction views of the transcripts of the rules the census saves unchanged fell back too.
+
+Ported:
+
+1. **The test console about objects no adapter tests** (`herald/test_console.rs`, Phabricator style): projects, users, repositories, files, buildables and panels, named as `PhabricatorObjectQuery::withNames()` reads them (`datasource::named_phid()`, the monogram datasource's resolver, with visibility), get PHP's "There are no available Herald events for this object." and a lone cancel button (`AphrontFormSubmitControl` without value draws no submit button: `SubmitCancelText` now follows it), whatever event is posted; no write.
+2. **The test console about Herald rules** (`HeraldRuleAdapter`): the event form ("Herald Rules") and the dry run (`phab_app_herald::editor::rule_dry_run()`): with no enabled rule about rules, the transcript PHP writes (`dryRun` 1, the rule's monogram, the newest group of its public transactions without Herald's, no field, no rule, no effect, no saved header) and the redirect to it. Any enabled rule about rules, transactions which aren't public and unusual groups go to PHP before anything is written.
+3. **New rule forms of every adapter** (`herald/rule_edit.rs`): commits, projects, outbound mail, calendar events, Herald rules and diffs, global and personal, drawn by `rule_form.rs` from `catalog/herald.json` as revisions' were; their saves (a post with `save`) go to PHP, as do the modern style's forms. PHP's dialogs of bad choices ("Invalid Rule Type", "Invalid Content Type", "Rule/Content Mismatch") as pages in the Phabricator style, and the "Can Manage Global Rules" policy exception (`error_pages::application_rejection()`) for users who can't manage global rules.
+4. **Transcripts** (`herald/transcript.rs`, `revision_view/timeline.rs`): the void (`differential.revision.void`, which timelines hide) titled "<author> edited this Differential Revision.", `PhabricatorApplicationTransaction::getTitle()`'s default outside developer mode (in developer mode, PHP's); the transaction view of other adapters' transcripts with an empty list (a rule saved without effect).
+
+What stays PHP's, and why: the test console about commits (Rust's name resolver doesn't read commit names; the commit adapter's dry run would also need its fields), calendar events and mail; dry runs with rules about rules (their fields aren't evaluated by Rust); the saves of rules of other adapters (the editor validates revision fields and actions only); object rules' forms (PHP's target step, and its exception without target); rule transaction titles in transcripts; H21's form (a seed PHP draws with an unknown action).
+
+Sites (`fallback-sites.py`): 3,761 → 3,770, Herald 187 → 195: the new narrow guards (rules about rules, transactions which aren't public, unusual groups, huge groups, saves of other adapters, the modern style's forms and objects, developer mode's void titles).
+
+Evidence: `parity/web-writes/herald-tail-3.json` (19 scenarios: projects with and without event, a hashtag in capitals and with spaces, a missing project, a user, repositories by callsign and ID, a file, a buildable, a name of no object, rules' event forms, three dry runs, another user's personal rule, a missing rule, a rule about rules) as admin: 18 same, 1 left to PHP, 0 DIFFERENT, transcript rows compared; `herald-tail-3-alice.json` (18) as alice: 18 same. page-compare's new `herald-tail-3` list (the 11 transcripts' transaction views, 13 creation forms, 7 mismatch dialogs, an invalid content type and an escaped invalid rule type: 33 pages): every page the same as alice and as admin (the form of global revision rules is PHP's policy exception for alice); added to `realdata`.
 
 ## Per area
 

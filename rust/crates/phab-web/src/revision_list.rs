@@ -1251,9 +1251,11 @@ impl Panel {
     ) -> Box<dyn FnOnce(&mut Resources) -> String + Send + 'a> {
         let Self { groups, facts } = self;
         if groups.is_empty() {
+            // The single "No revisions found." list renders now (`head($views)
+            // ->render()`), before the panels after it build their results.
+            resources.init_behavior("phabricator-tooltips");
+            resources.require("aphront-tooltip-css");
             return Box::new(|resources: &mut Resources| {
-                resources.init_behavior("phabricator-tooltips");
-                resources.require("aphront-tooltip-css");
                 ObjectList {
                     no_data: Some("No revisions found.".to_owned()),
                     ..ObjectList::default()

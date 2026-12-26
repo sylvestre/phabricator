@@ -9286,3 +9286,43 @@ tables and the worker's analysis.
   the Ajax corpus on a fresh fab70 (above); on a fresh public fab71 anonymous 61 / 0 / 0,
   `realdata-anonymous` 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2245
   passed / 0 failed (2245 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Herald's tail 3: the test console, other adapters' forms, transcripts)
+Branch `wip/herald-tail-3`, from `rust-port` 6e7bbaeb86 (`fabrique-20261226.5`), merged with
+84c3b6bd0f (`wip/harbormaster-tail-3`). The census (`fallback-sweep.py --herald`) still finds 27
+enabled rules, all revision rules, all evaluated by Rust: what Herald traffic sent to PHP was its
+own pages. rust/FALLBACK_AUDIT.md ("Herald's tail 3") has the tables.
+
+- **Test console**: objects no adapter tests (projects, users, repositories, files, buildables,
+  panels) get PHP's "There are no available Herald events for this object."; Herald rules get the
+  event "Herald Rules" and the dry run of `HeraldRuleAdapter` (`rule_dry_run()`: the transcript
+  only) when no enabled rule is about rules. Phabricator style only.
+- **Rule editor**: the creation forms of every adapter's global and personal rules from the
+  catalog (their saves stay PHP's), PHP's "Invalid Rule Type", "Invalid Content Type" and
+  "Rule/Content Mismatch" dialogs as pages, the "Can Manage Global Rules" policy exception.
+- **Transcripts**: voids (`differential.revision.void`) titled with `getTitle()`'s default;
+  other adapters' empty transaction lists.
+- **What stays PHP's**: commits in the test console, rules about rules, saves of other adapters'
+  rules, object rule forms, rule transaction titles in transcripts.
+- **Census**: 484 → 21 of 13,158 requests (fresh copies). `fallback-sites.py`: 3,761 → 3,770
+  (Herald 187 → 195, narrow guards).
+- **Parity**: `parity/web-writes/herald-tail-3.json` 18 / 1 / 0 (19), `herald-tail-3-alice.json`
+  18 / 0 / 0; page-compare's new `herald-tail-3` list 33 / 0 / 0 as alice and admin.
+- Checks (merged tree, release build): parity-all.sh on fresh fab72 and fab73, writes 1719 / 53 / 0
+  of 1772, web-writes 2702 / 121 / 0 of 2823 (2666 / 120 / 0 plus the new corpora), verdicts ==
+  scenarios. page-compare on a fresh fab74: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0,
+  after `seed-herald-tail.py` realdata 517 / 32 / 4 (484 / 32 / 4 as `wip/harbormaster-tail-3`
+  counted it, plus the 33 new pages), herald-tail-3 33 / 0 / 0 (alice, admin); every DIFFERENT is
+  D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 0
+  non-ok of 486 ok, fmt and clippy clean.
+
+## 2026-12-26 (Feed and notifications, third pass: stories about users and files)
+
+Branch `wip/feed-tail-3`, from `rust-port` b8ec64e489 (then 61fbe8d5cc, `wip/differential-tail-4` merged). The dump and every census write leave the feed to Rust but for `feed.for_email` without `lando.url`, the `html` views, project tokens and cursors (53 of 3,099 URLs after all the writes); two everyday PHP forms wrote stories Rust couldn't load: an administrator renaming or promoting a user (every feed, `/`, `/home/`, story pages, profiles and `feed.query` then went to PHP for everyone: 22 URLs per viewer) and a user editing a file (stories, and notifications for its subscribers). Details in FALLBACK_AUDIT.md, "Feed and notifications 3".
+
+- **Ported**: stories about users (renames, promotions, demotions; approvals, disabling and test notifications hidden as PHP hides them) and files (names, alternate texts, deletion, visibility, subscribers, comments) in the feed pages, story pages, profiles, the notification menu, `/notification/` and `feed.query`'s text and data; file handles; the People and Files icons.
+- **Bugs fixed**: notification lists store each round's results by position, as `PhabricatorPolicyAwareQuery::execute()` does with the list `willFilterPage()` returns (PHP shows fewer notifications when an earlier round hid one); the home page's empty "No revisions found." list initializes its tooltips first, as PHP renders it.
+- **After**: `--feed --unread 15` with a rename, a promotion and file edits made through PHP: 19 of 942 URLs (73 of 3,768 requests: `feed.for_email` 12, `html` views 4, project tokens 3).
+- **Left to PHP**: files seen only through their attachments, thumbnails, renames with a non-string value, test notifications, phantom notifications, `feed.for_email` (pending decision), `FeedPublisherHTTPWorker` (only with `feed.http-hooks`, empty on the install).
+- New: `parity/web-writes/feed-tail-3-alice.json` (45: 41 same, 4 left to PHP), `feed-tail-3.json` (34: 31 same, 3 left to PHP), `parity/writes/feed-tail-3-text-alice.json` (34: 29 same, 5 left to PHP), `seed-feed-tail-3.py` and page-compare's `feed-tail-3` list (13 pages, same as alice and admin).
+- **Checks** (release build of 50f48ee4f5, `rust-port` 84c3b6bd0f merged: `wip/harbormaster-tail-3`): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1748 / 58 / 0 (1806), web-writes 2738 / 127 / 0 (2865), verdicts == scenarios once `merge-checks`, whose run stopped on a failed request to the copy after 5 of 8 scenarios, was rerun on a fresh copy (8 / 0 / 0). page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 485 / 31 / 4, then `seed-feed-tail-3.py` and `feed-tail-3` 13 / 0 / 0 as alice and as admin; on a fresh copy after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 486 ok / 0 other, fmt and clippy clean.

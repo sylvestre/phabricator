@@ -127,7 +127,7 @@ pub(crate) async fn unread_count(database: &Database, user: &Phid) -> Result<i64
 
 /// `prunePhantomNotifications()` writes when an unread notification is
 /// about an object the viewer can't see: that is left to PHP. Objects
-/// other than revisions aren't checked here.
+/// other than revisions, users and files aren't checked here.
 async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
     let database = state.database();
     let sql = format!(
@@ -142,16 +142,42 @@ async fn check_phantoms<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), 
         .iter()
         .map(|row| rows::text(row, "primaryObjectPHID").map(Phid::new))
         .collect::<Result<_, _>>()?;
-    if objects
-        .iter()
-        .any(|phid| phid.phid_type() != PhidType::REVISION)
-    {
+    if objects.iter().any(|phid| {
+        !matches!(
+            phid.phid_type(),
+            PhidType::REVISION | PhidType::USER | PhidType::FILE
+        )
+    }) {
         return Err(PageError::Fallback(
-            "unread notifications about objects other than revisions",
+            "unread notifications about objects other than revisions, users and files",
         ));
     }
-    let visible = visible_revisions(state, viewer, &objects).await?;
-    if objects.iter().any(|phid| !visible.contains_key(phid)) {
+    let (files, objects): (Vec<Phid>, Vec<Phid>) = objects
+        .into_iter()
+        .partition(|phid| phid.phid_type() == PhidType::FILE);
+    let (users, revisions): (Vec<Phid>, Vec<Phid>) = objects
+        .into_iter()
+        .partition(|phid| phid.phid_type() == PhidType::USER);
+    let visible = visible_revisions(state, viewer, &revisions).await?;
+    if revisions.iter().any(|phid| !visible.contains_key(phid)) {
+        return Err(PageError::Fallback("phantom notifications PHP discards"));
+    }
+    // Every user's handle is complete (their view policy is public, and
+    // People can't be uninstalled), unless the user is gone.
+    let existing = phab_auth::user::load_users_by_phid(database, &users).await?;
+    if existing.len() != users.len() {
+        return Err(PageError::Fallback("phantom notifications PHP discards"));
+    }
+    let visible_files = story::visible_files(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &files,
+        state.now(),
+    )
+    .await
+    .map_err(story_error)?;
+    if visible_files.len() != files.len() {
         return Err(PageError::Fallback("phantom notifications PHP discards"));
     }
     Ok(())
@@ -399,6 +425,7 @@ async fn load_notifications<S: WebState>(
     )
     .await
     .map_err(story_error)?;
+    stories.check_notifications().map_err(story_error)?;
     let mut visible: HashMap<u64, VisibleStory> = stories
         .visible
         .into_iter()
@@ -409,23 +436,53 @@ async fn load_notifications<S: WebState>(
         .into_iter()
         .map(|story| (story.row.chronological_key, story))
         .collect();
-    // A user has one notification per story (the table's unique key).
-    let mut shown = Vec::new();
+    // `execute()` with `setLimit(10)`: rounds of as many rows as results
+    // are missing; `willFilterPage()` returns each round's stories as a
+    // list, which `execute()` stores by position, so a later round's
+    // results replace the earlier ones at the same positions (each still
+    // counts). A user has one notification per story (the table's unique
+    // key).
+    let mut shown: Vec<(VisibleStory, bool)> = Vec::new();
     let mut loaded = Vec::new();
-    for key in keys {
-        if shown.len() == PANEL_SIZE {
+    let mut count = 0;
+    let mut next = 0;
+    'rounds: loop {
+        let raw = PANEL_SIZE - count;
+        let round = keys
+            .get(next..(next + raw).min(keys.len()))
+            .unwrap_or_default();
+        if round.len() < raw && !exhausted {
+            return Err(PageError::Fallback("more than a page of notifications"));
+        }
+        next += round.len();
+        let mut position = 0;
+        for key in round {
+            if let Some(story) = visible.remove(key) {
+                loaded.push(story.clone());
+                let item = (story, !has_viewed[key]);
+                match shown.get_mut(position) {
+                    Some(slot) => *slot = item,
+                    None => shown.push(item),
+                }
+                position += 1;
+                count += 1;
+                if count >= PANEL_SIZE {
+                    break 'rounds;
+                }
+            } else if let Some(story) = hidden.remove(key) {
+                loaded.push(story);
+            }
+        }
+        if round.len() < raw {
             break;
         }
-        if let Some(story) = visible.remove(&key) {
-            loaded.push(story.clone());
-            shown.push((story, !has_viewed[&key]));
-        } else if let Some(story) = hidden.remove(&key) {
-            loaded.push(story);
+        // The query overheats past ten times its limit (PHP's exception).
+        if next >= PANEL_SIZE * 10 {
+            return Err(PageError::Fallback("an overheated notification query"));
         }
     }
-    if shown.len() < PANEL_SIZE && !exhausted {
-        return Err(PageError::Fallback("more than a page of notifications"));
-    }
+    // `PhabricatorNotificationBuilder`: newest first (`krsort()`).
+    shown.sort_by_key(|(story, _)| std::cmp::Reverse(story.row.chronological_key));
     Ok((shown, loaded))
 }
 
@@ -468,6 +525,7 @@ impl<S: WebState> Notifications<'_, S> {
             StoryError::Unsupported(reason) => MethodError::Unsupported(reason),
             other => MethodError::internal(other),
         })?;
+        stories.check_notifications()?;
         let mut visible: HashMap<u64, VisibleStory> = stories
             .visible
             .into_iter()
@@ -502,6 +560,9 @@ impl<S: WebState> Notifications<'_, S> {
 
 impl<S: WebState> phab_conduit::pager::PolicyAwareQuery for Notifications<'_, S> {
     type Row = NotificationRow;
+
+    // `willFilterPage()` returns the stories as a list.
+    const RESULTS_BY_POSITION: bool = true;
 
     fn query_class(&self) -> &'static str {
         "PhabricatorNotificationQuery"

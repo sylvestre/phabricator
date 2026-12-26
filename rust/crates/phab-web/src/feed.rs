@@ -86,7 +86,7 @@ pub(crate) fn title_html(title: &Title, handles: &Handles) -> String {
     let mut html = String::new();
     for part in &title.0 {
         match part {
-            Part::Text(text) => html.push_str(&escape(text)),
+            Part::Text(text) | Part::Literal(text) => html.push_str(&escape(text)),
             Part::Handle(phid) => html.push_str(&handle_html(phid, handles)),
             Part::HandleList(list) => {
                 let links: Vec<String> =

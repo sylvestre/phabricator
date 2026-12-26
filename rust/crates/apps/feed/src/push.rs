@@ -132,7 +132,7 @@ impl Kind {
         match self {
             Self::Revision => feed::feed_visibility(transaction, comment),
             Self::Project => project_feed_visibility(transaction),
-            Self::User => user_feed_visibility(transaction),
+            Self::User => feed::user_feed_visibility(transaction),
         }
     }
 }
@@ -166,21 +166,6 @@ fn project_feed_visibility(transaction: &Transaction) -> FeedVisibility {
         && feed::transaction_edge_type(transaction) == Some(edges::PROJECT_SILENCED)
     {
         return FeedVisibility::Hidden;
-    }
-    feed::should_hide(transaction, None)
-}
-
-/// `PhabricatorUserTransaction::shouldHideForFeed()`: approving and
-/// disabling users and notifying them are never in feed.
-fn user_feed_visibility(transaction: &Transaction) -> FeedVisibility {
-    if matches!(
-        transaction.transaction_type.as_str(),
-        "user.approve" | "user.disable" | "notify"
-    ) {
-        return FeedVisibility::Hidden;
-    }
-    if let Some(decided) = feed::hidden_for_feed_before_should_hide(transaction) {
-        return decided;
     }
     feed::should_hide(transaction, None)
 }
@@ -508,7 +493,10 @@ mod tests {
             json!({"edge:type": 61}),
         );
         assert_eq!(project_feed_visibility(&silenced), FeedVisibility::Hidden);
-        assert_eq!(user_feed_visibility(&silenced), FeedVisibility::Visible);
+        assert_eq!(
+            feed::user_feed_visibility(&silenced),
+            FeedVisibility::Visible
+        );
         let name = transaction("project:name", json!("a"), json!("b"), json!({}));
         assert_eq!(project_feed_visibility(&name), FeedVisibility::Visible);
         let created = transaction(
@@ -520,10 +508,10 @@ mod tests {
         assert_eq!(project_feed_visibility(&created), FeedVisibility::Hidden);
         for hidden in ["user.approve", "user.disable", "notify"] {
             let xaction = transaction(hidden, json!(false), json!(true), json!({}));
-            assert_eq!(user_feed_visibility(&xaction), FeedVisibility::Hidden);
+            assert_eq!(feed::user_feed_visibility(&xaction), FeedVisibility::Hidden);
         }
         let rename = transaction("user.rename", json!("a"), json!("b"), json!({}));
-        assert_eq!(user_feed_visibility(&rename), FeedVisibility::Visible);
+        assert_eq!(feed::user_feed_visibility(&rename), FeedVisibility::Visible);
     }
 
     #[test]

@@ -1,9 +1,13 @@
 //! `/herald/test/` (`HeraldTestConsoleController`): the object form, the
 //! choice of event for the object, and the dry run of the rules against
-//! a revision ([`phab_app_differential::edit::herald_dry_run()`]), which
-//! writes a transcript and goes to it. Objects other than revisions
-//! (`D123`) are left to PHP, but commits of callsigns no repository has,
-//! which aren't objects.
+//! a revision ([`phab_app_differential::edit::herald_dry_run()`]) or a
+//! Herald rule ([`phab_app_herald::editor::rule_dry_run()`], when no rule
+//! is about rules), which writes a transcript and goes to it. In the
+//! Phabricator style, objects no adapter tests (projects, users,
+//! repositories, files, buildables, panels: `isTestAdapterForObject()`)
+//! get PHP's "There are no available Herald events for this object.";
+//! commits, calendar events and names Rust doesn't look up are left to
+//! PHP, but commits of callsigns no repository has, which aren't objects.
 
 use std::sync::Arc;
 
@@ -109,10 +113,45 @@ enum Shown {
     Initial,
     /// The object form again, with the name posted and its error.
     Errors(String, Form),
-    /// The choice of event for a revision, with the object name posted
+    /// The choice of event for the object, with the object name posted
     /// as it is.
-    Adapter(String),
+    Adapter(String, Event),
 }
+
+/// The events (`HeraldAdapter::isTestAdapterForObject()`) of the object
+/// of a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Event {
+    /// A revision: "Differential Revisions".
+    Revision,
+    /// A Herald rule: "Herald Rules".
+    Rule,
+    /// An object no adapter tests.
+    None,
+}
+
+impl Event {
+    /// The adapter's key, `getAdapterContentName()` and
+    /// `getAdapterTestDescription()`.
+    fn adapter(self) -> Option<(&'static str, &'static str, &'static str)> {
+        match self {
+            Self::Revision => Some((
+                "differential",
+                "Differential Revisions",
+                "Test rules which run when a revision is created or updated.",
+            )),
+            Self::Rule => Some((
+                RULE_ADAPTER,
+                "Herald Rules",
+                "Test rules which run when another Herald rule is created or updated.",
+            )),
+            Self::None => None,
+        }
+    }
+}
+
+/// `HeraldRuleAdapter`'s key.
+const RULE_ADAPTER: &str = "HeraldRuleAdapter";
 
 /// `/herald/test/` in the Phabricator style: the form asking for an
 /// object (`loadTestObject()`), with the errors of a post, or the choice
@@ -140,27 +179,39 @@ async fn phabricator_console<S: WebState>(
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = crate::phui::Resources::new(0);
     let (controls, hidden, errors) = match shown {
-        Shown::Adapter(name) => (
-            vec![
-                // Only the revision adapter tests revisions.
-                Control::Radio {
-                    label: "Event".to_owned(),
-                    name: "adapter".to_owned(),
-                    value: "differential".to_owned(),
-                    buttons: vec![(
-                        "differential".to_owned(),
-                        "Differential Revisions".to_owned(),
-                        String::new(),
-                        Some(
-                            "Test rules which run when a revision is created or updated."
-                                .to_owned(),
-                        ),
-                    )],
-                },
-                Control::Submit {
-                    value: "Run Test".to_owned(),
-                },
-            ],
+        Shown::Adapter(name, event) => (
+            match event.adapter() {
+                // One adapter tests each object Rust tests.
+                Some((key, label, description)) => vec![
+                    Control::Radio {
+                        label: "Event".to_owned(),
+                        name: "adapter".to_owned(),
+                        value: key.to_owned(),
+                        buttons: vec![(
+                            key.to_owned(),
+                            label.to_owned(),
+                            String::new(),
+                            Some(description.to_owned()),
+                        )],
+                    },
+                    Control::Submit {
+                        value: "Run Test".to_owned(),
+                    },
+                ],
+                // `appendRemarkupInstructions()` of "//There are no
+                // available Herald events for this object.//", and a
+                // submit control with no value: the cancel button alone.
+                None => vec![
+                    Control::Instructions(
+                        "<p><em>There are no available Herald events for this object.</em></p>"
+                            .to_owned(),
+                    ),
+                    Control::SubmitCancel {
+                        value: String::new(),
+                        cancel_uri: "/herald/".to_owned(),
+                    },
+                ],
+            },
             Some(name),
             Vec::new(),
         ),
@@ -289,12 +340,12 @@ pub(crate) async fn test_console<S: WebState>(
         // `isFormPost()`: anything else shows the object form.
         let shown = if request.is_post() {
             let raw = request.str("object_name").unwrap_or_default().to_owned();
-            match post(state, &viewer, request).await? {
+            match post(state, &viewer, request, true).await? {
                 Posted::DryRun(response) => return Ok(response),
                 Posted::Form {
-                    form: Form::Adapter,
+                    form: Form::Adapter(event),
                     ..
-                } => Shown::Adapter(raw),
+                } => Shown::Adapter(raw, event),
                 Posted::Form { name, form } => Shown::Errors(name, form),
             }
         } else {
@@ -318,7 +369,7 @@ pub(crate) async fn test_console<S: WebState>(
     if !request.is_post() {
         return Ok(Page(page).into_response());
     }
-    match post(state, &viewer, request).await? {
+    match post(state, &viewer, request, false).await? {
         Posted::DryRun(response) => Ok(response),
         Posted::Form { name, form } => {
             page.object_name = name;
@@ -331,7 +382,7 @@ pub(crate) async fn test_console<S: WebState>(
                     page.name_error = Some("Invalid");
                     page.errors.push("No object exists with that name.");
                 }
-                Form::Adapter => {
+                Form::Adapter(_) => {
                     page.adapter = Some((
                         "Differential Revisions",
                         "Test rules which run when a revision is created or updated.",
@@ -349,8 +400,8 @@ enum Form {
     NameRequired,
     /// "No object exists with that name."
     NameInvalid,
-    /// The choice of event for the revision.
-    Adapter,
+    /// The choice of event for the object.
+    Adapter(Event),
 }
 
 /// The answer to a post of the console: the dry run's redirect, or the
@@ -361,11 +412,13 @@ enum Posted {
 }
 
 /// A post of the console (`isFormPost()`): the object, then the event,
-/// then the dry run.
+/// then the dry run. Without `phabricator` (the modern style), objects
+/// other than revisions go to PHP.
 async fn post<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: LoginRequest,
+    phabricator: bool,
 ) -> Result<Posted, PageError> {
     web_edit::check_form_post(state, viewer, &request)?;
     let name = request
@@ -385,14 +438,19 @@ async fn post<S: WebState>(
         if is_commit_of_no_repository(state, &name).await? {
             return Ok(form(Form::NameInvalid));
         }
-        return Err(PageError::Fallback("objects other than revisions"));
+        if !phabricator {
+            return Err(PageError::Fallback("objects other than revisions"));
+        }
+        return other_object(state, viewer, request, &name)
+            .await
+            .map(|posted| posted.unwrap_or_else(&form));
     };
     if !sees_revision(state, viewer, id).await? {
         return Ok(form(Form::NameInvalid));
     }
     // Only the revision adapter tests revisions.
     if request.str("adapter") != Some("differential") {
-        return Ok(form(Form::Adapter));
+        return Ok(form(Form::Adapter(Event::Revision)));
     }
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
@@ -412,6 +470,68 @@ async fn post<S: WebState>(
         state.config(),
         &format!("/herald/transcript/{transcript}/"),
     )))
+}
+
+/// A post about an object other than a revision named `D<id>`: the form
+/// again (`Err`) when the viewer sees no object of that name or the
+/// object has no event or none was chosen, else the dry run's redirect.
+async fn other_object<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: LoginRequest,
+    name: &str,
+) -> Result<Result<Posted, Form>, PageError> {
+    let Some(phid) = crate::datasource::named_phid(state, viewer, name).await? else {
+        return Ok(Err(Form::NameInvalid));
+    };
+    let event = match phid.phid_type().as_str() {
+        "HRUL" => Event::Rule,
+        // Projects, users, repositories, files, buildables and panels,
+        // which no adapter tests.
+        "PROJ" | "USER" | "REPO" | "FILE" | "HMBB" | "DSHP" => Event::None,
+        // Revisions by another spelling, commits, calendar events, mail
+        // and the rest.
+        _ => return Err(PageError::Fallback("objects other than revisions")),
+    };
+    // `isset($can_select[$adapter_key])`: no other adapter tests the
+    // object, so the form shows again.
+    if event != Event::Rule || request.str("adapter") != Some(RULE_ADAPTER) {
+        return Ok(Err(Form::Adapter(event)));
+    }
+    if state.config().is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let id = rule_id(state, &phid).await?;
+    let context = web_edit::context(state);
+    let api = web_edit::request(state, &context, viewer, Map::new());
+    let transcript = phab_app_herald::editor::rule_dry_run(&api, (id, phid.as_str()))
+        .await
+        .map_err(|error| match error {
+            MethodError::Unsupported(reason) => PageError::Fallback(reason),
+            MethodError::Conduit { .. } => PageError::Fallback("dry runs PHP refuses"),
+            MethodError::Internal(error) => {
+                PageError::Internal(Box::new(std::io::Error::other(error)))
+            }
+        })?;
+    Ok(Ok(Posted::DryRun(request.redirect(
+        state.config(),
+        &format!("/herald/transcript/{transcript}/"),
+    ))))
+}
+
+/// The ID of rule `phid`.
+async fn rule_id<S: WebState>(state: &S, phid: &phab_core::Phid) -> Result<i64, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE phid = ?",
+        database.table("herald", "herald_rule")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_one(database.pool())
+        .await
+        .map_err(crate::inline_edit::database_error)?;
+    Ok(phab_db::rows::int(&row, "id")?)
 }
 
 #[cfg(test)]

@@ -1774,6 +1774,7 @@ dependencies = [
  "jiff",
  "pcre2",
  "phab-app-differential",
+ "phab-app-files",
  "phab-app-project",
  "phab-auth",
  "phab-conduit",

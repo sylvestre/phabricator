@@ -1234,12 +1234,14 @@ async fn phabricator<S: WebState>(
         None => None,
         Some(object) => {
             // Other adapters' transcripts only when no rule ran: their
-            // fields and transactions aren't ported.
+            // fields and transactions aren't ported, but for projects' and
+            // empty lists of transactions (a rule saved without effect).
             let no_rules = transcript.rules.is_empty()
                 && transcript.conditions.is_empty()
                 && transcript.applied.is_empty()
                 && object.fields.is_empty();
-            let generic = no_rules && (view != "xactions" || object.content_type == PROJECTS);
+            let generic = no_rules
+                && (view != "xactions" || object.content_type == PROJECTS || !has_transactions);
             if object.content_type != REVISIONS && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }

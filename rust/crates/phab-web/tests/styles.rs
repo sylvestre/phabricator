@@ -5619,6 +5619,261 @@ async fn the_herald_test_console_renders_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The rows of `sql`, a text column each.
+async fn text_rows(test_db: &TestDatabase, sql: &str) -> Vec<String> {
+    let database = test_db.database();
+    phab_db::sqlx::query_scalar(&sql.replace("{ns}", database.namespace()))
+        .fetch_all(database.pool())
+        .await
+        .unwrap()
+}
+
+/// Herald's test console tells objects no adapter tests (users), and
+/// runs the rules about rules dry on a rule.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the console's steps about a user, then a rule"
+)]
+async fn the_herald_test_console_tests_rules_and_objects_without_events() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, \
+               phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Tag', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-one', 0, NULL); \
+             INSERT INTO `{{ns}}_herald`.herald_ruletransaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-HRUL-1', '{BOB_PHID}', 'PHID-HRUL-one', 'public', 'x', NULL, 0, \
+               'core:create', 'null', 'null', '{{\"source\":\"web\"}}', \
+               '{{\"core.groupID\":\"g1\"}}', 1, 1), \
+             ('PHID-XACT-HRUL-2', '{BOB_PHID}', 'PHID-HRUL-one', 'public', 'x', NULL, 0, \
+               'herald:name', '\"a\"', '\"b\"', '{{\"source\":\"web\"}}', \
+               '{{\"core.groupID\":\"g2\"}}', 2, 2), \
+             ('PHID-XACT-HRUL-3', '{BOB_PHID}', 'PHID-HRUL-one', 'public', 'x', NULL, 0, \
+               'herald:disable', 'false', 'true', '{{\"source\":\"web\"}}', \
+               '{{\"core.groupID\":\"g2\"}}', 2, 2)"
+        ))
+        .await;
+    // A user, with or without an event posted: no event to choose.
+    for pairs in [
+        &[("object_name", "@alice")][..],
+        &[("object_name", "@alice"), ("adapter", "differential")][..],
+    ] {
+        let response = post_as_alice(&test_db, "/herald/test/", pairs).await;
+        assert_eq!(response.status(), StatusCode::OK, "{pairs:?} {response:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<p><em>There are no available Herald events for this object.</em></p>"),
+            "{page}"
+        );
+        assert!(!page.contains("name=\"__submit__\""), "{page}");
+        assert!(page.contains("href=\"/herald/\""), "{page}");
+        assert!(
+            page.contains("name=\"object_name\" value=\"@alice\""),
+            "{page}"
+        );
+    }
+    let page =
+        text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "nothing")]).await).await;
+    assert!(page.contains("No object exists with that name."), "{page}");
+    // The modern style leaves objects other than revisions to PHP.
+    let response = post_as_alice_in(
+        &test_db,
+        "/herald/test/",
+        &[("object_name", "@alice")],
+        ALICE_MODERN,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "objects other than revisions");
+
+    // A rule: the event "Herald Rules", then the dry run.
+    let page = text(post_as_alice(&test_db, "/herald/test/", &[("object_name", "H1")]).await).await;
+    assert!(
+        page.contains("name=\"adapter\" value=\"HeraldRuleAdapter\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("Test rules which run when another Herald rule is created or updated."),
+        "{page}"
+    );
+    let dry_run = [("object_name", "H1"), ("adapter", "HeraldRuleAdapter")];
+    let response = post_as_alice(&test_db, "/herald/test/", &dry_run).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert!(
+        response.headers()["location"]
+            .to_str()
+            .unwrap()
+            .ends_with("/herald/transcript/1/"),
+        "{response:?}"
+    );
+    let rows = text_rows(
+        &test_db,
+        "SELECT CAST(CONCAT_WS(' ', objectPHID, dryRun, CAST(objectTranscript AS CHAR)) AS \
+           CHAR) FROM `{ns}_herald`.herald_transcript",
+    )
+    .await;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].starts_with("PHID-HRUL-one 1 "), "{}", rows[0]);
+    for expected in [
+        "s:17:\"HeraldRuleAdapter\"",
+        "s:2:\"H1\"",
+        // The newest group, newest first.
+        "a:2:{i:0;s:16:\"PHID-XACT-HRUL-3\";i:1;s:16:\"PHID-XACT-HRUL-2\";}",
+    ] {
+        assert!(rows[0].contains(expected), "{expected}: {}", rows[0]);
+    }
+    // A dry run saves no header.
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(phid AS CHAR) FROM `{ns}_herald`.herald_savedheader"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    // An enabled rule about rules: PHP's, before anything is written.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (3, 'Rules', '{BOB_PHID}', 'HeraldRuleAdapter', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-three', 0, NULL)"
+        ))
+        .await;
+    let response = post_as_alice(&test_db, "/herald/test/", &dry_run).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Herald rules about Herald rules"
+    );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_transcript"
+        )
+        .await,
+        ["1"]
+    );
+    test_db.drop_databases().await;
+}
+
+/// The forms of new rules of every adapter draw from the catalog (their
+/// saves are PHP's), PHP's dialogs explain bad choices, and the global
+/// rules' policy exception is PHP's.
+#[tokio::test]
+async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let global = "/herald/edit/?content_type=differential&rule_type=global";
+    let page = text(get(&test_db, global, Some(ALICE)).await).await;
+    assert!(
+        page.contains("You do not have permission to manage global Herald rules."),
+        "{page}"
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 60).await;
+    let path = "/herald/edit/?content_type=PhabricatorProjectHeraldAdapter&rule_type=global";
+    assert_page_contains(
+        &test_db,
+        path,
+        &["Create Herald Rule: Projects", "herald-rule-edit-form"],
+    )
+    .await;
+    let response = get(&test_db, path, Some(ALICE_MODERN)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a Herald rule of an adapter not ported"
+    );
+    // An adapter whose application she can't use: PHP's
+    // (`getEnabledAdapterMap($viewer)`).
+    let projects_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorProjectApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(&test_db, path, Some(ALICE), &projects_hidden).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Herald rules of an adapter the viewer can't use"
+    );
+    // Names of a type whose application she can't use name nothing
+    // (`getAllInstalledTypes($viewer)`): `R1` resolves only while she may
+    // use Diffusion (a guard: Rust already filtered them).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity', NULL, 'git', \
+               '{\"tracking-enabled\":\"inactive\"}', 1, 1, 'users', 'users', 'users')",
+        )
+        .await;
+    let found = get_configured(&test_db, "/object/R1/", Some(ALICE), &[]).await;
+    assert_eq!(found.status(), StatusCode::FOUND, "{found:?}");
+    let diffusion_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let hidden = get_configured(&test_db, "/object/R1/", Some(ALICE), &diffusion_hidden).await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND, "{hidden:?}");
+    let response = post_as_alice(
+        &test_db,
+        path,
+        &[
+            ("save", "1"),
+            ("name", "Projects"),
+            ("must_match", "all"),
+            ("repetition_policy", "every"),
+            (
+                "rule",
+                r#"{"conditions":[["always","unconditionally",null]],"actions":[["nothing",null]]}"#,
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a Herald rule of an adapter not ported"
+    );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_rule"
+        )
+        .await,
+        ["0"]
+    );
+    assert_page_contains(
+        &test_db,
+        "/herald/edit/?content_type=differential.diff&rule_type=personal",
+        &[
+            "Rule/Content Mismatch",
+            "action=\"/herald/edit/\"",
+            "href=\"/herald/new/\"",
+        ],
+    )
+    .await;
+    let response = get(
+        &test_db,
+        "/herald/edit/?content_type=x%3Cb%3E&rule_type=global",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(page.contains("Invalid Content Type"), "{page}");
+    assert!(!page.contains("x<b>"), "{page}");
+    test_db.drop_databases().await;
+}
+
 /// A notebook renders later, from the Jupyter engine's Ajax answer.
 #[tokio::test]
 async fn notebooks_render_later_in_the_phabricator_style() {
@@ -6519,6 +6774,22 @@ async fn herald_transcript_views_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // A void, which timelines hide, has the default title.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_transaction SET transactionType = \
+               'differential.revision.void', oldValue = 'false', \
+               newValue = '{{\"1\":\"{BOB_PHID}\"}}' WHERE id = 40"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/4/xactions/",
+        &[
+            r#"<tr><td>40</td><td class="wide"><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_1">alice</a> edited this Differential Revision.</td>"#,
+        ],
+    )
+    .await;
     other_adapter_transcripts(&test_db).await;
     test_db.drop_databases().await;
 }
@@ -6624,6 +6895,60 @@ async fn other_adapter_transcripts(test_db: &TestDatabase) {
         fallback_reason(&response),
         "a transcript of an adapter not ported"
     );
+    empty_rule_transcript(test_db).await;
+}
+
+/// The transcript of a rule saved without effect renders its empty list
+/// of transactions.
+async fn empty_rule_transcript(test_db: &TestDatabase) {
+    let rule_object = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::Object {
+            class: "HeraldObjectTranscript".to_owned(),
+            properties: vec![
+                (
+                    phab_db::phpser::protected("phid"),
+                    phab_db::phpser::Value::str("PHID-HRUL-one"),
+                ),
+                (
+                    phab_db::phpser::protected("type"),
+                    phab_db::phpser::Value::str("HeraldRuleAdapter"),
+                ),
+                (
+                    phab_db::phpser::protected("name"),
+                    phab_db::phpser::Value::str("H1"),
+                ),
+                (
+                    phab_db::phpser::protected("fields"),
+                    phab_db::phpser::Value::list([]),
+                ),
+                (
+                    phab_db::phpser::protected("appliedTransactionPHIDs"),
+                    phab_db::phpser::Value::list([]),
+                ),
+            ],
+        },
+    ));
+    let empty = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (7, 'PHID-HLXS-7', {NOW}, 'web1', 0.001, 'PHID-HRUL-one', 0, \
+               UNHEX('{rule_object}'), UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0); \
+             INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Tag', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-one', 0, NULL)"
+        ))
+        .await;
+    let response = get(test_db, "/herald/transcript/7/xactions/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    let page = text(response).await;
+    assert!(page.contains("No data available."), "{page}");
 }
 
 #[tokio::test]
