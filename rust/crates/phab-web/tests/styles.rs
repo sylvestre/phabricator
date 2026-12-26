@@ -3294,6 +3294,44 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
 }
 
 #[tokio::test]
+async fn visitors_paths_panel_follows_the_global_default() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 2; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    // Without a global default, the visitor's panel is hidden, as PHP's.
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    // A global default showing it (`getUserSetting()` reads the global
+    // settings for a viewer without a PHID): PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{\"nav-collapsed\":true}', 1, 1, 'global')",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/D2", None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a global default showing visitors the paths panel"
+    );
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn the_settings_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
         return;

@@ -1622,7 +1622,7 @@ Pas de question ouverte.
 
 ## Relecture de `wip/differential-tail-4` (2026-12-26)
 
-Relecture indépendante de `git diff 34b07900cb...wip/differential-tail-4 -- rust/crates rust/bins rust/nginx` : rien de grave ni de moyen, aucune écriture nouvelle ; deux écarts d'affichage faibles, sans fuite, corrigés après la fusion.
+Relecture indépendante de `git diff 34b07900cb...wip/differential-tail-4 -- rust/crates rust/bins rust/nginx` : rien de grave ni de moyen, aucune écriture nouvelle ; deux écarts d'affichage faibles signalés, sans fuite : le premier est inexact, le second est corrigé après la fusion.
 
 - **Onglet « Similar »** : comme `loadOtherRevisions` (états ouverts, 30 jours, même dépôt et mêmes chemins, 10 révisions visibles puis celle-ci retirée) ; chaque page de 100 identifiants passe par `visible_revisions` avec le lecteur avant d'être gardée : une révision cachée n'occupe aucune place et son titre ni son auteur ne sont chargés.
 - **Ligne de conflit de fusion** : la rédaction (`is_checked_stack_visible`, `redact`) n'a pas changé et correspond à `newViewerSafeValue` ; « Last checked » ne montre que l'identifiant du diff et le commit de base, comme PHP ; tout est échappé.
@@ -1630,4 +1630,4 @@ Relecture indépendante de `git diff 34b07900cb...wip/differential-tail-4 -- rus
 - **Formulaire d'uplift** : montré à qui voit la révision, comme PHP, rendu en remarkup pour le lecteur sans écrire le cache ; valeurs inhabituelles à PHP.
 - **Abonnés** : plus de 100 ou des projets à PHP ; « No View Permission » ne révèle que ce que `loadHandleViewCapabilities` montre déjà à qui voit la révision.
 - **Préférences** : seulement celles du lecteur et les valeurs globales.
-- **Écarts faibles (affichage seulement), corrigés après la fusion** : (1) la requête du drapeau filtrait `type = 'DREV'`, que `loadUserFlag` ne filtre pas ; (2) le panneau des chemins était toujours caché pour les visiteurs, alors que `DifferentialFileTreeEngine::getIsVisible()` suit pour eux la valeur globale de `nav-collapsed`.
+- **Écarts faibles signalés (affichage seulement)** : (1) la requête du drapeau filtre `type = 'DREV'` : vérifié, `loadUserFlag()` filtre aussi le type (`withTypes(phid_get_type(...))`), donc pas d'écart ; (2) le panneau des chemins était toujours caché pour les visiteurs, alors que `DifferentialFileTreeEngine::getIsVisible()` suit pour eux la valeur globale de `nav-collapsed` (`getUserSetting()` lit `loadGlobalSettings()` sans PHID) : corrigé après la fusion, une valeur globale qui montre le panneau aux visiteurs renvoyant la page à PHP (le panneau des visiteurs n'étant pas comparé à PHP), avec un test.

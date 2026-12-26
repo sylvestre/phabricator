@@ -1336,10 +1336,18 @@ pub(crate) async fn render<S: WebState>(
         .await
         .map_err(internal)?;
     let setting = |key| crate::hovercard::setting(&preferences, global.as_ref(), key);
-    // `getIsVisible()`: the paths panel the viewer chose to show (a
-    // visitor has no settings).
-    let paths_visible = !logged_out
-        && setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value));
+    // `getIsVisible()`: the paths panel the viewer chose to show. A
+    // visitor's is the global default (`getUserSetting()` reads
+    // `loadGlobalSettings()` for a viewer without a PHID): a global default
+    // showing it, whose panel for visitors Rust hasn't compared with PHP's,
+    // goes to PHP.
+    let paths_visible =
+        setting("nav-collapsed").is_some_and(|value| phab_core::php::is_truthy(&value));
+    if logged_out && paths_visible {
+        return Err(PageError::Fallback(
+            "a global default showing visitors the paths panel",
+        ));
+    }
     // Mozilla's merge conflict status (`DifferentialMergeConflictStatusField`
     // in the details), which the worker stores on updated revisions.
     let scope = crate::harbormaster::Scope::new(state, viewer);
