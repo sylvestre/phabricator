@@ -911,3 +911,18 @@ pub(crate) fn command_title(command: Command, author: &str, object: &str) -> Str
     };
     format!("{author} {verb} this {object}.")
 }
+
+/// A logged-out visitor's build, log, lint or unit page: only its 404 (an
+/// object the visitor can't see, PHP's 404 too) is Rust's. PHP raises the
+/// policy exception of a build plan the visitor can't see (its login page)
+/// after loading the builds, which Rust doesn't check: the page itself is
+/// PHP's.
+pub(crate) fn visitor_page(
+    viewer: &crate::viewer::WebUser,
+    result: Result<axum::response::Response, PageError>,
+) -> Result<axum::response::Response, PageError> {
+    match result {
+        Ok(_) if viewer.is_anonymous() => Err(PageError::Fallback("logged out")),
+        result => result,
+    }
+}

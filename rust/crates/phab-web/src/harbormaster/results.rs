@@ -24,7 +24,6 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::time;
-use crate::viewer::WebUser;
 
 #[derive(Template)]
 #[template(path = "hm_lint_page.html")]
@@ -81,21 +80,22 @@ fn current(uri: &Uri) -> &str {
 /// `GET /harbormaster/lint/<id>/`.
 pub(crate) async fn lint_page<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<i64>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::lint_page(
-            state.as_ref(),
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-        )
-        .await;
+            super::phabricator::lint_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
+                .await,
+        ));
     }
     viewer
         .require_application(&*state, super::APPLICATION)
@@ -115,21 +115,22 @@ pub(crate) async fn lint_page<S: WebState>(
 /// `GET /harbormaster/unit/<id>/`.
 pub(crate) async fn unit_page<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<i64>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::unit_page(
-            state.as_ref(),
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-        )
-        .await;
+            super::phabricator::unit_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
+                .await,
+        ));
     }
     viewer
         .require_application(&*state, super::APPLICATION)
@@ -151,21 +152,28 @@ pub(crate) async fn unit_page<S: WebState>(
 /// its target.
 pub(crate) async fn unit_view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<i64>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::unit_view_page(
-            state.as_ref(),
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-        )
-        .await;
+            super::phabricator::unit_view_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                id,
+                query.as_deref(),
+            )
+            .await,
+        ));
     }
     viewer
         .require_application(&*state, super::APPLICATION)

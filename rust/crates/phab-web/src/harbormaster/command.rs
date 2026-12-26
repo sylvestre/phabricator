@@ -189,7 +189,7 @@ async fn command_dialog<S: WebState>(
 /// (`{id}/{generation}`, GET only) or a command (`{command}/{id}`).
 pub(crate) async fn run_or_command<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path((first, second)): Path<(String, String)>,
     query: RawQuery,
     method: Method,
@@ -203,7 +203,7 @@ pub(crate) async fn run_or_command<S: WebState>(
         let style = crate::style::Style::from_headers(&headers);
         return super::build::show_run(
             State(state),
-            viewer,
+            crate::viewer::PublicViewer(viewer),
             style,
             Path((first, second)),
             (uri, headers),
@@ -211,6 +211,8 @@ pub(crate) async fn run_or_command<S: WebState>(
         )
         .await;
     };
+    // A logged-out visitor's command dialogs stay PHP's.
+    viewer.require_logged_in()?;
     let id = digits(&second)?;
     handle(
         state.as_ref(),

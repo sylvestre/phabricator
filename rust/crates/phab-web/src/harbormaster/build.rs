@@ -498,21 +498,28 @@ pub(super) fn digits(segment: &str) -> Option<i64> {
 /// `GET /harbormaster/build/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<String>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::build_page(
-            state.as_ref(),
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            &headers,
-            (&id, None),
-            query.as_deref(),
-        )
-        .await;
+            super::phabricator::build_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, None),
+                query.as_deref(),
+            )
+            .await,
+        ));
     }
     Ok(render(state, viewer, &id, None, query, uri)
         .await?
@@ -522,21 +529,28 @@ pub(crate) async fn show<S: WebState>(
 /// `GET /harbormaster/build/{id}/{generation}/`.
 pub(crate) async fn show_run<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path((id, generation)): Path<(String, String)>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::build_page(
-            state.as_ref(),
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            &headers,
-            (&id, Some(&generation)),
-            query.as_deref(),
-        )
-        .await;
+            super::phabricator::build_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, Some(&generation)),
+                query.as_deref(),
+            )
+            .await,
+        ));
     }
     Ok(render(state, viewer, &id, Some(&generation), query, uri)
         .await?
