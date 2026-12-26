@@ -9275,3 +9275,14 @@ tables and the worker's analysis.
 - **Parity**: `parity/ajax/harbormaster-tail-3.json` (13, after the new `seed-harbormaster-tail-3.py`):
   12 same, 1 left to PHP, as alice and admin; page-compare's new `harbormaster-tail-3` list: 13 / 0 / 0
   as alice and admin, 13 / 0 / 0 for visitors of a public copy (all 404s).
+- Checks (merged with `rust-port` 61fbe8d5cc, `wip/differential-tail-4`; release build of
+  0237d54d68): parity-all.sh on fresh fab72 and fab73, writes 1719 / 53 / 0 of 1772, web-writes
+  2666 / 120 / 0 of 2786, verdicts == scenarios (the same before the merge). page-compare on a fresh
+  fab74: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py`
+  realdata 484 / 32 / 4 (one more redirect counted as PHP's than the last baseline, 485 / 31 / 4,
+  stable over two runs, on the same pages both sides; the list has no Harbormaster page), after
+  `seed-harbormaster-tail.py` harbormaster-tail 33 / 0 / 0 (alice) and 32 / 1 / 0 (admin),
+  harbormaster-tail-2 29 / 0 / 0 (both, without its seed; was 26 / 3 / 0); harbormaster-tail-3 and
+  the Ajax corpus on a fresh fab70 (above); on a fresh public fab71 anonymous 61 / 0 / 0,
+  `realdata-anonymous` 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2245
+  passed / 0 failed (2245 announced), nginx routing ok, fmt and clippy clean.
