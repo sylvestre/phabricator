@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::diff_html::escape;
 use crate::error::PageError;
+use crate::herald::rule_page::Piece;
 use crate::people_search::PEOPLE;
 use crate::phui::page::{self, Chrome, Page, SideNav};
 use crate::phui::views::{
@@ -648,8 +649,8 @@ pub(crate) async fn render<S: WebState>(
 /// (`PhabricatorPeopleProfileManageController`): the profile's header, the
 /// curtain (`buildCurtain()` and the flag's action, the "Referenced
 /// Files" panel), the custom fields' "Details" and the user's
-/// transactions. Users with transactions, a blurb, files or a flag of the
-/// viewer go to PHP. Logged-out visitors of a public install see it too
+/// transactions ([`user_transaction_title()`]). Users with files or a flag
+/// of the viewer, and transactions not ported, go to PHP. Logged-out visitors of a public install see it too
 /// (`shouldAllowPublic()`, users being public objects): their curtain's
 /// actions are disabled, "Flag For Later" too, and their navigation has
 /// no "Edit Queries...". "Browse User Directory" isn't checked, as in PHP.
@@ -681,9 +682,32 @@ pub(crate) async fn manage<S: WebState>(
     let frame = ProfileFrame::load(state, viewer, user).await?;
     let user = &frame.user;
     let blurb = blurb(state, viewer, &frame).await?;
-    if has_transactions(state, &user.phid).await? {
-        return Err(PageError::Fallback("a user with transactions"));
+    // `buildTransactionTimeline()` of `PhabricatorPeopleTransactionQuery`.
+    let transactions = phab_app_harbormaster::web::transactions(
+        database,
+        phab_app_harbormaster::web::TransactionTable::User,
+        &user.phid,
+    )
+    .await?;
+    if transactions
+        .iter()
+        .any(|transaction| transaction.transaction_type == "core:customfield")
+        && (config.value("user.fields").is_some()
+            || config
+                .value("user.custom-field-definitions")
+                .is_some_and(phab_core::php::is_truthy))
+    {
+        return Err(PageError::Fallback("configured user fields"));
     }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    let history = crate::herald::rule_page::PieceTimeline::load_page(
+        state,
+        (&scope, viewer),
+        (&transactions, None),
+        crate::herald::rule_page::should_hide,
+        user_transaction_title,
+    )
+    .await?;
     crate::object_curtain::refuse_files_and_flags(state, viewer, &user.phid).await?;
     let usable = viewer
         .can_see_applications(
@@ -768,14 +792,8 @@ pub(crate) async fn manage<S: WebState>(
     details.children =
         Box::new(move |resources: &mut Resources| details_list(resources, &properties, blurb));
     let mut main = details.render(&mut resources);
-    // `buildTransactionTimeline()` of no transactions, terminated.
-    main.push_str(&crate::phui::timeline::render(
-        &mut resources,
-        &chrome,
-        &[],
-        &serde_json::json!([]),
-        true,
-    ));
+    // The timeline, terminated.
+    main.push_str(&history.render_terminated(&mut resources, &chrome, &user.phid, true)?);
 
     // `buildCurtain()`, then the flags' listener.
     let is_self = user.phid == viewer.user.phid;
@@ -901,19 +919,56 @@ pub(crate) async fn manage<S: WebState>(
     Ok(page::html_response(config, headers, state.now(), html))
 }
 
-/// Whether the user has transactions (`PhabricatorUserTransaction`).
-async fn has_transactions<S: WebState>(state: &S, user: &Phid) -> Result<bool, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE objectPHID = ? LIMIT 1",
-        database.table("user", "user_transaction")
-    );
-    Ok(phab_db::sqlx::query(&sql)
-        .bind(user.as_str())
-        .fetch_optional(database.pool())
-        .await
-        .map_err(DbError::from)?
-        .is_some())
+/// `getTitle()` and `getIcon()` of a user transaction
+/// (`PhabricatorUserTransaction`): the modular types of
+/// `PhabricatorUserTransactionType` (approval, disabling, empowering,
+/// renames, test notifications: `getIcon()` is `null`, so the default
+/// pencil) and the profile's custom fields (real name, title, icon and
+/// blurb, which keep `PhabricatorCustomField`'s "updated this object.").
+/// The author's link is the only handle; the others are PHP's.
+fn user_transaction_title(
+    transaction: &phab_app_harbormaster::web::Transaction,
+) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError> {
+    let new = phab_core::php::is_truthy(&transaction.new_value);
+    // `renderValue()` of a string.
+    let value = |value: &Value| match value {
+        Value::String(text) => Ok(Piece::Html(format!(
+            "<span class=\"phui-timeline-value\">{}</span>",
+            escape(text)
+        ))),
+        _ => Err(PageError::Fallback("an unusual user transaction")),
+    };
+    let html = |text: &str| Piece::Html(text.to_owned());
+    let mut pieces = vec![Piece::Link(transaction.author_phid.clone())];
+    match transaction.transaction_type.as_str() {
+        "user.approve" if new => pieces.push(html(" approved this user.")),
+        "user.approve" => pieces.push(html(" rejected this user.")),
+        "user.disable" if new => pieces.push(html(" disabled this user.")),
+        "user.disable" => pieces.push(html(" enabled this user.")),
+        "user.admin" if new => pieces.push(html(" empowered this user as an administrator.")),
+        "user.admin" => pieces.push(html(" defrocked this user.")),
+        "notify" => pieces.push(html(" sent this user a test notification.")),
+        "user.rename" => {
+            pieces.push(html(" renamed this user from "));
+            pieces.push(value(&transaction.old_value)?);
+            pieces.push(html(" to "));
+            pieces.push(value(&transaction.new_value)?);
+            pieces.push(html("."));
+        }
+        "core:customfield"
+            if matches!(
+                transaction
+                    .metadata
+                    .get("customfield:key")
+                    .and_then(Value::as_str),
+                Some("user:realname" | "user:title" | "user:icon" | "user:blurb")
+            ) =>
+        {
+            pieces.push(html(" updated this object."));
+        }
+        _ => return Err(PageError::Fallback("a user transaction not ported")),
+    }
+    Ok(("fa-pencil", None, pieces))
 }
 
 /// `/people/commits/<id>/` in the Phabricator style

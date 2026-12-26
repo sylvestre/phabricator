@@ -346,6 +346,27 @@ pub(crate) async fn payload<S: WebState>(
     answer(state, request, &resources, payload)
 }
 
+/// The resources of an `AphrontAjaxResponse` to an Ajax request, with or
+/// without a workflow (the metadata block it names).
+pub(crate) async fn payload_resources<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+) -> Result<Resources, PageError> {
+    resources(state, viewer, request).await
+}
+
+/// An `AphrontAjaxResponse` of `payload` with the resources the views
+/// required ([`payload_resources()`]).
+pub(crate) fn payload_in<S: WebState>(
+    state: &S,
+    request: &LoginRequest,
+    resources: &Resources,
+    payload: Value,
+) -> Result<Response, PageError> {
+    answer(state, request, resources, payload)
+}
+
 /// `AphrontDialogResponse` of a dialog Rust rendered itself (`html`,
 /// standalone) to a workflow request, with the resources it required.
 pub(crate) fn dialog_html<S: WebState>(

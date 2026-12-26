@@ -1735,6 +1735,18 @@ PEOPLE_TAIL_PAGES = [
     "/people/picture/4/", "/people/picture/1/", "/settings/user/alice/page/ssh/",
     "/settings/user/admin/page/ssh/",
 ]
+# `wip/people-tail-3`: the Manage pages of the users
+# `seed-people-tail-3.py` gives transactions (zybo 8, pmenzel 9,
+# waqar.ahmed 10, mferreiro 11, RuslanSemchenko 12), and of one without
+# (alice 4); the profiles and the feed which show their stories (renames,
+# administrators, profile edits; approvals and disabling are never in
+# feed): `--viewer-pages people-tail-3 <phsid>`, as alice and admin.
+PEOPLE_TAIL_3_PAGES = [
+    "/people/manage/8/", "/people/manage/9/", "/people/manage/10/", "/people/manage/11/",
+    "/people/manage/12/", "/people/manage/4/", "/p/RuslanSemchenko/", "/p/admin/",
+    "/p/mferreiro/", "/p/waqar.ahmed/", "/p/zybo/", "/p/pmenzel/", "/feed/",
+    "/feed/query/all/",
+]
 # `wip/transactions-tail-2`: the form lists of every edit engine and their
 # builtin queries, the dialogs of saved forms and the sort pages (PHP's
 # policy exceptions for alice), and the Conduit console's pages of the
@@ -2135,6 +2147,9 @@ VIEWER_PAGES = {
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
+    # Not a viewer: Manage pages with transactions, after
+    # `seed-people-tail-3.py`, as alice and admin.
+    "people-tail-3": PEOPLE_TAIL_3_PAGES,
     # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.
     "search-tail-2": SEARCH_TAIL_2_PAGES,
     # Not a viewer: the pages of `wip/system-tail`, as alice, admin and

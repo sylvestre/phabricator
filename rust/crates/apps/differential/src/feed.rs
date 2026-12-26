@@ -317,9 +317,16 @@ pub fn application_feed_visibility(
         .unwrap_or_else(|| should_hide(transaction, comment))
 }
 
+/// The profile's custom fields (the `PhabricatorUserCustomField`s which
+/// appear in transactions): the real name, title, icon and blurb.
+pub const USER_PROFILE_FIELDS: [&str; 4] =
+    ["user:realname", "user:title", "user:icon", "user:blurb"];
+
 /// `shouldHideForFeed()` of a `PhabricatorUserTransaction`: approving and
 /// disabling users and test notifications are never in feed, and users
-/// have no comments.
+/// have no comments. The profile's custom fields keep
+/// `shouldHideInApplicationTransactions()`'s default; fields configured by
+/// `user.custom-field-definitions` aren't ported.
 pub fn user_feed_visibility(transaction: &Transaction) -> FeedVisibility {
     if matches!(
         transaction.transaction_type.as_str(),
@@ -329,6 +336,14 @@ pub fn user_feed_visibility(transaction: &Transaction) -> FeedVisibility {
     }
     if let Some(decided) = hidden_for_feed_before_should_hide(transaction) {
         return decided;
+    }
+    if transaction.transaction_type == "core:customfield"
+        && !transaction
+            .metadata_value("customfield:key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| USER_PROFILE_FIELDS.contains(&key))
+    {
+        return FeedVisibility::Unknown;
     }
     should_hide(transaction, None)
 }
