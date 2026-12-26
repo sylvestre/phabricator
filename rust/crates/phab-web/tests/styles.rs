@@ -2212,7 +2212,8 @@ async fn the_revision_page_renders_in_both_styles() {
     let response = get(&test_db, "/D2/new/?large=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a query string");
 
-    // Flagged revisions are PHP's.
+    // The viewer's flag: "Remove Red Flag" in place of "Flag For Later";
+    // colors `PhabricatorFlagColor` doesn't name are PHP's.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_flag`.flag (ownerPHID, type, objectPHID, reasonPHID, color, \
@@ -2221,7 +2222,17 @@ async fn the_revision_page_renders_in_both_styles() {
         ))
         .await;
     let response = get(&test_db, "/D2", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "flagged revisions");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = text(response).await;
+    assert!(body.contains("Remove Red Flag"), "{body}");
+    assert!(!body.contains("Flag For Later"), "{body}");
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_flag`.flag SET color = 9 WHERE ownerPHID = '{ALICE_PHID}'"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "flags of unusual colors");
     test_db.drop_databases().await;
 }
 
