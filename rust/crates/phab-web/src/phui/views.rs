@@ -2315,8 +2315,19 @@ pub(crate) fn two_column_tabs(
     tabs: &str,
     footer: &str,
 ) -> String {
+    two_column_tabs_with_main(resources, (header, tabs), "", footer)
+}
+
+/// [`two_column_tabs()`] with a main column (property sections, rendered
+/// by the caller before the footer, as PHP renders them).
+pub(crate) fn two_column_tabs_with_main(
+    resources: &mut Resources,
+    (header, tabs): (&str, &str),
+    main: &str,
+    footer: &str,
+) -> String {
     resources.require("phui-two-column-view-css");
-    let main = div("phui-main-column", "");
+    let main = div("phui-main-column", main);
     let side = div("phui-side-column", "");
     let table = div(
         "phui-two-column-content",

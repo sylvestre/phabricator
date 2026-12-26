@@ -4715,6 +4715,26 @@ World</p></div></div></div>"#;
             && page.contains(r#"href="/diffusion/1/history/master/;feature""#),
         "{page}"
     );
+    // At a tag: its "Details" in the main column, rendered first; an
+    // annotated tag's message ("Version 2") in Diffusion's remarkup, a
+    // lightweight tag's name alone.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/browse/master/;v2",
+        &[concat!(
+            r#"<div class="phui-main-column"><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Details</span></div><div class="phui-header-col3"></div></div></h1></div>"#,
+            r#"<div class="phui-property-list-section"><div class="phui-property-list-container grouped"><div class="phui-property-list-properties-wrap "><dl class="phui-property-list-properties"><dt class="phui-property-list-key">Tag </dt><dd class="phui-property-list-value">v2 </dd></dl></div></div>"#,
+            r#"<div class="phui-property-list-section-header"><span class="phui-property-list-section-header-icon"><span class="visual-only phui-icon-view phui-font-fa fa-tag bluegrey" data-meta="0_0" aria-hidden="true"></span>Tag Content</span></div>"#,
+            r#"<div class="phui-property-list-text-content"><div class="phabricator-remarkup"><p>Version 2</p></div></div></div></div></div>"#,
+        )],
+    )
+    .await;
+    let page = text(get(&test_db, "/diffusion/1/browse/master/;v1", Some(ALICE)).await).await;
+    assert!(
+        page.contains(r#"<dd class="phui-property-list-value">v1 </dd></dl></div></div></div></div></div>"#)
+            && !page.contains("Tag Content"),
+        "{page}"
+    );
     for (path, reason) in [
         // A file is stored with its integrity hash, keyed by PHP's HMAC
         // key, which the test database lacks (`diffusion/file_page.rs`).
@@ -4722,7 +4742,6 @@ World</p></div></div></div>"#;
             "/diffusion/1/browse/master/README",
             "an HMAC key PHP has not made yet",
         ),
-        ("/diffusion/1/browse/master/;v1", "browsing a tag"),
         (
             "/diffusion/1/browse/master/nowhere/",
             "a Git failure PHP rethrows",
