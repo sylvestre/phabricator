@@ -19,7 +19,6 @@ use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
 use crate::timeline::Entry;
-use crate::viewer::WebUser;
 use crate::{remarkup, time};
 
 /// The settings of `HarbormasterHTTPRequestBuildStepImplementation`
@@ -67,12 +66,16 @@ fn setting_text(value: &Value) -> Result<Option<String>, PageError> {
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<i64>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return super::phabricator::step_page(
             state.as_ref(),

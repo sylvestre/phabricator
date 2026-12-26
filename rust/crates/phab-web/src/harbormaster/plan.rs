@@ -781,12 +781,16 @@ fn title(
 /// `GET /harbormaster/plan/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<String>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         return super::phabricator::plan_page(
             state.as_ref(),

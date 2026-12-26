@@ -793,14 +793,16 @@ pub(crate) async fn changesets<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return changeset_list_phabricator(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            (&id, uri.path()),
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            changeset_list_phabricator(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, uri.path()),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }
@@ -822,14 +824,16 @@ pub(crate) async fn changeset_query<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return changeset_list_phabricator(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            (&id, uri.path()),
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            changeset_list_phabricator(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, uri.path()),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }

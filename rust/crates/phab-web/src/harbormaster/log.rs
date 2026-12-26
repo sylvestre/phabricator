@@ -51,21 +51,27 @@ pub(crate) struct LogPage {
 /// `GET /harbormaster/log/view/<id>/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<i64>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return super::phabricator::log_page(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            super::phabricator::log_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                id,
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)
