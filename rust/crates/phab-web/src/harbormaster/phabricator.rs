@@ -2793,14 +2793,17 @@ pub(crate) async fn plan_page<S: WebState>(
     ))
 }
 
-/// `GET /harbormaster/log/view/<id>/` in the Phabricator style
+/// `GET /harbormaster/log/view/<id>/[$<lines>]` in the Phabricator style
 /// (`HarbormasterBuildLogViewController`): the log's box, whose lines its
-/// behavior loads from `/harbormaster/log/render/<id>/`.
+/// behavior loads from `/harbormaster/log/render/<id>/`, first from
+/// `/harbormaster/log/render/<id>/$<lines>` when the URI names a line
+/// range (`setHighlightedLineRange()`, `getRenderURI()`: the route's
+/// `lines`, as they are).
 pub(crate) async fn log_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    id: i64,
+    (id, lines): (i64, Option<&str>),
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     check_request(state, viewer, query).await?;
@@ -2855,7 +2858,10 @@ pub(crate) async fn log_page<S: WebState>(
         "harbormaster-log",
         json!({
             "contentNodeID": content_id,
-            "initialURI": format!("/harbormaster/log/render/{id}/"),
+            "initialURI": match lines {
+                Some(lines) => format!("/harbormaster/log/render/{id}/${lines}"),
+                None => format!("/harbormaster/log/render/{id}/"),
+            },
             "renderURI": format!("/harbormaster/log/render/{id}/"),
         }),
     );

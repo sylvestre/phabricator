@@ -1827,6 +1827,19 @@ HARBORMASTER_TAIL_2_PAGES = [
     "/D1", "/D9104", "/D52", "/D53", "/D1?id=1",
 ]
 
+# The pages of `wip/harbormaster-tail-3`, after `seed-harbormaster-tail-3.py`
+# (logs 3, closed, and 4, live, on build 1): build logs with a line range
+# (each line number of a log links there), the logs' pages and their
+# build's, and line ranges of a log which doesn't exist or of line 0.
+HARBORMASTER_TAIL_3_PAGES = [
+    "/harbormaster/log/view/1/$2", "/harbormaster/log/view/1/$2-4",
+    "/harbormaster/log/view/2/$3-1", "/harbormaster/log/view/1/$0",
+    "/harbormaster/log/view/3/", "/harbormaster/log/view/3/$150",
+    "/harbormaster/log/view/3/$150-152", "/harbormaster/log/view/3/$1-2000",
+    "/harbormaster/log/view/4/", "/harbormaster/log/view/4/$60",
+    "/harbormaster/log/view/99/$3", "/harbormaster/build/1/", "/B1",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -2063,6 +2076,10 @@ VIEWER_PAGES = {
     # Not a viewer: the CI results of `seed-harbormaster-tail-2.py`, as
     # admin and alice.
     "harbormaster-tail-2": HARBORMASTER_TAIL_2_PAGES,
+    # Not a viewer: build logs with a line range and logs with "Show More"
+    # and "Follow Log" rows, after `seed-harbormaster-tail-3.py`, as alice
+    # and admin.
+    "harbormaster-tail-3": HARBORMASTER_TAIL_3_PAGES,
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,

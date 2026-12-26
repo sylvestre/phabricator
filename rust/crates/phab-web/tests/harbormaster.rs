@@ -335,7 +335,13 @@ const CHECKS: &str = "\
       dateCreated, dateModified) VALUES (4, 'arc:lint', '[{\"code\":\"X\"}]', 1, 1)";
 
 async fn get(test_db: &TestDatabase, path: &str, cookie: Option<&str>) -> Response {
-    let config = Config::default();
+    // A base URI, for the resources of Ajax answers.
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) =
+        serde_json::json!({"phabricator.base-uri": "http://phab.test/"})
+    {
+        config.push_layer("test", map);
+    }
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -781,6 +787,15 @@ async fn more_pages(test_db: &TestDatabase) {
     assert!(!page.contains("<td>line1</td>"), "{page}");
     assert_eq!(
         status(test_db, "/harbormaster/log/view/99/", ALICE).await,
+        StatusCode::NOT_FOUND
+    );
+    // A line range: only the Phabricator style draws it.
+    assert_eq!(
+        fallback(test_db, "/harbormaster/log/view/1/$3", Some(ALICE)).await,
+        "log views with a line range in the modern style"
+    );
+    assert_eq!(
+        status(test_db, "/harbormaster/log/view/1/$x", ALICE).await,
         StatusCode::NOT_FOUND
     );
 
@@ -1813,15 +1828,30 @@ async fn log_fragments(test_db: &TestDatabase) {
         StatusCode::NOT_FOUND
     );
     // Only the head, from the second line: the rest is behind "Show More",
-    // whose icons PHP's answer lists the CSS of.
-    assert_eq!(
-        fallback(
-            test_db,
-            "/harbormaster/log/render/3/?__ajax__=1&headOffset=4&tail=0&head=1",
-            Some(ALICE)
-        )
-        .await,
-        "log fragments with expand or follow rows"
+    // whose links' metadata come before the table's, each before its
+    // icon's, and whose icons' CSS PHP's answer lists.
+    let answer = page(
+        test_db,
+        "/harbormaster/log/render/3/?__ajax__=1&headOffset=4&tail=0&head=1",
+        ALICE,
+    )
+    .await;
+    assert!(
+        answer.contains(
+            "\\u003ctd class=\\\"harbormaster-log-expand-mid\\\"\\u003e\\u003ca \
+             data-sigil=\\\"harbormaster-log-expand\\\" data-meta=\\\"0_2\\\"\\u003eShow \
+             More (6 Bytes)\\u003c\\/a\\u003e"
+        ),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(
+            "\"javelin_metadata\":[{\"headOffset\":8,\"tailOffset\":14,\"head\":128,\
+             \"tail\":0},[],{\"headOffset\":8,\"tailOffset\":14,\"head\":128,\"tail\":128},\
+             {\"headOffset\":8,\"tailOffset\":14,\"head\":0,\"tail\":128},[],\
+             {\"uri\":\"\\/harbormaster\\/log\\/view\\/3\\/\"}],\"javelin_resources\":["
+        ),
+        "{answer}"
     );
     let page_text = page(
         test_db,
@@ -1833,15 +1863,14 @@ async fn log_fragments(test_db: &TestDatabase) {
     assert!(page_text.contains("<td>two\n</td>"), "{page_text}");
     assert!(!page_text.contains("<td>one"), "{page_text}");
     assert!(page_text.contains("Show More (6 Bytes)"), "{page_text}");
-    // A live log ends with "Follow Log".
-    assert_eq!(
-        fallback(
-            test_db,
-            "/harbormaster/log/render/4/?__ajax__=1",
-            Some(ALICE)
-        )
-        .await,
-        "log fragments with expand or follow rows"
+    // A live log ends with "Follow Log", from its last line.
+    let answer = page(test_db, "/harbormaster/log/render/4/?__ajax__=1", ALICE).await;
+    assert!(answer.contains("Follow Log"), "{answer}");
+    assert!(
+        answer.contains(
+            "{\"headOffset\":8,\"head\":0,\"tail\":1024,\"live\":true},[],{\"stop\":true},[]"
+        ),
+        "{answer}"
     );
     let page_text = page(test_db, "/harbormaster/log/render/4/", ALICE).await;
     assert!(page_text.contains("Follow Log"), "{page_text}");

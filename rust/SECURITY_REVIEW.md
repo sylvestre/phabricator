@@ -1631,3 +1631,21 @@ Relecture indépendante de `git diff 34b07900cb...wip/differential-tail-4 -- rus
 - **Abonnés** : plus de 100 ou des projets à PHP ; « No View Permission » ne révèle que ce que `loadHandleViewCapabilities` montre déjà à qui voit la révision.
 - **Préférences** : seulement celles du lecteur et les valeurs globales.
 - **Écarts faibles signalés (affichage seulement)** : (1) la requête du drapeau filtre `type = 'DREV'` : vérifié, `loadUserFlag()` filtre aussi le type (`withTypes(phid_get_type(...))`), donc pas d'écart ; (2) le panneau des chemins était toujours caché pour les visiteurs, alors que `DifferentialFileTreeEngine::getIsVisible()` suit pour eux la valeur globale de `nav-collapsed` (`getUserSetting()` lit `loadGlobalSettings()` sans PHID) : corrigé après la fusion, une valeur globale qui montre le panneau aux visiteurs renvoyant la page à PHP (le panneau des visiteurs n'étant pas comparé à PHP), avec un test.
+
+## Ajouts du 26 décembre, Harbormaster, troisième passe (`wip/harbormaster-tail-3`)
+
+Fichiers : `rust/crates/phab-web/src/harbormaster/{log,log_render,phabricator,mod}.rs`, `rust/crates/phab-web/src/router.rs`, `rust/nginx/rust-web.conf` ; corpus `parity/ajax/harbormaster-tail-3.json`, liste `page-compare.py --viewer-pages harbormaster-tail-3`, `scripts/seed-harbormaster-tail-3.py`.
+
+- **Page d'un journal avec un intervalle de lignes** (`/harbormaster/log/view/N/$A[-B]`, le lien de chaque numéro de ligne) : mêmes contrôles que la page sans intervalle (application, journal chargé avec le lecteur par `HarbormasterBuildLogQuery`, donc la politique de son build et de son buildable ; cible et build visibles, sinon PHP). L'intervalle n'est accepté que s'il a la forme de la route de PHP (`\d+(-\d+)?`, sinon 404) et n'est recopié que dans l'URI du rendu (`initialURI`, encodée en JSON comme le reste de la configuration du comportement). Visiteurs : comme la page sans intervalle depuis `wip/logged-out-6` (seul le 404 est à Rust ; toute page dessinée va à PHP, qui vérifie la politique du plan). Style moderne : PHP.
+- **Fragments de journal avec « Show More » et « Follow Log »** (Ajax de `/harbormaster/log/render/N/`) : les contrôles ne changent pas (session connectée, jeton CSRF, application, journal visible). Les métadonnées ajoutées ne contiennent que des positions dans le journal (octets, nombres de lignes) et un drapeau ; les ressources listées sont le paquet CSS des icônes, nommé par la carte Celerity comme pour les autres réponses Ajax. Une lecture au-delà de la fin du journal reste à PHP.
+
+Pas de question ouverte. Les étapes « Make HTTP Request » restent à PHP dans le worker (aucun client HTTP n'est donné à `HarbormasterTargetWorker`) : voir `FALLBACK_AUDIT.md` (« Harbormaster's tail 3 ») pour les raisons.
+
+## Relecture de `wip/harbormaster-tail-3` (2026-12-26)
+
+Relecture indépendante de `git diff 61fbe8d5cc...wip/harbormaster-tail-3 -- rust/crates rust/bins rust/nginx` (f1461882a8) : rien de grave ni de moyen, aucune écriture ; deux points faibles, sans fuite, corrigés après la fusion.
+
+- **Page du journal avec plage de lignes** : journal chargé avec le lecteur (404 sinon, comme `HarbormasterBuildLogQuery`), cible et build aussi (sinon PHP) ; la plage ne change que `initialURI`, jamais le journal lu. Visiteurs : 404 pour un journal caché, page de PHP sinon ; style moderne réservé aux utilisateurs.
+- **Fragments Ajax** (« Show More », « Follow Log ») : session, application puis journal vérifiés avant tout ; toutes les lectures passent par l'identifiant de ce journal et sont bornées à sa taille ; POST sans `__csrf__` valide et Quicksand à PHP ; texte échappé puis encodé en JSON derrière `for (;;);`.
+- **nginx** : `^/harbormaster/log/view/[0-9]+/\$[0-9]+(-[0-9]+)?$`, ancré, sans chemin d'authentification ; une chaîne de requête va à PHP.
+- **Points faibles, corrigés après la fusion** : (1) les comptes d'octets de « Show More » débordaient (`headOffset` très négatif) : libellé absurde en release, panique en debug ; (2) un identifiant de journal trop grand pour `i64` donnait le 400 d'axum au lieu du 404 de PHP.
