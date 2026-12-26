@@ -1671,6 +1671,16 @@ DIFFERENTIAL_TAIL_4_PAGES = [
     # "Similar": the other open revisions affecting the same files.
     "/D2", "/D3", "/D4", "/D5", "/D6", "/D7", "/D52", "/D53", "/D54", "/D9101?id=9102",
 ]
+# `wip/feed-tail-3`: feeds with stories about users (a rename, a
+# promotion, a demotion) and files (names, alternate texts, subscribers, a
+# file hidden from all but its author), the notifications of a subscriber
+# (one about a file they can no longer see), after `seed-feed-tail-3.py`:
+# `--viewer-pages feed-tail-3 <phsid>`, as alice and admin.
+FEED_TAIL_3_PAGES = [
+    "/", "/home/", "/feed/", "/feed/query/all/", "/feed/?userPHIDs=PHID-USER-5fhrwkaff4cbtd44svtw",
+    "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m", "/p/dave2/", "/p/carol/", "/p/admin/",
+    "/p/alice/", "/notification/", "/notification/query/unread/", "/notification/query/all/",
+]
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a
 # public install asks: the login page; the lock dialog allows them but
@@ -2075,6 +2085,9 @@ VIEWER_PAGES = {
     # Not a viewer: merge conflict statuses, after
     # `seed-differential-tail-4.py`, as alice and admin.
     "differential-tail-4": DIFFERENTIAL_TAIL_4_PAGES,
+    # Not a viewer: stories about users and files, after
+    # `seed-feed-tail-3.py`, as alice and admin.
+    "feed-tail-3": FEED_TAIL_3_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
