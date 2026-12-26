@@ -1655,6 +1655,22 @@ DIFFERENTIAL_TAIL_3_PAGES = [
     "/differential/revision/edit/9301/",
 ] + [f"/differential/changeset/?ref={changeset}" for changeset in (
     99001, 99002, 99004, 99006, 99009, 99010, 99011, 99012, 99013, 99022, 99023)]
+# `wip/differential-tail-4`: revision pages with a merge conflict status
+# (each verdict, stale ones, redacted for alice, without a time, on a
+# draft and on a closed revision), their diffs, and comparisons with
+# draft inline comments on files they hide, and the "Similar" tab of
+# revisions which share a file with recently updated ones, after
+# `seed-differential-tail-4.py`: `--viewer-pages differential-tail-4
+# <phsid>`, as alice and admin.
+DIFFERENTIAL_TAIL_4_PAGES = [
+    "/D1", "/D1?id=1", "/D9101", "/D9102", "/D9103", "/D9104", "/D9111", "/D51",
+    "/D9102?id=9103", "/D9111/new/",
+    # Comparisons hiding unchanged files, with alice's drafts (void or
+    # not) on some of them; admin has none.
+    "/D9114?vs=9117&id=9118", "/D9114?vs=9117", "/D9114?id=9118",
+    # "Similar": the other open revisions affecting the same files.
+    "/D2", "/D3", "/D4", "/D5", "/D6", "/D7", "/D52", "/D53", "/D54", "/D9101?id=9102",
+]
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a
 # public install asks: the login page; the lock dialog allows them but
@@ -2056,6 +2072,9 @@ VIEWER_PAGES = {
     # Not a viewer: moved and copied files, after
     # `seed-differential-tail-3.py`, as alice and admin.
     "differential-tail-3": DIFFERENTIAL_TAIL_3_PAGES,
+    # Not a viewer: merge conflict statuses, after
+    # `seed-differential-tail-4.py`, as alice and admin.
+    "differential-tail-4": DIFFERENTIAL_TAIL_4_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.

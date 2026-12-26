@@ -9228,3 +9228,28 @@ from PHP; rust/FALLBACK_AUDIT.md has the tables, rust/SECURITY_REVIEW.md the cho
 - New: `page-compare.py --viewer-pages logged-out-6-anonymous` (355 pages), ajax corpus
   `parity/ajax/logged-out-6-anonymous.json` (947 requests, with an anonymous session).
 - **Checks** (release build of the branch, `rust-port` b9acb3e7b2 merged): full `parity-all.sh` on two fresh copies (fab73, fab74): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab70: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4; on a fresh public fab70 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, people-tail 5 / 8 / 0, projects-tail-2-anonymous 21 / 5 / 0, transactions-tail-2 35 / 32 / 0, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0, logged-out-6-anonymous 227 / 128 / 0, after `seed-diffusion-files.sh` diffusion-files 131 / 23 / 0 (102 / 52 / 0 before: the login links of paths with `;`); `ajax/logged-out-6-anonymous.json` with an anonymous session 844 / 102 / 1; every DIFFERENT is D9115's. Public corpora (`web-writes-public/`) on a fresh public copy: 156 / 14 / 0. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Differential, fourth pass: what the dump hides from the revision page)
+
+Branch `wip/differential-tail-4`, from `rust-port` 1a1bdad248, then `rust-port` b9acb3e7b2 merged
+(`wip/search-tail-3`); rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copies, release builds; alice, admin, emilio, valentin): `--differential`
+  1,380 of 34,545 before, 1,378 after (the census's changeset view options 1,190, `?reviewers=`
+  120, seeded diffs 44, others 24; the 2 gone were deadlocks between the census's own writes);
+  `--ajax` 32 (D9124's contexts); default 108, none of them revision pages; realdata: nothing of
+  Differential. The dump has none of what sends Mozilla's revision pages to PHP: merge conflict
+  statuses, preferences, flags, uplift forms, recent updates, many subscribers, drafts on
+  comparisons. `seed-differential-tail-4.py` (new) stores them.
+- **Ported** (the revision page, byte for byte): the merge conflict status row (its stylesheet
+  first, as PHP's controller requires it); the "Similar" tab (`loadOtherRevisions()`); comparisons
+  hiding files with the viewer's draft inline comments (void drafts dropped); the paths panel
+  shown (`nav-collapsed`, "History" selected); "Remove <color> Flag"; Mozilla's uplift request
+  form; more than eight subscribers ("View All N Subscribers") and subscribers who can't see the
+  revision ("No View Permission"). Fixed on the way: revision lists outside the search engine
+  (Diffusion's "Recent Open Revisions", people profiles) showed merge conflicts PHP doesn't.
+- **Left to PHP**: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's changeset
+  view options; D9124's contexts; project subscribers, flags of unknown colors, unusual uplift
+  values; single-user view policies.
+- New: `seed-differential-tail-4.py`, page-compare's `differential-tail-4` list (23 pages).
+- **Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.

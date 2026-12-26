@@ -1182,9 +1182,10 @@ impl RevisionList {
         revisions: Vec<Revision>,
     ) -> Result<Self, PageError> {
         let mut facts = load_facts(state, viewer, &revisions).await?;
-        // Only the search engine's lists show open dependencies
-        // (`setUnlandedDependencies()`).
+        // Only the search engine's lists show open dependencies and merge
+        // conflicts (`setUnlandedDependencies()`, `setMergeConflicts()`).
         facts.unlanded.clear();
+        facts.conflicts.clear();
         Ok(Self {
             revisions,
             facts,
