@@ -1828,6 +1828,40 @@ Checks (release build of the branch, `rust-port` d5cf2a7cf6 merged): full `parit
 
 After the review: policies sent unchanged are checked too (`validatePolicyTransaction()` checks every transaction of its type: a user who can't edit a project and sends its own edit policy gets the error); the project corpora on a fresh copy: writes 111 / 9 / 0, web-writes 131 / 1 / 0. `logged-out-6-anonymous` is 231 / 124 / 0 on a fresh public copy with `rust-port` d5cf2a7cf6's binary too, the same pages PHP's: the 237 / 118 / 0 of other runs comes from the copy's state, not this branch.
 
+## Diffusion's tail 3: visitors' pages, login routes, Saved Queries, tags (`wip/diffusion-tail-3`)
+
+From `rust-port` a53e56833a (942b48dea2 merged before the checks), on fresh copies of the dump, with `fallback-sweep.py --diffusion --file-ajax` as alice and admin, and as `anonymous` (an anonymous session) and `nobody` (no cookie) on a fresh public copy (`seed-public-install.sh`). Real use first: Lando and moz-phab only call `diffusion.repository.search` and `diffusion.looksoon` (Rust's since `wip/diffusion-tail`); bots read commit and file pages; logged-out visitors of the public install follow every link of the repository pages Rust already drew for them.
+
+Before (users: 1,367 URLs, 2,645 requests, 544 fall back, alice 267, admin 277): Mercurial 243, R3's missing working copy 97, (not routed) datasources 48 (`DiffusionCommitDatasource`, a class Mozilla's fork doesn't have, `DiffusionTaggedRepositoriesFunctionDatasource`, `DiffusionRefDatasource`, which no PHP form uses: census artifacts), saved search queries 20 (Saved Queries pages, advanced searches), (not routed) a Diffusion page not ported 18, a Git failure PHP rethrows 14, browsing a tag 12, (not routed) repository form pages 12, a Git command which fails 12, commits of other repositories (Mercurial commits' edit form) 10, others 58. Visitors (720 URLs, 1,296 requests, 400 fall back, 200 each): "logged out" 278 (clone, compare, refs, lint, diff, a commit's branches and tags, the last modified columns' posts, and the controllers PHP shows only to users: path trees, URIs, repository, commit and identity edit forms, the picture form), (not routed) datasources 48, (not routed) logged out 16, browsing a tag 12, a Git failure PHP rethrows 14, others 32.
+
+Ported:
+
+1. **Visitors' Diffusion pages** (`diffusion/mod.rs`): clone, compare (the dialog and comparisons), refs, lint and the diff redirects for a logged-out visitor of a public install, whose controllers are public, through the same policy-checked `Context::load()` as users; a commit's branches and tags fragments; the last modified columns' Ajax posts (their CSRF token checked against the anonymous session, as PHP). `/diffusion/lint/` (the anonymous owner token PHP draws for a null PHID: "Unknown Object (????)") and `/diffusion/external/` for visitors too.
+2. **PHP's login page on the users-only routes** (`users_only_route()`, `require_login_at()`): path trees, URI view, disable and edit routes (`getEditRoutePattern()`), `edit/activate|delete|update|publish/`, commit and identity edit forms, the picture form and the repository form (`/diffusion/edit/<id>/`, `/diffusion/edit/<id>/page/<key>/`): a visitor's `GET` gets the login page (or the "Login Required" dialog for Ajax) before the repository loads, only on paths PHP's routes match exactly with an identifier `/diffusion/` or `/source/` takes; other paths and private installs stay PHP's.
+3. **Saved Queries pages** (`query/edit/`) of repositories, commits (with the "Commits" crumb of the engine's parents) and identities, with each engine's create action; **the commits' advanced search** (`/diffusion/commit/query/advanced/`): the form without results, saving the empty query from the request as PHP's `GET` does; builtin and named queries stay PHP's.
+4. **Directories at a tag** (`browse_page.rs`, `buildPropertyView()`): the "Details" box in the main column (rendered before the footer, as PHP), the tag's name and an annotated tag's message in Diffusion's remarkup under "Tag Content"; messages with headers (the Diffusion engine's table of contents) or metadata stay PHP's.
+5. **The census** (`fallback-sweep.py`): visitors with a session send their CSRF token with the Ajax posts, as browsers do (they sent none, which made every visitor's last modified post a fallback).
+
+After (release build of the branch, fresh copies): users 1,367 URLs, 2,645 requests, 524 fall back (alice 257, admin 267): Mercurial 243, R3's working copy 97, (not routed) datasources 48, a Diffusion page not ported 18, Git failures PHP rethrows 14, saved search queries 12 (advanced searches of repositories and identities), repository form pages 12, Git commands which fail 12, Mercurial commits' edit form 10, others 58. Visitors 1,296 requests, 145 fall back (anonymous 65, nobody 80): (not routed) datasources 48, the last modified posts of `nobody` 15 (no session, no token: an invalid CSRF token), Git failures 14 and 12, a commit Git can't read 8, (not routed) repository form pages Rust answers but nginx doesn't route 12, the external redirect to commits of repositories visitors can't see 10, saved searches 6, the visitors' commit advanced search 2, others 18.
+
+| Census | Requests | Fall back before | Fall back after |
+|---|---|---|---|
+| users (alice, admin) | 2,645 | 544 (278 URLs) | 524 (268 URLs) |
+| visitors (anonymous, nobody) | 1,296 | 400 (200 URLs) | 145 (80 URLs) |
+
+Sites in `fallback-sites.py`: 3,816 at the merged `rust-port` → 3,822 (Diffusion 484 → 488: "browsing a tag" gone; the advanced search's builtin and named queries, tag messages with headers, the Saved Queries pages' guards added).
+
+What stays PHP's, and why:
+
+- Mercurial (by rule): the commit edit form of Mercurial commits too, though it reads only the database.
+- R3's missing working copy, Git failures PHP rethrows with its command line, Git commands which fail, commits Git can't read, unpublished and unimported commits: PHP's error pages quote its own commands and states.
+- The advanced searches of repositories and identities and of named or builtin commit queries (each serializes the request's parameters in its own way), the visitors' commit advanced search (an anonymous saved query).
+- The commit, ref and tagged repository typeaheads (census artifacts: one class doesn't exist in the fork, one no form uses).
+- The repository form's other pages, `/diffusion/edit/` (creation), the synchronization log, lint pages of branches without lint (PHP fails).
+- The external redirect to commits of repositories the viewer can't see (PHP's list of hidden matches).
+
+Evidence: `parity/web-writes/diffusion-tail-3-alice.json` (8 scenarios: the advanced commit search saving the empty query, again, an edited saved query, an unknown key's 404, the three Saved Queries pages: 7 same, 1 left to PHP, the builtin query), `parity/web-writes-public/diffusion-tail-3-anonymous.json` (19 on a public copy: last modified posts, clone, compare, refs, a commit's branches and tags, the diff and external redirects, All Lint, six login pages, a hidden repository's clone: 18 same, 1 left to PHP, the post without a token); page-compare lists `diffusion-tail-3` (8 / 0 / 0 as alice and as admin) and `diffusion-tail-3-anonymous` (15 / 0 / 0 on a public copy); the census's tag directories as alice, admin and a visitor, same. Tests: `anonymous.rs` `diffusion_login_routes_of_visitors`, `styles.rs` (`all_lint_renders_in_both_styles` for visitors, `commit_lists_render_in_the_phabricator_style` with the Saved Queries and advanced search pages, the identity lists' Saved Queries, `repository_browse_pages_render_in_both_styles` at tags), `diffusion::route_tests::users_only_routes_as_php_matches_them`; each fails without its change.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
