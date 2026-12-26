@@ -317,6 +317,22 @@ pub fn application_feed_visibility(
         .unwrap_or_else(|| should_hide(transaction, comment))
 }
 
+/// `shouldHideForFeed()` of a `PhabricatorUserTransaction`: approving and
+/// disabling users and test notifications are never in feed, and users
+/// have no comments.
+pub fn user_feed_visibility(transaction: &Transaction) -> FeedVisibility {
+    if matches!(
+        transaction.transaction_type.as_str(),
+        "user.approve" | "user.disable" | "notify"
+    ) {
+        return FeedVisibility::Hidden;
+    }
+    if let Some(decided) = hidden_for_feed_before_should_hide(transaction) {
+        return decided;
+    }
+    should_hide(transaction, None)
+}
+
 #[cfg(test)]
 mod tests {
     use phab_core::Phid;

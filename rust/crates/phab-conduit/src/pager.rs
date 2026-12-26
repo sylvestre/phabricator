@@ -279,6 +279,14 @@ pub trait PolicyAwareQuery {
     /// digits.
     const CURSOR_ID_CONDITION: Option<&'static str> = None;
 
+    /// Whether `willFilterPage()` returns a list (`$results[] = ...`)
+    /// rather than an array keyed by object: `execute()` stores each
+    /// round's results by their keys (`$results[$key] = $result`), so the
+    /// results of a later round replace those of the earlier ones at the
+    /// same positions, while every one of them still counts towards the
+    /// limit (`PhabricatorNotificationQuery`).
+    const RESULTS_BY_POSITION: bool = false;
+
     /// Up to `limit` rows after the row with ID `after`, going in
     /// `direction` (`ids` instead: the rows with these IDs).
     fn load(
@@ -391,8 +399,10 @@ pub async fn execute<Q: PolicyAwareQuery + Sync>(
     let overheat_limit = need.saturating_mul(10);
     let mut total_seen = 0;
     let mut results = Vec::new();
+    // `$count`: the results found, which positions may have replaced.
+    let mut count = 0;
     'pages: loop {
-        let limit = (need - results.len()).min(MAX_RAW_ROWS);
+        let limit = (need - count).min(MAX_RAW_ROWS);
         let rows = query.load(None, after, direction, Some(limit)).await?;
         let seen = rows.len();
         total_seen += seen;
@@ -400,9 +410,13 @@ pub async fn execute<Q: PolicyAwareQuery + Sync>(
         if let Some(last) = rows.last() {
             after = Some(Q::id(last));
         }
-        for row in query.filter(rows).await? {
-            results.push(row);
-            if results.len() >= need {
+        for (position, row) in query.filter(rows).await?.into_iter().enumerate() {
+            count += 1;
+            match results.get_mut(position) {
+                Some(slot) if Q::RESULTS_BY_POSITION => *slot = row,
+                _ => results.push(row),
+            }
+            if count >= need {
                 break 'pages;
             }
         }
