@@ -1756,6 +1756,42 @@ Sites (`fallback-sites.py`): 3,785 → 3,798 (People 361 → 363: "a user transa
 
 Evidence: `parity/ajax/people-browse.json` (new, 14 scenarios: the dialog, results for prefixes, a real name, an administrator, exclusions, nobody, every user, two selections; later pages, a function and the project dialog left to PHP) 11 / 3 / 0 as alice and as admin; page-compare's new `people-tail-3` list (the six Manage pages, six profiles, `/feed/`, `/feed/query/all/`) after `seed-people-tail-3.py`, every page the same as alice and admin; tests `styles.rs` (the Manage page's titles, escaping, a transaction not ported), `feed.rs` `user_stories`, `typeahead.rs` `browse`. Full `parity-all.sh` on two fresh copies: writes 1748 / 58 / 0, web-writes 2774 / 128 / 0.
 
+## Projects' tail 3: visitors' workflow clicks and BMO's refused policies (`wip/projects-tail-3`)
+
+From `rust-port` e7aaa82013 (d5cf2a7cf6 merged before the checks), on fresh copies of the dump (38 projects, no subproject, milestone, space, custom field or workboard; Mozilla's fork removed workboards). `wip/projects-tail` and `wip/projects-tail-2` had left the project pages, the users' forms, dialogs and writes, the search forms' typeaheads and project Conduit reads clean; this pass looked at what was left in the census and at what logged-out visitors of the public install do with the project pages' action links.
+
+Before (`fallback-sweep.py`, alice, admin, emilio and valentin on a fresh copy; `anonymous` on a fresh copy after `seed-public-install.sh`):
+
+| Census | Requests | Fall back | Project reasons |
+|---|---|---|---|
+| project pages (`--only '/(project\|tag)/'`), before and after the writes of `--projects` | 1,288 | 0 | none (the profiles' feed stories are Rust's since `wip/feed-tail-2`) |
+| `--projects` | 6,698 | 151 | the picture form 143, `project.edit`'s policies which exclude the actor 4, `project.query`'s offset 2, policies of new projects 2 |
+| visitors: project pages | 322 | 0 | none |
+| visitors: `--projects` | 923 | 465 | "logged out" 461: the dialogs' workflow posts 346 (join, leave, watch, unwatch, silence, archive, add members, the subproject warning, removals: a visitor's click on a project page's action link), the lock dialog 38 and its workflow 38, the menu configuration 76, the advanced search 1; "a next URI Rust can't write" 4 (the removal dialogs' `?phid=`) |
+
+Ported:
+
+1. **The "Login Required" dialog** (`login/start.rs`, `ajax_login_required()`): `PhabricatorAuthStartController::processAjaxRequest()`, what a logged-out visitor gets for an Ajax request on a page PHP shows only to users (`willBeginExecution()` delegates to the login controller, whatever the method) and for a workflow request whose controller raises a policy exception (`PhabricatorPolicyRequestExceptionHandler` hands it to the login controller): the dialog, its submit URI the request's path, and the page the request came from (`X-Phabricator-Via`, which every `JX.Request` sends) as the `next_uri` cookie, whatever the cookie's age (`$force`). Its "Log In" button posts the dialog back (`isDialogFormPost()`, the token checked): the redirect to the request's URI as Ajax JSON, whose page is the login page. `UsersOnly` now lets visitors' posts reach `require_login()` (the handler never runs for them), so this holds for every route Rust marks as shown only to users, the project forms and dialogs first; their form posts without Ajax stay PHP's (PHP's login page of a post). The lock dialog (`shouldAllowPublic()`, its capability refused to visitors) takes visitors' posts too, and gets the same dialog through `crate::error_pages::render`. Served whether Rust login is on or not: it makes no session and reads none.
+2. **Delegated login pages' next URIs with query strings** (`request_uri()`): `getRequestURI()` written as PHP does for paths without characters to escape and query strings of `key=value` pairs without characters to escape (PHP parses and encodes them again with `rawurlencode()`): the removal dialogs' `?phid=PHID-USER-…` for visitors, as their login page's `next_uri` and the Log In redirect.
+3. **`project.edit`'s policies which exclude the actor** (`edit.rs`, `check_policies()`): the validation errors of `validatePolicyTransaction()` ("You can not select this view policy, because you would no longer be able to view the object.", then the edit policy's, in `getTransactionTypes()`'s order), which PHP raises before it checks capabilities and writes nothing, when the edit changes only policies (BMO's sync gives a security group to administrators); members keep their view of a project whose new view policy excludes them otherwise. With other transactions (whose own errors PHP would add) it stays PHP's.
+
+After (release build of the branch with d5cf2a7cf6 merged, fresh copies):
+
+| Census | Requests | Fall back | Project reasons |
+|---|---|---|---|
+| project pages | 1,288 | 0 | none |
+| `--projects` | 6,698 | 147 | the picture form 143, `project.query`'s offset 2, policies of new projects 2 |
+| visitors: project pages | 322 | 0 | none |
+| visitors: `--projects` | 923 | 77 | the menu configuration 76 ("logged out"), the advanced search 1 |
+
+Sites in `fallback-sites.py`: 3,798 → 3,810 at the merge (Projects 128 → 128: "policies which exclude the actor" now only for edits of more than policies; the 12 new sites are the dialog's guards in `login/start.rs`).
+
+What stays PHP's, and why: the picture form (`resources/builtin/projects/v3/` listed in `find`'s order, which depends on PHP's file system, and the builtin files and icon pictures it makes with GD); the creation of projects with policies (BMO's rare group creation: policies of a new object, which extend the defaults, validated against a project that doesn't exist yet); `project.query`'s offset (no client sends it; a policy-filtered offset); the visitors' menu configuration (only crawlers reach it: visitors are shown no "Edit Menu"; the profile menu engine's edit modes for a visitor); policies which exclude the actor in an edit which changes something else; the dialog's edge cases (restricted `code` parameter, visitors without a session cookie, invalid tokens of its post, Quicksand, request URIs Rust doesn't write as PHP does, form posts without Ajax: the login page of a post); subprojects, milestones, spaces, subtypes and custom fields (no real data).
+
+Evidence: `parity/web-writes-public/projects-tail-3-anonymous.json` (38 scenarios on a public copy: every project dialog's workflow click on two projects, with and without the via header, from a page with a query string, a hidden and a missing project, the removal dialogs, the lock dialog, the Log In posts with and without a query string, the dialog posted without `__dialog__`, the login pages of the lock dialog and of a removal dialog with its query string: 33 same, 5 left to PHP: an invalid token, `code`, no session, a post without Ajax, a query string with a space), `parity/writes/projects-tail-3-alice.json` (8: 6 same, 2 left to PHP: an edit with a rename, one with a member), page-compare's `projects-tail-2-anonymous` (21 / 5 / 0 before, 26 / 0 / 0 after: the lock dialog and the removal dialogs with their query strings). The other public web-write corpora and visitors' page-compare lists are as before (no DIFFERENT). Tests: `anonymous.rs` `login_required_dialogs_of_visitors`, `login::start` `request_uris_rust_writes_as_php`, `project` `edit.rs` `refuses_policies_which_exclude_the_actor_like_php`.
+
+CHECKS_TBD
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
