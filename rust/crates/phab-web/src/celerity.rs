@@ -342,6 +342,9 @@ pub(crate) struct Resources {
     /// The symbols required of other sources, by source in the order they
     /// were first required (`$this->symbols[$source_name]`).
     other_symbols: Vec<(String, Vec<String>)>,
+    /// The other sources required before any of PHP's own symbols
+    /// (`require_from_before_own()`), which list first.
+    leading_sources: Vec<String>,
     metadata: Vec<Value>,
     /// The behaviors, in order, with their configurations.
     behaviors: Vec<(String, Vec<Value>)>,
@@ -357,6 +360,7 @@ impl Resources {
             block,
             symbols: Vec::new(),
             other_symbols: Vec::new(),
+            leading_sources: Vec::new(),
             metadata: Vec::new(),
             behaviors: Vec::new(),
             next_id: 0,
@@ -434,9 +438,16 @@ impl Resources {
         extension: &str,
     ) -> Option<String> {
         let mut html = String::new();
-        let mut sources = vec![(None, self.symbols.clone())];
-        for (source, symbols) in &self.other_symbols {
-            sources.push((Some(load_source(source)?), symbols.clone()));
+        let mut sources = Vec::new();
+        for leading in [true, false] {
+            if !leading {
+                sources.push((None, self.symbols.clone()));
+            }
+            for (source, symbols) in &self.other_symbols {
+                if self.leading_sources.contains(source) == leading {
+                    sources.push((Some(load_source(source)?), symbols.clone()));
+                }
+            }
         }
         for (other, symbols) in sources {
             let map = other.as_deref().unwrap_or(map);
@@ -551,6 +562,20 @@ impl Resources {
                 .other_symbols
                 .push((source.to_owned(), vec![symbol.to_owned()])),
         }
+    }
+
+    /// [`Self::require_from()`] where PHP requires the resource while its
+    /// controller builds the page, before anything of its own: the source
+    /// lists before PHP's own (`$this->symbols` keeps the sources in the
+    /// order of their first resource).
+    pub(crate) fn require_from_before_own(&mut self, source: &str, symbol: &str) {
+        if source != SOURCE
+            && !self.other_symbols.iter().any(|(known, _)| known == source)
+            && !self.leading_sources.iter().any(|known| known == source)
+        {
+            self.leading_sources.push(source.to_owned());
+        }
+        self.require_from(source, symbol);
     }
 
     /// `addMetadata()`: the ID of the `data-meta` attribute.

@@ -1622,7 +1622,7 @@ pub(crate) async fn render<S: WebState>(
     // with them.
     let merge_conflict = merge_conflict
         .as_ref()
-        .map(|view| merge_conflict_status(&mut resources, &chrome, view));
+        .map(|view| merge_conflict_status(&mut resources, &chrome, view, !secure));
     // `buildCurtain()`: the action list's ID.
     let action_list_id = resources.unique_id();
     // `buildRevisionWarnings()`: the warnings' texts render now, with the
@@ -2054,9 +2054,19 @@ fn merge_conflict_status(
     resources: &mut Resources,
     chrome: &Chrome,
     view: &phab_app_differential::merge_conflict::PropertyView,
+    first: bool,
 ) -> String {
     use phab_app_differential::merge_conflict::Verdict;
-    resources.require_from(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    // `require_celerity_resource()` runs as the controller builds the
+    // details: before the page requires anything of PHP's (moz-extensions'
+    // resources then list first) unless the security warnings, which
+    // render earlier (`createWarnings()`), required theirs (`first` false).
+    if first {
+        resources
+            .require_from_before_own(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    } else {
+        resources.require_from(crate::celerity::MOZ_EXTENSIONS, "merge-conflict-status-css");
+    }
     let (icon, color) = match view.verdict {
         Verdict::Recomputing => ("fa-clock-o", "blue"),
         Verdict::Clean => ("fa-check-circle", "green"),
