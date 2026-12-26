@@ -1079,7 +1079,7 @@ async fn form_errors<S: WebState>(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit_form<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -1135,7 +1135,7 @@ async fn attachable_diff<S: WebState>(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn attach_form<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((diff_id, id)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -1333,7 +1333,7 @@ fn creation_transactions(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn attach_new<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(diff_id): Path<String>,
     method: Method,
     uri: Uri,

@@ -122,7 +122,7 @@ const PHP_SETTINGS: &[&str] = &[
 /// has is PHP's validation error.
 pub(crate) async fn adjust<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -235,7 +235,7 @@ fn parse_offset(offset: &str) -> Result<i64, PageError> {
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn timezone<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(offset): Path<String>,
     method: Method,
     uri: Uri,
@@ -404,7 +404,7 @@ pub(crate) async fn timezone<S: WebState>(
 /// `GET|POST /settings/issue/`: the account setup issues of the main menu.
 pub(crate) async fn issues<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

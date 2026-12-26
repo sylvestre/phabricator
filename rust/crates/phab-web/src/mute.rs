@@ -74,7 +74,7 @@ fn dialog_texts(is_mute: bool) -> (&'static str, &'static str, &'static str) {
 /// `GET|POST /subscriptions/mute/<phid>/`.
 pub(crate) async fn mute<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(phid): Path<String>,
     method: Method,
     uri: Uri,

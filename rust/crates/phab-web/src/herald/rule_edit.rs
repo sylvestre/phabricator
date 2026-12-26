@@ -44,7 +44,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::{project_edit, web_edit};
 
 /// The fields of the revision adapter the Rust engine computes: all of
@@ -533,7 +533,7 @@ fn posted_rule(json: Option<&str>) -> Result<PostedRule, PageError> {
 /// `GET|POST /herald/edit/`: a new rule.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     method: Method,
     uri: Uri,
@@ -553,7 +553,7 @@ pub(crate) async fn create<S: WebState>(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     Path(id): Path<String>,
     method: Method,

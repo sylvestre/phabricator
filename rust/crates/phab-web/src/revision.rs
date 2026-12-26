@@ -919,15 +919,19 @@ pub(crate) async fn by_monogram<S: WebState>(
                 engine: None,
                 lines: lines.map(crate::files::parse_lines).transpose()?.flatten(),
             };
-            return crate::files::render_phabricator(
-                state.as_ref(),
-                &viewer,
-                &headers,
-                id,
-                query.0.as_deref(),
-                selection,
-            )
-            .await;
+            // A file which doesn't exist: PHP's 404, for a logged-out
+            // visitor too.
+            return crate::error_pages::shown_to_visitors(
+                crate::files::render_phabricator(
+                    state.as_ref(),
+                    &viewer,
+                    &headers,
+                    id,
+                    query.0.as_deref(),
+                    selection,
+                )
+                .await,
+            );
         }
         let lines = lines.map(crate::files::parse_lines).transpose()?.flatten();
         return Ok(crate::files::show(state, viewer, id, lines, uri)
@@ -936,14 +940,18 @@ pub(crate) async fn by_monogram<S: WebState>(
     }
     if let Some(id) = crate::herald::parse_rule_monogram(&monogram) {
         if style == Style::Phabricator {
-            return crate::herald::rule_phabricator(
-                state.as_ref(),
-                &viewer,
-                &headers,
-                id,
-                query.0.as_deref(),
-            )
-            .await;
+            // A rule which doesn't exist: PHP's 404, for a logged-out
+            // visitor too.
+            return crate::error_pages::shown_to_visitors(
+                crate::herald::rule_phabricator(
+                    state.as_ref(),
+                    &viewer,
+                    &headers,
+                    id,
+                    query.0.as_deref(),
+                )
+                .await,
+            );
         }
         return Ok(crate::herald::rule(state, viewer, id, uri)
             .await?
@@ -958,15 +966,19 @@ pub(crate) async fn by_monogram<S: WebState>(
             .await?
             .into_response());
     }
-    show(
-        state,
-        viewer,
-        (monogram, false),
-        (uri, style),
-        &headers,
-        query.0.as_deref(),
+    // A revision which doesn't exist: PHP's 404, for a logged-out visitor
+    // too.
+    crate::error_pages::shown_to_visitors(
+        show(
+            state,
+            viewer,
+            (monogram, false),
+            (uri, style),
+            &headers,
+            query.0.as_deref(),
+        )
+        .await,
     )
-    .await
 }
 
 /// The parameters of the revision page (`getInt('id')`, `getInt('vs')`,
@@ -1281,15 +1293,17 @@ pub(crate) async fn show_new<S: WebState>(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
-    show(
-        state,
-        viewer,
-        (monogram, true),
-        (uri, style),
-        &headers,
-        query.as_deref(),
+    crate::error_pages::shown_to_visitors(
+        show(
+            state,
+            viewer,
+            (monogram, true),
+            (uri, style),
+            &headers,
+            query.as_deref(),
+        )
+        .await,
     )
-    .await
 }
 
 /// The revision page, showing the changesets of `diff_phid`.

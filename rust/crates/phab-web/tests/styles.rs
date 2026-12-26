@@ -12771,3 +12771,88 @@ async fn logged_out_visitors_get_harbormaster_and_changeset_list_404s() {
     }
     test_db.drop_databases().await;
 }
+
+/// `wip/logged-out-7`: a logged-out visitor of a public install gets PHP's
+/// 404 of revisions, files, Herald rules, build plans and steps which
+/// don't exist, in the logged-out chrome; with Rust login on, the login
+/// page of the forms PHP shows only to users, before anything is loaded
+/// (objects which don't exist included). The modern style stays PHP's.
+#[tokio::test]
+async fn logged_out_visitors_get_404s_of_missing_objects_and_login_pages() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}', \
+               1, 1, 0)",
+        )
+        .await;
+    for path in [
+        "/D999999",
+        "/D999999/new/",
+        "/F999999",
+        "/file/view/999999/",
+        "/file/view/999999/source/",
+        "/file/info/PHID-FILE-nothing/",
+        "/H999999",
+        "/harbormaster/plan/999999/",
+        "/harbormaster/step/view/999999/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {:?}",
+            response.headers()
+        );
+        let page = text(response).await;
+        assert!(page.contains("404 Not Found"), "{path}: {page}");
+        let response = get_logged_out(&test_db, path, Some("phab_style=modern")).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{path}: {:?}",
+            response.headers()
+        );
+    }
+    for path in [
+        "/people/editprofile/999999/",
+        "/herald/edit/999999/",
+        "/differential/revision/edit/999999/",
+        "/differential/revision/update/999999/",
+        "/project/999999/item/configure/",
+        "/harbormaster/step/edit/999999/",
+        "/harbormaster/build/abort/999999/",
+        "/transactions/editengine/nothing/sort/edit/",
+        "/notification/query/unread/",
+        "/settings/user/nobody/page/display/",
+    ] {
+        let response = get_logged_out_with(&test_db, path, None, true).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let next = format!("next_uri=1700000000%2C{}", path.replace('/', "%2F"));
+        assert!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with(&next)),
+            "{path}: {:?}",
+            response.headers()
+        );
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+        // Without Rust login, PHP's.
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}

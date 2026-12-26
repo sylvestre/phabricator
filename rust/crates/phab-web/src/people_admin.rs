@@ -56,7 +56,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::{web_edit, workflow};
 
 /// `PhabricatorAuthChangeUsernameMessageType::MESSAGEKEY`.
@@ -545,7 +545,7 @@ fn workflow_result(
 /// `/people/disable/{id}/`.
 pub(crate) async fn disable_user<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -564,7 +564,7 @@ pub(crate) async fn disable_user<S: WebState>(
 /// `/people/disapprove/{id}/`.
 pub(crate) async fn disapprove_user<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -633,7 +633,7 @@ async fn approve_via<S: WebState>(
 /// `/people/approve/{id}/`.
 pub(crate) async fn approve_user<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -652,7 +652,7 @@ pub(crate) async fn approve_user<S: WebState>(
 /// `/people/approve/{id}/via/{via}/`.
 pub(crate) async fn approve_user_via<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path((id, via)): Path<(i64, String)>,
     method: Method,
     uri: Uri,
@@ -671,7 +671,7 @@ pub(crate) async fn approve_user_via<S: WebState>(
 /// `GET|POST /people/empower/{id}/`.
 pub(crate) async fn empower<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -738,7 +738,7 @@ async fn empower_user<S: WebState>(
 /// `GET|POST /people/rename/{id}/`.
 pub(crate) async fn rename<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -842,7 +842,7 @@ async fn rename_user<S: WebState>(
 /// destroy the user from the command line; nothing is written.
 pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -1222,7 +1222,7 @@ async fn welcome_form<S: WebState>(
 /// are left to PHP, before anything is written.
 pub(crate) async fn welcome<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -1370,7 +1370,7 @@ pub(crate) struct EditProfilePage {
 /// them; its post goes to PHP.
 pub(crate) async fn edit_profile<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
@@ -1498,7 +1498,7 @@ const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
 /// (`PhabricatorFileThumbnailTransform`).
 pub(crate) async fn picture<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,

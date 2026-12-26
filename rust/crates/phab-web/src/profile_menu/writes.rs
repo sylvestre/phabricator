@@ -620,7 +620,7 @@ pub(crate) async fn hide_portal<S: WebState>(
 /// `/project/{id}/item/hide/{item}/`.
 pub(crate) async fn hide_project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, item)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -654,7 +654,7 @@ pub(crate) async fn hide_home<S: WebState>(
 /// `/favorites/menu/hide/{item}/`.
 pub(crate) async fn hide_favorites<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(item): Path<String>,
     method: Method,
     uri: Uri,
@@ -688,7 +688,7 @@ pub(crate) async fn default_portal<S: WebState>(
 /// `/project/{id}/item/default/{item}/`.
 pub(crate) async fn default_project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, item)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -722,7 +722,7 @@ pub(crate) async fn default_home<S: WebState>(
 /// `/favorites/menu/default/{item}/`: the favorites menu doesn't pin.
 pub(crate) async fn default_favorites<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(item): Path<String>,
     method: Method,
     uri: Uri,
@@ -756,7 +756,7 @@ pub(crate) async fn reorder_portal<S: WebState>(
 /// `/project/{id}/item/reorder/{mode}/`.
 pub(crate) async fn reorder_project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, mode)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -790,7 +790,7 @@ pub(crate) async fn reorder_home<S: WebState>(
 /// `/favorites/menu/reorder/{mode}/`.
 pub(crate) async fn reorder_favorites<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(mode): Path<String>,
     method: Method,
     uri: Uri,

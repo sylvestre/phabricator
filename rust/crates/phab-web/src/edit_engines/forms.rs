@@ -619,7 +619,7 @@ async fn toggle<S: WebState>(
 )]
 pub(crate) async fn disable<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -644,7 +644,7 @@ pub(crate) async fn disable<S: WebState>(
 )]
 pub(crate) async fn default_create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -669,7 +669,7 @@ pub(crate) async fn default_create<S: WebState>(
 )]
 pub(crate) async fn default_edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -696,7 +696,7 @@ pub(crate) async fn default_edit<S: WebState>(
 )]
 pub(crate) async fn save<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -880,7 +880,7 @@ async fn sorted_forms<S: WebState>(
 )]
 pub(crate) async fn sort<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, kind)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -1031,7 +1031,7 @@ async fn field_request<S: WebState>(
 )]
 pub(crate) async fn reorder<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -1109,7 +1109,7 @@ const LOCK_HELP: &str = "**Locked** fields are visible in the form, but their va
 )]
 pub(crate) async fn lock<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -1239,7 +1239,7 @@ fn posted_locks(request: &LoginRequest) -> Result<Vec<(String, String)>, PageErr
 /// PHP.
 pub(crate) async fn defaults<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -1329,7 +1329,7 @@ pub(crate) async fn defaults<S: WebState>(
 )]
 pub(crate) async fn subtype<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, key)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -1889,7 +1889,7 @@ async fn edit_post<S: WebState>(
 /// `/transactions/editengine/{engineKey}/edit/`: a new form.
 pub(crate) async fn edit_create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(engine_key): Path<String>,
     method: Method,
     uri: Uri,
@@ -1903,7 +1903,7 @@ pub(crate) async fn edit_create<S: WebState>(
 /// `/transactions/editengine/{engineKey}/edit/{id}/`.
 pub(crate) async fn edit_form<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((engine_key, id)): Path<(String, String)>,
     method: Method,
     uri: Uri,

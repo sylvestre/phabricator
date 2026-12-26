@@ -152,7 +152,7 @@ fn implementation_groups() -> Vec<super::step_pages::Group> {
 /// `GET /harbormaster/step/add/<plan>/`.
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     (uri, headers): (Uri, HeaderMap),
 ) -> Result<Response, PageError> {
@@ -545,7 +545,7 @@ async fn refused_form<S: WebState>(
 /// `GET|POST /harbormaster/step/edit/<id>/`.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -614,7 +614,7 @@ pub(crate) async fn edit<S: WebState>(
 /// applications create are PHP's 404.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((plan, class)): Path<(String, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),

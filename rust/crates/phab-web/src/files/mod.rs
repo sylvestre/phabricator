@@ -295,20 +295,33 @@ impl FileDialog {
 pub(crate) async fn info<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: Style,
     Path(phid): Path<String>,
 ) -> Result<Response, PageError> {
     // A logged-out visitor (`shouldAllowPublic()`) is redirected too, to
-    // a file they see.
-    viewer.require_application(&*state, APPLICATION).await?;
-    let file = load_visible(state.as_ref(), &viewer, &Phid::new(phid)).await?;
-    // `AphrontRedirectResponse` makes the URI absolute.
-    let path = format!("/{}", file.monogram());
-    let location = state.config().uri(&path).unwrap_or(path);
-    let mut response = StatusCode::FOUND.into_response();
-    if let Ok(location) = HeaderValue::from_str(&location) {
-        response.headers_mut().insert(header::LOCATION, location);
+    // a file they see, in the Phabricator style: the modern style's error
+    // pages are drawn for users only.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
     }
-    Ok(response)
+    let redirect = async {
+        viewer.require_application(&*state, APPLICATION).await?;
+        let file = load_visible(state.as_ref(), &viewer, &Phid::new(phid)).await?;
+        // `AphrontRedirectResponse` makes the URI absolute.
+        let path = format!("/{}", file.monogram());
+        let location = state.config().uri(&path).unwrap_or(path);
+        let mut response = StatusCode::FOUND.into_response();
+        if let Ok(location) = HeaderValue::from_str(&location) {
+            response.headers_mut().insert(header::LOCATION, location);
+        }
+        Ok(response)
+    }
+    .await;
+    // A file which doesn't exist: PHP's 404, for a logged-out visitor too.
+    if style == Style::Phabricator {
+        return crate::error_pages::shown_to_visitors(redirect);
+    }
+    redirect
 }
 
 /// `GET /file/view/<id>/`: the file's page, as `/F<id>`; for logged-out
@@ -327,15 +340,19 @@ pub(crate) async fn view<S: WebState>(
     }
     if style == Style::Phabricator {
         let selection = engines::Selection::default();
-        return page::render(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-            selection,
-        )
-        .await;
+        // A file which doesn't exist: PHP's 404, for a logged-out visitor
+        // too.
+        return crate::error_pages::shown_to_visitors(
+            page::render(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                id,
+                query.as_deref(),
+                selection,
+            )
+            .await,
+        );
     }
     Ok(show(state, viewer, id, None, uri).await?.into_response())
 }
@@ -387,15 +404,18 @@ pub(crate) async fn view_selected<S: WebState>(
             .await?
             .into_response());
     }
-    page::render(
-        state.as_ref(),
-        &viewer,
-        &headers,
-        id,
-        query.as_deref(),
-        selection,
+    // A file which doesn't exist: PHP's 404, for a logged-out visitor too.
+    crate::error_pages::shown_to_visitors(
+        page::render(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            id,
+            query.as_deref(),
+            selection,
+        )
+        .await,
     )
-    .await
 }
 
 /// The file the viewer can see with this PHID, unless it was deleted.

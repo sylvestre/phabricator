@@ -380,7 +380,7 @@ pub(crate) async fn application_dialog_html_with<S: WebState>(
 /// `GET /differential/revision/edit/`: PHP's "Diff Required" dialog.
 pub(crate) async fn create_form<S: WebState>(
     axum::extract::State(state): axum::extract::State<std::sync::Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
     style: crate::style::Style,
     headers: HeaderMap,

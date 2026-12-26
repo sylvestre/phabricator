@@ -1,0 +1,739 @@
+[
+ {
+  "name": "visitor: disable dialog of a user (Login Required)",
+  "path": "/people/disable/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: disapprove dialog of a user (Login Required)",
+  "path": "/people/disapprove/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: approve dialog of a user (Login Required)",
+  "path": "/people/approve/32/via/profile/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: empower dialog of a user (Login Required)",
+  "path": "/people/empower/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: rename dialog of a user (Login Required)",
+  "path": "/people/rename/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: delete dialog of a user (Login Required)",
+  "path": "/people/delete/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: welcome dialog of a user (Login Required)",
+  "path": "/people/welcome/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: disable dialog of a Herald rule (Login Required)",
+  "path": "/herald/disable/12/disable/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /H12"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: disable dialog of a missing Herald rule (Login Required)",
+  "path": "/herald/disable/99999/disable/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /H12"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: hide dialog of a project menu item (Login Required)",
+  "path": "/project/2/item/hide/project.members/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /project/view/2/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: delete dialog of a build step (Login Required)",
+  "path": "/harbormaster/step/delete/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/plan/1/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: abort dialog of a build (Login Required)",
+  "path": "/harbormaster/build/abort/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/build/1/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: restart dialog of a build via its buildable (Login Required)",
+  "path": "/harbormaster/build/restart/1/buildable/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /B1"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: restart dialog of a buildable (Login Required)",
+  "path": "/harbormaster/buildable/1/restart/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /B1"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: behavior dialog of a build plan (Login Required)",
+  "path": "/harbormaster/plan/behavior/1/arc-lint/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/plan/1/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: disable dialog of a build plan (Login Required)",
+  "path": "/harbormaster/plan/disable/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/plan/1/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: run dialog of a build plan (Login Required)",
+  "path": "/harbormaster/plan/run/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/plan/1/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: disable dialog of an edit engine form (Login Required)",
+  "path": "/transactions/editengine/projects.project/disable/default/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /transactions/editengine/projects.project/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: lock dialog of an edit engine form (Login Required)",
+  "path": "/transactions/editengine/differential.revision/lock/default/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /transactions/editengine/differential.revision/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: subscribe to a revision (Login Required)",
+  "path": "/subscriptions/add/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: unsubscribe from a revision (Login Required)",
+  "path": "/subscriptions/delete/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: mute a revision (Login Required)",
+  "path": "/subscriptions/mute/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: subscribe to a Herald rule (Login Required)",
+  "path": "/subscriptions/add/PHID-HRUL-actblocking00012/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /H12"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: timezone dialog (Login Required)",
+  "path": "/settings/timezone/60/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: the notification menu (Login Required)",
+  "path": "/notification/panel/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: a comment preview of a revision (Login Required)",
+  "path": "/differential/revision/edit/9113/comment/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__preview__": "1",
+   "comment": "Looks fine.",
+   "comment_metadata": "{}",
+   "editengine.actions": "[]"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: the dialog's Log In button (the redirect)",
+  "path": "/people/disable/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/paritylogged7visitor",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ],
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor without a session: subscribe workflow (PHP's)",
+  "path": "/subscriptions/add/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ]
+ },
+ {
+  "name": "visitor: disable form post without Ajax (PHP's login page)",
+  "path": "/people/disable/32/",
+  "fields": {
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/paritylogged7visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: the edit form of a revision (the login page)",
+  "path": "/differential/revision/edit/9113/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the update form of a revision (the login page)",
+  "path": "/differential/revision/update/9113/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the revision creation form (the login page)",
+  "path": "/differential/revision/edit/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the diff creation form (the login page)",
+  "path": "/differential/diff/create/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the edit form of a Herald rule (the login page)",
+  "path": "/herald/edit/12/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a new Herald rule's form (the login page)",
+  "path": "/herald/edit/",
+  "fields": {
+   "content_type": "differential",
+   "rule_type": "global"
+  },
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the Herald test console (the login page)",
+  "path": "/herald/test/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the profile form of a user (the login page)",
+  "path": "/people/editprofile/32/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the picture form of a missing user (the login page)",
+  "path": "/people/picture/99999/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a project's menu configuration (the login page)",
+  "path": "/project/2/item/configure/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a project's menu item (the login page)",
+  "path": "/project/2/item/view/project.members/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the favorites (the login page)",
+  "path": "/favorites/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a build step's form (the login page)",
+  "path": "/harbormaster/step/edit/1/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a build plan's form (the login page)",
+  "path": "/harbormaster/plan/edit/1/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: an edit engine's form order (the login page)",
+  "path": "/transactions/editengine/projects.project/sort/edit/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: an edit engine's form (the login page)",
+  "path": "/transactions/editengine/differential.revision/edit/2/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: the unread notifications (the login page)",
+  "path": "/notification/query/unread/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: another user's settings (the login page)",
+  "path": "/settings/user/admin/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a settings panel (the login page)",
+  "path": "/settings/user/admin/page/display/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a settings panel redirect (the login page)",
+  "path": "/settings/panel/display/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing revision (404)",
+  "path": "/D999999",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing revision's new changes (404)",
+  "path": "/D999999/new/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing file (404)",
+  "path": "/F999999",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing file's engine page (404)",
+  "path": "/file/view/999999/source/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing file by PHID (404)",
+  "path": "/file/info/PHID-FILE-aaaaaaaaaaaaaaaaaaaa/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing Herald rule (404)",
+  "path": "/H99999",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing build plan (404)",
+  "path": "/harbormaster/plan/99999/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a missing build step (404)",
+  "path": "/harbormaster/step/view/99999/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged7visitor",
+  "method": "GET"
+ }
+]
