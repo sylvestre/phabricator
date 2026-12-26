@@ -509,7 +509,8 @@ pub(crate) async fn show<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
+            &viewer,
             super::phabricator::build_page(
                 state.as_ref(),
                 &viewer,
@@ -518,7 +519,7 @@ pub(crate) async fn show<S: WebState>(
                 query.as_deref(),
             )
             .await,
-        );
+        ));
     }
     Ok(render(state, viewer, &id, None, query, uri)
         .await?
@@ -539,7 +540,8 @@ pub(crate) async fn show_run<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(
+        return crate::error_pages::shown_to_visitors(super::visitor_page(
+            &viewer,
             super::phabricator::build_page(
                 state.as_ref(),
                 &viewer,
@@ -548,7 +550,7 @@ pub(crate) async fn show_run<S: WebState>(
                 query.as_deref(),
             )
             .await,
-        );
+        ));
     }
     Ok(render(state, viewer, &id, Some(&generation), query, uri)
         .await?

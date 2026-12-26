@@ -972,7 +972,7 @@ async fn handle<S: WebState>(
 /// `/harbormaster/log/render/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
+    viewer: WebUser,
     Path(id): Path<i64>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -991,7 +991,7 @@ pub(crate) async fn show<S: WebState>(
 /// `/harbormaster/log/render/{id}/${lines}`.
 pub(crate) async fn show_lines<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
+    viewer: WebUser,
     Path((id, lines)): Path<(i64, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
