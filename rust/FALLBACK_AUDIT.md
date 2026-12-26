@@ -1638,7 +1638,7 @@ What stays PHP's, and why: `?reviewers=<username>` (PHP evaluates the token agai
 
 Evidence: `seed-differential-tail-4.py` (merge conflict statuses on D1, D9101 to D9104, D9111 and D51; alice's drafts on D9114; recent updates and `/README` paths for the "Similar" tab; alice's `nav-collapsed`; flags of alice and admin; uplift forms on D9103, D9111 and D2; twelve subscribers on D9103, five more on D1, admin on the secure D51) and page-compare's `differential-tail-4` list.
 
-CHECKS_PLACEHOLDER
+**Checks** (release build of the branch with `rust-port` 34b07900cb merged, `wip/logged-out-6`): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 484 / 32 / 4, after `seed-differential-tail-3.py` differential-tail-3 17 / 1 / 0 (alice and admin), after `seed-differential-tail-4.py` differential-tail-4 22 / 1 / 0 (alice and admin; `/D53`'s single-user policy is PHP's); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Sites in `fallback-sites.py`: Differential 902 → 899. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
 
 ## Per area
 
