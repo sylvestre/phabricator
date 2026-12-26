@@ -9115,3 +9115,33 @@ details and the table in rust/FALLBACK_AUDIT.md.
   61 / 0 / 0, realdata-anonymous 784 / 14 / 5, the form lists and method pages as a visitor 35 / 19 / 0
   (the 19 edit methods' pages PHP's); every DIFFERENT is D9115's. Workspace tests with MySQL 2234
   passed / 0 failed (2234 announced), nginx routing ok, fmt and clippy clean.
+
+## 2026-12-25 (System, other applications and workers, second pass)
+Branch `wip/system-tail-2`, from `rust-port` db0b997da1: a second pass on "System and other apps"
+and "Workers" (`fallback-sweep.py --system`); rust/FALLBACK_AUDIT.md has the tables.
+
+- **Census** (fresh copies, alice, admin, emilio and valentin, then visitors of a public install):
+  users 564 of 9,523 requests fell back, 544 after (412 once PHP drew each typeahead help page
+  once, as production has); visitors 452 of 4,768, 368 after (302 warm).
+- **Ported**: the typeahead help of every datasource from a catalog PHP generates
+  (`catalog/typeahead.json`, `generate-typeahead-catalog.php`; composites filtered by their
+  components' application view policies); `/search/` (the default query's results) and the
+  advanced fulltext form (saving PHP's empty query); PHP's 400 for keyboard shortcuts without
+  keys; bulk job lists and applications' policy dialogs for visitors of public installs;
+  application pages with policy edits (their timeline, PHP's policy names) and Files' storage
+  engines panel.
+- **Bug fixed**: visitors got "Save Query" on saved fulltext results.
+- **Workers**: nothing to port (the dump's queue only holds file indexing, Rust's already).
+- **Left to PHP**: method documentation pages (`wip/transactions-tail-2`), fulltext searches from
+  `GET /search/?query=`, commit-name jumps, daemon status writes, Search's configuration panel,
+  mail to lists, the file domain on private installs, pagers' next URIs, the test datasource;
+  `/status/` and `/res/` by design.
+- New: page-compare lists `system-tail-2` and `system-tail-2-anonymous` (PHP draws the pages
+  whose one-off markup it caches once first).
+- **Checks** (release build of the branch): full `parity-all.sh` on two fresh copies (fab65,
+  fab66): writes 1652 / 53 / 0 (1705), web-writes 2589 / 110 / 0 (2699), verdicts == scenarios;
+  page-compare on a fresh fab67: alice 864 / 2 / 4, admin 928 / 6 / 4, common 65 / 14 / 0, after
+  `seed-herald-tail.py` realdata 484 / 32 / 4, system-tail 7 / 32 / 0, system-tail-2 84 / 5 / 0
+  (admin and alice); on a fresh public fab67: anonymous 61 / 0 / 0, realdata-anonymous
+  785 / 13 / 5, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Workspace tests
+  with MySQL 2237 passed / 0 failed of 2237 announced, nginx routing ok, fmt and clippy clean.

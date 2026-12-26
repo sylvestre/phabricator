@@ -240,7 +240,7 @@ async fn explain_object_policy<S: WebState>(
 /// of PHP's pages (the policy links of their headers): the dialog alone.
 pub(crate) async fn explain<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: crate::style::Style,
     Path((phid, capability)): Path<(String, String)>,
     (method, uri, headers): (Method, Uri, axum::http::HeaderMap),
@@ -248,6 +248,13 @@ pub(crate) async fn explain<S: WebState>(
 ) -> Result<axum::response::Response, PageError> {
     use axum::response::IntoResponse as _;
     viewer.require_application(&*state, APPLICATION).await?;
+    // Logged-out visitors of a public install: the dialogs of the
+    // applications' policies as pages, PHP's for the rest.
+    if viewer.is_anonymous()
+        && (!phid.starts_with("PHID-APPS-") || style != crate::style::Style::Phabricator)
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
     let state = state.as_ref();
     let request = LoginRequest::new(method.clone(), uri.clone(), headers.clone(), &body);
     let workflow = crate::workflow::is_workflow(&request).then_some(&request);
@@ -300,6 +307,9 @@ pub(crate) async fn explain<S: WebState>(
     );
     let described = describe(state, &viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
+    if viewer.is_anonymous() && policy.is_custom {
+        return Err(PageError::Fallback("logged out"));
+    }
     if phabricator {
         return explain_phabricator(
             state,

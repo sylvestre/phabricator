@@ -1092,7 +1092,10 @@ pub(crate) async fn query<S: WebState>(
         viewer.require_logged_in()?;
     }
     if key == "advanced" {
-        return Err(PageError::Fallback("the fulltext search form"));
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("the fulltext search form"));
+        }
+        return render_advanced(state.as_ref(), &viewer, &headers, raw.as_deref()).await;
     }
     if style != Style::Phabricator {
         return render_modern(state.as_ref(), &viewer, (&key, raw.as_deref()), &uri).await;
@@ -1317,6 +1320,114 @@ async fn render_modern<S: WebState>(
         .into_response())
 }
 
+/// `GET /search/` without a query string: the viewer's default query
+/// (`getDefaultQueryKey()`), the first builtin one, "All Documents", for a
+/// viewer without named or pinned queries ([`Results::load()`] leaves the
+/// others to PHP), at `/search/`.
+pub(crate) async fn default_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+) -> Result<Response, PageError> {
+    let (key, _) = ENGINE
+        .builtin(None)
+        .ok_or(PageError::Fallback("the search page"))?;
+    render(state, viewer, headers, ENGINE.base, key, None).await
+}
+
+/// `/search/query/advanced/`: the form alone (`$run_query` is false), of
+/// the saved query `?query=` names, or of the empty query, which PHP saves
+/// first (`buildSavedQueryFromRequest()` of an empty request). The
+/// advanced search of builtin and named queries, viewers with named or
+/// pinned queries (whose navigation lists them) and saved queries the
+/// results page leaves to PHP are PHP's.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    let edited = crate::search_form::edited_key(query)?;
+    viewer
+        .require_application(state, ENGINE.application.class)
+        .await?;
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        ENGINE_CLASS,
+    )
+    .await?
+        || ENGINE.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    let key = match edited {
+        Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => key,
+        None => {
+            if state.config().is_read_only() {
+                return Err(PageError::Fallback("writes on a read-only install"));
+            }
+            let mut parameters = serde_json::Map::new();
+            // `getStr('query')` of an empty request is `null`.
+            parameters.insert("query".to_owned(), serde_json::Value::Null);
+            for list in [
+                "statuses",
+                "types",
+                "authorPHIDs",
+                "ownerPHIDs",
+                "subscriberPHIDs",
+                "projectPHIDs",
+            ] {
+                parameters.insert(list.to_owned(), serde_json::json!([]));
+            }
+            crate::saved_query_store::save(
+                state.database(),
+                ENGINE_CLASS,
+                &parameters,
+                None,
+                state.now(),
+            )
+            .await?
+        }
+    };
+    let saved = SavedQuery::load_any(state, ENGINE_CLASS, &key).await?;
+    // What the results page leaves to PHP (constraints the form can't
+    // show), though the query doesn't run.
+    Search::from_saved(&saved)?;
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        key: "advanced",
+        title: "Advanced Search",
+        controls: controls(&saved, &key, false)?,
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        "/search/query/advanced/",
+        &ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            advanced: true,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
 /// The results page of the query `key`, a builtin or a saved query.
 async fn render<S: WebState>(
     state: &S,
@@ -1345,7 +1456,8 @@ async fn render<S: WebState>(
     let query = search_page::Query {
         key: builtin.map_or("", |_| ENGINE.builtin(Some(key)).map_or("", |(key, _)| key)),
         title: builtin.unwrap_or("Advanced Search"),
-        controls: controls(&saved, key, builtin.is_none())?,
+        // `$user->isLoggedIn()`: visitors get no "Save Query".
+        controls: controls(&saved, key, builtin.is_none() && !viewer.is_anonymous())?,
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,

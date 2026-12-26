@@ -314,6 +314,54 @@ async fn results_are_ranked_and_escaped(test_db: &TestDatabase) {
     let all = page(test_db, "/search/query/all/", ALICE).await;
     assert_eq!(results(&all).len(), 2, "{all}");
     assert!(all.contains("<title>Query: All Documents</title>"));
+    // `/search/`: the default query's results, its form posted to itself.
+    let default = page(test_db, "/search/", ALICE).await;
+    assert_eq!(results(&default).len(), 2, "{default}");
+    assert!(default.contains("<title>Query: All Documents</title>"));
+    assert!(
+        default.contains(r#"action="/search/" method="POST""#),
+        "{default}"
+    );
+    // A saved query's results offer to save it.
+    let tab = page(test_db, "/search/query/tab000000001/", ALICE).await;
+    assert!(
+        tab.contains(r#"href="/search/edit/key/tab000000001/""#),
+        "{tab}"
+    );
+}
+
+/// `/search/query/advanced/`: the form alone; without `?query=`, of the
+/// empty query, saved first as PHP saves it; with it, of that query.
+async fn advanced_search_shows_the_form(test_db: &TestDatabase) {
+    let advanced = page(test_db, "/search/query/advanced/", ALICE).await;
+    assert!(
+        advanced.contains("<title>Query: Advanced Search</title>"),
+        "{advanced}"
+    );
+    assert!(
+        advanced.contains(r#"action="/search/query/advanced/""#),
+        "{advanced}"
+    );
+    assert!(advanced.contains(r#"name="jump" value="no""#), "{advanced}");
+    assert!(!advanced.contains("Save Query"), "{advanced}");
+    assert!(!advanced.contains("No results found"), "{advanced}");
+    let saved: i64 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {} WHERE engineClassName = \
+         'PhabricatorSearchApplicationSearchEngine' AND parameters = \
+         '{{\"query\":null,\"statuses\":[],\"types\":[],\"authorPHIDs\":[],\
+         \"ownerPHIDs\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[]}}'",
+        test_db.database().table("search", "search_savedquery")
+    ))
+    .fetch_one(test_db.database().pool())
+    .await
+    .unwrap();
+    assert_eq!(saved, 1);
+    // Again: the same row.
+    page(test_db, "/search/query/advanced/", ALICE).await;
+    let tab = page(test_db, "/search/query/advanced/?query=tab000000001", ALICE).await;
+    assert!(tab.contains(r#"name="query" value="tab""#), "{tab}");
+    let response = get(test_db, "/search/query/advanced/?query=missing00001", ALICE).await;
+    assert_ne!(response.status(), StatusCode::OK);
 }
 
 async fn other_requests_go_to_php(test_db: &TestDatabase) {
@@ -321,9 +369,14 @@ async fn other_requests_go_to_php(test_db: &TestDatabase) {
         fallback_reason(test_db, "/search/query/err000000001/", ALICE).await,
         "a query PHP's compiler rejects"
     );
+    // The advanced search of a builtin query.
     assert_eq!(
-        fallback_reason(test_db, "/search/query/advanced/", ALICE).await,
-        "the fulltext search form"
+        fallback_reason(test_db, "/search/query/advanced/?query=all", ALICE).await,
+        "the advanced search of a builtin query"
+    );
+    assert_eq!(
+        fallback_reason(test_db, "/search/query/advanced/?query=err000000001", ALICE).await,
+        "a query PHP's compiler rejects"
     );
     let response = get(test_db, "/search/query/missing00001/", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);
@@ -398,6 +451,7 @@ async fn fulltext_results() {
     results_are_filtered_by_policy(&test_db).await;
     results_are_ranked_and_escaped(&test_db).await;
     other_requests_go_to_php(&test_db).await;
+    advanced_search_shows_the_form(&test_db).await;
     results_render_in_the_modern_style(&test_db).await;
     test_db.drop_databases().await;
 }
