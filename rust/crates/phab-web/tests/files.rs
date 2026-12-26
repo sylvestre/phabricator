@@ -723,12 +723,16 @@ async fn documents(test_db: &TestDatabase) {
         "{markup}"
     );
     // Text which isn't JSON: PHP explains it with `PhutilJSONParser`'s
-    // message.
-    let response = send(test_db, ajax("/file/document/json/PHID-FILE-1/", ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
-    assert_eq!(
-        header_value(&response, FALLBACK_HEADER),
-        Some("JSON documents PHP formats with a message")
+    // message, over the text.
+    let markup = document_markup(test_db, ajax("/file/document/json/PHID-FILE-1/", ALICE)).await;
+    assert!(
+        markup.contains(
+            "<div class=\"document-engine-error\">This document is not valid JSON: Parse error \
+             on line 1 at column 0: Expected one of: &#039;STRING&#039;, &#039;NUMBER&#039;, \
+             &#039;NULL&#039;, &#039;TRUE&#039;, &#039;FALSE&#039;, &#039;{&#039;, \
+             &#039;[&#039;</div>"
+        ) && markup.contains("hello world, hello files"),
+        "{markup}"
     );
 
     // The standalone page.

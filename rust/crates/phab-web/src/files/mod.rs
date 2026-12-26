@@ -17,6 +17,7 @@ mod document;
 mod edit;
 pub(crate) mod engines;
 mod iconset;
+pub(crate) mod jsonlint;
 mod lightbox;
 pub(crate) mod multipart;
 pub(crate) mod page;

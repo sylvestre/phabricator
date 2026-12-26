@@ -12188,11 +12188,18 @@ async fn file_documents_dialogs_and_engines_render_in_the_phabricator_style() {
         ),
         "{page}"
     );
-    // Text which isn't JSON: PHP's message.
+    // Text which isn't JSON: PHP's message (`PhutilJSONParser`'s), over
+    // the text.
     let response = get(&test_db, "/file/view/903/json/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "JSON documents PHP formats with a message"
+    let page = ok_text(response).await;
+    assert!(
+        page.contains(
+            "<div class=\"document-engine-error\">This document is not valid JSON: Parse error \
+             on line 1 at column 0: Expected one of: &#039;STRING&#039;, &#039;NUMBER&#039;, \
+             &#039;NULL&#039;, &#039;TRUE&#039;, &#039;FALSE&#039;, &#039;{&#039;, \
+             &#039;[&#039;</div>"
+        ),
+        "{page}"
     );
 
     test_db.drop_databases().await;
