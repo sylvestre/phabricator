@@ -1798,6 +1798,7 @@ dependencies = [
  "hex",
  "phab-app-differential",
  "phab-app-project",
+ "phab-app-search",
  "phab-auth",
  "phab-conduit",
  "phab-core",

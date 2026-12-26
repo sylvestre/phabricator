@@ -195,8 +195,44 @@ async fn filters_and_pages() {
         ids(&context, json!({"limit": 2, "after": "4"})).await,
         [2, 1]
     );
+    // Name searches (`withNameNgrams()`): the files with every ngram of
+    // the name in their index, whose names contain each word.
+    for (id, name, ..) in FILES {
+        for ngram in phab_app_search::text::term_ngrams(name).unwrap() {
+            test_db
+                .execute(&format!(
+                    "INSERT INTO `{{ns}}_file`.file_filename_ngrams (objectID, ngram) \
+                     VALUES ({id}, '{ngram}')"
+                ))
+                .await;
+        }
+    }
+    // A file whose index lacks its name's ngrams.
+    test_db
+        .execute("DELETE FROM `{ns}_file`.file_filename_ngrams WHERE objectID = 6")
+        .await;
+    let named = |name: &str| json!({"constraints": {"name": name}});
+    assert_eq!(ids(&context, named("png")).await, [4, 2]);
+    assert_eq!(ids(&context, named(" .png ")).await, [4, 2]);
+    assert_eq!(ids(&context, named("ine.t")).await, [1]);
+    // Shorter than three characters: the names alone.
+    assert_eq!(ids(&context, named("en")).await, [6]);
+    assert_eq!(ids(&context, named("open")).await, Vec::<i64>::new());
+    // Each word, with the ngrams of all.
+    assert_eq!(ids(&context, named("sha png")).await, [2]);
+    assert_eq!(ids(&context, named("png sha")).await, [2]);
+    assert_eq!(ids(&context, named("mine png")).await, Vec::<i64>::new());
+    // `LIKE`'s wildcards match themselves.
+    assert_eq!(ids(&context, named("e_t")).await, Vec::<i64>::new());
+    assert_eq!(ids(&context, named("")).await, [6, 4, 2, 1]);
+    // PHP joins 16 of the ngrams, chosen at random.
+    assert!(matches!(
+        query(&context, named("a-very-long-file-name.txt")).await,
+        Response::Fallback(_)
+    ));
+
     // A file its policy shows is kept whatever it is attached to; hidden
-    // files attached to other objects, and name searches, go to PHP.
+    // files attached to other objects go to PHP.
     test_db
         .execute(
             "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attachmentMode, \
@@ -210,7 +246,7 @@ async fn filters_and_pages() {
                dateCreated, dateModified) VALUES ('PHID-TASK-1', 'PHID-FILE-3', 'attach', 1, 1)",
         )
         .await;
-    for params in [json!({}), json!({"constraints": {"name": "mine"}})] {
+    for params in [json!({}), json!({"constraints": {"name": "secret"}})] {
         assert!(
             matches!(query(&context, params.clone()).await, Response::Fallback(_)),
             "{params}"

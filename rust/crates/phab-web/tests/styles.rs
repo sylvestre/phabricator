@@ -12247,6 +12247,10 @@ async fn file_search_posts_and_the_advanced_search_render_in_the_phabricator_sty
                 r#""subscriberPHIDs":[],"order":"oldest"}"#
             )]
         );
+        // Its results: the name's ngrams and words (no file matches).
+        let response = get(&test_db, &format!("/file/query/{key}/"), Some(ALICE)).await;
+        let page = ok_text(response).await;
+        assert!(page.contains("value=\"notes\""), "{page}");
     }
     // The advanced search: the empty query, saved, and its form alone.
     let response = get(&test_db, "/file/query/advanced/", Some(ALICE)).await;

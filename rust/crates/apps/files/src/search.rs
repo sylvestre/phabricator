@@ -2,13 +2,14 @@
 //! `buildConduitResponse()`.
 //!
 //! Ported: the `authorPHIDs`, `explicit`, `createdStart`, `createdEnd`,
-//! `ids` and `phids` constraints, the `newest` and `oldest` orders, paging
+//! `name` (the file name ngrams), `ids` and `phids` constraints, the `newest` and `oldest` orders, paging
 //! and the fields. Visibility follows `PhabricatorFileQuery::loadPage()`
 //! for files attached to revisions, diffs, repositories and projects, the
 //! objects of applications which register an [`ObjectChecker`]
 //! (Harbormaster's build logs), and thumbnails of visible files. Left to
-//! PHP: the `name` constraint (ngrams), files attached to other objects or
-//! thumbnails of thumbnails. Saved and
+//! PHP: names with more than 16 ngrams (PHP joins 16 of them, chosen at
+//! random) or text Rust doesn't lowercase as PHP, files attached to other
+//! objects or thumbnails of thumbnails. Saved and
 //! builtin queries and the vectors of the builtin orders are ported.
 
 use std::collections::{HashMap, HashSet};
@@ -84,14 +85,50 @@ struct Filters {
     created: (Option<i64>, Option<i64>),
     ids: Option<Vec<i64>>,
     phids: Option<Vec<String>>,
+    name: Option<NameNgrams>,
+}
+
+/// `withNameNgrams()`: the ngrams of the name joined
+/// (`buildNgramsJoinClause()`), and its tokens matched with `LIKE`
+/// (`buildNgramsWhereClause()`).
+#[derive(Debug)]
+struct NameNgrams {
+    ngrams: Vec<String>,
+    tokens: Vec<String>,
+}
+
+impl NameNgrams {
+    /// `withNgramsConstraint()` of `value`: nothing for the empty string.
+    fn new(value: &str) -> Result<Option<Self>, MethodError> {
+        use phab_app_search::text;
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let unsupported = |error: text::Unsupported| MethodError::Unsupported(error.0);
+        // Values shorter than three characters join no ngram.
+        let ngrams = if value.chars().count() < 3 {
+            Vec::new()
+        } else {
+            text::substring_ngrams(value).map_err(unsupported)?
+        };
+        if ngrams.len() > 16 {
+            return Err(MethodError::Unsupported(
+                "file name searches with more than 16 ngrams",
+            ));
+        }
+        Ok(Some(Self {
+            ngrams,
+            tokens: text::ngram_tokens(value).map_err(unsupported)?,
+        }))
+    }
 }
 
 impl Filters {
     fn parse(constraints: &Constraints, strict: bool) -> Result<Self, MethodError> {
-        if constraints.has(&["name"]) {
-            return Err(MethodError::Unsupported("file name searches"));
-        }
         let mut filters = Self::default();
+        if let Some((key, value)) = constraints.get(&["name"]) {
+            filters.name = NameNgrams::new(&search::string(key, value)?)?;
+        }
         if let Some((key, value)) = constraints.get(&["authorPHIDs"]) {
             let list = search::list(key, value, true)?;
             let authors = search::plain_phids(list, "PHID-USER-")?;
@@ -115,7 +152,7 @@ impl Filters {
         Ok(filters)
     }
 
-    fn add_conditions(&self, clauses: &mut Clauses) {
+    fn add_conditions(&self, database: &Database, clauses: &mut Clauses) {
         // The engine's query never shows deleted files.
         clauses.condition("isDeleted = 0", []);
         if let Some(authors) = &self.authors {
@@ -135,6 +172,23 @@ impl Filters {
         }
         if let Some(phids) = &self.phids {
             clauses.in_list("phid", search::strings(phids));
+        }
+        if let Some(name) = &self.name {
+            // A join per ngram in PHP, grouped by file: the files which
+            // have every ngram.
+            let table = database.table("file", "file_filename_ngrams");
+            for ngram in &name.ngrams {
+                clauses.condition(
+                    format!("id IN (SELECT objectID FROM {table} WHERE ngram = ?)"),
+                    [json!(ngram)],
+                );
+            }
+            for token in &name.tokens {
+                clauses.condition(
+                    "name LIKE ?",
+                    [json!(format!("%{}%", phab_db::like_escape(token)))],
+                );
+            }
         }
     }
 }
@@ -497,7 +551,7 @@ impl PolicyAwareQuery for Files<'_> {
         if let Some(ids) = ids {
             clauses.in_list("id", ids.iter().map(|id| json!(id)));
         } else {
-            self.filters.add_conditions(&mut clauses);
+            self.filters.add_conditions(database, &mut clauses);
         }
         let (comparison, order) = search::id_paging(self.order, direction);
         if let Some(after) = after {

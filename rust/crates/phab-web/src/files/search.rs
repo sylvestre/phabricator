@@ -509,10 +509,7 @@ fn saved_params(
             return Err(PageError::Fallback("saved query parameters not ported"));
         }
     }
-    if !saved.text("name")?.is_empty()
-        || !saved.text("createdStart")?.is_empty()
-        || !saved.text("createdEnd")?.is_empty()
-    {
+    if !saved.text("createdStart")?.is_empty() || !saved.text("createdEnd")?.is_empty() {
         return Err(PageError::Fallback("saved query parameters not ported"));
     }
     let mut constraints = serde_json::Map::new();
@@ -533,6 +530,11 @@ fn saved_params(
     }
     if let Some(explicit) = saved.three_state("explicit")? {
         constraints.insert("explicit".to_owned(), json!(explicit));
+    }
+    // `withNameNgrams()`, which ignores the empty string.
+    let name = saved.text("name")?;
+    if !name.is_empty() {
+        constraints.insert("name".to_owned(), json!(name));
     }
     let mut params = serde_json::Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
