@@ -877,9 +877,9 @@ fn users_only_route(action: &str, blob: &str) -> bool {
                 .strip_prefix("view/")
                 .or_else(|| blob.strip_prefix("disable/"))
             {
-                return rest
-                    .strip_suffix('/')
-                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+                return rest.strip_suffix('/').is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                });
             }
             blob.strip_prefix("edit/").is_some_and(is_edit_route)
         }

@@ -117,9 +117,6 @@ async fn visible<S: WebState>(
     .map_err(project_edit::internal)?
     .remove(&phid)
     .ok_or(PageError::NotFound)?;
-    if commit.repository.vcs != "git" {
-        return Err(PageError::Fallback("commits of other repositories"));
-    }
     Ok((id, commit))
 }
 
@@ -330,7 +327,18 @@ pub(crate) async fn edit<S: WebState>(
     let (id, commit) = visible(state, &viewer, &id).await?;
     let current = current_lists(state, &commit).await?;
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() && Style::from_headers(request.headers()) == Style::Phabricator {
+    // The form of a Mercurial commit reads only the database: Rust draws
+    // it in the Phabricator style; its saves (Herald may read the
+    // commit's changes from the working copy, which needs `hg`), and
+    // Subversion commits, are PHP's.
+    let form_only =
+        !request.is_post() && Style::from_headers(request.headers()) == Style::Phabricator;
+    match commit.repository.vcs.as_str() {
+        "git" => {}
+        "hg" if form_only => {}
+        _ => return Err(PageError::Fallback("commits of other repositories")),
+    }
+    if form_only {
         if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
             return Err(PageError::Fallback(reason));
         }

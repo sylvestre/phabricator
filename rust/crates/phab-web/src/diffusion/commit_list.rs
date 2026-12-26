@@ -1716,7 +1716,11 @@ async fn render_advanced<S: WebState>(
             ));
         }
         Some(key) => {
-            if ENGINE.check_saved(state, viewer, Some(&key)).await?.is_some() {
+            if ENGINE
+                .check_saved(state, viewer, Some(&key))
+                .await?
+                .is_some()
+            {
                 return Err(PageError::Fallback("the advanced search of a named query"));
             }
             key
