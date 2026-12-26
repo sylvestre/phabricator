@@ -297,6 +297,51 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(body.contains("Login Required"), "{body}");
     assert!(!body.contains("users.txt"), "{body}");
+    // A file "no one" may see, attached to a public project: the visitor
+    // sees it through the project, as `PhabricatorFileQuery` lets them, and
+    // gets its policy dialog (`wip/logged-out-7`).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (2, 'open', 'PHID-PROJ-open', 'PHID-USER-alice', 1, 1, 0, 'public', 'users', \
+               'users', 'project', 'blue', 'k', 0, NULL, 'open', 0, 'bbbb', 0, 0, 0, NULL, \
+               '{}', 'default'); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-PROJ-open', 'PHID-FILE-4', NULL, 'attach', 1, 1)",
+        )
+        .await;
+    let response = post_form(
+        test_db,
+        true,
+        "/policy/explain/PHID-FILE-4/view/",
+        (
+            Some("phsid=A/visitortoken"),
+            "__wflow__=true&__ajax__=true&__metablock__=1",
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        body.contains("Files attached to objects are visible"),
+        "{body}"
+    );
+    assert!(body.contains("F4"), "{body}");
+    assert!(!body.contains("Login Required"), "{body}");
     let response = send(
         test_db,
         false,

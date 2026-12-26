@@ -868,21 +868,15 @@ async fn explain_file<S: WebState>(
     if files.is_empty() {
         return Err(PageError::NotFound);
     }
-    // PHP shows files attached to objects Rust doesn't check (build logs,
-    // for one) to whoever sees those objects.
-    let Some(file) = crate::remarkup::visible_files(state, &viewer.user.viewer(), files.clone())
-        .await?
-        .pop()
-    else {
-        // `executeOne()`'s policy exception, which PHP answers a logged-out
-        // visitor with the login page (or the "Login Required" dialog of a
-        // workflow request), when the file pages' own check (build logs,
-        // and the other attachments left to PHP) agrees.
-        if viewer.is_anonymous()
-            && crate::files::visible_with_logs(state, viewer, files)
-                .await?
-                .is_none()
-        {
+    // `PhabricatorFileQuery`'s filter, as the file pages check it: the
+    // file's policy, its author, the revisions, diffs, repositories,
+    // projects and build logs it is attached to, the original of a
+    // thumbnail; files attached to other objects stay PHP's.
+    let Some(file) = crate::files::visible_with_logs(state, viewer, files).await? else {
+        // `executeOne()`'s policy exception: PHP answers a logged-out
+        // visitor's with the login page (the "Login Required" dialog of a
+        // workflow request); a user's is PHP's.
+        if viewer.is_anonymous() {
             return Err(PageError::PolicyDenied);
         }
         return Err(PageError::Fallback(

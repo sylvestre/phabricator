@@ -1707,6 +1707,43 @@ FEED_TAIL_3_PAGES = [
     "/feed/?userPHIDs=PHID-USER-smtgbo5evsea6efnaz7m", "/p/dave2/", "/p/carol/", "/p/admin/",
     "/p/alice/", "/notification/", "/notification/query/unread/", "/notification/query/all/",
 ]
+# `wip/logged-out-7`: PHP's 404 of revisions, files, Herald rules, build
+# plans and steps which don't exist, and the login page of the forms PHP
+# shows only to users (`shouldAllowPublic()` false), before anything is
+# loaded, for a logged-out visitor of a public install. After
+# `seed-public-install.sh`: `--viewer-pages logged-out-7-anonymous`.
+LOGGED_OUT_7_VISITOR_PAGES = [
+    '/F999999',
+    '/file/view/999999/source/',
+    '/file/view/2375/json/',
+    '/file/info/PHID-FILE-nothing0000000000000/',
+    '/D999999',
+    '/D999999/new/',
+    '/H99999',
+    '/harbormaster/plan/9999/',
+    '/harbormaster/step/view/999/',
+    '/people/disable/1/',
+    '/people/editprofile/1/',
+    '/herald/edit/1/',
+    '/herald/edit/?content_type=differential&rule_type=global',
+    '/herald/disable/1/disable/',
+    '/differential/revision/edit/1/',
+    '/differential/revision/update/1/',
+    '/differential/revision/edit/',
+    '/differential/diff/create/',
+    '/project/1/item/configure/',
+    '/project/1/item/configure/global/',
+    '/harbormaster/step/edit/1/',
+    '/harbormaster/build/abort/1/',
+    '/harbormaster/buildable/1/restart/',
+    '/transactions/editengine/projects.project/sort/edit/',
+    '/transactions/editengine/differential.revision/edit/2/',
+    '/notification/query/all/',
+    '/settings/user/alice/',
+    '/settings/user/alice/page/ssh/',
+    '/favorites/',
+]
+
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a
 # public install asks: the login page; the lock dialog allows them but
@@ -2163,6 +2200,8 @@ VIEWER_PAGES = {
     "system-tail-2-anonymous": SYSTEM_TAIL_2_VISITOR_PAGES,
     # The pages of `wip/logged-out-6` for a logged-out visitor.
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
+    # The pages of `wip/logged-out-7` for a logged-out visitor.
+    "logged-out-7-anonymous": LOGGED_OUT_7_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
     "herald-tail-3": HERALD_TAIL_3_PAGES,
@@ -2340,6 +2379,7 @@ def listed_pages(args):
                                                       ["system-tail-anonymous"],
                                                       ["system-tail-2-anonymous"],
                                                       ["logged-out-6-anonymous"],
+                                                      ["logged-out-7-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["projects-tail-2-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
