@@ -1,0 +1,12 @@
+[
+  {"name": "files tail 3: file.search by name \"README\"", "method": "file.search", "params": {"constraints": {"name": "README"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"util.js\"", "method": "file.search", "params": {"constraints": {"name": "util.js"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"b.t\"", "method": "file.search", "params": {"constraints": {"name": "b.t"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"lo\"", "method": "file.search", "params": {"constraints": {"name": "lo"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"tentative support\"", "method": "file.search", "params": {"constraints": {"name": "tentative support"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"PresShell\"", "method": "file.search", "params": {"constraints": {"name": "PresShell"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"toolkit/locales\"", "method": "file.search", "params": {"constraints": {"name": "toolkit/locales"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"\"", "method": "file.search", "params": {"constraints": {"name": ""}, "limit": 20}},
+  {"name": "files tail 3: file.search by name \"a-very-long-file-name.txt\"", "method": "file.search", "params": {"constraints": {"name": "a-very-long-file-name.txt"}, "limit": 20}},
+  {"name": "files tail 3: file.search by name, oldest first, paged", "method": "file.search", "params": {"constraints": {"name": "README"}, "order": "oldest", "limit": 5, "after": "20"}}
+]

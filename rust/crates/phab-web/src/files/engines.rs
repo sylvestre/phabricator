@@ -263,18 +263,35 @@ impl Kind {
 }
 
 /// `isProbablyJSON()` of text: the snippet is the whole file, and
-/// `phutil_json_decode()` reads an object or a list from it.
+/// `phutil_json_decode()` reads an object or a list from it, with
+/// `json_decode()` or else with `PhutilJSONParser` (which reads lone
+/// surrogates, for one).
 fn is_probably_json(snippet: &[u8], byte_size: u64) -> Result<bool, PageError> {
     if u64::try_from(snippet.len()).unwrap_or(u64::MAX) < byte_size {
         return Ok(false);
     }
     match serde_json::from_slice::<Value>(snippet) {
         Ok(value) => Ok(value.is_object() || value.is_array()),
-        // serde nests less deeply than PHP's `json_decode()`.
-        Err(error) if error.to_string().contains("recursion limit") => Err(PageError::Fallback(
-            "JSON documents nested too deeply for Rust",
+        // serde nests less deeply than PHP's `json_decode()`, and refuses
+        // numbers PHP reads as infinite.
+        Err(error)
+            if error.to_string().contains("recursion limit")
+                || error.to_string().starts_with("number out of range") =>
+        {
+            Err(PageError::Fallback(
+                "JSON documents nested too deeply or with numbers too large for Rust",
+            ))
+        }
+        Err(_) if snippet.len() > JSON_LINT_BYTE_LIMIT => Err(PageError::Fallback(
+            "JSON documents PHP formats with a message",
         )),
-        Err(_) => Ok(false),
+        Err(_) => match super::jsonlint::decode_error(snippet) {
+            Ok(super::jsonlint::Lint::Parsed(array)) => Ok(array),
+            Ok(super::jsonlint::Lint::Error(_)) => Ok(false),
+            Err(_) => Err(PageError::Fallback(
+                "JSON documents PHP formats with a message",
+            )),
+        },
     }
 }
 
@@ -1333,6 +1350,11 @@ mod tests {
         assert!(is_probably_json(b"{\"a\": [1]}", 10).unwrap());
         assert!(!is_probably_json(b"3", 1).unwrap());
         assert!(!is_probably_json(b"{}", 100).unwrap());
+        // `json_decode()` refuses lone surrogates, `PhutilJSONParser`
+        // reads them.
+        assert!(is_probably_json(b"[\"\\ud800\"]", 10).unwrap());
+        assert!(!is_probably_json(b"[1,]", 4).unwrap());
+        assert!(is_probably_json(b"[1e400]", 7).is_err());
     }
 
     #[test]
