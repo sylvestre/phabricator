@@ -84,6 +84,30 @@ impl Asked {
             select: None,
         })
     }
+
+    /// The raw query: `nonempty($request->getStr('raw'), $query)`; a
+    /// selection reads its query only. Functions and names PHP might
+    /// lowercase differently are PHP's.
+    fn raw(&self, parameters: &HashMap<String, String>) -> Result<Option<String>, PageError> {
+        let raw = if self.select.is_some() {
+            self.query
+                .clone()
+                .filter(|raw| !raw.is_empty() && raw != "0")
+        } else {
+            parameters
+                .get("raw")
+                .filter(|raw| !raw.is_empty() && *raw != "0")
+                .cloned()
+                .or_else(|| self.query.clone())
+        };
+        if raw.as_deref().is_some_and(|raw| raw.contains('(')) {
+            return Err(PageError::Fallback("a typeahead function"));
+        }
+        if let Some(raw) = &raw {
+            check_case(raw)?;
+        }
+        Ok(raw)
+    }
 }
 
 /// `GET` or `POST /typeahead/browse/<class>/`.
@@ -120,26 +144,7 @@ pub(crate) async fn browse<S: WebState>(
     if asked.offset.is_some_and(|offset| offset != 0) {
         return Err(PageError::Fallback("typeahead browse pages past the first"));
     }
-    // `nonempty($request->getStr('raw'), $query)`; a selection reads its
-    // query only.
-    let raw = if asked.select.is_some() {
-        asked
-            .query
-            .clone()
-            .filter(|raw| !raw.is_empty() && raw != "0")
-    } else {
-        parameters
-            .get("raw")
-            .filter(|raw| !raw.is_empty() && *raw != "0")
-            .cloned()
-            .or_else(|| asked.query.clone())
-    };
-    if raw.as_deref().is_some_and(|raw| raw.contains('(')) {
-        return Err(PageError::Fallback("a typeahead function"));
-    }
-    if let Some(raw) = &raw {
-        check_case(raw)?;
-    }
+    let raw = asked.raw(&parameters)?;
     viewer
         .require_application(&*state, "PhabricatorTypeaheadApplication")
         .await?;
@@ -159,32 +164,7 @@ pub(crate) async fn browse<S: WebState>(
         applications,
     };
 
-    // The runtime composite of the source, browsing, with the controller's
-    // limit and no offset.
-    let runtime = Source::Composite {
-        transform: Transform::None,
-        application: None,
-        children: vec![Source::People { browse: true }],
-    };
-    let limit = LIMIT + 1;
-    let mut phases = Vec::new();
-    let has_raw = run.raw.as_deref().is_some_and(|raw| !raw.is_empty());
-    if has_raw {
-        phases.push(Phase::Prefix);
-    }
-    phases.push(Phase::Content);
-    let prefix = has_raw.then(|| run.prefix_query());
-    let mut results: Vec<Item> = Vec::new();
-    for phase in phases {
-        let phase_limit = limit - results.len();
-        results.extend(
-            run.load(&runtime, phase, phase_limit, limit, prefix.as_deref())
-                .await?,
-        );
-        if results.len() >= limit {
-            break;
-        }
-    }
+    let results = load(&run).await?;
 
     let login_request = LoginRequest::new(method, uri.clone(), request.clone(), &body);
     if let Some(phid) = &asked.select {
@@ -222,28 +202,7 @@ pub(crate) async fn browse<S: WebState>(
                 .collect()
         })
         .unwrap_or_default();
-    let mut markup = String::new();
-    for item in &results {
-        let value = json!({
-            "offset": asked.offset,
-            "q": asked.query,
-            "phid": item.phid,
-        });
-        let button = phutil_tag(
-            "button",
-            &Attrs::new()
-                .with("class", "small grey")
-                .with("name", "select")
-                .with("value", phab_conduit::json::encode(&value))
-                .with(
-                    "disabled",
-                    exclude.contains(&item.phid.as_str()).then_some("disabled"),
-                ),
-            Some("Select"),
-        );
-        let information = result_html(&mut resources, item, &button)?;
-        markup.push_str(&div("typeahead-browse-item grouped", &information));
-    }
+    let markup = results_markup(&mut resources, &results, &asked, &exclude)?;
     if is_html {
         return crate::workflow::payload_in(
             &*state,
@@ -253,6 +212,20 @@ pub(crate) async fn browse<S: WebState>(
         );
     }
 
+    let (browser, frame_id) = browser(&mut resources, &uri, &markup);
+    let html = dialog(
+        &mut resources,
+        &viewer.csrf_token,
+        uri.path(),
+        &browser,
+        &frame_id,
+    );
+    crate::workflow::dialog_html(&*state, &login_request, &resources, &html)
+}
+
+/// The search box and the frame of results, with the behaviors which tie
+/// them; and the frame's ID.
+fn browser(resources: &mut Resources, uri: &Uri, markup: &str) -> (String, String) {
     resources.require("typeahead-browse-css");
     resources.init_behavior("typeahead-browse");
     let input_id = resources.unique_id();
@@ -262,7 +235,7 @@ pub(crate) async fn browse<S: WebState>(
         json!({
             "inputID": input_id,
             "frameID": frame_id,
-            "uri": request_uri(&uri),
+            "uri": request_uri(uri),
         }),
     );
     let search = phutil_tag(
@@ -280,17 +253,73 @@ pub(crate) async fn browse<S: WebState>(
         &Attrs::new()
             .with("class", "typeahead-browse-frame")
             .with("id", &frame_id),
-        Some(&markup),
+        Some(markup),
     );
     let browser = format!("{}{frame}", div("typeahead-browse-header", &search));
-    let html = dialog(
-        &mut resources,
-        &viewer.csrf_token,
-        uri.path(),
-        &browser,
-        &frame_id,
-    );
-    crate::workflow::dialog_html(&*state, &login_request, &resources, &html)
+    (browser, frame_id)
+}
+
+/// The results of the runtime composite of the source, browsing, with the
+/// controller's limit (one more than a page) and no offset.
+async fn load<S: WebState>(run: &Run<'_, S>) -> Result<Vec<Item>, PageError> {
+    let runtime = Source::Composite {
+        transform: Transform::None,
+        application: None,
+        children: vec![Source::People { browse: true }],
+    };
+    let limit = LIMIT + 1;
+    let mut phases = Vec::new();
+    let has_raw = run.raw.as_deref().is_some_and(|raw| !raw.is_empty());
+    if has_raw {
+        phases.push(Phase::Prefix);
+    }
+    phases.push(Phase::Content);
+    let prefix = has_raw.then(|| run.prefix_query());
+    let mut results: Vec<Item> = Vec::new();
+    for phase in phases {
+        let phase_limit = limit - results.len();
+        results.extend(
+            run.load(&runtime, phase, phase_limit, limit, prefix.as_deref())
+                .await?,
+        );
+        if results.len() >= limit {
+            break;
+        }
+    }
+    Ok(results)
+}
+
+/// The results of the frame: each with its "Select" button, disabled for
+/// the excluded PHIDs.
+fn results_markup(
+    resources: &mut Resources,
+    results: &[Item],
+    asked: &Asked,
+    exclude: &[&str],
+) -> Result<String, PageError> {
+    let mut markup = String::new();
+    for item in results {
+        let value = json!({
+            "offset": asked.offset,
+            "q": asked.query,
+            "phid": item.phid,
+        });
+        let button = phutil_tag(
+            "button",
+            &Attrs::new()
+                .with("class", "small grey")
+                .with("name", "select")
+                .with("value", phab_conduit::json::encode(&value))
+                .with(
+                    "disabled",
+                    exclude.contains(&item.phid.as_str()).then_some("disabled"),
+                ),
+            Some("Select"),
+        );
+        let information = result_html(resources, item, &button)?;
+        markup.push_str(&div("typeahead-browse-item grouped", &information));
+    }
+    Ok(markup)
 }
 
 /// `getRequestURI()`: the path and the query string.
