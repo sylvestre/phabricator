@@ -1723,6 +1723,31 @@ PROJECTS_TAIL_2_VISITOR_PAGES = [
 ] + ["/project/members/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
      "/project/watchers/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
      "/project/edit/3/", "/project/lock/3/"]
+# `wip/diffusion-tail-3`: directories at a tag (the tag's "Details"),
+# the Saved Queries pages of repositories, commits and identities, the
+# commits' advanced search: `--viewer-pages diffusion-tail-3 <phsid>`, as
+# alice and admin.
+DIFFUSION_TAIL_3_PAGES = [
+    "/diffusion/2/browse/master/;v1", "/diffusion/2/browse/master/;v2",
+    "/diffusion/2/browse/feature/;v2", "/diffusion/2/browse/master/dir/;v2",
+    "/diffusion/query/edit/", "/diffusion/commit/query/edit/",
+    "/diffusion/identity/query/edit/", "/diffusion/commit/query/advanced/",
+]
+# `wip/diffusion-tail-3`: the Diffusion pages a logged-out visitor of a
+# public install now gets from Rust (clone, compare, refs, All Lint,
+# directories at a tag; a commit's branches and tags are JSON, in
+# `web-writes-public/diffusion-tail-3-anonymous.json`) and PHP's login page
+# of the routes PHP shows only to users. After `seed-public-install.sh`:
+# `--viewer-pages diffusion-tail-3-anonymous`.
+DIFFUSION_TAIL_3_VISITOR_PAGES = [
+    "/diffusion/2/clone/", "/diffusion/2/compare/",
+    "/diffusion/2/compare/?head=feature&against=master", "/diffusion/2/refs/master/",
+    "/diffusion/lint/", "/diffusion/2/browse/master/;v2", "/diffusion/2/browse/master/;v1",
+    "/diffusion/2/pathtree/master/", "/diffusion/2/uri/view/101/",
+    "/diffusion/2/edit/activate/", "/diffusion/commit/edit/1/",
+    "/diffusion/identity/edit/1/", "/diffusion/picture/2/", "/diffusion/edit/2/",
+    "/diffusion/edit/2/page/basics/",
+]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -2145,6 +2170,10 @@ VIEWER_PAGES = {
     "feed-tail-3": FEED_TAIL_3_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-3`, as alice and admin.
+    "diffusion-tail-3": DIFFUSION_TAIL_3_PAGES,
+    # The Diffusion pages of `wip/diffusion-tail-3` for a logged-out visitor.
+    "diffusion-tail-3-anonymous": DIFFUSION_TAIL_3_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -2341,7 +2370,8 @@ def listed_pages(args):
                                                       ["system-tail-2-anonymous"],
                                                       ["logged-out-6-anonymous"],
                                                       ["search-tail-3-anonymous"],
-                                                      ["projects-tail-2-anonymous"]):
+                                                      ["projects-tail-2-anonymous"],
+                                                      ["diffusion-tail-3-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]
