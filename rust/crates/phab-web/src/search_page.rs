@@ -1602,6 +1602,19 @@ fn query_list_box(
     object_box.render(resources)
 }
 
+/// The query string of a `GET` of `/<app>/query/edit/`: PHP's page
+/// ignores it, but the parameters the page chrome reads (Ajax, Quicksand)
+/// and any other are left to PHP.
+pub(crate) fn check_manage_request(query: Option<&str>) -> Result<(), PageError> {
+    if let Some(reason) = page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("a search query"));
+    }
+    Ok(())
+}
+
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
 /// page, with the viewer's personal queries and the global ones
 /// (`loadAllNamedQueries()`), the default query's pin green
@@ -1664,22 +1677,28 @@ pub(crate) async fn manage<S: WebState>(
     }
     application_menu.extend(engine.frame_navigation(&frame, None));
     let application = engine.application;
+    // `buildApplicationCrumbs()` of the delegating controller: the
+    // application's, then the engine's parents (Diffusion's "Commits").
+    let mut crumbs = vec![Crumb {
+        name: application.name.to_owned(),
+        href: Some(engine.application_uri.to_owned()),
+        icon: Some(application.icon.to_owned()),
+    }];
+    crumbs.extend(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
+        name: (*name).to_owned(),
+        href: Some((*href).to_owned()),
+        icon: None,
+    }));
+    crumbs.push(Crumb {
+        name: "Saved Queries".to_owned(),
+        href: Some(management_uri),
+        icon: None,
+    });
     let page = Page {
         title: "Saved Queries".to_owned(),
         application,
         crumb_actions,
-        crumbs: vec![
-            Crumb {
-                name: application.name.to_owned(),
-                href: Some(engine.application_uri.to_owned()),
-                icon: Some(application.icon.to_owned()),
-            },
-            Crumb {
-                name: "Saved Queries".to_owned(),
-                href: Some(management_uri),
-                icon: None,
-            },
-        ],
+        crumbs,
         crumbs_border: true,
         nav: Some(SideNav {
             items,

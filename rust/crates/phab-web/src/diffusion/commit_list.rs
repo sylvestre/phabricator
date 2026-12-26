@@ -1184,6 +1184,15 @@ pub(crate) async fn phabricator<S: WebState>(
     {
         return Err(PageError::Fallback("logged out"));
     }
+    // `/diffusion/commit/query/edit/` (`processEditRequest()`): the
+    // "Saved Queries" page.
+    if key == Some("edit") {
+        search_page::check_manage_request(query)?;
+        return search_page::manage(state, viewer, headers, &ENGINE, Vec::new()).await;
+    }
+    if key == Some("advanced") {
+        return render_advanced(state, viewer, headers, path, query).await;
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.
@@ -1664,6 +1673,104 @@ async fn render_saved<S: WebState>(
     let name = ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, key).await?;
     let filters = saved_filters(&saved, viewer)?;
+    let mut controls = saved_controls(state, viewer, &saved).await?;
+    if let Some(last) = controls.last_mut() {
+        *last = crate::search_form::save_query_button(key);
+    }
+    render_commits(
+        state,
+        viewer,
+        headers,
+        (path, &base, cursor),
+        (&ListQuery::Saved(filters), PAGE_SIZE, false),
+        ("advanced", "Advanced Search", controls),
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            name,
+            from_request,
+            ..search_page::Saved::default()
+        },
+    )
+    .await
+}
+
+/// `/diffusion/commit/query/advanced/[?query=<key>]`: the form alone, of
+/// the saved query `key`, or of the empty query PHP builds from the
+/// request and saves (`saveQuery()`, a `GET` write); no results, no "Save
+/// Query". The forms of builtin and named queries (titled with their
+/// names) are PHP's.
+async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    let key = match crate::search_form::edited_key(query)? {
+        Some(key) if ENGINE.builtin(Some(&key)).is_some() => {
+            return Err(PageError::Fallback(
+                "the advanced search of a builtin query",
+            ));
+        }
+        Some(key) => {
+            if ENGINE.check_saved(state, viewer, Some(&key)).await?.is_some() {
+                return Err(PageError::Fallback("the advanced search of a named query"));
+            }
+            key
+        }
+        None => {
+            ENGINE.check_saved(state, viewer, None).await?;
+            save_from_get(state, viewer, None).await?
+        }
+    };
+    let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, &key).await?;
+    // What Rust shows like PHP.
+    saved_filters(&saved, viewer)?;
+    let mut controls = saved_controls(state, viewer, &saved).await?;
+    // `$run_query` is false: the form's button is "Search" alone.
+    if let Some(last) = controls.last_mut() {
+        *last = Control::Submit {
+            value: "Search".to_owned(),
+        };
+    }
+    let frame = Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        key: "advanced",
+        title: "Advanced Search",
+        controls,
+        crumb_actions: Vec::new(),
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        &ENGINE,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            advanced: true,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+/// `buildSearchForm()` of a saved query: the controls with its values.
+async fn saved_controls<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    saved: &crate::search_form::SavedQuery,
+) -> Result<Vec<Control>, PageError> {
     let mut controls = controls(viewer, "");
     for control in &mut controls {
         match control {
@@ -1698,24 +1805,7 @@ async fn render_saved<S: WebState>(
             _ => {}
         }
     }
-    if let Some(last) = controls.last_mut() {
-        *last = crate::search_form::save_query_button(key);
-    }
-    render_commits(
-        state,
-        viewer,
-        headers,
-        (path, &base, cursor),
-        (&ListQuery::Saved(filters), PAGE_SIZE, false),
-        ("advanced", "Advanced Search", controls),
-        search_page::Saved {
-            key: Some(key.to_owned()),
-            name,
-            from_request,
-            ..search_page::Saved::default()
-        },
-    )
-    .await
+    Ok(controls)
 }
 
 #[cfg(test)]

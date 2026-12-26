@@ -161,6 +161,32 @@ async fn has_form_configurations<S: WebState>(state: &S) -> Result<bool, PageErr
         .is_some())
 }
 
+/// The "Create Identity" crumb of the identity lists.
+fn create_action() -> CrumbAction {
+    CrumbAction {
+        name: "Create Identity".to_owned(),
+        href: "/diffusion/identity/edit/form/default/".to_owned(),
+        icon: Some("fa-plus".to_owned()),
+        workflow: false,
+        disabled: false,
+    }
+}
+
+/// `/diffusion/identity/query/edit/` (`processEditRequest()`): the "Saved
+/// Queries" page of identity queries; any query string is PHP's.
+async fn manage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    search_page::check_manage_request(query)?;
+    if has_form_configurations(state).await? {
+        return Err(PageError::Fallback("configured identity forms"));
+    }
+    search_page::manage(state, viewer, headers, &ENGINE, vec![create_action()]).await
+}
+
 /// `/diffusion/identity/` (`key` is `None`) or
 /// `/diffusion/identity/query/<key>/` in the Phabricator style.
 pub(crate) async fn render<S: WebState>(
@@ -171,6 +197,9 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return manage(state, viewer, headers, query).await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     if has_form_configurations(state).await? {
         return Err(PageError::Fallback("configured identity forms"));
@@ -186,13 +215,7 @@ pub(crate) async fn render<S: WebState>(
         key,
         title,
         controls: controls(),
-        crumb_actions: vec![CrumbAction {
-            name: "Create Identity".to_owned(),
-            href: "/diffusion/identity/edit/form/default/".to_owned(),
-            icon: Some("fa-plus".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        crumb_actions: vec![create_action()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

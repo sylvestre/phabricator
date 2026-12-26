@@ -315,13 +315,14 @@ async fn apply<S: WebState>(
 /// `GET|POST /diffusion/commit/edit/{id}/`.
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    super::require_login_at(&viewer, &id)?;
     let state = state.as_ref();
     if uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("edit forms with parameters"));

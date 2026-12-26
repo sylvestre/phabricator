@@ -861,6 +861,86 @@ fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<S
     (paths, token)
 }
 
+/// Whether `<action>/<blob>` of a repository URI is a route of a
+/// controller PHP shows only to users (`shouldAllowPublic()` false), as
+/// `PhabricatorDiffusionApplication::getRoutes()` matches it (a leaf
+/// route consumes the whole path): `pathtree/<blob>`
+/// (`DiffusionPathTreeController`), `uri/view/<id>/`, `uri/disable/<id>/`
+/// and `uri/<edit route>` (the URI controllers), `edit/activate/`,
+/// `edit/delete/`, `edit/update/` and `edit/publish/`. Other paths are
+/// `DiffusionRepositoryDefaultController`'s, which is public.
+fn users_only_route(action: &str, blob: &str) -> bool {
+    match action {
+        "pathtree" => true,
+        "uri" => {
+            if let Some(rest) = blob
+                .strip_prefix("view/")
+                .or_else(|| blob.strip_prefix("disable/"))
+            {
+                return rest
+                    .strip_suffix('/')
+                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+            }
+            blob.strip_prefix("edit/").is_some_and(is_edit_route)
+        }
+        "edit" => matches!(blob, "activate/" | "delete/" | "update/" | "publish/"),
+        _ => false,
+    }
+}
+
+/// The edit forms PHP shows only to users (`shouldAllowPublic()` false)
+/// at a route with an ID (`[0-9]\d*`: commit and identity edits, the
+/// repository picture): a logged-out visitor gets the login page
+/// `willBeginExecution()` delegates to; at another ID PHP's routes don't
+/// match (its 404), which PHP answers.
+pub(crate) fn require_login_at(viewer: &WebUser, id: &str) -> Result<(), PageError> {
+    if viewer.is_anonymous() {
+        if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) {
+            viewer.require_login()?;
+        }
+        viewer.require_logged_in()?;
+    }
+    Ok(())
+}
+
+/// Whether PHP's routes take `identifier` for a repository's routes:
+/// `/diffusion/` takes a callsign (`[A-Z]+`) or an ID (`[1-9]\d*`),
+/// `/source/` any short name.
+fn routed_identifier(prefix: Prefix, identifier: &str) -> bool {
+    match prefix {
+        Prefix::Source => !identifier.is_empty(),
+        Prefix::Diffusion => {
+            (!identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_uppercase()))
+                || (identifier.starts_with(|first: char| ('1'..='9').contains(&first))
+                    && identifier.bytes().all(|byte| byte.is_ascii_digit()))
+        }
+        Prefix::Commit | Prefix::Parameter => false,
+    }
+}
+
+/// Whether `path` is all of `getEditRoutePattern()` after its base:
+/// `(?:(?P<id>[0-9]\d*)/)?(?:(?:parameters|nodefault|nocreate|nomanage|comment)/|(?:form/[^/]+/)?(?:page/[^/]+/)?)?`.
+fn is_edit_route(path: &str) -> bool {
+    let mut segments: Vec<&str> = match path.strip_suffix('/') {
+        None if path.is_empty() => return true,
+        None => return false,
+        Some(path) => path.split('/').collect(),
+    };
+    if segments
+        .first()
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        segments.remove(0);
+    }
+    match segments.as_slice() {
+        [] => true,
+        ["parameters" | "nodefault" | "nocreate" | "nomanage" | "comment"] => true,
+        ["form", key] | ["page", key] => !key.is_empty(),
+        ["form", form, "page", page] => !form.is_empty() && !page.is_empty(),
+        _ => false,
+    }
+}
+
 /// The page of a repository URI: its action, and the blob after it.
 #[allow(clippy::too_many_lines)]
 async fn dispatch<S: WebState>(
@@ -888,10 +968,23 @@ async fn dispatch<S: WebState>(
         | "diff" | "uri" | "edit" => action,
         _ => return Err(PageError::Fallback("a Diffusion page not ported")),
     };
-    // A logged-out visitor posts only the file pages' Ajax requests;
-    // PHP answers their other posts.
-    if viewer.is_anonymous() && request.body.is_some() && !matches!(action, "blame" | "document") {
+    // A logged-out visitor posts only the Ajax requests of the file and
+    // directory pages; PHP answers their other posts.
+    if viewer.is_anonymous()
+        && request.body.is_some()
+        && !matches!(action, "blame" | "document" | "lastmodified")
+    {
         viewer.require_logged_in()?;
+    }
+    // The controllers PHP shows only to users (`shouldAllowPublic()`
+    // false): a logged-out visitor's `GET` gets the login page
+    // `willBeginExecution()` delegates to, before the repository loads.
+    if viewer.is_anonymous()
+        && request.body.is_none()
+        && routed_identifier(prefix, identifier)
+        && users_only_route(action, blob)
+    {
+        viewer.require_login()?;
     }
     // The "Manage" pages (`DiffusionRepositoryManagePanelsController`,
     // `manage/` and `manage/<panel>/`) are for users: a logged-out visitor
@@ -906,9 +999,11 @@ async fn dispatch<S: WebState>(
         viewer.require_login()?;
     }
     // A logged-out visitor of a public install: the repository home,
-    // browse, history, branches, tags, commit and change pages Rust draws
-    // in the Phabricator style, and the blame and documents the file pages
-    // load; the other pages are PHP's for them.
+    // browse, history, branches, tags, commit (and its branches and tags),
+    // change, clone, compare, refs, lint and diff pages Rust draws in the
+    // Phabricator style, and the blame, documents and last modified
+    // columns the file and directory pages load, whose controllers are
+    // public; the other pages are PHP's for them.
     if viewer.is_anonymous()
         && (request.style != Style::Phabricator
             || !matches!(
@@ -922,6 +1017,12 @@ async fn dispatch<S: WebState>(
                     | "change"
                     | "blame"
                     | "document"
+                    | "lastmodified"
+                    | "clone"
+                    | "compare"
+                    | "refs"
+                    | "lint"
+                    | "diff"
             ))
     {
         viewer.require_logged_in()?;
@@ -956,7 +1057,6 @@ async fn dispatch<S: WebState>(
             return Err(PageError::Fallback("a Diffusion page not ported"));
         }
         if let Some(fragment) = fragment {
-            viewer.require_logged_in()?;
             if !matches!(fragment, "branches" | "tags") {
                 return Err(PageError::Fallback("a Diffusion page not ported"));
             }

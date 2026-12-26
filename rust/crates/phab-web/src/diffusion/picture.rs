@@ -24,7 +24,6 @@ use axum::response::Response;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
 use crate::state::WebState;
-use crate::viewer::WebUser;
 
 /// `PhabricatorPHIDConstants::PHID_VOID`: the form's choice of the default
 /// picture.
@@ -58,13 +57,14 @@ async fn file_exists<S: WebState>(state: &S, phid: &str) -> Result<bool, PageErr
 /// `GET|POST /diffusion/picture/{id}/`.
 pub(crate) async fn picture<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    super::require_login_at(&viewer, &id)?;
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri, headers, &body);
     if UNSUPPORTED_FIELDS.iter().any(|field| request.exists(field)) {
