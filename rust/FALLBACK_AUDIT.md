@@ -1730,6 +1730,32 @@ Sites (`fallback-sites.py`): 3,761 → 3,770, Herald 187 → 195: the new narrow
 
 Evidence: `parity/web-writes/herald-tail-3.json` (19 scenarios: projects with and without event, a hashtag in capitals and with spaces, a missing project, a user, repositories by callsign and ID, a file, a buildable, a name of no object, rules' event forms, three dry runs, another user's personal rule, a missing rule, a rule about rules) as admin: 18 same, 1 left to PHP, 0 DIFFERENT, transcript rows compared; `herald-tail-3-alice.json` (18) as alice: 18 same. page-compare's new `herald-tail-3` list (the 11 transcripts' transaction views, 13 creation forms, 7 mismatch dialogs, an invalid content type and an escaped invalid rule type: 33 pages): every page the same as alice and as admin (the form of global revision rules is PHP's policy exception for alice); added to `realdata`.
 
+## People and settings' tail, third pass (`wip/people-tail-3`)
+
+From `rust-port` f9e18811cf, merged with e7aaa82013 (`wip/feed-tail-3` and its review). Authentication and the admin actions which change accounts (disable, approve, rename, empower, delete, emails, MFA, passwords, sessions, API tokens) stay PHP's: nothing here writes.
+
+Census: `fallback-sweep.py --people` as alice, admin, emilio and valentin on fresh copies of `cebu-20261216.sql` (9,152 requests, 2,462 URLs). The dump has no user transaction, so the census never reached the Manage page's timeline nor feed stories about users; `seed-people-tail-3.py` (new) makes them through PHP's own forms and Conduit (zybo disabled and enabled, pmenzel approved, waqar.ahmed empowered and defrocked, mferreiro renamed and back, RuslanSemchenko's profile fields edited twice), and `seed-shared-tail-2.py` adds users who can't be reached.
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| nginx sends it to PHP (AnyOwner and NoOwner datasources 96, browse dialogs of the people datasources 48 → 40, settings lists 20, the panels nginx doesn't route 56) | 228 | 220 |
+| a workflow request (settings panels) | 60 | 60 |
+| people search posts which aren't form posts, `createdStart`, the relevance order, the logs' advanced search | 13 | 13 |
+| total, unseeded (URLs) | 301 (166) | 293 (164) |
+| seeded, after `seed-people-tail-3.py` and `seed-shared-tail-2.py` (the "before" counted with the Manage page already ported: "feed stories Rust can't load" on four profiles 16; at `rust-port` the seeded users' Manage pages fell back too, "a user with transactions") | 317 | 293 |
+
+Ported:
+
+1. **The Manage page's timeline** (`/people/manage/<id>/`, `people_profile::manage()`, Phabricator style): the user's transactions (`user_transaction`, `TransactionTable::User`) through the shared `PieceTimeline` of rule pages, titled as `PhabricatorUserTransaction`'s modular types title them: approved/rejected, disabled/enabled, empowered/defrocked, test notifications, renames (old and new usernames escaped in `phui-timeline-value` spans) and the profile's custom fields (real name, title, icon, blurb: "updated this object."). Other transactions ("a user transaction not ported"), values which aren't strings and the fields configured by `user.fields` or `user.custom-field-definitions` ("configured user fields") stay PHP's.
+2. **Feed stories about the profile's fields** (`/feed/`, profiles, story pages, the modern listing, `feed.query`'s text): `feed-tail-3` (merged) brought renames, promotions and demotions; this branch adds `core:customfield` stories of the four profile fields ("<author> updated <user>."), other custom fields stay PHP's (`FeedVisibility::Unknown`). Test notifications are hidden from feed as `wip/feed-tail-3` hides them.
+3. **The "Browse Users" dialog** (`/typeahead/browse/PhabricatorPeopleDatasource/`, `datasource/browse.rs`, nginx routes it): the dialog user tokenizers open (a revision's author, project members, Herald's user fields, custom policies' users) as PHP's workflow request answers it, the results its search box loads (`format=html`: handles' subtitles, administrators' stars, closed users, `exclude`d users' buttons disabled) and the token a selection sends back (`select`), byte for byte with the metadata block. PHP keeps the other datasources' dialogs, later pages (`offset`) and more than a page of results (its "More Results" link), typeahead functions, `parameters`, non-Ajax requests (the dialog as a page), Quicksand, and what the class endpoint already left to PHP (users who are away, names PHP might lowercase differently).
+
+What stays PHP's, and why: the AnyOwner and NoOwner datasources (no page sends them on Mozilla's install) and the other browse dialogs (functions and composites browse their own way); settings panels as workflow requests (no page sends them), the notifications and conpherence panels (404 on this install), `search` (not in the menu), external accounts, passwords and VCS passwords (authentication, by rule); dates and the relevance order in people searches and the logs' advanced search (shared search code); test notifications and configured custom fields in timelines; every admin action.
+
+Sites (`fallback-sites.py`): 3,785 → 3,798 (People 361 → 363: "a user transaction not ported", "an unusual user transaction" and "configured user fields" replace "a user with transactions"; Search 11 new in `datasource/browse.rs`, all narrow: other datasources, pages past the first, functions, unusual selections and parameters).
+
+Evidence: `parity/ajax/people-browse.json` (new, 14 scenarios: the dialog, results for prefixes, a real name, an administrator, exclusions, nobody, every user, two selections; later pages, a function and the project dialog left to PHP) 11 / 3 / 0 as alice and as admin; page-compare's new `people-tail-3` list (the six Manage pages, six profiles, `/feed/`, `/feed/query/all/`) after `seed-people-tail-3.py`, every page the same as alice and admin; tests `styles.rs` (the Manage page's titles, escaping, a transaction not ported), `feed.rs` `user_stories`, `typeahead.rs` `browse`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
