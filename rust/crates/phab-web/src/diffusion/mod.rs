@@ -933,9 +933,8 @@ fn is_edit_route(path: &str) -> bool {
         segments.remove(0);
     }
     match segments.as_slice() {
-        [] => true,
-        ["parameters" | "nodefault" | "nocreate" | "nomanage" | "comment"] => true,
-        ["form", key] | ["page", key] => !key.is_empty(),
+        [] | ["parameters" | "nodefault" | "nocreate" | "nomanage" | "comment"] => true,
+        ["form" | "page", key] => !key.is_empty(),
         ["form", form, "page", page] => !form.is_empty() && !page.is_empty(),
         _ => false,
     }

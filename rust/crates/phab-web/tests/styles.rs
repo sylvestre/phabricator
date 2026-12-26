@@ -10340,7 +10340,7 @@ async fn all_lint_renders_in_both_styles() {
     .unwrap();
     for expected in [
         r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="owner[]" value="" />"#,
-        r#"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;},&quot;icons&quot;:{&quot;&quot;:null}"#,
+        r"&quot;value&quot;:{&quot;&quot;:&quot;Unknown Object (????)&quot;},&quot;icons&quot;:{&quot;&quot;:null}",
         r#"<tr class="no-data"><td colspan="7">No data available.</td></tr>"#,
     ] {
         assert!(body.contains(expected), "{expected}\n{body}");
