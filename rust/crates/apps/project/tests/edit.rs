@@ -600,11 +600,18 @@ async fn leaves_the_rest_to_php() {
                 json!([{"type": "description", "value": "See {F1}"}]),
             ),
         ),
-        // Policies which exclude the actor (PHP's validation error), of
-        // new projects, with a member change, given twice.
+        // Policies which exclude the actor in an edit of something else
+        // (its other errors), of new projects, with a member change,
+        // given twice.
         (
             "project.edit",
-            edit(json!(1), json!([{"type": "edit", "value": "admin"}])),
+            edit(
+                json!(1),
+                json!([
+                    {"type": "edit", "value": "admin"},
+                    {"type": "name", "value": ""},
+                ]),
+            ),
         ),
         (
             "project.edit",
@@ -987,5 +994,91 @@ async fn writes_policies_the_actor_keeps_like_php() {
                 row("PHID-XACT-PROJ-")
             ),
         ]
+    );
+}
+
+/// `validatePolicyTransaction()`'s errors when the new view or edit
+/// policy would take the capability away from the actor (alice, who is no
+/// administrator and no member of project 1), view first, as the editor's
+/// `getTransactionTypes()` orders them; nothing written. A view policy the
+/// actor keeps through membership isn't refused.
+#[tokio::test]
+async fn refuses_policies_which_exclude_the_actor_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let message = |capability: &str| {
+        format!(
+            "You can not select this {capability} policy, because you would no longer be able \
+             to {capability} the object."
+        )
+    };
+    for (transactions, errors) in [
+        (
+            json!([{"type": "edit", "value": "admin"}]),
+            vec![message("edit")],
+        ),
+        (
+            json!([
+                {"type": "join", "value": "admin"},
+                {"type": "edit", "value": "no-one"},
+                {"type": "view", "value": "PHID-USER-bob"},
+            ]),
+            vec![message("view"), message("edit")],
+        ),
+        (
+            json!([
+                {"type": "view", "value": "PHID-PROJ-locked"},
+                {"type": "edit", "value": "users"},
+            ]),
+            vec![message("view")],
+        ),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                json!({"objectIdentifier": "PHID-PROJ-build", "transactions": transactions}),
+            )
+            .await,
+            format!("Validation errors:\n  - {}", errors.join("\n  - ")),
+            "{transactions}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', viewPolicy, editPolicy, joinPolicy) AS line \
+             FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["users users users"]
+    );
+    assert!(transactions(&test_db, "PHID-PROJ-build").await.is_empty());
+    // A member keeps their view of a project whose view policy excludes
+    // them otherwise.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-PROJ-build', 13, 'PHID-USER-alice', 6, 0); \
+             INSERT INTO `{ns}_user`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-USER-alice', 14, 'PHID-PROJ-build', 6, 0)",
+        )
+        .await;
+    answer(
+        &context,
+        "project.edit",
+        json!({"objectIdentifier": "PHID-PROJ-build", "transactions": [
+            {"type": "view", "value": "PHID-USER-bob"},
+        ]}),
+    )
+    .await;
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT viewPolicy AS line FROM `{ns}_project`.project WHERE id = 1"
+        )
+        .await,
+        ["PHID-USER-bob"]
     );
 }

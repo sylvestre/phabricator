@@ -130,14 +130,16 @@ fn policy_value(value: &Value) -> Result<String, MethodError> {
 /// automatic capability: its members see it); PHP doesn't validate the
 /// join policy. Policies Rust checks as PHP does: global ones ("public"
 /// where the install allows it), users and projects which exist, and the
-/// project's members (`obj.project.members`) as a join policy. Left to
-/// PHP: new projects, subprojects and milestones (their policies extend
-/// their ancestors'), other policies (custom policies, which PHP may
-/// create from the value, object policies, those which don't exist),
-/// policies which would exclude the actor (PHP's validation error), a
-/// type given twice, policy changes in an edit which also changes the
-/// members, and a new view policy of a project with files whose secrets
-/// it scrambles (`scrambleFileSecrets()`).
+/// project's members (`obj.project.members`) as a join policy. New view
+/// and edit policies which would exclude the actor get PHP's validation
+/// errors when the edit changes only policies. Left to PHP: new projects,
+/// subprojects and milestones (their policies extend their ancestors'),
+/// other policies (custom policies, which PHP may create from the value,
+/// object policies, those which don't exist), policies which would
+/// exclude the actor in an edit which changes something else too (its
+/// other errors), a type given twice, policy changes in an edit which
+/// also changes the members, and a new view policy of a project with
+/// files whose secrets it scrambles (`scrambleFileSecrets()`).
 async fn check_policies(
     request: &ApiRequest<'_>,
     project: Option<&Project>,
@@ -174,24 +176,23 @@ async fn check_policies(
     if (1..kinds.len()).any(|index| kinds[..index].contains(&kinds[index])) {
         return Err(unsupported("policy types given twice"));
     }
+    // `validatePolicyTransaction()`'s errors, by transaction type in the
+    // editor's order (`getTransactionTypes()`: the view policy, then the
+    // edit policy).
+    let (mut excluded_view, mut excluded_edit, mut scrambles) = (false, false, false);
     for change in policies {
         match change {
             Change::ViewPolicy(policy) if *policy != project.view_policy => {
                 if excludes(request, Capability::VIEW, policy).await?
                     && !is_member(request, project).await?
                 {
-                    return Err(unsupported("policies which exclude the actor"));
-                }
-                if has_files_to_scramble(request, project).await? {
-                    return Err(unsupported(
-                        "view policies of projects with files to scramble",
-                    ));
+                    excluded_view = true;
+                } else if has_files_to_scramble(request, project).await? {
+                    scrambles = true;
                 }
             }
             Change::EditPolicy(policy) if *policy != project.edit_policy => {
-                if excludes(request, Capability::EDIT, policy).await? {
-                    return Err(unsupported("policies which exclude the actor"));
-                }
+                excluded_edit = excludes(request, Capability::EDIT, policy).await?;
             }
             Change::JoinPolicy(policy)
                 if *policy != project.join_policy && policy != "obj.project.members" =>
@@ -200,6 +201,31 @@ async fn check_policies(
             }
             _ => {}
         }
+    }
+    if excluded_view || excluded_edit {
+        // The editor validates every type: with other transactions, their
+        // errors could come too. Policies alone fail with these errors,
+        // before anything is written (`applyTransactions()` validates
+        // before it checks capabilities).
+        if changes.len() != kinds.len() {
+            return Err(unsupported("policies which exclude the actor"));
+        }
+        let errors: Vec<String> = [("view", excluded_view), ("edit", excluded_edit)]
+            .into_iter()
+            .filter(|(_, excluded)| *excluded)
+            .map(|(capability, _)| {
+                format!(
+                    "You can not select this {capability} policy, because you would no longer \
+                     be able to {capability} the object."
+                )
+            })
+            .collect();
+        return Err(edit::validation_error(&errors));
+    }
+    if scrambles {
+        return Err(unsupported(
+            "view policies of projects with files to scramble",
+        ));
     }
     Ok(())
 }
