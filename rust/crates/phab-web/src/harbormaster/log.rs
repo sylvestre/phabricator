@@ -64,8 +64,14 @@ pub(crate) async fn show<S: WebState>(
     if style == Style::Phabricator {
         return crate::error_pages::shown_to_visitors(super::visitor_page(
             &viewer,
-            super::phabricator::log_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
-                .await,
+            super::phabricator::log_page(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (id, None),
+                query.as_deref(),
+            )
+            .await,
         ));
     }
     viewer
@@ -113,6 +119,48 @@ pub(crate) async fn show<S: WebState>(
         log: view,
     })
     .into_response())
+}
+
+/// `GET /harbormaster/log/view/<id>/$<lines>`: the log's page, whose
+/// view loads the line range first (each line number of a log links
+/// there). Other segments are the route's 404; the modern style's page
+/// has no line range and stays PHP's.
+pub(crate) async fn show_lines<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    style: Style,
+    Path((id, lines)): Path<(i64, String)>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Result<Response, PageError> {
+    // `(?:\$(?P<lines>\d+(?:-\d+)?))?`.
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let range = lines
+        .strip_prefix('$')
+        .filter(|range| match range.split_once('-') {
+            Some((first, last)) => digits(first) && digits(last),
+            None => digits(range),
+        })
+        .ok_or(PageError::NotFound)?;
+    if style != Style::Phabricator {
+        if viewer.is_anonymous() {
+            viewer.require_logged_in()?;
+        }
+        return Err(PageError::Fallback(
+            "log views with a line range in the modern style",
+        ));
+    }
+    crate::error_pages::shown_to_visitors(super::visitor_page(
+        &viewer,
+        super::phabricator::log_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            (id, Some(range)),
+            query.as_deref(),
+        )
+        .await,
+    ))
 }
 
 /// The file of `log`, if the viewer sees it (`PhabricatorFileQuery`): the

@@ -413,6 +413,10 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::log::<S>),
         )
         .route(
+            "/harbormaster/log/view/{id}/{lines}",
+            routing::get(harbormaster::log_lines::<S>),
+        )
+        .route(
             "/harbormaster/buildable/{id}/{command}/",
             routing::get(harbormaster::buildable_command::<S>)
                 .post(harbormaster::buildable_command::<S>),
