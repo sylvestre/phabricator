@@ -7,7 +7,8 @@
 //! `AphrontAjaxResponse` sends them.
 //!
 //! PHP keeps (421): other datasources (their functions and composites
-//! browse their own way), pages past the first (`offset`), requests which
+//! browse their own way), pages past the first (`offset`) and more
+//! results than a page (the "More Results" link), requests which
 //! aren't Ajax (the dialog as a page), Quicksand, datasource parameters,
 //! typed functions, and what the class endpoint leaves to PHP (users who
 //! are away, names PHP might lowercase differently).
@@ -28,9 +29,6 @@ use crate::login::request::LoginRequest;
 use crate::phui::views::Icon;
 use crate::phui::{A, Attrs, Resources, div, javelin_tag, phutil_tag};
 use crate::state::WebState;
-
-/// `$hard_limit` of the controller.
-const HARD_LIMIT: usize = 1000;
 
 /// `PhabricatorPeopleDatasource::getBrowseTitle()`.
 const TITLE: &str = "Browse Users";
@@ -125,7 +123,10 @@ pub(crate) async fn browse<S: WebState>(
     // `nonempty($request->getStr('raw'), $query)`; a selection reads its
     // query only.
     let raw = if asked.select.is_some() {
-        asked.query.clone().filter(|raw| !raw.is_empty() && raw != "0")
+        asked
+            .query
+            .clone()
+            .filter(|raw| !raw.is_empty() && raw != "0")
     } else {
         parameters
             .get("raw")
@@ -192,7 +193,8 @@ pub(crate) async fn browse<S: WebState>(
             .iter()
             .find(|item| item.phid == *phid)
             .ok_or(PageError::Fallback("a selection outside the results"))?;
-        let resources = crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
+        let resources =
+            crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
         return crate::workflow::payload_in(
             &*state,
             &login_request,
@@ -202,18 +204,15 @@ pub(crate) async fn browse<S: WebState>(
     }
 
     let is_html = parameters.get("format").map(String::as_str) == Some("html");
-    let mut resources = crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
-    let next = if results.len() > LIMIT {
-        results.truncate(LIMIT);
-        Some(next_link(
-            &mut resources,
-            &uri,
-            asked.query.as_deref(),
-            run.raw.as_deref(),
-        )?)
-    } else {
-        None
-    };
+    let mut resources =
+        crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
+    // More than a page: the "More Results" link, whose URI PHP builds from
+    // the request's, is PHP's.
+    if results.len() > LIMIT {
+        return Err(PageError::Fallback(
+            "more typeahead browse results than a page",
+        ));
+    }
     let exclude: Vec<&str> = parameters
         .get("exclude")
         .map(|list| {
@@ -238,17 +237,12 @@ pub(crate) async fn browse<S: WebState>(
                 .with("value", phab_conduit::json::encode(&value))
                 .with(
                     "disabled",
-                    exclude
-                        .contains(&item.phid.as_str())
-                        .then_some("disabled"),
+                    exclude.contains(&item.phid.as_str()).then_some("disabled"),
                 ),
             Some("Select"),
         );
         let information = result_html(&mut resources, item, &button)?;
         markup.push_str(&div("typeahead-browse-item grouped", &information));
-    }
-    if let Some(next) = next {
-        markup.push_str(&next);
     }
     if is_html {
         return crate::workflow::payload_in(
@@ -289,7 +283,13 @@ pub(crate) async fn browse<S: WebState>(
         Some(&markup),
     );
     let browser = format!("{}{frame}", div("typeahead-browse-header", &search));
-    let html = dialog(&mut resources, &viewer.csrf_token, uri.path(), &browser, &frame_id);
+    let html = dialog(
+        &mut resources,
+        &viewer.csrf_token,
+        uri.path(),
+        &browser,
+        &frame_id,
+    );
     crate::workflow::dialog_html(&*state, &login_request, &resources, &html)
 }
 
@@ -299,58 +299,10 @@ fn request_uri(uri: &Uri) -> String {
         .map_or_else(|| uri.path().to_owned(), ToString::to_string)
 }
 
-/// The "More Results" link of a full page: the request's URI with
-/// `offset` and `format=html`, the query and the raw query
-/// (`replaceQueryParam()`, which appends parameters the URI lacks). A
-/// request URI with a query string of its own is PHP's.
-fn next_link(
-    resources: &mut Resources,
-    uri: &Uri,
-    query: Option<&str>,
-    raw: Option<&str>,
-) -> Result<String, PageError> {
-    if uri.query().is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback(
-            "a full typeahead browse page with a query string",
-        ));
-    }
-    // A page of 100 from offset 0: the next page is within the hard limit.
-    debug_assert!(2 * LIMIT < HARD_LIMIT);
-    let mut pairs = vec![
-        ("offset".to_owned(), LIMIT.to_string()),
-        ("format".to_owned(), "html".to_owned()),
-    ];
-    if let Some(query) = query {
-        pairs.push(("q".to_owned(), query.to_owned()));
-    }
-    if let Some(raw) = raw {
-        pairs.push(("raw".to_owned(), raw.to_owned()));
-    }
-    let query_string: String = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs)
-        .finish();
-    // `phutil_build_http_querystring()` encodes spaces as `%20`.
-    let href = format!("{}?{}", uri.path(), query_string.replace('+', "%20"));
-    Ok(javelin_tag(
-        resources,
-        "a",
-        Attrs::new()
-            .with("href", href)
-            .with("class", "typeahead-browse-more")
-            .with("sigil", "typeahead-browse-more")
-            .with("mustcapture", true),
-        Some("More Results"),
-    ))
-}
-
 /// `renderBrowseResult()`: the button, the name, then the icon and the
 /// attributes (the handle's subtitle, a star for administrators), after
 /// the closed text.
-fn result_html(
-    resources: &mut Resources,
-    item: &Item,
-    button: &str,
-) -> Result<String, PageError> {
+fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<String, PageError> {
     let separator = " \u{b7} ";
     let mut classes = vec!["phabricator-main-search-typeahead-result"];
     let name = div(
@@ -433,7 +385,10 @@ fn dialog(
         Attrs::new()
             .with("class", "aphront-dialog-resize")
             .with("sigil", "jx-dialog-resize")
-            .with("meta", A::Meta(json!({ "resizeX": true, "resizeY": frame_id }))),
+            .with(
+                "meta",
+                A::Meta(json!({ "resizeX": true, "resizeY": frame_id })),
+            ),
         None,
     );
     let content = format!(

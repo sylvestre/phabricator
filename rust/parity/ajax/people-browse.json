@@ -1,0 +1,141 @@
+[
+ {
+  "name": "the Browse Users dialog of a user tokenizer",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  }
+ },
+ {
+  "name": "the dialog's results for 'al'",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "al",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog's results for 'zy' with the raw query",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "raw": "zy",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog's results for 'admin', an administrator with a star",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "admin",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog's results for a real name ('Ruslan')",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "Ruslan",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog's results for 'a', excluding admin and alice",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html",
+   "exclude": "{@admin},{@alice}"
+  }
+ },
+ {
+  "name": "the dialog's results for nobody",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "nobody-matches-this",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog's results for an empty query (every user of the copy, fewer than 100)",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the dialog selects zybo",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":null,\"phid\":\"{@zybo}\"}"
+  }
+ },
+ {
+  "name": "the dialog selects alice after a search for 'al'",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":\"al\",\"phid\":\"{@alice}\"}"
+  }
+ },
+ {
+  "name": "the dialog selects zybo after a search for 'al'",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":\"al\",\"phid\":\"{@zybo}\"}"
+  }
+ },
+ {
+  "name": "the second page of the results (left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "format": "html",
+   "offset": "100"
+  }
+ },
+ {
+  "name": "a typeahead function in the dialog's search (left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "viewer()",
+   "raw": "viewer()",
+   "format": "html"
+  }
+ },
+ {
+  "name": "the project browse dialog (left to PHP)",
+  "path": "/typeahead/browse/PhabricatorProjectDatasource/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  }
+ }
+]

@@ -927,8 +927,7 @@ pub fn router<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/typeahead/browse/{class}/",
-            routing::get(datasource::browse::browse::<S>)
-                .post(datasource::browse::browse::<S>),
+            routing::get(datasource::browse::browse::<S>).post(datasource::browse::browse::<S>),
         )
         .route(
             &format!("{}/{{hash}}/{{name}}", assets::PREFIX),

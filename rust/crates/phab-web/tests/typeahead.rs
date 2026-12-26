@@ -115,6 +115,10 @@ async fn setup() -> Option<TestDatabase> {
 }
 
 async fn post(test_db: &TestDatabase, class: &str, body: &str) -> Response {
+    post_to(test_db, &format!("/typeahead/class/{class}/"), body).await
+}
+
+async fn post_to(test_db: &TestDatabase, path: &str, body: &str) -> Response {
     let mut config = Config::default();
     if let serde_json::Value::Object(map) = json!({"phabricator.base-uri": "http://phab.test/"}) {
         config.push_layer("test", map);
@@ -124,7 +128,7 @@ async fn post(test_db: &TestDatabase, class: &str, body: &str) -> Response {
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    let request = Request::post(format!("/typeahead/class/{class}/"))
+    let request = Request::post(path)
         .header(header::COOKIE, ALICE)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body.to_owned()))
@@ -659,6 +663,159 @@ async fn typeahead() {
             .await
         ),
         ["tagged(PHID-PROJ-beta)"]
+    );
+    test_db.drop_databases().await;
+}
+
+const BROWSE: &str = "/typeahead/browse/PhabricatorPeopleDatasource/";
+
+/// The payload of a browse answer, which carries the metadata block of
+/// the views it renders.
+async fn browse_payload(test_db: &TestDatabase, body: &str) -> serde_json::Value {
+    let response = post_to(test_db, BROWSE, body).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{body}: {reason:?}");
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let mut answer: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    answer["payload"].take()
+}
+
+async fn browse_fallback(test_db: &TestDatabase, path: &str, body: &str) -> String {
+    let response = post_to(test_db, path, body).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{body}");
+    response.headers()[FALLBACK_HEADER]
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The "Browse Users" dialog (`/typeahead/browse/PhabricatorPeopleDatasource/`)
+/// as PHP renders it: its results with their subtitles and administrators'
+/// stars, the buttons of excluded users disabled, and the token it
+/// selects.
+#[tokio::test]
+async fn browse() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The profile images' cache version (`PhabricatorUserProfileImageCacheType`)
+    // of the base URI, without a cluster instance or a picture.
+    let version = hash::digest_for_index(br#"a:3:{i:0;s:17:"http://phab.test/";i:1;N;i:2;N;}"#);
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 1 WHERE userName = 'bob'; \
+             INSERT INTO `{{ns}}_user`.user_profile (userPHID, title, blurb, profileImagePHID, \
+               dateCreated, dateModified, icon) VALUES \
+             ('PHID-USER-alice', 'Builder <b>', '', NULL, 1, 1, 'person'); \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('PHID-USER-alice', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},http://phab.test/file/data/alice/profile.png', 'user.profile'), \
+             ('PHID-USER-albert', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},http://phab.test/file/data/albert/profile.png', 'user.profile'), \
+             ('PHID-USER-alfred', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},http://phab.test/file/data/alfred/profile.png', 'user.profile'), \
+             ('PHID-USER-bob', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},http://phab.test/file/data/bob/profile.png', 'user.profile')"
+        ))
+        .await;
+
+    // The results of "al": alice's subtitle is her title (escaped), the
+    // disabled albert's is closed; her button is disabled.
+    let markup = browse_payload(
+        &test_db,
+        "q=al&format=html&exclude=PHID-USER-alice&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    let markup = markup["markup"].as_str().unwrap();
+    assert!(
+        markup.starts_with(
+            "<div class=\"typeahead-browse-item grouped\"><div \
+             class=\"phabricator-main-search-typeahead-result result-closed has-image\""
+        ),
+        "{markup}"
+    );
+    assert!(
+        markup.contains(
+            "<button class=\"small grey\" name=\"select\" \
+             value=\"{&quot;offset&quot;:null,&quot;q&quot;:&quot;al&quot;,\
+             &quot;phid&quot;:&quot;PHID-USER-alice&quot;}\" disabled=\"disabled\">Select\
+             </button><div class=\"result-name\">alice (Alice)</div>"
+        ),
+        "{markup}"
+    );
+    assert!(markup.contains("Builder &lt;b&gt;</div>"), "{markup}");
+    assert!(
+        markup.contains("<div class=\"result-type\">Disabled \u{b7} "),
+        "{markup}"
+    );
+    // bob, an administrator: the star comes first in the metadata.
+    let bob = browse_payload(&test_db, "q=bob&format=html&__ajax__=true&__metablock__=1").await;
+    let bob = bob["markup"].as_str().unwrap();
+    assert!(bob.contains(" Administrator</div>"), "{bob}");
+    assert!(bob.contains("fa-star"), "{bob}");
+
+    // The dialog: its title, search box and the behaviors' frame.
+    let dialog = browse_payload(&test_db, "__wflow__=true&__ajax__=true&__metablock__=1").await;
+    let dialog = dialog["dialog"].as_str().unwrap();
+    assert!(
+        dialog.starts_with(
+            "<div class=\"aphront-dialog-view  aphront-dialog-view-width-form \
+             aphront-dialog-view-standalone\" role=\"dialog\" data-sigil=\"jx-dialog\">"
+        ),
+        "{dialog}"
+    );
+    for expected in [
+        ">Browse Users</",
+        "placeholder=\"Type a username...\"",
+        "<div class=\"typeahead-browse-frame\" id=\"",
+        "<form action=\"/typeahead/browse/PhabricatorPeopleDatasource/\" method=\"POST\">",
+        ">Close</a>",
+        "data-sigil=\"jx-dialog-resize\"",
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+
+    // The token of a selection, in wire format.
+    let selected = browse_payload(
+        &test_db,
+        "select=%7B%22offset%22%3Anull%2C%22q%22%3Anull%2C%22phid%22%3A%22PHID-USER-bob%22%7D\
+         &__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(selected["key"], "PHID-USER-bob");
+    assert_eq!(selected["token"][0], "bob (Bob Alvarez)");
+    assert_eq!(selected["token"][2], "PHID-USER-bob");
+
+    // PHP's: other datasources, later pages, functions, the dialog as a
+    // page.
+    assert_eq!(
+        browse_fallback(
+            &test_db,
+            "/typeahead/browse/PhabricatorProjectDatasource/",
+            "__ajax__=true"
+        )
+        .await,
+        "a datasource Rust doesn't browse"
+    );
+    assert_eq!(
+        browse_fallback(&test_db, BROWSE, "offset=100&format=html&__ajax__=true").await,
+        "typeahead browse pages past the first"
+    );
+    assert_eq!(
+        browse_fallback(&test_db, BROWSE, "q=viewer()&format=html&__ajax__=true").await,
+        "a typeahead function"
+    );
+    assert_eq!(
+        browse_fallback(&test_db, BROWSE, "q=al").await,
+        "a typeahead browse page"
     );
     test_db.drop_databases().await;
 }

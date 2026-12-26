@@ -754,13 +754,23 @@ async fn user_stories() {
     // 25: bob disabled and 26: a test notification, never in feed (the
     // notification lists leave test notifications to PHP). 27: a
     // configured custom field, PHP's.
-    add_user_story(&test_db, 22, "user.rename", (r#""bobby""#, r#""bob""#, "{}")).await;
+    add_user_story(
+        &test_db,
+        22,
+        "user.rename",
+        (r#""bobby""#, r#""bob""#, "{}"),
+    )
+    .await;
     add_user_story(&test_db, 23, "user.admin", ("false", "true", "{}")).await;
     add_user_story(
         &test_db,
         24,
         "core:customfield",
-        (r#""""#, r#""Builder""#, r#"{"customfield:key":"user:title"}"#),
+        (
+            r#""""#,
+            r#""Builder""#,
+            r#"{"customfield:key":"user:title"}"#,
+        ),
     )
     .await;
     add_user_story(&test_db, 25, "user.disable", ("false", "true", "{}")).await;
