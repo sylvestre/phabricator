@@ -1694,6 +1694,8 @@ Relecture indépendante de `git diff 84c3b6bd0f...wip/feed-tail-3 -- rust/crates
 - **Notifications** : seulement celles du lecteur ; les fantômes vont à PHP, Rust n'exécute jamais l'UPDATE de `prunePhantomNotifications` ; les tours par position ne retirent que des résultats.
 - **feed.query** : texte par `object_feed_title` avec les poignées du lecteur ; vue des données et curseurs inchangés.
 - **Visiteurs** : inchangés.
+- **Points faibles** : (1) un commentaire de fichier modifié montre son texte actuel, PHP la version mise en cache du flux ; (2) la page `/notification/` du style moderne omet les notifications de test que PHP montre (Rust montre moins, jamais plus) ; (3) durcissement : `Part::Literal` est écrit brut dans le HTML (constante `"` aujourd'hui). Traités après la fusion : (1) les commentaires de fichiers suivent la règle du cache du flux, comme ceux des révisions et des commits ; (2) les listes de notifications du style moderne vont à PHP quand une notification de test y figure ; (3) seul le guillemet reste brut, tout autre littéral est échappé. Pas de test dédié (la branche n'en avait presque pas) : vérifiés par les tests existants et la parité du tag suivant.
+
 - **Points faibles** : (1) un commentaire de fichier modifié montre son texte actuel, PHP la version mise en cache du flux ; (2) la page `/notification/` du style moderne omet les notifications de test que PHP montre (Rust montre moins, jamais plus) ; (3) durcissement : `Part::Literal` est écrit brut dans le HTML (constante `"` aujourd'hui).
 
 ## Ajouts du 26 décembre, Files, troisième passe (`wip/files-tail-3`)

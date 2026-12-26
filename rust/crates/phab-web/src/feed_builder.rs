@@ -1105,8 +1105,10 @@ impl StoryHandles {
             )
         };
         Ok(match part {
-            Part::Text(text) => crate::diff_html::escape(text),
-            Part::Literal(text) => text.clone(),
+            // PHP's titles write their quotes raw; anything else a literal
+            // might ever carry is escaped.
+            Part::Literal(text) if text == "\"" => text.clone(),
+            Part::Text(text) | Part::Literal(text) => crate::diff_html::escape(text),
             Part::Handle(phid) => self.link(resources, phid, !plain.contains(phid))?,
             // `renderHandleList()`: links separated by commas, in an inline
             // `PHUIHandleListView` for modular types.
