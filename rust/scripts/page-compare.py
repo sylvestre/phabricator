@@ -1548,6 +1548,32 @@ REALDATA_PAGES += HERALD_TAIL_PAGES
 HERALD_TAIL_2_PAGES = [f"/herald/edit/{id}/" for id in (201, 202, 203, 206, 207, 208)] + [
     "/herald/disable/202/disable/", "/herald/disable/203/enable/"]
 REALDATA_PAGES += HERALD_TAIL_2_PAGES
+# `wip/herald-tail-3`: the transaction views of the transcripts listing
+# a void (`differential.revision.void`), the creation forms of rules of
+# every adapter but object rules, the dialogs of rule types an adapter
+# doesn't support, and the policy exception of a global rule's form as
+# a user who can't manage them: `--viewer-pages herald-tail-3 <phsid>`,
+# as alice and admin.
+HERALD_TAIL_3_PAGES = [f"/herald/transcript/{id}/xactions/" for id in (
+    248, 398, 428, 460, 473, 479, 497, 576, 601, 645, 713)] + [
+    f"/herald/edit/?content_type={content_type}&rule_type={rule_type}"
+    for content_type, rule_type in (
+        ("commit", "global"), ("commit", "personal"), ("differential.diff", "global"),
+        ("differential", "global"), ("differential", "personal"),
+        ("HeraldRuleAdapter", "global"), ("HeraldRuleAdapter", "personal"),
+        ("PhabricatorCalendarEventHeraldAdapter", "global"),
+        ("PhabricatorCalendarEventHeraldAdapter", "personal"),
+        ("PhabricatorMailOutboundMailHeraldAdapter", "global"),
+        ("PhabricatorMailOutboundMailHeraldAdapter", "personal"),
+        ("PhabricatorProjectHeraldAdapter", "global"),
+        ("PhabricatorProjectHeraldAdapter", "personal"),
+        ("differential.diff", "personal"), ("differential.diff", "object"),
+        ("differential", "object"), ("HeraldRuleAdapter", "object"),
+        ("PhabricatorCalendarEventHeraldAdapter", "object"),
+        ("PhabricatorMailOutboundMailHeraldAdapter", "object"),
+        ("PhabricatorProjectHeraldAdapter", "object"),
+        ("nope", "global"), ("differential", "nope%22%3Cb%3E"))]
+REALDATA_PAGES += HERALD_TAIL_3_PAGES
 # `wip/feed-tail`: the stories whose text feed.query now renders
 # (applications' policies, commits, failed builds), the feeds of the users
 # with the most notifications, project profiles and the unread
@@ -2111,6 +2137,7 @@ VIEWER_PAGES = {
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
+    "herald-tail-3": HERALD_TAIL_3_PAGES,
     # The pages of `wip/search-tail-3` for a logged-out visitor.
     "search-tail-3-anonymous": SEARCH_TAIL_3_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and

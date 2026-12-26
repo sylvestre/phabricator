@@ -641,16 +641,21 @@ impl Control {
                 cancel_uri,
                 cancel_text,
             } => {
-                let submit = javelin_tag(
-                    resources,
-                    "button",
-                    Attrs::new()
-                        .with("type", "submit")
-                        .with("name", "__submit__")
-                        .with("sigil", A::Null)
-                        .with("disabled", A::Null),
-                    Some(&escape(value)),
-                );
+                // `if ($this->getValue())`: no value, no submit button.
+                let submit = if value.is_empty() {
+                    String::new()
+                } else {
+                    javelin_tag(
+                        resources,
+                        "button",
+                        Attrs::new()
+                            .with("type", "submit")
+                            .with("name", "__submit__")
+                            .with("sigil", A::Null)
+                            .with("disabled", A::Null),
+                        Some(&escape(value)),
+                    )
+                };
                 let cancel = Button {
                     text: Some(cancel_text.clone()),
                     color: Some("grey"),
