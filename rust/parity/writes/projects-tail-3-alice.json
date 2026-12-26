@@ -1,0 +1,128 @@
+[
+ {
+  "name": "alice gives bmo-core-security to administrators to edit and join (what BMO's sync sends; she'd lose the edit capability)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "join",
+     "value": "admin"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
+ },
+ {
+  "name": "alice makes bmo-core-security visible to secure-revision's members, which she isn't",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "view",
+     "value": "PHID-PROJ-ny4vv46ou3q6czrebiig"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
+ },
+ {
+  "name": "alice makes bmo-core-security visible and editable by no one (both errors, view first)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "no-one"
+    },
+    {
+     "type": "view",
+     "value": "no-one"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
+ },
+ {
+  "name": "alice makes bmo-core-security visible to admin alone, by ID, its edit policy unchanged",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "view",
+     "value": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+    },
+    {
+     "type": "edit",
+     "value": "users"
+    }
+   ],
+   "objectIdentifier": "1"
+  }
+ },
+ {
+  "name": "alice makes Frontend Reviewers, of which she is a member, visible to admin alone (members keep their view)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "view",
+     "value": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-sv7lxylfx3dmjxbkjkt4"
+  }
+ },
+ {
+  "name": "alice makes Frontend Reviewers editable by admin alone (members don't keep their edit capability)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "PHID-USER-p2ejxxxls4jnndhjs4qb"
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-sv7lxylfx3dmjxbkjkt4"
+  }
+ },
+ {
+  "name": "alice gives bmo-core-security to administrators and renames it (the other errors: PHP's)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "name",
+     "value": ""
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
+ },
+ {
+  "name": "alice gives bmo-core-security to administrators and adds a member (PHP's)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "members.add",
+     "value": [
+      "PHID-USER-p2ejxxxls4jnndhjs4qb"
+     ]
+    }
+   ],
+   "objectIdentifier": "PHID-PROJ-cvurjiwfvh756mv2vhvi"
+  }
+ }
+]
