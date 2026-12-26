@@ -196,7 +196,7 @@ async fn restricted_objects(test_db: &TestDatabase) {
         fallback_reason(&response),
         Some("a favicon template PHP creates")
     );
-    assert!(set_cookies(&response).is_empty());
+    assert!(set_cookies(&response).is_empty(), "/F5");
 }
 
 /// The pages PHP draws only for users, and the other ways a visitor goes
