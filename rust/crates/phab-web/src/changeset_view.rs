@@ -156,10 +156,12 @@ async fn revision<S: WebState>(
 
 /// `GET|POST /differential/changeset/`. Its 404s and unhandled
 /// exceptions are the same page for logged-out visitors as for users
-/// ([`crate::error_pages::ShownToVisitors`]).
+/// ([`crate::error_pages::ShownToVisitors`]). Logged-out visitors may
+/// post its Ajax requests, as `JX.Request` sends them from PHP's revision
+/// and diff pages; their other posts go to PHP.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     method: Method,
     uri: Uri,
     style: crate::style::Style,
@@ -188,12 +190,19 @@ async fn view_request<S: WebState>(
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     let is_ajax = request.exists("__ajax__") && !request.exists("__quicksand__");
     // A logged-out visitor (`shouldAllowPublic()`): Rust draws the
-    // standalone page in the Phabricator style, which saves no view state
-    // and no parse cache (`saveCache()` skips logged-out viewers); the
-    // Ajax answers stay PHP's.
+    // standalone page in the Phabricator style and the Ajax answers, which
+    // save no view state (`saveViewStateStorage()` skips viewers without a
+    // PHID: their state is ephemeral) and no parse cache (`saveCache()`
+    // skips logged-out viewers). Their other posts stay PHP's.
     // The raw files (`?view=`) are redirects, the same in either style.
     let raw = request.nonempty_str("view").is_some();
-    if viewer.is_anonymous() && (is_ajax || (style != crate::style::Style::Phabricator && !raw)) {
+    if viewer.is_anonymous()
+        && (if is_ajax {
+            false
+        } else {
+            request.is_post() || (style != crate::style::Style::Phabricator && !raw)
+        })
+    {
         return Err(PageError::Fallback("logged out"));
     }
     let Some(reference) = request.str("ref") else {
@@ -861,6 +870,10 @@ async fn load_view_state<S: WebState>(
     viewer: &WebUser,
     container: &Phid,
 ) -> Result<Option<StoredViewState>, PageError> {
+    // `loadViewStateStorage()`: none for a viewer without a PHID.
+    if viewer.is_anonymous() {
+        return Ok(None);
+    }
     let database = state.database();
     let sql = format!(
         "SELECT id, viewState, dateCreated FROM {} WHERE viewerPHID = ? AND objectPHID = ?",
@@ -1139,7 +1152,9 @@ async fn changed_view_state<S: WebState>(
         .map_or_else(|| Value::Array(Vec::new()), |stored| stored.value.clone());
     let modified = changes.apply(&mut value, changeset, state.now())?;
     let view_state = read_view_state(&value, changeset)?;
-    if !modified {
+    // A logged-out visitor's state is ephemeral (`makeEphemeral()`): the
+    // changes apply to this answer only.
+    if !modified || viewer.is_anonymous() {
         return Ok((view_state, None));
     }
     if state.config().is_read_only() {

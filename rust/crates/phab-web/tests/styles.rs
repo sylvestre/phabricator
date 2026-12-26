@@ -12274,3 +12274,51 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
     assert_eq!(fallback_reason(&response), "logged out");
     test_db.drop_databases().await;
 }
+
+/// `wip/logged-out-6`: a visitor's diff changeset lists and Harbormaster
+/// results answer PHP's 404 for objects they can't load (with the
+/// logged-out chrome); the modern style and Harbormaster's command
+/// dialogs stay PHP's, and so does a login link of a path with a
+/// semicolon PHP encodes (`%3B`) when the page is PHP's.
+#[tokio::test]
+async fn logged_out_visitors_get_harbormaster_and_changeset_list_404s() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/differential/diff/1/changesets/",
+        "/harbormaster/unit/1/",
+        "/harbormaster/lint/1/",
+        "/harbormaster/unit/view/1/",
+        "/harbormaster/log/view/1/",
+        "/harbormaster/build/1/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {:?}",
+            response.headers()
+        );
+        let page = text(response).await;
+        assert!(page.contains("404 Not Found"), "{path}: {page}");
+    }
+    for (path, cookie) in [
+        (
+            "/differential/diff/1/changesets/",
+            Some("phab_style=modern"),
+        ),
+        ("/harbormaster/unit/1/", Some("phab_style=modern")),
+        ("/harbormaster/build/restart/1/", None),
+    ] {
+        let response = get_logged_out(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}

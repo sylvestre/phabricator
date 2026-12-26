@@ -782,21 +782,27 @@ async fn changeset_list<S: WebState>(
 /// Changesets".
 pub(crate) async fn changesets<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path(id): Path<String>,
     (uri, headers): (Uri, HeaderMap),
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return changeset_list_phabricator(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            (&id, uri.path()),
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            changeset_list_phabricator(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, uri.path()),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }
@@ -805,7 +811,7 @@ pub(crate) async fn changesets<S: WebState>(
 /// query; saved queries are PHP's.
 pub(crate) async fn changeset_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     Path((id, key)): Path<(String, String)>,
     (uri, headers): (Uri, HeaderMap),
@@ -814,15 +820,20 @@ pub(crate) async fn changeset_query<S: WebState>(
     if key != "all" {
         return Err(PageError::Fallback("saved changeset queries"));
     }
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
-        return changeset_list_phabricator(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            (&id, uri.path()),
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            changeset_list_phabricator(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                (&id, uri.path()),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
     changeset_list(state.as_ref(), &viewer, &id, &uri, query.as_deref()).await
 }

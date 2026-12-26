@@ -310,16 +310,20 @@ pub(crate) async fn info<S: WebState>(
     Ok(response)
 }
 
-/// `GET /file/view/<id>/`: the file's page, as `/F<id>`.
+/// `GET /file/view/<id>/`: the file's page, as `/F<id>`; for logged-out
+/// visitors too (`shouldAllowPublic()`), in the Phabricator style.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<i64>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if style == Style::Phabricator {
         let selection = engines::Selection::default();
         return page::render(
@@ -337,16 +341,20 @@ pub(crate) async fn view<S: WebState>(
 
 /// `GET /file/view/<id>/$<lines>`, `/file/view/<id>/<engine>/` and
 /// `/file/view/<id>/<engine>/$<lines>`: the file's page with an engine
-/// selected or lines highlighted.
+/// selected or lines highlighted; for logged-out visitors too, in the
+/// Phabricator style.
 pub(crate) async fn view_selected<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(parts): Path<Vec<(String, String)>>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     let part = |name: &str| {
         parts
             .iter()

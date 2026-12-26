@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
 use phab_app_files::storage::{ENGINE_BLOB, ENGINE_CHUNKS, Storage};
 use phab_app_files::{self as files, File};
@@ -201,6 +201,16 @@ async fn ajax_answer<S: WebState>(
     Ok(datasource::ajax_response(state, headers, body))
 }
 
+/// A logged-out visitor's policy exception goes to PHP (its login page).
+fn visitor_rejection(viewer: &WebUser, error: PageError) -> PageError {
+    match error {
+        PageError::Rejected(_) | PageError::PolicyDenied if viewer.is_anonymous() => {
+            PageError::Fallback("logged out")
+        }
+        other => other,
+    }
+}
+
 /// The rendered document, or PHP's error message.
 enum Rendered {
     Markup(String),
@@ -221,11 +231,11 @@ enum Rendered {
 )]
 pub(crate) async fn document<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: Style,
     Path((key, phid)): Path<(String, String)>,
     RawQuery(query): RawQuery,
-    uri: Uri,
+    (method, uri): (Method, Uri),
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
@@ -234,12 +244,27 @@ pub(crate) async fn document<S: WebState>(
     if request.quicksand {
         return Err(PageError::Fallback("a Quicksand request"));
     }
+    // A logged-out visitor (`shouldAllowPublic()`): the Ajax answers of
+    // the file pages and the standalone page in the Phabricator style, for
+    // the files they see; their other posts, and the policy exceptions of
+    // the files they can't see, stay PHP's.
+    if viewer.is_anonymous()
+        && (if request.ajax {
+            false
+        } else {
+            method == Method::POST || style != Style::Phabricator
+        })
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
     viewer.require_application(state, APPLICATION).await?;
     if request.configured && !request.ajax {
         return Err(PageError::Fallback("encoding and highlighting settings"));
     }
     if request.ajax {
-        let file = load_for_render(state, &viewer, &phid).await?;
+        let file = load_for_render(state, &viewer, &phid)
+            .await
+            .map_err(|error| visitor_rejection(&viewer, error))?;
         return ajax_answer(
             state,
             &viewer,
@@ -264,7 +289,12 @@ pub(crate) async fn document<S: WebState>(
                 .next()
             {
                 Some(file) => Some(file),
-                None => return Err(super::view_rejection(state, &candidate).await),
+                None => {
+                    return Err(visitor_rejection(
+                        &viewer,
+                        super::view_rejection(state, &candidate).await,
+                    ));
+                }
             }
         }
     };

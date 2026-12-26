@@ -9203,3 +9203,28 @@ has the tables.
   `parity/ajax/search-tail-3-typeaheads.json`, page-compare lists `search-tail-3` and
   `search-tail-3-anonymous`.
 - **Checks**: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1718 / 53 / 1 (1772; the 1 is `herald-actions`' known flaky "Herald tags D50 while the edit tags it too", 48 / 0 / 0 on a fresh fab67), web-writes 2666 / 120 / 0 (2786: search-tail-3-alice 16 / 5 / 0), verdicts == scenarios; page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin); on a fresh public fab67 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0; every DIFFERENT is D9115's. Public corpora on a fresh public copy: search-tail-3-anonymous 63 / 10 / 0, the others unchanged with 0 DIFFERENT; `ajax/search-tail-3-typeaheads.json` 58 / 0 / 0 as alice, admin and a visitor. Workspace tests with MySQL 2243 passed / 0 failed of 2243 announced, nginx routing ok, fmt and clippy clean.
+
+## 2026-12-26 (Logged-out visitors of public installs, sixth pass)
+Branch `wip/logged-out-6`, from `rust-port` 615064fa89 (then `rust-port` 17878ea6d9 merged): row #4
+of rust/FALLBACK_AUDIT.md's ranking, what visitors of a `policy.allow-public` install still got
+from PHP; rust/FALLBACK_AUDIT.md has the tables, rust/SECURITY_REVIEW.md the choices.
+
+- **Census** (`fallback-sweep.py`, every mode, as a visitor with PHP's anonymous session and one
+  without any cookie, on a fresh public copy; `--ajax` and every mode now run as visitors): the
+  anonymous visitor's requests to PHP 36,830 → 20,211 ("logged out" 35,680 → 18,992; "a login
+  link Rust can't encode" 162 → 0); pages 257 → 56, Ajax 2,956 → 411, files 24,535 → 12,125,
+  Diffusion 414 → 223, Differential 586 → 421, Harbormaster 81 → 56.
+- **Ported** (Phabricator style, PHP's anonymous viewer): changeset Ajax with PHP's ephemeral
+  view state (nothing read or saved, no render cache write); hovercards (when the visitor may use
+  every application whose cards Rust draws) and typeaheads (as `wip/search-tail-3`, merged); file document Ajax and file pages with an
+  engine; diff changeset lists (and their 404s); revisions' "Show Older"; Harbormaster plans and
+  steps, builds, logs and results only for their 404s (PHP checks the plan's policy after loading
+  the builds); login links of paths with a semicolon (`%3B`).
+- **Left to PHP**: what PHP shows only to users (its login page: dialogs, edit forms, menus,
+  file edit/delete/detach), policy dialogs, subscribers and handles (Search's area), Harbormaster
+  pages Rust would draw, the log Ajax and commands, `/file/transforms/N/` (the visitor chrome's
+  IDs differ), Diffusion's `lastmodified` (dates), commit refs and repository edit pages, view
+  state changes, quotes and comment previews; visitors without a cookie post no CSRF token (PHP).
+- New: `page-compare.py --viewer-pages logged-out-6-anonymous` (355 pages), ajax corpus
+  `parity/ajax/logged-out-6-anonymous.json` (947 requests, with an anonymous session).
+- **Checks** (release build of the branch, `rust-port` b9acb3e7b2 merged): full `parity-all.sh` on two fresh copies (fab73, fab74): writes 1719 / 53 / 0 (1772), web-writes 2666 / 120 / 0 (2786), verdicts == scenarios; page-compare on a fresh fab70: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 485 / 31 / 4; on a fresh public fab70 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, people-tail 5 / 8 / 0, projects-tail-2-anonymous 21 / 5 / 0, transactions-tail-2 35 / 32 / 0, search-tail-3-anonymous 27 / 1 / 0, system-tail-2-anonymous 92 / 7 / 0, logged-out-6-anonymous 227 / 128 / 0, after `seed-diffusion-files.sh` diffusion-files 131 / 23 / 0 (102 / 52 / 0 before: the login links of paths with `;`); `ajax/logged-out-6-anonymous.json` with an anonymous session 844 / 102 / 1; every DIFFERENT is D9115's. Public corpora (`web-writes-public/`) on a fresh public copy: 156 / 14 / 0. Workspace tests with MySQL 2244 passed / 0 failed of 2244 announced, nginx routing ok, fmt and clippy clean.
