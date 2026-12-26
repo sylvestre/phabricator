@@ -1452,17 +1452,54 @@ pub(crate) async fn object_jump<S: WebState>(
         .map(|(_, handle)| handle.uri))
 }
 
+/// The PHID of the object `name` names
+/// (`PhabricatorObjectQuery::withNames()->executeOne()`), if the viewer
+/// can see it. Names Rust doesn't look up are [`PageError::Fallback`].
+pub(crate) async fn named_phid<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    name: &str,
+) -> Result<Option<Phid>, PageError> {
+    if let ObjectName::Typed(kind, id) = ObjectName::classify(name)? {
+        return typed_object(state, viewer, kind, id).await;
+    }
+    Ok(named_object(state, viewer, name)
+        .await?
+        .map(|(phid, _)| phid))
+}
+
 /// The URI of the object of type `kind` with ID `id`, if the viewer can
-/// see it and its application (`loadNamedObjects()` of the type's query,
-/// then the handle's URI: `/F1`, `/B1`, `/H1`, `/W1`, `/S1`). Objects
-/// whose visibility Rust doesn't check (events, spaces) are
-/// [`PageError::Fallback`] when they exist.
+/// see it and its application ([`typed_object()`], then the handle's URI:
+/// `/F1`, `/B1`, `/H1`, `/W1`, `/S1`).
 async fn typed_object_uri<S: WebState>(
     state: &S,
     viewer: &WebUser,
     kind: NamedType,
     id: i64,
 ) -> Result<Option<String>, PageError> {
+    Ok(typed_object(state, viewer, kind, id).await?.map(|_| {
+        let letter = match kind {
+            NamedType::Buildable => "B",
+            NamedType::HeraldRule => "H",
+            NamedType::File => "F",
+            NamedType::Panel => "W",
+            NamedType::Space => "S",
+            NamedType::Event => "E",
+        };
+        format!("/{letter}{id}")
+    }))
+}
+
+/// The PHID of the object of type `kind` with ID `id`, if the viewer can
+/// see it and its application (`loadNamedObjects()` of the type's query).
+/// Objects whose visibility Rust doesn't check (events, spaces) are
+/// [`PageError::Fallback`] when they exist.
+async fn typed_object<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    kind: NamedType,
+    id: i64,
+) -> Result<Option<Phid>, PageError> {
     let database = state.database();
     let (schema, table) = kind.table();
     let sql = format!(
@@ -1525,17 +1562,7 @@ async fn typed_object_uri<S: WebState>(
             .is_empty()
         }
     };
-    Ok(visible.then(|| {
-        let letter = match kind {
-            NamedType::Buildable => "B",
-            NamedType::HeraldRule => "H",
-            NamedType::File => "F",
-            NamedType::Panel => "W",
-            NamedType::Space => "S",
-            NamedType::Event => "E",
-        };
-        format!("/{letter}{id}")
-    }))
+    Ok(visible.then_some(phid))
 }
 
 /// `getCommitObjectNamePattern()`: `rXYZ123`, `rXYZ:abc...`, `R12:abc...`

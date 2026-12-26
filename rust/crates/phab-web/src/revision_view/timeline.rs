@@ -776,6 +776,10 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
                 }
             }
         },
+        // `DifferentialRevisionVoidTransaction` has no title of its own
+        // (timelines hide it): `PhabricatorApplicationTransaction::getTitle()`'s
+        // default outside developer mode, which [`load_titles()`] checks.
+        "differential.revision.void" => simple(&mut pieces, " edited this Differential Revision."),
         "differential.builds.wrong" => {
             pieces.push(text(
                 "This revision was landed with ongoing or failed builds.",
@@ -981,6 +985,14 @@ pub(crate) async fn load_titles<S: WebState>(
         transactions.push(transaction);
     }
     resolve_closings(state, viewer, &mut transactions).await?;
+    // In developer mode, the default title names the transaction type.
+    if state.config().truthy("phabricator.developer-mode")
+        && transactions
+            .iter()
+            .any(|transaction| transaction.kind == "differential.revision.void")
+    {
+        return Err(PageError::Fallback("transaction titles Rust can't render"));
+    }
     let mut titled = HashMap::new();
     let mut handle_phids = Vec::new();
     for transaction in transactions {

@@ -136,7 +136,7 @@ pub(crate) async fn disable<S: WebState>(
 
 /// PHP's dialog as a page in the Phabricator style, under the
 /// application's crumb.
-async fn phabricator_dialog<S: WebState>(
+pub(crate) async fn phabricator_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,

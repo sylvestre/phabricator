@@ -836,6 +836,112 @@ pub async fn apply(
     })
 }
 
+/// `HeraldTestConsoleController::loadAppliedTransactions()` of rule
+/// `phid`: the newest group of its transactions, newest first, without
+/// those Herald applied (`herald:transcriptID`); only the newest
+/// transaction when it has no group. Transactions which aren't public go
+/// to PHP (the query filters them by viewer).
+async fn applied_transactions(database: &Database, phid: &str) -> Result<Vec<String>, MethodError> {
+    let sql = format!(
+        "SELECT phid, viewPolicy, metadata FROM {} WHERE objectPHID = ? ORDER BY id DESC",
+        database.table("herald", "herald_ruletransaction")
+    );
+    let found = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_all(database.pool())
+        .await?;
+    let mut applied: Vec<String> = Vec::new();
+    let mut group: Option<Option<String>> = None;
+    for row in &found {
+        if rows::text(row, "viewPolicy")? != "public" {
+            return Err(unsupported("rules with transactions which aren't public"));
+        }
+        let metadata = rows::json(row, "metadata")?;
+        if metadata
+            .get("herald:transcriptID")
+            .is_some_and(|value| !value.is_null())
+        {
+            continue;
+        }
+        let group_id = match metadata.get("core.groupID") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            Some(_) => return Err(unsupported("unusual transaction groups")),
+        };
+        let transaction = rows::text(row, "phid")?;
+        match &group {
+            None => {
+                group = Some(group_id.clone());
+                applied.push(transaction);
+                if group_id.is_none() {
+                    break;
+                }
+            }
+            Some(recent) if *recent == group_id => applied.push(transaction),
+            Some(_) => break,
+        }
+        if applied.len() > 1000 {
+            return Err(unsupported("huge transaction groups"));
+        }
+    }
+    Ok(applied)
+}
+
+/// `HeraldTestConsoleController` on rule `id` (`phid`, which the viewer
+/// sees) with the event "Herald Rules" (`HeraldRuleAdapter`): a dry run
+/// (`setDryRun(true)`) of the rules about rules, when there is none, and
+/// the transcript, whose ID it returns: the rule's name (`H<id>`) and the
+/// newest group of its transactions, no field, no rule, no effect. The
+/// saved header isn't written, as `applyEffects()` doesn't on dry runs.
+///
+/// # Errors
+///
+/// [`MethodError::Unsupported`], before anything is written, for any
+/// enabled rule about rules (the Rust engine doesn't evaluate their
+/// fields), and for transactions Rust doesn't read.
+pub async fn rule_dry_run(
+    request: &ApiRequest<'_>,
+    (id, phid): (i64, &str),
+) -> Result<i64, MethodError> {
+    edit::require_writes(request)?;
+    let database = &request.context.database;
+    let about_rules =
+        engine::load_rules(database, RULE_ADAPTER)
+            .await
+            .map_err(|error| match error {
+                HeraldError::Unsupported(what) => MethodError::Unsupported(what),
+                other => MethodError::internal(other),
+            })?;
+    if !about_rules.is_empty() {
+        return Err(unsupported("Herald rules about Herald rules"));
+    }
+    let subject = Subject {
+        phid: phid.to_owned(),
+        content_type: RULE_ADAPTER.to_owned(),
+        name: format!("H{id}"),
+        applied_transaction_phids: Some(applied_transactions(database, phid).await?),
+    };
+    let transcript = engine::evaluate(&[], &subject, &[]).dry_run_transcript(&subject);
+    let inserted = phab_db::sqlx::query(&format!(
+        "INSERT INTO {} (phid, time, host, duration, objectPHID, dryRun, objectTranscript, \
+         ruleTranscripts, conditionTranscripts, applyTranscripts, garbageCollected) VALUES \
+         (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0)",
+        database.table("herald", "herald_transcript")
+    ))
+    .bind(Phid::generate(PhidType::HERALD_TRANSCRIPT, None).as_str())
+    .bind(request.now)
+    .bind(&request.context.hostname)
+    .bind(transcript.duration)
+    .bind(&transcript.object_phid)
+    .bind(&transcript.object_transcript)
+    .bind(&transcript.rule_transcripts)
+    .bind(&transcript.condition_transcripts)
+    .bind(&transcript.apply_transcripts)
+    .execute(database.pool())
+    .await?;
+    i64::try_from(inserted.last_insert_id()).map_err(MethodError::internal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

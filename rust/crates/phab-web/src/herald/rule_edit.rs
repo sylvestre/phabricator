@@ -334,14 +334,26 @@ fn editor_json(
 }
 
 /// A dialog explaining why the rule can't be created.
-fn refusal<S: WebState>(
+async fn refusal<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    uri: &Uri,
+    (uri, headers, phabricator): (&Uri, &HeaderMap, bool),
     title: &'static str,
     paragraph: String,
-) -> Response {
-    project_edit::dialog_page(
+) -> Result<Response, PageError> {
+    if phabricator {
+        // `newDialog()` as a page, its form posting to the request's path.
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(uri.path().to_owned()),
+            paragraphs: vec![crate::diff_html::escape(&paragraph)],
+            cancel_uri: "/herald/new/".to_owned(),
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        return super::forms::phabricator_dialog(state, viewer, headers, &dialog).await;
+    }
+    Ok(project_edit::dialog_page(
         state,
         viewer,
         uri,
@@ -349,7 +361,7 @@ fn refusal<S: WebState>(
         Vec::new(),
         "/herald/new/".to_owned(),
     )
-    .into_response()
+    .into_response())
 }
 
 /// `array_keys()` of a decoded JSON array or object: indexes, and keys
@@ -567,13 +579,16 @@ pub(crate) async fn edit<S: WebState>(
 }
 
 /// A new rule (`content_type` and `rule_type`), or the dialog PHP
-/// explains a bad choice with.
-fn new_rule<S: WebState>(
+/// explains a bad choice with. Rules of adapters other than revisions are
+/// shown only in the Phabricator style (`phabricator`), whose form draws
+/// any adapter of the catalog; their saves go to PHP ([`handle()`]).
+async fn new_rule<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
-    uri: &Uri,
+    (uri, phabricator): (&Uri, bool),
 ) -> Result<Result<Edited, Response>, PageError> {
+    let shown = (uri, request.headers(), phabricator);
     let content_type = request.str("content_type").unwrap_or_default().to_owned();
     let rule_type = request.str("rule_type").unwrap_or_default().to_owned();
     if super::rule_type_name(&rule_type).is_none() {
@@ -582,10 +597,11 @@ fn new_rule<S: WebState>(
         return Ok(Err(refusal(
             state,
             viewer,
-            uri,
+            shown,
             "Invalid Rule Type",
             paragraph,
-        )));
+        )
+        .await?));
     }
     let Some(adapter) = ADAPTERS
         .iter()
@@ -596,10 +612,11 @@ fn new_rule<S: WebState>(
         return Ok(Err(refusal(
             state,
             viewer,
-            uri,
+            shown,
             "Invalid Content Type",
             paragraph,
-        )));
+        )
+        .await?));
     };
     if !adapter.supports(&rule_type) {
         let paragraph = format!(
@@ -609,15 +626,16 @@ fn new_rule<S: WebState>(
         return Ok(Err(refusal(
             state,
             viewer,
-            uri,
+            shown,
             "Rule/Content Mismatch",
             paragraph,
-        )));
+        )
+        .await?));
     }
     if rule_type == "object" {
         return Err(PageError::Fallback("an object Herald rule"));
     }
-    if content_type != REVISIONS {
+    if content_type != REVISIONS && !phabricator {
         return Err(PageError::Fallback(
             "a Herald rule of an adapter not ported",
         ));
@@ -696,13 +714,28 @@ async fn handle<S: WebState>(
     let edited = if let Some(id) = id {
         existing(state, &viewer, id).await?
     } else {
-        match new_rule(state, &viewer, &request, &uri)? {
+        match new_rule(state, &viewer, &request, (&uri, phabricator)).await? {
             Ok(edited) => edited,
             Err(dialog) => return Ok(dialog),
         }
     };
     if edited.rule_type == "global" && !can_manage_global(state, &viewer).await? {
-        return Err(PageError::PolicyDenied);
+        if !phabricator {
+            return Err(PageError::PolicyDenied);
+        }
+        // `requireApplicationCapability()`: PHP's policy exception.
+        return Err(crate::error_pages::application_rejection(
+            state,
+            &viewer,
+            (APPLICATION, "Herald"),
+            (herald::MANAGE_GLOBAL_RULES, phab_policy::POLICY_ADMIN),
+            (
+                "Can Manage Global Rules",
+                "You do not have permission to manage global Herald rules.",
+            ),
+            crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+        )
+        .await);
     }
     let mut page = form_page(state, &viewer, &uri, &edited);
     if request.is_post() {
@@ -720,6 +753,12 @@ async fn handle<S: WebState>(
         return Ok(Page(page).into_response());
     }
 
+    // The editor saves rules of revisions only.
+    if edited.content_type != REVISIONS {
+        return Err(PageError::Fallback(
+            "a Herald rule of an adapter not ported",
+        ));
+    }
     // saveRule().
     let name = request.str("name").unwrap_or_default().to_owned();
     let match_all = request.str("must_match") == Some("all");

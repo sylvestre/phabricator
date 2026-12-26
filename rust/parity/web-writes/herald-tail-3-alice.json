@@ -1,0 +1,133 @@
+[
+  {
+    "name": "web: Herald test console, a project (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "#bmo-core-security"
+    }
+  },
+  {
+    "name": "web: Herald test console, a project with an event posted (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "#bmo-core-security",
+      "adapter": "PhabricatorProjectHeraldAdapter"
+    }
+  },
+  {
+    "name": "web: Herald test console, a project hashtag in capitals",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "#BMO-Core-Security"
+    }
+  },
+  {
+    "name": "web: Herald test console, a project which doesn't exist",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "#no-such-project-here"
+    }
+  },
+  {
+    "name": "web: Herald test console, a user (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "@alice"
+    }
+  },
+  {
+    "name": "web: Herald test console, a repository by callsign (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "rFAB"
+    }
+  },
+  {
+    "name": "web: Herald test console, a repository by ID (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2"
+    }
+  },
+  {
+    "name": "web: Herald test console, a file (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "F1"
+    }
+  },
+  {
+    "name": "web: Herald test console, a buildable (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "B1"
+    }
+  },
+  {
+    "name": "web: Herald test console, a project hashtag with spaces around (no events)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "  #secure-revision "
+    }
+  },
+  {
+    "name": "web: Herald test console, a name of no object",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "nothing-by-that-name"
+    }
+  },
+  {
+    "name": "web: Herald test console, a rule (the event form)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H1"
+    }
+  },
+  {
+    "name": "web: Herald test console, a rule with another event (the event form)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H2",
+      "adapter": "differential"
+    }
+  },
+  {
+    "name": "web: Herald test console, a rule's dry run (transactions)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H1",
+      "adapter": "HeraldRuleAdapter"
+    }
+  },
+  {
+    "name": "web: Herald test console, a rule's dry run (no transaction)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H5",
+      "adapter": "HeraldRuleAdapter"
+    }
+  },
+  {
+    "name": "web: Herald test console, a personal rule's dry run",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H28",
+      "adapter": "HeraldRuleAdapter"
+    }
+  },
+  {
+    "name": "web: Herald test console, another user's personal rule",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H18"
+    }
+  },
+  {
+    "name": "web: Herald test console, a rule which doesn't exist",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "H9999"
+    }
+  }
+]
