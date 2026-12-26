@@ -20,8 +20,9 @@
 //! (`DiffusionIdentityAssigneeDatasource`, with `unassigned()`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
-//! runs them. PHP keeps (421): other datasources, the browse dialog and
-//! its selections, the debug page of requests which aren't Ajax,
+//! runs them. The browse dialog of users is [`browse`]'s. PHP keeps
+//! (421): other datasources, the other browse dialogs and their
+//! selections, the debug page of requests which aren't Ajax,
 //! typed functions (`blocking(...`), users who are away (their availability
 //! colour) or whose availability comes from calendar events, projects
 //! hidden by policy among a full page, and names whose lowercase PHP's
@@ -48,6 +49,8 @@ use crate::php_headers::{self, Options};
 use crate::state::WebState;
 use crate::system::catalog;
 use crate::viewer::WebUser;
+
+pub(crate) mod browse;
 
 /// `$limit` of the controller; it asks for one more.
 const LIMIT: usize = 100;
@@ -571,6 +574,11 @@ struct Item {
     /// The PHID is an integer: PHP's array keys turn the emoji short names
     /// which are decimal integers (`100`, `-1`) into integers.
     integer_phid: bool,
+    /// Browsing: the handle's subtitle (`addAttribute()`), which the wire
+    /// format leaves out.
+    subtitle: Option<String>,
+    /// Browsing: an administrator's attribute.
+    admin: bool,
 }
 
 impl Item {
@@ -839,13 +847,14 @@ impl<S: WebState> Run<'_, S> {
     async fn browse_user(&self, user: &User, item: &mut Item) -> Result<(), PageError> {
         let database = self.state.database();
         // `PhabricatorPeopleUserPHIDType::loadHandles()`.
-        let icon = if user.is_mailing_list {
-            Some("fa-envelope-o")
+        let (icon, subtitle) = if user.is_mailing_list {
+            (Some("fa-envelope-o"), "Mailing List".to_owned())
         } else {
-            phab_app_people::profile::load_profile(database, &user.phid)
-                .await?
-                .icon_class()
+            let profile = phab_app_people::profile::load_profile(database, &user.phid).await?;
+            (profile.icon_class(), profile.display_title().to_owned())
         };
+        item.subtitle = Some(subtitle);
+        item.admin = user.is_admin;
         item.icon = icon.map(|icon| json!(icon));
         let image = crate::profile_images::uri(database, self.state.config(), user)
             .await?

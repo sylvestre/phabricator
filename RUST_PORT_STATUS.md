@@ -9326,3 +9326,37 @@ Branch `wip/feed-tail-3`, from `rust-port` b8ec64e489 (then 61fbe8d5cc, `wip/dif
 - **Left to PHP**: files seen only through their attachments, thumbnails, renames with a non-string value, test notifications, phantom notifications, `feed.for_email` (pending decision), `FeedPublisherHTTPWorker` (only with `feed.http-hooks`, empty on the install).
 - New: `parity/web-writes/feed-tail-3-alice.json` (45: 41 same, 4 left to PHP), `feed-tail-3.json` (34: 31 same, 3 left to PHP), `parity/writes/feed-tail-3-text-alice.json` (34: 29 same, 5 left to PHP), `seed-feed-tail-3.py` and page-compare's `feed-tail-3` list (13 pages, same as alice and admin).
 - **Checks** (release build of 50f48ee4f5, `rust-port` 84c3b6bd0f merged: `wip/harbormaster-tail-3`): `parity-all.sh` on two fresh copies (fab65, fab66): writes 1748 / 58 / 0 (1806), web-writes 2738 / 127 / 0 (2865), verdicts == scenarios once `merge-checks`, whose run stopped on a failed request to the copy after 5 of 8 scenarios, was rerun on a fresh copy (8 / 0 / 0). page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 485 / 31 / 4, then `seed-feed-tail-3.py` and `feed-tail-3` 13 / 0 / 0 as alice and as admin; on a fresh copy after `seed-public-install.sh`: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2247 passed / 0 failed (2247 announced), nginx routing 486 ok / 0 other, fmt and clippy clean.
+
+## 2026-12-26 (People and settings, third pass: user transactions, the Browse Users dialog)
+
+Branch `wip/people-tail-3`, from `rust-port` f9e18811cf, merged with e7aaa82013 (`wip/feed-tail-3`
+and its review). rust/FALLBACK_AUDIT.md ("People and settings' tail, third pass") has the tables.
+
+- **Manage page**: users with transactions (`user_transaction`) in the Phabricator style, their
+  timeline titled as `PhabricatorUserTransaction` titles approvals, disabling, empowering, renames,
+  test notifications and the profile's four fields; configured fields and other transactions stay
+  PHP's.
+- **Feed**: stories about the profile's fields ("updated"), with feed-tail-3's renames and
+  promotions; other custom fields stay PHP's.
+- **Browse Users** (`/typeahead/browse/PhabricatorPeopleDatasource/`, routed by nginx): the
+  dialog, its `format=html` results and `select` tokens, byte for byte; later pages, more than a
+  page of results, functions, other datasources and non-Ajax requests stay PHP's.
+- **What stays PHP's**: admin actions and authentication (by rule), AnyOwner/NoOwner datasources
+  and the other browse dialogs, settings workflow requests, unrouted panels, dates and the
+  relevance order in people searches, the logs' advanced search.
+- **Census** (`fallback-sweep.py --people`, fresh copies, 9,152 requests): 301 → 293 unseeded;
+  after `seed-people-tail-3.py` and `seed-shared-tail-2.py` 317 → 293. `fallback-sites.py`:
+  3,785 → 3,798.
+- New: `seed-people-tail-3.py`, page-compare's `people-tail-3` list, `parity/ajax/people-browse.json`
+  (11 / 3 / 0 as alice and admin); tests `styles.rs`, `feed.rs` `user_stories`, `typeahead.rs`
+  `browse`.
+- **Checks** (release build of bf357b6d57, `rust-port` e7aaa82013 merged): `parity-all.sh` on two
+  fresh copies (fab67, fab68): writes 1748 / 58 / 0 (1806), web-writes 2774 / 128 / 0 (2902),
+  verdicts == scenarios. page-compare on a fresh fab69: alice 865 / 1 / 4, admin 929 / 5 / 4,
+  common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4, herald-tail-3 33 / 0 / 0
+  (alice, admin); after `seed-people-tail-3.py` people-tail-3 14 / 0 / 0 as alice and admin (the
+  first alice pass found `/p/RuslanSemchenko/` different: the seed's feed stories were still being
+  published between PHP's answer and Rust's; the same page compared again, and the list rerun,
+  were the same); after `seed-feed-tail-3.py` feed-tail-3 13 / 0 / 0 (alice, admin); every
+  DIFFERENT is D9115's. Workspace tests with MySQL 2251 passed / 0 failed (2251 announced), nginx
+  routing 0 non-ok of 488 ok, fmt and clippy clean.

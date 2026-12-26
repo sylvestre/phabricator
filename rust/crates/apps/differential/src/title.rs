@@ -530,8 +530,9 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
 /// `getTitleForFeed()` of a `PhabricatorUserTransaction`: the modular types
 /// which show in feed (`PhabricatorUserUsernameTransaction`,
 /// `PhabricatorUserEmpowerTransaction`); approvals, disabling and test
-/// notifications are hidden from feed (`shouldHideForFeed()`), and users
-/// have no other transactions on Mozilla's install.
+/// notifications are hidden from feed (`shouldHideForFeed()`); the
+/// profile's custom fields (real name, title, icon, blurb) keep
+/// `PhabricatorCustomField`'s "updated" title.
 pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsupported> {
     let author = handle(&transaction.author_phid);
     let object = handle(&transaction.object_phid);
@@ -558,6 +559,14 @@ pub fn user_feed_title(transaction: &Transaction) -> Result<Option<Title>, Unsup
             &[author, object],
         ))),
         "user.admin" => Ok(Some(pht("%s defrocked %s.", &[author, object]))),
+        "core:customfield"
+            if transaction
+                .metadata_value("customfield:key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| crate::feed::USER_PROFILE_FIELDS.contains(&key)) =>
+        {
+            Ok(Some(pht("%s updated %s.", &[author, object])))
+        }
         _ => Err(Unsupported(
             "feed title of this user transaction type is not ported",
         )),

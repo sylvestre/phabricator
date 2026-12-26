@@ -1811,19 +1811,46 @@ async fn profile_commits_and_manage_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Users with transactions are PHP's.
+    // Users with transactions: a rename and a profile edit, grouped
+    // (same author and source, within two minutes), with PHP's titles.
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_user`.user_transaction (phid, authorPHID, objectPHID, \
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-USER-rename01', '{ALICE_PHID}', '{BOB_PHID}', 'public', \
-               '{ALICE_PHID}', NULL, 0, 'user.rename', '\"bobby\"', '\"bob\"', '{{}}', '{{}}', \
-               1, 1)"
+               '{ALICE_PHID}', NULL, 0, 'user.rename', '\"bobby<\"', '\"bob\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{}}', 1, 1), \
+             ('PHID-XACT-USER-title001', '{ALICE_PHID}', '{BOB_PHID}', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:customfield', '\"\"', '\"Builder\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', \
+               '{{\"customfield:key\":\"user:title\"}}', 2, 2)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/people/manage/5/",
+        &[
+            r#"<span class="phui-timeline-icon-fill"><span class="visual-only phui-icon-view phui-font-fa fa-pencil phui-timeline-icon" data-meta="0_3" aria-hidden="true"></span></span><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_0">alice</a> renamed this user from <span class="phui-timeline-value">bobby&lt;</span> to <span class="phui-timeline-value">bob</span>.<span class="phui-timeline-extra">"#,
+            r#"<a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard" data-meta="0_1">alice</a> updated this object.</div>"#,
+            r#"<div class="phui-timeline-event-view phui-timeline-spacer"></div><div class="phui-timeline-event-view the-worlds-end"></div>"#,
+        ],
+    )
+    .await;
+    // Transactions not ported (a configured custom field) are PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-USER-custom01', '{ALICE_PHID}', '{BOB_PHID}', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:customfield', 'null', '\"x\"', \
+               '{{\"source\":\"web\",\"params\":[]}}', \
+               '{{\"customfield:key\":\"std:user:mozilla\"}}', 3, 3)"
         ))
         .await;
     let response = get(&test_db, "/people/manage/5/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "a user with transactions");
+    assert_eq!(fallback_reason(&response), "a user transaction not ported");
     test_db.drop_databases().await;
 }
 
