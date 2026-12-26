@@ -43,7 +43,11 @@ page lists the first ten the viewer sees, then strips itself.
 
 Last, alice shows the paths panel (`nav-collapsed`, the setting "f"
 toggles, with a width of 300): her revision pages draw it open, admin's
-closed. Run it last.
+closed. And flags: alice's purple one on D9103, admin's checkered one on D1
+and red one on D2 ("Remove … Flag" in the curtain, the flags of the
+"Similar" lists). And uplift request forms (moz-phab's `uplift.request`):
+D9103's questions with yes, no and remarkup answers (a mention, a link,
+code), D9111's an empty form (nothing shown), D2's a list. Run it last.
 """
 
 import json
@@ -214,6 +218,55 @@ def preferences_sql():
             f"DELETE FROM phabricator_user.user_cache WHERE userPHID = {quote(ALICE)};\n")
 
 
+# Owner, revision PHID, color.
+FLAGS = [
+    (ALICE, "PHID-DREV-paritymozphab03", 6),
+    (ADMIN, "PHID-DREV-edjtusnk22iepdwjfktk", 7),
+    (ADMIN, "SELECT phid FROM phabricator_differential.differential_revision WHERE id = 2", 0),
+]
+
+
+def flags_sql():
+    sql = ""
+    for owner, revision, color in FLAGS:
+        target = f"({revision})" if revision.startswith("SELECT") else quote(revision)
+        sql += ("INSERT INTO phabricator_flag.flag (ownerPHID, type, objectPHID, reasonPHID, "
+                f"color, note, dateCreated, dateModified) SELECT {quote(owner)}, 'DREV', "
+                f"{target}, {quote(owner)}, {color}, '', {EPOCH}, {EPOCH} "
+                "ON DUPLICATE KEY UPDATE color = VALUES(color);\n")
+    return sql
+
+
+UPLIFT_INDEX = "6sUIgBtMU6Nb"  # digestForIndex('differential:uplift-request')
+UPLIFTS = {
+    "PHID-DREV-paritymozphab03": {
+        "User impact if declined": "Crashes on startup for some users, see `about:crashes`.",
+        "Code covered by automated testing": True,
+        "Fix verified in Nightly": False,
+        "Needs manual test from QE": False,
+        "Steps to reproduce for manual QE testing": "1. Open a tab\n2. Ask @bob",
+        "Risk associated with taking this patch": "low",
+        "Explanation of risk level": "See https://example.com/risk and D1.",
+        "String changes made/needed": "",
+        "Is Android affected?": True,
+    },
+    "PHID-DREV-paritymozphab11": {},
+}
+
+
+def uplift_sql():
+    rows = [(phid, json.dumps(value)) for phid, value in UPLIFTS.items()]
+    rows.append(("SELECT phid FROM phabricator_differential.differential_revision WHERE id = 2",
+                 json.dumps(["first answer", True])))
+    sql = ""
+    for phid, value in rows:
+        target = f"({phid})" if phid.startswith("SELECT") else quote(phid)
+        sql += ("INSERT INTO phabricator_differential.differential_customfieldstorage "
+                f"(objectPHID, fieldIndex, fieldValue) SELECT {target}, {quote(UPLIFT_INDEX)}, "
+                f"{quote(value)} ON DUPLICATE KEY UPDATE fieldValue = VALUES(fieldValue);\n")
+    return sql
+
+
 def main():
     rows = ",\n".join(
         f"({quote(phid)}, {quote(INDEX)}, {quote(json.dumps(value, separators=(',', ':')))})"
@@ -224,6 +277,8 @@ def main():
     sql += drafts_sql()
     sql += similar_sql()
     sql += preferences_sql()
+    sql += flags_sql()
+    sql += uplift_sql()
     subprocess.run(["docker", "exec", "-i", DB, "mysql", "-uroot", "-ppassword"],
                    input=sql, capture_output=True, text=True, check=True)
     print(f"{len(STATUSES)} merge conflict statuses and {len(DRAFTS)} draft inline "

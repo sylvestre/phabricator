@@ -350,30 +350,6 @@ async fn reviewers_warning<S: WebState>(
     })
 }
 
-/// Whether a query finds a row.
-async fn exists<S: WebState>(
-    state: &S,
-    database_name: &str,
-    table: &str,
-    condition: &str,
-    values: &[&str],
-) -> Result<bool, PageError> {
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE {condition} LIMIT 1",
-        database.table(database_name, table)
-    );
-    let mut query = phab_db::sqlx::query(&sql);
-    for value in values {
-        query = query.bind(*value);
-    }
-    Ok(query
-        .fetch_optional(database.pool())
-        .await
-        .map_err(DbError::from)?
-        .is_some())
-}
-
 /// A revision property (`differential_revision.properties`).
 async fn revision_properties<S: WebState>(state: &S, revision: &Phid) -> Result<Value, PageError> {
     let database = state.database();
@@ -1311,12 +1287,7 @@ pub(crate) async fn render<S: WebState>(
     // field key) and the others Rust shows.
     let bug_index = phab_core::hash::digest_for_index(b"differential:bugzilla-bug-id");
     let uplift_index = phab_core::hash::digest_for_index(b"differential:uplift-request");
-    if custom
-        .get(&uplift_index)
-        .is_some_and(|value| !value.is_empty() && value != "[]" && value != "{}")
-    {
-        return Err(PageError::Fallback("uplift requests"));
-    }
+    let uplift = uplift_remarkup(custom.get(&uplift_index).map(String::as_str))?;
     let bug_id: i64 = custom.get(&bug_index).map_or(0, |value| int_cast(value));
     // Mozilla's AI change: its box (`DifferentialAIChangeView`) and the
     // "Approve AI Change" comment action.
@@ -1324,17 +1295,29 @@ pub(crate) async fn render<S: WebState>(
     let ai_change_diff = crate::ai_change::approvable_diff(&ai_change, &revision, user);
     let ai_box = ai_box::load(state, viewer, &revision, &ai_change).await?;
     let files = referenced_files(state, &revision.phid).await?;
-    if exists(
-        state,
-        "flag",
-        "flag",
-        "ownerPHID = ? AND objectPHID = ?",
-        &[user.phid.as_str(), revision.phid.as_str()],
-    )
-    .await?
-    {
-        return Err(PageError::Fallback("flagged revisions"));
-    }
+    // `PhabricatorFlagsUIEventListener`: the viewer's flag
+    // (`loadUserFlag()`), which "Remove <color> Flag" removes.
+    let flag = {
+        let sql = format!(
+            "SELECT id, color FROM {} WHERE ownerPHID = ? AND type = 'DREV' AND objectPHID = ?",
+            database.table("flag", "flag")
+        );
+        match phab_db::sqlx::query(&sql)
+            .bind(user.phid.as_str())
+            .bind(revision.phid.as_str())
+            .fetch_optional(database.pool())
+            .await
+            .map_err(DbError::from)?
+        {
+            None => None,
+            Some(row) => {
+                let color = rows::int(&row, "color")?;
+                let (name, icon) = flag_color(color)
+                    .ok_or(PageError::Fallback("flags of unusual colors"))?;
+                Some((rows::int(&row, "id")?, name, icon))
+            }
+        }
+    };
     let draft = comment::load_draft(state, &revision.phid, &user.phid).await?;
     let muted = !edges::load_destination_phids(
         database,
@@ -1541,6 +1524,16 @@ pub(crate) async fn render<S: WebState>(
     }
     let test_plan = blocks.pop().flatten();
     let summary = blocks.pop().flatten();
+    // The uplift request's `PHUIRemarkupView`, numbered as the property
+    // list renders it.
+    let uplift = match &uplift {
+        Some(text) => Some(
+            crate::remarkup::render_phui_views(state, &user.viewer(), &[text.as_str()])
+                .await?
+                .remove(0),
+        ),
+        None => None,
+    };
 
     let mut phids: Vec<Phid> = reviewers
         .iter()
@@ -1737,6 +1730,7 @@ pub(crate) async fn render<S: WebState>(
                 authority: &authority,
                 commits: commit_links.clone(),
                 merge_conflict: merge_conflict.clone(),
+                uplift: uplift.clone(),
             },
         ) {
             Ok(html) => main.push_str(&html),
@@ -1818,6 +1812,7 @@ pub(crate) async fn render<S: WebState>(
                 subscribers: &subscribers,
                 viewer: &user.phid,
                 logged_out,
+                flag,
             },
         ) {
             Ok(html) => html,
@@ -2057,6 +2052,47 @@ struct DetailFacts<'a> {
     commits: Option<String>,
     /// The merge conflict status, rendered.
     merge_conflict: Option<String>,
+    /// The uplift request's remarkup, with its metadata marks.
+    uplift: Option<String>,
+}
+
+/// `DifferentialUpliftRequestCustomField::getRemarkup()` of the stored
+/// value, `None` when it is empty (`renderPropertyViewValue()` shows
+/// nothing): each question in bold, then its answer (`yes` and `no` for
+/// booleans), one bullet each. Values PHP wouldn't decode to a list, and
+/// answers which are neither strings nor booleans, are PHP's.
+fn uplift_remarkup(stored: Option<&str>) -> Result<Option<String>, PageError> {
+    let unusual = || PageError::Fallback("uplift requests Rust can't read");
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let pairs: Vec<(String, &Value)>;
+    let value: Value = serde_json::from_str(stored).map_err(|_| unusual())?;
+    match &value {
+        Value::Object(map) => pairs = map.iter().map(|(key, value)| (key.clone(), value)).collect(),
+        Value::Array(list) => {
+            pairs = list
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (index.to_string(), value))
+                .collect();
+        }
+        _ => return Err(unusual()),
+    }
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    let mut lines = Vec::with_capacity(pairs.len());
+    for (question, answer) in pairs {
+        let answer = match answer {
+            Value::Bool(true) => "yes",
+            Value::Bool(false) => "no",
+            Value::String(text) => text.as_str(),
+            _ => return Err(unusual()),
+        };
+        lines.push(format!("- **{question}** {answer}"));
+    }
+    Ok(Some(lines.join("\n")))
 }
 
 /// `DifferentialMergeConflictStatusField::renderPropertyViewValue()`: the
@@ -2248,6 +2284,7 @@ fn details_box(
     let target = facts.target.clone();
     let commits = facts.commits.clone();
     let merge_conflict = facts.merge_conflict.clone();
+    let uplift = facts.uplift.clone();
     let mut details = ObjectBox::new();
     details.header = Some(Header::new("Details"));
     details.background = Some("phui-box-blue-property".to_owned());
@@ -2283,6 +2320,11 @@ fn details_box(
             properties.push(("Bugzilla Bug ID", bug));
             if let Some(status) = merge_conflict {
                 properties.push(("Merge Conflict Status", status));
+            }
+            if let Some(mut text) = uplift {
+                crate::remarkup::number_marks(resources, &mut text);
+                resources.require("phabricator-remarkup-css");
+                properties.push(("Uplift Request form", div("phabricator-remarkup", &text)));
             }
             let mut html = crate::phui::views::property_list(resources, &properties);
             // The list's sections: `property_list()` closes the section,
@@ -2743,6 +2785,24 @@ struct CurtainFacts<'a> {
     /// A logged-out visitor: "New Changes", "Subscribe", "Mute
     /// Notifications" and "Flag For Later" are disabled.
     logged_out: bool,
+    /// The viewer's flag: its ID, color name and icon.
+    flag: Option<(i64, &'static str, &'static str)>,
+}
+
+/// `PhabricatorFlagColor::getColorName()` and `getIcon()` of the colors
+/// PHP names (others are "Unknown", without an icon).
+fn flag_color(color: i64) -> Option<(&'static str, &'static str)> {
+    Some(match color {
+        0 => ("Red", "fa-flag red"),
+        1 => ("Orange", "fa-flag orange"),
+        2 => ("Yellow", "fa-flag yellow"),
+        3 => ("Green", "fa-flag green"),
+        4 => ("Blue", "fa-flag blue"),
+        5 => ("Pink", "fa-flag pink"),
+        6 => ("Purple", "fa-flag violet"),
+        7 => ("Checkered", "fa-flag-checkered"),
+        _ => return None,
+    })
 }
 
 /// `buildCurtain()` with the action list's extensions (Mozilla's "New
@@ -2880,11 +2940,18 @@ fn curtain(
                 ..Action::link("Mute Notifications", format!("/subscriptions/mute/{phid}/"))
             }
         },
-        Action {
-            icon: Some("fa-flag".to_owned()),
-            workflow: true,
-            disabled: facts.logged_out,
-            ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
+        match facts.flag {
+            Some((id, name, icon)) => Action {
+                icon: Some(icon.to_owned()),
+                workflow: true,
+                ..Action::link(format!("Remove {name} Flag"), format!("/flag/delete/{id}/"))
+            },
+            None => Action {
+                icon: Some("fa-flag".to_owned()),
+                workflow: true,
+                disabled: facts.logged_out,
+                ..Action::link("Flag For Later", format!("/flag/edit/{phid}/"))
+            },
         },
     ];
     resources.require("phui-curtain-view-css");
