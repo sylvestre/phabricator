@@ -47,7 +47,10 @@ closed. And flags: alice's purple one on D9103, admin's checkered one on D1
 and red one on D2 ("Remove … Flag" in the curtain, the flags of the
 "Similar" lists). And uplift request forms (moz-phab's `uplift.request`):
 D9103's questions with yes, no and remarkup answers (a mention, a link,
-code), D9111's an empty form (nothing shown), D2's a list. Run it last.
+code), D9111's an empty form (nothing shown), D2's a list. And
+subscribers: twelve on D9103 (seven shown, then "View All 12
+Subscribers"), five more on D1, and admin and bob on D51, whose policy
+admin doesn't pass ("No View Permission" on alice's page). Run it last.
 """
 
 import json
@@ -267,6 +270,36 @@ def uplift_sql():
     return sql
 
 
+USERS = {
+    "alice": ALICE, "bob": "PHID-USER-gjsswwcaxvzc2p3qhkkk",
+    "carol": "PHID-USER-qtho2qargwhzuh5wzjaj", "dave": "PHID-USER-5fhrwkaff4cbtd44svtw",
+    "zybo": "PHID-USER-umwveyfi36lvnwlcz4lv", "pmenzel": "PHID-USER-76piaebpqirkseojy5wa",
+    "waqar.ahmed": "PHID-USER-jhr2xmsrwr3pczuu2b6p",
+    "mferreiro": "PHID-USER-vy7dwaball6sxllpe6no",
+    "RuslanSemchenko": "PHID-USER-au5ul46vgfzwdrppebg4",
+    "parker": "PHID-USER-utlzagkd5frtc7a4dx7i", "schopin": "PHID-USER-vlx53dke3srgc7ldqzun",
+    "iholmes": "PHID-USER-3ucy5iajyhcclu5bwjaw", "admin": ADMIN,
+}
+SUBSCRIBERS = {
+    "PHID-DREV-paritymozphab03": [name for name in USERS if name != "admin"],
+    "PHID-DREV-paritysecure00": ["admin", "bob"],
+    "PHID-DREV-edjtusnk22iepdwjfktk": ["bob", "carol", "dave", "zybo", "pmenzel"],
+}
+
+
+def subscribers_sql():
+    sql = ""
+    for revision, names in SUBSCRIBERS.items():
+        for name in names:
+            user = USERS[name]
+            sql += ("INSERT IGNORE INTO phabricator_differential.edge (src, type, dst, "
+                    f"dateCreated, seq, dataID) VALUES ({quote(revision)}, 21, {quote(user)}, "
+                    f"{EPOCH}, 0, NULL);\n"
+                    "INSERT IGNORE INTO phabricator_user.edge (src, type, dst, dateCreated, seq, "
+                    f"dataID) VALUES ({quote(user)}, 22, {quote(revision)}, {EPOCH}, 0, NULL);\n")
+    return sql
+
+
 def main():
     rows = ",\n".join(
         f"({quote(phid)}, {quote(INDEX)}, {quote(json.dumps(value, separators=(',', ':')))})"
@@ -279,6 +312,7 @@ def main():
     sql += preferences_sql()
     sql += flags_sql()
     sql += uplift_sql()
+    sql += subscribers_sql()
     subprocess.run(["docker", "exec", "-i", DB, "mysql", "-uroot", "-ppassword"],
                    input=sql, capture_output=True, text=True, check=True)
     print(f"{len(STATUSES)} merge conflict statuses and {len(DRAFTS)} draft inline "
