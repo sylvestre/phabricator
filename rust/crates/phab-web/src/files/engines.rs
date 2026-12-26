@@ -524,8 +524,8 @@ fn json_outcome(data: &[u8]) -> Result<JsonOutcome, PageError> {
 }
 
 /// The JSON engine's message over text `json_decode()` doesn't read as an
-/// array (`phutil_json_decode()`'s `PhutilJSONParser`): JsonLint's error
-/// ("This document is not valid JSON: ..."), or for text JsonLint reads
+/// array (`phutil_json_decode()`'s `PhutilJSONParser`): `JsonLint`'s error
+/// ("This document is not valid JSON: ..."), or for text `JsonLint` reads
 /// as an object or a list, the engine's own error (`json_decode($raw,
 /// false)` fails as well).
 fn json_error(data: &[u8]) -> Result<JsonOutcome, PageError> {

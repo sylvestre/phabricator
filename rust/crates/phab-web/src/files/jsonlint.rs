@@ -1,7 +1,7 @@
-//! `PhutilJSONParser` (Arcanist's port of JsonLint, `externals/jsonlint`),
+//! `PhutilJSONParser` (Arcanist's port of `JsonLint`, `externals/jsonlint`),
 //! for the messages PHP's JSON document engine shows over text it can't
 //! read as JSON: `phutil_json_decode()` tries `json_decode()`, then hands
-//! the text to JsonLint, whose exception becomes "This document is not
+//! the text to `JsonLint`, whose exception becomes "This document is not
 //! valid JSON: Parse error on line L at column C: ...".
 //!
 //! This is the jison parser and lexer of `JsonLintJsonParser` and
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use pcre2::bytes::{Regex, RegexBuilder};
 
-/// What JsonLint says of a text.
+/// What `JsonLint` says of a text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lint {
     /// `PhutilJSONParserException::getMessage()`: "Parse error on line L
@@ -45,10 +45,10 @@ fn print_short(input: &[u8]) -> Vec<u8> {
 }
 
 /// `phutil_json_decode()` of a text `json_decode()` doesn't read as an
-/// array, from its fallback on: JsonLint's error, or for a document which
+/// array, from its fallback on: `JsonLint`'s error, or for a document which
 /// parses, `PhutilJSONParser`'s own exception when it is no object or
 /// list. `Err` when PCRE fails on the text (PHP's `preg_match()` would
-/// return false, which JsonLint doesn't expect).
+/// return false, which `JsonLint` doesn't expect).
 pub(crate) fn decode_error(input: &[u8]) -> Result<Lint, pcre2::Error> {
     Ok(match parse(input)? {
         Lint::Parsed(false) => {
@@ -444,6 +444,10 @@ impl<'a> Lexer<'a> {
                 continue;
             };
             let found = &remaining[..found.end()];
+            #[expect(
+                clippy::naive_bytecount,
+                reason = "a token is short; no bytecount dependency for it"
+            )]
             let newlines = found.iter().filter(|byte| **byte == b'\n').count();
             self.line += newlines;
             let last_column = if newlines > 0 {
@@ -527,7 +531,7 @@ enum Value {
 
 impl Value {
     fn is_set(&self) -> bool {
-        !matches!(self, Value::Null)
+        !matches!(self, Self::Null)
     }
 }
 
@@ -537,7 +541,7 @@ fn html401_allows(code: u32) -> bool {
     (0x20..=0x7e).contains(&code)
         || matches!(code, 0x0a | 0x09 | 0x0d)
         || (0xa0..=0xd7ff).contains(&code)
-        || (0xe000..=0x10ffff).contains(&code)
+        || (0xe000..=0x0010_ffff).contains(&code)
 }
 
 /// `stringInterpolation()` of a string's escapes; `\uXXXX` through
@@ -578,19 +582,16 @@ fn unescape(text: &[u8]) -> Vec<u8> {
                 let code = std::str::from_utf8(trimmed)
                     .ok()
                     .and_then(|digits| u32::from_str_radix(digits, 16).ok());
-                match code
+                if let Some(character) = code
                     .filter(|code| html401_allows(*code))
                     .and_then(char::from_u32)
                 {
-                    Some(character) => {
-                        let mut buffer = [0; 4];
-                        out.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-                    }
-                    None => {
-                        out.extend_from_slice(b"&#x");
-                        out.extend_from_slice(trimmed);
-                        out.push(b';');
-                    }
+                    let mut buffer = [0; 4];
+                    out.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
+                } else {
+                    out.extend_from_slice(b"&#x");
+                    out.extend_from_slice(trimmed);
+                    out.push(b';');
                 }
                 index += 6;
             }
@@ -631,6 +632,10 @@ fn exception(location: Option<Location>, message: &[u8]) -> Lint {
 }
 
 /// `JsonLintJsonParser::parse()`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "jison's parse loop in PHP's order: the BOM check, shifts, reductions with their values, the error report"
+)]
 fn parse(input: &[u8]) -> Result<Lint, pcre2::Error> {
     if input.starts_with(b"\xef\xbb\xbf") {
         return Ok(exception(
@@ -649,13 +654,12 @@ fn parse(input: &[u8]) -> Result<Lint, pcre2::Error> {
             // `$defaultActions`.
             Some(Reduce(6))
         } else {
-            let token = match symbol {
-                Some(token) => token,
-                None => {
-                    let token = lexer.lex()?;
-                    symbol = Some(token);
-                    token
-                }
+            let token = if let Some(token) = symbol {
+                token
+            } else {
+                let token = lexer.lex()?;
+                symbol = Some(token);
+                token
             };
             match token {
                 Token::Symbol(token) => TABLE[state]
@@ -781,16 +785,15 @@ fn report(lexer: &Lexer<'_>, state: usize) -> Result<Vec<u8>, pcre2::Error> {
         message = Some(text);
     }
     let mut out = b"Parse error on line 1:\n^\n".to_vec();
-    match message {
-        Some(text) => out.extend(text),
-        None => {
-            out.extend_from_slice(if expected.len() > 1 {
-                b"Expected one of: "
-            } else {
-                b"Expected: "
-            });
-            out.extend_from_slice(expected.join(", ").as_bytes());
-        }
+    if let Some(text) = message {
+        out.extend(text);
+    } else {
+        out.extend_from_slice(if expected.len() > 1 {
+            b"Expected one of: "
+        } else {
+            b"Expected: "
+        });
+        out.extend_from_slice(expected.join(", ").as_bytes());
     }
     let past = lexer.past_input();
     let start = past.iter().position(|byte| !is_php_trimmed(*byte));
