@@ -18,7 +18,9 @@
 //! the viewer can't see or edit (PHP raises policy exceptions),
 //! repositories served by a cluster or without a local path, the
 //! validation errors of the new types, and several validation errors at
-//! once. An edit without effect is saved all the same, from Conduit or
+//! once. Unknown types get `getConduitTransactions()`'s exception, then
+//! viewers who can't edit the repository the editor's policy exception
+//! (global edit policies; others are left to PHP). An edit without effect is saved all the same, from Conduit or
 //! the web forms.
 
 use phab_app_differential::edit::mentions::{self, Mentions, Origin};
@@ -28,7 +30,7 @@ use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction}
 use phab_conduit::files::RemarkupChange;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
 use phab_core::{PhidType, php};
-use phab_db::editor::CONDUIT_SOURCE;
+use phab_db::editor::{CONDUIT_SOURCE, WEB_SOURCE};
 use phab_db::{Database, rows};
 use serde_json::{Map, Value, json};
 
@@ -183,7 +185,12 @@ async fn monogram_identifier(
 
 /// `newObjectFromIdentifier()` with `CAN_VIEW`, then `CAN_EDIT`, which
 /// every transaction needs (`applyCapabilityChecks()`).
-async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Row, MethodError> {
+/// The repository the identifier names, if the viewer sees it
+/// (`newObjectFromIdentifier()`).
+async fn load(
+    request: &ApiRequest<'_>,
+    identifier: Identifier,
+) -> Result<repository::Repository, MethodError> {
     let context = request.context;
     let database = &context.database;
     let original = identifier;
@@ -206,22 +213,94 @@ async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Row, M
     )
     .await
     .map_err(MethodError::internal)?;
-    let found = visible
+    visible
         .into_iter()
         .next()
-        .ok_or_else(|| unsupported("repositories the viewer can't see"))?;
-    if !repository::can_edit(
-        database,
+        .ok_or_else(|| unsupported("repositories the viewer can't see"))
+}
+
+/// The editor's `requireCapabilities()`: `CAN_EDIT` on the repository, or
+/// `PhabricatorPolicyException` naming its monogram and explaining its
+/// edit policy, for Conduit; web forms check the policy before (left to
+/// PHP otherwise). Edit policies PHP explains with other objects (users,
+/// projects, custom policies) are left to PHP.
+async fn require_edit(
+    request: &ApiRequest<'_>,
+    found: &repository::Repository,
+    source: &'static str,
+) -> Result<(), MethodError> {
+    let context = request.context;
+    if repository::can_edit(
+        &context.database,
         &context.config,
         &request.viewer,
-        &found,
+        found,
         request.now,
     )
     .await
     .map_err(MethodError::internal)?
     {
-        return Err(unsupported("repositories the viewer can't edit"));
+        return Ok(());
     }
+    let explanation = found
+        .subject()
+        .policies
+        .get(&phab_policy::Capability::EDIT)
+        .and_then(|policy| edit::global_policy_explanation(policy))
+        .filter(|_| source == CONDUIT_SOURCE)
+        .ok_or_else(|| unsupported("repositories the viewer can't edit"))?;
+    Err(edit::policy_exception(
+        &context.config,
+        &found.monogram(),
+        (
+            "Can Edit",
+            "You do not have permission to edit this object.",
+        ),
+        &[explanation],
+    ))
+}
+
+/// The edit types of `DiffusionRepositoryEditEngine`, in the order of its
+/// fields: the space (the editor's, for every `PhabricatorSpacesInterface`
+/// object), the repository's, the policies, then the projects when the
+/// Projects application is installed.
+fn conduit_types(request: &ApiRequest<'_>) -> Vec<&'static str> {
+    let mut types = vec![
+        "space",
+        "vcs",
+        "name",
+        "callsign",
+        "shortName",
+        "description",
+        "encoding",
+        "status",
+        "defaultBranch",
+        "fetchRefs",
+        "permanentRefs",
+        "trackOnly",
+        "stagingAreaURI",
+        "symbolLanguages",
+        "symbolRepositoryPHIDs",
+        "publish",
+        "copyTimeLimit",
+        "view",
+        "edit",
+    ];
+    if phab_policy::ApplicationPolicies::from_config(&request.context.config)
+        .is_installed("PhabricatorProjectApplication")
+    {
+        types.extend(["projects.add", "projects.remove", "projects.set"]);
+    }
+    types
+}
+
+/// The repository row the edit reads and writes, once the viewer may edit
+/// it.
+async fn load_row(
+    request: &ApiRequest<'_>,
+    found: &repository::Repository,
+) -> Result<Row, MethodError> {
+    let database = &request.context.database;
     let sql = format!(
         "SELECT id, phid, name, callsign, repositorySlug, details, localPath, \
          almanacServicePHID FROM {} WHERE id = ?",
@@ -843,7 +922,9 @@ pub async fn form_errors(request: &ApiRequest<'_>) -> Result<Vec<FieldError>, Me
     let Some(identifier) = edit::identifier(request)? else {
         return Err(unsupported("creating repositories"));
     };
-    let row = load(request, identifier).await?;
+    let found = load(request, identifier).await?;
+    require_edit(request, &found, WEB_SOURCE).await?;
+    let row = load_row(request, &found).await?;
     let changes = changes(request, &raw)?;
     let (_, _, errors) = plan(request, &row, changes).await?;
     Ok(errors)
@@ -866,7 +947,9 @@ pub async fn form_errors_without_name(
     let Some(identifier) = edit::identifier(request)? else {
         return Err(unsupported("creating repositories"));
     };
-    let row = load(request, identifier).await?;
+    let found = load(request, identifier).await?;
+    require_edit(request, &found, WEB_SOURCE).await?;
+    let row = load_row(request, &found).await?;
     let changes = changes(request, &raw)?;
     let (_, _, errors) = plan(request, &row, changes).await?;
     Ok(errors)
@@ -1041,8 +1124,13 @@ impl RepositoryEdit {
             (None, None) => return Err(unsupported("creating repositories")),
         };
         let actor = edit::actor(request)?;
-        let row = load(request, identifier).await?;
+        let found = load(request, identifier).await?;
+        // `getConduitTransactions()` checks every type, then each value,
+        // before the editor checks the edit policy.
+        edit::check_types(&raw, &conduit_types(request))?;
         let changes = changes(request, &raw)?;
+        require_edit(request, &found, source).await?;
+        let row = load_row(request, &found).await?;
         // The remarkup changes are expanded before transactions without
         // effect are dropped: an unchanged description mentions too.
         let descriptions: Vec<String> = changes

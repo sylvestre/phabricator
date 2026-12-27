@@ -336,7 +336,6 @@ async fn edits_repositories() {
 
     // Left to PHP.
     for params in [
-        edit(json!(3), json!([{"type": "name", "value": "X"}])),
         edit(json!(1), json!([{"type": "name", "value": ""}])),
         edit(
             json!(1),
@@ -415,13 +414,57 @@ async fn names_repositories_by_monogram() {
             "{identifier}"
         );
     }
-    // Repository 3, which Alice can't edit, stays PHP's.
+    // Repository 3, which Alice can't edit: unknown types first
+    // (`getConduitTransactions()`), then the editor's policy exception,
+    // even for an empty list.
+    let types = "space, vcs, name, callsign, shortName, description, encoding, status, \
+                 defaultBranch, fetchRefs, permanentRefs, trackOnly, stagingAreaURI, \
+                 symbolLanguages, symbolRepositoryPHIDs, publish, copyTimeLimit, view, edit, \
+                 projects.add, projects.remove, projects.set";
+    assert_eq!(
+        call(
+            &context,
+            edit(
+                json!("R3"),
+                json!([{"type": "name", "value": "X"}, {"type": "subscribers.add", "value": []}])
+            ),
+        )
+        .await,
+        Response::Envelope(Envelope::error(
+            "ERR-CONDUIT-CORE",
+            format!(
+                "Transaction with key \"1\" has invalid type \"subscribers.add\". This type is \
+                 not recognized. Valid types are: {types}."
+            ),
+        ))
+    );
+    for transactions in [json!([{"type": "name", "value": "X"}]), json!([])] {
+        assert_eq!(
+            call(&context, edit(json!("R3"), transactions.clone())).await,
+            Response::Envelope(Envelope::error(
+                "ERR-CONDUIT-CORE",
+                "[You Shall Not Pass: rTHREE] (Can Edit) You do not have permission to edit \
+                 this object. // Administrators can take this action."
+            )),
+            "{transactions}"
+        );
+    }
+    // Types Rust doesn't write stay PHP's, as their values are checked
+    // before the policy.
     let response = call(
         &context,
-        edit(json!("R3"), json!([{"type": "name", "value": "X"}])),
+        edit(json!(3), json!([{"type": "view", "value": "users"}])),
     )
     .await;
     assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT name AS value FROM `{ns}_repository`.repository WHERE id = 3",
+        )
+        .await,
+        ["Three"]
+    );
 
     test_db.drop_databases().await;
 }
