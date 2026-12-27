@@ -913,6 +913,15 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
     let path = ajax_path("101", None).replace("device=2up", "device=1up");
     let (_, answer) = ajax_answer(&test_db, &path).await;
     assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
+    // A range without rows renders nothing, in either renderer
+    // (`wrapChangeInTable()` of no rows).
+    for path in [
+        ajax_path("101", Some("0-0/1-1")),
+        ajax_path("101", Some("0-0")).replace("device=2up", "device=1up"),
+    ] {
+        let (changeset, _) = ajax_answer(&test_db, &path).await;
+        assert_eq!(changeset, "", "{path}");
+    }
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_differential`.differential_viewstate (viewerPHID, objectPHID, \

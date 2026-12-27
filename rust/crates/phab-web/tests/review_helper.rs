@@ -411,7 +411,7 @@ async fn feedback_is_sent_like_php() {
         .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header("X-Phabricator-Csrf", token.as_str())
-        .body(Body::from("__ajax__=true&commentID=8&feedbackType=down"))
+        .body(Body::from("__ajax__=true&commentID=7&feedbackType=down"))
         .unwrap();
     let body = text(crate::send(&test_db, &ok, request).await).await;
     assert_eq!(

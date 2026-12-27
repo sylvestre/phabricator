@@ -31,10 +31,10 @@
 //! `PhabricatorInlineCommentAdjustmentEngine`), and transactions or
 //! comments with policies other than public or "All Users".
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use phab_app_differential::storage::Revision;
-use phab_core::Phid;
+use phab_core::{Phid, PhidType};
 use phab_db::{DbError, rows};
 use serde_json::{Value, json};
 
@@ -619,8 +619,9 @@ fn get_title(transaction: &Transaction) -> Result<Vec<Piece>, PageError> {
             };
             // `PhabricatorObjectMentionedByObjectEdgeType`: "mentioned this
             // in", for the objects added. PHP hides it when the first one
-            // is policy filtered; Rust has no handle for it then, and the
-            // page goes to PHP.
+            // is policy filtered ([`policy_filtered_mentions()`]); Rust has
+            // no handle for other objects it can't name, and the page goes
+            // to PHP.
             if edge_type == Some(phab_db::edges::OBJECT_MENTIONED_BY_OBJECT) {
                 let (added, removed) = edge_changes(transaction)?;
                 if added.is_empty() || !removed.is_empty() {
@@ -1303,6 +1304,92 @@ fn inline_state_counts(transaction: &Transaction) -> Option<(usize, usize)> {
     Some((done, undone))
 }
 
+/// The mentions ("mentioned this in") `shouldHide()` hides: those whose
+/// first object added is policy filtered (it exists, and the viewer can't
+/// see it), by transaction ID. Rust knows it of revisions and dashboard
+/// panels; the mentions by other objects keep their handles' fallback.
+async fn policy_filtered_mentions<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    loaded: &[Transaction],
+) -> Result<HashSet<i64>, PageError> {
+    let mut firsts: Vec<(i64, Phid)> = Vec::new();
+    for transaction in loaded {
+        if transaction.kind != "core:edge" {
+            continue;
+        }
+        let edge_type = match transaction.metadata("edge:type") {
+            Some(Value::Number(number)) => number.as_i64(),
+            Some(Value::String(text)) => text.parse().ok(),
+            _ => None,
+        };
+        if edge_type != Some(phab_db::edges::OBJECT_MENTIONED_BY_OBJECT) {
+            continue;
+        }
+        // `reset($add)`: the title renders the others, or goes to PHP.
+        if let Ok((added, _)) = edge_changes(transaction)
+            && let Some(first) = added.into_iter().next()
+        {
+            firsts.push((transaction.id, first));
+        }
+    }
+    let of_type = |phid_type: PhidType| -> Vec<Phid> {
+        let mut phids: Vec<Phid> = firsts
+            .iter()
+            .filter(|(_, phid)| phid.phid_type() == phid_type)
+            .map(|(_, phid)| phid.clone())
+            .collect();
+        phids.sort();
+        phids.dedup();
+        phids
+    };
+    let database = state.database();
+    let config = state.config();
+    let policy_viewer = viewer.user.viewer();
+    let mut hidden: HashSet<Phid> = HashSet::new();
+    let revisions = of_type(PhidType::REVISION);
+    if !revisions.is_empty() {
+        let found = phab_app_differential::storage::load_revisions(database, &revisions).await?;
+        let existing: Vec<Phid> = found.iter().map(|revision| revision.phid.clone()).collect();
+        let visible: HashSet<Phid> = phab_app_differential::storage::visible_revisions(
+            database,
+            config,
+            &policy_viewer,
+            found,
+            state.now(),
+        )
+        .await
+        .map_err(super::internal)?
+        .into_iter()
+        .map(|revision| revision.phid)
+        .collect();
+        hidden.extend(existing.into_iter().filter(|phid| !visible.contains(phid)));
+    }
+    let panels = of_type(PhidType::new(*b"DSHP"));
+    if !panels.is_empty() {
+        let found = phab_app_dashboard::storage::load_panels(database, &panels).await?;
+        let existing: Vec<Phid> = found.iter().map(|panel| panel.phid.clone()).collect();
+        let visible: HashSet<Phid> = phab_app_dashboard::storage::visible(
+            database,
+            config,
+            &policy_viewer,
+            found,
+            state.now(),
+        )
+        .await
+        .map_err(super::internal)?
+        .into_iter()
+        .map(|panel| panel.phid)
+        .collect();
+        hidden.extend(existing.into_iter().filter(|phid| !visible.contains(phid)));
+    }
+    Ok(firsts
+        .into_iter()
+        .filter(|(_, phid)| hidden.contains(phid))
+        .map(|(id, _)| id)
+        .collect())
+}
+
 /// `shouldHide()`.
 fn should_hide(transaction: &Transaction) -> bool {
     if transaction.has_comment() {
@@ -1431,10 +1518,14 @@ type BuiltEvent<'a> = (
 fn build_groups(
     loaded: &[Transaction],
     hiding: Option<&Phid>,
+    filtered: &HashSet<i64>,
 ) -> Result<(Vec<Vec<Event>>, Option<usize>), PageError> {
     // `filterHiddenTransactions()`, `groupRelatedTransactions()`.
     let visible: Vec<usize> = (0..loaded.len())
-        .filter(|index| !should_hide(&loaded[*index]))
+        .filter(|index| {
+            let transaction = &loaded[*index];
+            !should_hide(transaction) && !filtered.contains(&transaction.id)
+        })
         .collect();
     let mut related: Vec<(usize, Vec<usize>)> = Vec::new();
     for index in visible {
@@ -1887,7 +1978,8 @@ pub(super) async fn load_page<S: WebState>(
     }
 
     let hiding = (page == Page::Revision).then_some(&viewer.user.phid);
-    let (groups, shown_from) = build_groups(&loaded, hiding)?;
+    let filtered = policy_filtered_mentions(state, viewer, &loaded).await?;
+    let (groups, shown_from) = build_groups(&loaded, hiding, &filtered)?;
     // The pager's next page starts at the first transaction shown.
     let hidden = shown_from.map(|index| {
         let first: &Event = &groups[index][0];
@@ -2857,7 +2949,7 @@ pub(crate) async fn preview<S: WebState>(
         .filter_map(|row| row.comment.as_ref().map(|(phid, _)| phid.clone()))
         .collect();
     let markup = render_comments(state, viewer, (&texts, &text_phids), Some(revision)).await?;
-    let (groups, _) = build_groups(&transactions, None)?;
+    let (groups, _) = build_groups(&transactions, None, &HashSet::new())?;
     let timeline = Timeline {
         transactions,
         groups,

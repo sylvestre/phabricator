@@ -575,6 +575,12 @@ impl TwoUp<'_> {
     }
 
     fn wrap_change_in_table(&self, content: &str) -> String {
+        // `phutil_implode_html()` of no rows is `""` (`phutil_safe_html()`
+        // keeps an empty string), which `wrapChangeInTable()` drops: a
+        // range without rows renders nothing.
+        if content.is_empty() {
+            return String::new();
+        }
         if self.one_up {
             return format!(
                 "<table class=\"differential-diff remarkup-code PhabricatorMonospaced \
@@ -1402,7 +1408,8 @@ impl TwoUp<'_> {
                 }
             }
         }
-        if self.simple {
+        // `if ($out)`: no rows render nothing, in simple mode too.
+        if self.simple && !html.is_empty() {
             return Ok(format!(
                 "<table class=\"diff-1up-simple-table\">{html}</table>"
             ));

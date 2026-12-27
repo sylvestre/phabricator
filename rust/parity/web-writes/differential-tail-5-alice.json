@@ -162,7 +162,7 @@
   "csrf_header": true
  },
  {
-  "name": "web: differential tail 5: show context of D1's changeset as browsers ask it",
+  "name": "web: differential tail 5: a range without rows of D1's changeset (nothing rendered, as PHP)",
   "path": "/differential/changeset/",
   "fields": {
    "__ajax__": "true",
@@ -171,6 +171,40 @@
    "ref": "1",
    "device": "2up",
    "range": "0-0/1-1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: show context of D1's changeset as browsers ask it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "1",
+   "device": "2up",
+   "range": "0-20/0-20"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a range without rows of D3's changeset, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "3",
+   "device": "1up",
+   "range": "0-0"
   },
   "omit": [
    "__form__",

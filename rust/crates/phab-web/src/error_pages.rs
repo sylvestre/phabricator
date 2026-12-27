@@ -798,13 +798,11 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
         Ok(RequestKind::Page) if matches!(method, Method::GET | Method::HEAD) => {
             Some(RequestKind::Page)
         }
-        Ok(kind @ RequestKind::Ajax { workflow }) if method == Method::POST => {
-            match &error_page {
-                ErrorPage::NotFound(_) => Some(kind),
-                ErrorPage::Unhandled(_) if on_page && !workflow => Some(kind),
-                _ => None,
-            }
-        }
+        Ok(kind @ RequestKind::Ajax { workflow }) if method == Method::POST => match &error_page {
+            ErrorPage::NotFound(_) => Some(kind),
+            ErrorPage::Unhandled(_) if on_page && !workflow => Some(kind),
+            _ => None,
+        },
         _ => None,
     };
     if let Some(kind) = visitor_kind

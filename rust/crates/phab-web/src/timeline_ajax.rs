@@ -37,7 +37,7 @@ use crate::herald::rule_page::TimelineCursor;
 use crate::state::WebState;
 
 /// `GET` or `POST /transactions/showolder/<phid>/`. Its 404 (a revision
-/// which doesn't load) is the same page for logged-out visitors as for
+/// which doesn't exist) is the same page for logged-out visitors as for
 /// users ([`crate::error_pages::ShownToVisitors`]), in the workflow
 /// request's metadata block.
 pub(crate) async fn show_older<S: WebState>(
@@ -49,7 +49,15 @@ pub(crate) async fn show_older<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     crate::error_pages::shown_to_visitors(
-        show_older_request(state.as_ref(), viewer, &phid, query.as_deref(), headers, &body).await,
+        show_older_request(
+            state.as_ref(),
+            viewer,
+            &phid,
+            query.as_deref(),
+            headers,
+            &body,
+        )
+        .await,
     )
 }
 

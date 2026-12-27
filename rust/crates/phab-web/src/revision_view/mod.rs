@@ -850,6 +850,38 @@ pub(crate) async fn load_handles<S: WebState>(
             );
         }
     }
+    // `PhabricatorDashboardPanelPHIDType`: "W<id> <name>", closed when
+    // archived (the dashboards which mention revisions in text panels).
+    let panel_phids: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::new(*b"DSHP"))
+        .cloned()
+        .collect();
+    if !panel_phids.is_empty() {
+        let found = phab_app_dashboard::storage::load_panels(database, &panel_phids).await?;
+        for panel in phab_app_dashboard::storage::visible(
+            database,
+            config,
+            &viewer.user.viewer(),
+            found,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?
+        {
+            links.insert(
+                panel.phid.clone(),
+                Handle {
+                    phid: panel.phid.clone(),
+                    name: format!("{} {}", panel.monogram(), panel.name),
+                    uri: format!("/{}", panel.monogram()),
+                    closed: panel.is_archived,
+                    is_user: false,
+                    availability: crate::hovercard::Availability::Full,
+                },
+            );
+        }
+    }
     // `PhabricatorRepositoryCommitPHIDType`: the full name (with the hash
     // an unreachable commit was rewritten to), closed when unreachable.
     let commit_phids: Vec<Phid> = phids
