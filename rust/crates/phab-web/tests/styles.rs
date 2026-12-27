@@ -13596,3 +13596,81 @@ async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
     }
     test_db.drop_databases().await;
 }
+
+/// The repositories' and identities' advanced search
+/// (`wip/diffusion-tail-4`): the form
+/// alone, saving the empty query PHP builds from the request (its key is
+/// PHP's), again from its key; a key no query has is PHP's 404 page;
+/// builtin queries stay PHP's.
+#[tokio::test]
+async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    for path in [
+        "/diffusion/query/advanced/",
+        "/diffusion/query/advanced/?query=rDRa0Sb8AFen",
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Query: Advanced Search</title>",
+                r#"<option selected="selected" value="">Active and Inactive Repositories</option>"#,
+                r#"<button type="submit" name="__submit__">Search</button>"#,
+            ],
+        )
+        .await;
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(!page.contains("Save Query"), "{page}");
+        assert!(!page.contains("No repositories found"), "{page}");
+    }
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
+    )
+    .await;
+    assert_eq!(saved, ["rDRa0Sb8AFen"]);
+    // The identities' advanced search likewise.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/identity/query/advanced/",
+        &[
+            "<title>Query: Advanced Search</title>",
+            r#"<button type="submit" name="__submit__">Search</button>"#,
+        ],
+    )
+    .await;
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'DiffusionRepositoryIdentitySearchEngine'",
+    )
+    .await;
+    assert_eq!(saved, ["GTc07d.4YXoK"]);
+    let response = get(
+        &test_db,
+        "/diffusion/query/advanced/?query=authored",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    for (path, cookie, reason) in [
+        (
+            "/diffusion/query/advanced/?query=active",
+            Some(ALICE),
+            "the advanced search of a builtin query",
+        ),
+        (
+            "/diffusion/query/advanced/?callsigns=X",
+            Some(ALICE),
+            "a search query",
+        ),
+    ] {
+        let response = get(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}

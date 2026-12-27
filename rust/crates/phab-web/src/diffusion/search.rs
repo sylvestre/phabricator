@@ -246,3 +246,162 @@ pub(crate) async fn render<S: WebState>(
         state, viewer, headers, path, &ENGINE, &frame, resources, query, errors,
     )
 }
+
+/// The parameters `buildSavedQueryFromRequest()` reads from a request
+/// without any (no Spaces), in the order of the engine's fields.
+fn empty_parameters() -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::{Value, json};
+    let mut parameters = serde_json::Map::new();
+    for (key, value) in [
+        ("callsigns", json!([])),
+        ("shortNames", json!([])),
+        ("status", Value::Null),
+        ("types", json!([])),
+        ("uris", json!([])),
+        ("almanacServicePHIDs", json!([])),
+        ("query", json!("")),
+        ("ids", json!([])),
+        ("phids", json!([])),
+        ("projectPHIDs", json!([])),
+        ("order", Value::Null),
+    ] {
+        parameters.insert(key.to_owned(), value);
+    }
+    parameters
+}
+
+/// `/diffusion/query/advanced/[?query=<key>]` for users, in the
+/// Phabricator style ([`empty_advanced()`]); installs with Spaces (whose
+/// field the empty query has) are PHP's.
+pub(crate) async fn render_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    viewer.require_logged_in()?;
+    if crate::hovercard::spaces_exist(state).await? {
+        return Err(PageError::Fallback(
+            "the advanced search of an install with Spaces",
+        ));
+    }
+    empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        &ENGINE,
+        Advanced {
+            empty: empty_parameters(),
+            // The builtin "all" query's form: every field empty, the
+            // status `null` (its first option).
+            controls: controls("", false),
+            crumb_actions: vec![create_action(state, viewer).await?],
+        },
+    )
+    .await
+}
+
+/// What [`empty_advanced()`] shows of an engine.
+pub(super) struct Advanced {
+    /// The parameters `buildSavedQueryFromRequest()` reads from a request
+    /// without any, in the order of the engine's fields.
+    pub(super) empty: serde_json::Map<String, serde_json::Value>,
+    /// The form of that query, its button "Search" alone.
+    pub(super) controls: Vec<Control>,
+    pub(super) crumb_actions: Vec<crate::phui::views::CrumbAction>,
+}
+
+/// `query/advanced/[?query=<key>]` of `engine`: the form alone
+/// (`$run_query` is false: no results, "Search" alone), of the empty
+/// query PHP builds from a request without parameters and saves
+/// (`saveQuery()`, a `GET` write; a repeated search keeps its row), or of
+/// a saved query with those parameters; a key no query has is PHP's 404
+/// page. Builtin and named queries (titled with their names), other saved
+/// queries and other parameters are PHP's.
+pub(super) async fn empty_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, path, query): (&HeaderMap, &str, Option<&str>),
+    engine: &Engine<'_>,
+    advanced: Advanced,
+) -> Result<Response, PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    let key = crate::search_form::edited_key(query)?;
+    if key
+        .as_deref()
+        .is_some_and(|key| engine.builtin(Some(key)).is_some())
+    {
+        return Err(PageError::Fallback(
+            "the advanced search of a builtin query",
+        ));
+    }
+    if engine
+        .check_saved(state, viewer, key.as_deref())
+        .await?
+        .is_some()
+    {
+        return Err(PageError::Fallback("the advanced search of a named query"));
+    }
+    match key {
+        Some(key) => {
+            let saved = crate::search_form::SavedQuery::load_any(state, engine.class, &key).await?;
+            if saved.parameters != advanced.empty {
+                return Err(PageError::Fallback("the advanced search of a saved query"));
+            }
+        }
+        None => {
+            crate::saved_query_store::save(
+                state.database(),
+                engine.class,
+                &advanced.empty,
+                None,
+                state.now(),
+            )
+            .await?;
+        }
+    }
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        key: "advanced",
+        title: "Advanced Search",
+        controls: advanced.controls,
+        crumb_actions: advanced.crumb_actions,
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        engine,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            advanced: true,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key PHP gives the empty query (`rDRa0Sb8AFen` on the copies).
+    #[test]
+    fn the_empty_query_has_phps_key() {
+        assert_eq!(
+            crate::saved_query_store::query_key(ENGINE.class, &empty_parameters()).as_deref(),
+            Some("rDRa0Sb8AFen")
+        );
+    }
+}

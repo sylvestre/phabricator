@@ -103,6 +103,25 @@ fn controls() -> Vec<Control> {
     ]
 }
 
+/// The parameters `buildSavedQueryFromRequest()` reads from a request
+/// without any, in the order of the engine's fields.
+fn empty_parameters() -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::{Value, json};
+    let mut parameters = serde_json::Map::new();
+    for (key, value) in [
+        ("effectivePHIDs", json!([])),
+        ("assignedPHIDs", json!([])),
+        ("match", json!("")),
+        ("hasEffectivePHID", Value::Null),
+        ("ids", json!([])),
+        ("phids", json!([])),
+        ("order", Value::Null),
+    ] {
+        parameters.insert(key.to_owned(), value);
+    }
+    parameters
+}
+
 /// An identity as the list shows it.
 struct Listed {
     id: i64,
@@ -199,6 +218,23 @@ pub(crate) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     if key == Some("edit") {
         return manage(state, viewer, headers, query).await;
+    }
+    if key == Some("advanced") {
+        if has_form_configurations(state).await? {
+            return Err(PageError::Fallback("configured identity forms"));
+        }
+        return super::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            super::search::Advanced {
+                empty: empty_parameters(),
+                controls: controls(),
+                crumb_actions: vec![create_action()],
+            },
+        )
+        .await;
     }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     if has_form_configurations(state).await? {
@@ -314,4 +350,18 @@ pub(crate) async fn panel_results<S: WebState>(
 ) -> Result<(Vec<ObjectItem>, bool), PageError> {
     let (identities, has_more) = load(state, limit.unwrap_or(PAGE_SIZE)).await?;
     Ok((items(state, viewer, &identities).await?, has_more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key PHP gives the empty query (`GTc07d.4YXoK` on the copies).
+    #[test]
+    fn the_empty_query_has_phps_key() {
+        assert_eq!(
+            crate::saved_query_store::query_key(ENGINE.class, &empty_parameters()).as_deref(),
+            Some("GTc07d.4YXoK")
+        );
+    }
 }
