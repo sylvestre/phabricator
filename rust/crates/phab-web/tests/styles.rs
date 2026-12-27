@@ -1100,6 +1100,38 @@ async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
         fallback_reason(&response),
         "tokens of repositories the viewer can't see"
     );
+    // A viewer who can't use Projects or Diffusion: PHP's handle query
+    // loads nothing (`canViewerUseQueryApplication()`), "Unknown Object"
+    // whether the object exists or not. PHP's, so existence isn't told.
+    for (application, paths) in [
+        (
+            "PHID-APPS-PhabricatorProjectApplication",
+            [
+                "/differential/?projects=PHID-PROJ-secret",
+                "/differential/?projects=PHID-PROJ-nosuchproject",
+            ],
+        ),
+        (
+            "PHID-APPS-PhabricatorDiffusionApplication",
+            [
+                "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-hidden",
+                "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-nosuchrepository",
+            ],
+        ),
+    ] {
+        let settings = [(
+            "phabricator.application-settings",
+            serde_json::json!({application: {"policy": {"view": "no-one"}}}),
+        )];
+        for path in paths {
+            let response = get_configured(&test_db, path, Some(ALICE), &settings).await;
+            assert_eq!(
+                fallback_reason(&response),
+                "handles of applications the viewer can't use",
+                "{path}"
+            );
+        }
+    }
     test_db.drop_databases().await;
 }
 

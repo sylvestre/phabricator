@@ -2060,6 +2060,7 @@ Ported:
 5. **The visitors' advanced search** (`/differential/query/advanced/` without a query to edit): PHP's empty form, the visitor's query saved as PHP saves it.
 6. **`differential.changeset.search` with moz-phab's source control path `/`**: `getAbsoluteRepositoryPath()` trims it (`rtrim('/', '/')`), so the paths are those without one; other bases stay PHP's.
 7. **The raw diff of a diff without changesets** (`/D50?download=true`, `D52?id=940`): `DifferentialHunkQuery` throws "You must load hunks via changesets, with withChangesets()!", which Rust draws as PHP's unhandled exception page in Differential's chrome, before anything is stored.
+8. **Handles of applications the viewer can't use** (after an independent security review): for a viewer who can't use Projects or Diffusion, PHP's handle query loads nothing (`canViewerUseQueryApplication()`) and names every project or repository "Unknown Object", existing or not. Rust named restricted ones "Restricted ..." and sent missing ones to PHP (an existence oracle), and named visible ones in full. `tokens()` and `hovercard::load_handles()` now leave such requests to PHP (`check_handle_applications()`), as plain hovercards already did.
 
 After (release build of the branch, fresh copies, same order): visitors `--ajax` 2 → 0; visitors `--differential` 255 → 0; users `--ajax` 32 → 32 (D9124's view options); users `--differential` 1,952 → 25 (D9124's view options 12, the changesets of diffs without a revision 9, the census's own concurrent Conduit writes 4).
 

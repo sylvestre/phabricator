@@ -9648,6 +9648,9 @@ rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 6").
   hovercards naming hidden projects and repositories as PHP's restricted handles; the visitors'
   empty advanced search; `differential.changeset.search` with moz-phab's source control path `/`;
   the raw diff of a diff without changesets (PHP's unhandled exception page).
+- **Security review**: for a viewer who can't use Projects or Diffusion, tokens and handles of
+  projects and repositories are PHP's ("Unknown Object" whether they exist or not), closing an
+  existence oracle of the restricted handles and an older leak of visible names.
 - **Census** (fresh copies, same order): visitors `--ajax` 2 → 0, visitors `--differential`
   255 → 0, users `--ajax` 32 → 32 (D9124's view options), users `--differential` 1,952 → 25
   (D9124 12, changesets of diffs without a revision 9, the census's concurrent writes 4). Sites in

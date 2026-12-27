@@ -649,6 +649,30 @@ fn revision_card(
     ))
 }
 
+/// `canViewerUseQueryApplication()`: a handle of a project or repository
+/// whose application (Projects, Diffusion) the viewer can't use loads
+/// nothing in PHP, which names it "Unknown Object" whether it exists or
+/// not; Rust would name it, or say "Restricted". Such handles are PHP's.
+pub(crate) async fn check_handle_applications<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<(), PageError> {
+    for (kind, application) in [
+        (PhidType::PROJECT, "PhabricatorProjectApplication"),
+        (PhidType::REPOSITORY, "PhabricatorDiffusionApplication"),
+    ] {
+        if phids.iter().any(|phid| phid.phid_type() == kind)
+            && !harbormaster::can_use(state, viewer, application).await?
+        {
+            return Err(PageError::Fallback(
+                "handles of applications the viewer can't use",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The handles of authors and reviewers which render as PHP's links: users
 /// who can be reached and aren't away, and projects the viewer sees.
 pub(crate) async fn load_handles<S: WebState>(
@@ -656,6 +680,7 @@ pub(crate) async fn load_handles<S: WebState>(
     viewer: &WebUser,
     phids: &[Phid],
 ) -> Result<HashMap<Phid, Handle>, PageError> {
+    check_handle_applications(state, viewer, phids).await?;
     let database = state.database();
     let mut handles = HashMap::new();
     let (users, projects): (Vec<Phid>, Vec<Phid>) = phids

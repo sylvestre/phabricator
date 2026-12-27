@@ -15,7 +15,7 @@ use phab_core::{Config, hash};
 use phab_db::Database;
 use phab_db::testing::TestDatabase;
 use phab_web::{FALLBACK_HEADER, WebState};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 /// Five days after alice and bob were created.
@@ -169,7 +169,18 @@ async fn send(test_db: &TestDatabase, fields: &[(&str, &str)]) -> Response {
 }
 
 async fn send_to(test_db: &TestDatabase, path: &str, fields: &[(&str, &str)]) -> Response {
-    let config = config();
+    send_configured(test_db, path, fields, Map::new()).await
+}
+
+/// [`send_to()`] with `extra` configuration on top of the stack's.
+async fn send_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    fields: &[(&str, &str)],
+    extra: Map<String, Value>,
+) -> Response {
+    let mut config = config();
+    config.push_layer("extra", extra);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -330,6 +341,24 @@ async fn revision_cards_name_restricted_reviewer_projects() {
     );
     assert!(!answer.contains("Build Reviewers"), "{answer}");
     assert!(!answer.contains("build_reviewers"), "{answer}");
+    // A viewer who can't use Projects: PHP's handle query loads nothing,
+    // "Unknown Object" whether the project exists or not: PHP's card.
+    let mut projects_hidden = Map::new();
+    projects_hidden.insert(
+        "phabricator.application-settings".to_owned(),
+        json!({"PHID-APPS-PhabricatorProjectApplication": {"policy": {"view": "no-one"}}}),
+    );
+    let response = send_configured(
+        &test_db,
+        "/search/hovercard/",
+        &[("__ajax__", "1"), ("cards", &cards)],
+        projects_hidden,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "handles of applications the viewer can't use"
+    );
     assert!(
         answer.contains(r#"{"hovercardSpec":{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}}"#),
         "{answer}"

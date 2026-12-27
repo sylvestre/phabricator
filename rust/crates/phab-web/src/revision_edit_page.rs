@@ -81,6 +81,7 @@ pub(crate) async fn tokens<S: WebState>(
             .cloned()
             .collect()
     };
+    crate::hovercard::check_handle_applications(state, viewer, &phids).await?;
     let users = phab_auth::user::load_users_by_phid(database, &of_type(PhidType::USER)).await?;
     let user_phids: Vec<Phid> = users.iter().map(|user| user.phid.clone()).collect();
     if phab_auth::user::any_away(database, &user_phids, state.now()).await? == Some(true) {
