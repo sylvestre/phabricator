@@ -13408,3 +13408,191 @@ async fn policies_of_diffs_are_explained() {
     }
     test_db.drop_databases().await;
 }
+
+/// `/search/handle/` of commits and repositories (`wip/diffusion-tail-4`):
+/// their names, the Diffusion icon, an inactive repository's struck link;
+/// a hidden repository's and commit's "Restricted" handles (the lock, the
+/// disabled tag, a `span` rendered first) and a missing commit's "Unknown
+/// Object" handle, as PHP's handle query loads them.
+#[tokio::test]
+async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (3, 'PHID-REPO-bobs', 'Bob <b>', NULL, NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, '{BOB_PHID}', '{BOB_PHID}', \
+               'users', '/nowhere/3/'); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (3, 3, 'PHID-CMIT-bobs', 'aaaa2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'Hidden', 1035, NULL)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/search/handle/PHID-CMIT-one/",
+        &[
+            "<title>Handle: PHID-CMIT-one</title>",
+            r#"<tr class="alt"><td class="header">PHID Type</td><td class="wide">CMIT</td></tr><tr><td class="header">URI</td><td class="wide">/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c</td></tr>"#,
+            r#"<td class="header">Icon</td><td class="wide"><span class="visual-only phui-icon-view phui-font-fa fa-code" data-meta="0_1" aria-hidden="true"></span></td>"#,
+            r#"<td class="header">Object Name</td><td class="wide">R1:9f1c2e3d4b5a</td>"#,
+            r#"<td class="header">Full Name</td><td class="wide">R1:9f1c2e3d4b5a: One</td>"#,
+            r#"<a href="/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-code" data-meta="0_2" aria-hidden="true"></span>R1:9f1c2e3d4b5a: One</span></a>"#,
+            r#"<td class="header">Link</td><td class="wide"><a href="/R1:9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c" class="phui-handle">R1:9f1c2e3d4b5a: One</a></td>"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/search/handle/PHID-REPO-parity/",
+        &[
+            r#"<td class="header">URI</td><td class="wide">/diffusion/1/</td>"#,
+            r#"<td class="header">Name</td><td class="wide">R1</td>"#,
+            r#"<td class="header">Full Name</td><td class="wide">R1 Parity &lt;i&gt;</td>"#,
+            r#"<td class="header">Link</td><td class="wide"><a href="/diffusion/1/" class="phui-handle handle-status-closed">R1 Parity &lt;i&gt;</a></td>"#,
+            r#"<a href="/diffusion/1/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_0">Done</a>"#,
+        ],
+    )
+    .await;
+    for (path, name) in [
+        ("/search/handle/PHID-REPO-bobs/", "Restricted Repository"),
+        (
+            "/search/handle/PHID-CMIT-bobs/",
+            "Restricted Diffusion Commit",
+        ),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                r#"<td class="header">URI</td><td class="wide"></td>"#,
+                r#"<td class="header">Icon</td><td class="wide"><span class="visual-only phui-icon-view phui-font-fa fa-lock" data-meta="0_2" aria-hidden="true"></span></td>"#,
+                &format!(r#"<td class="header">Object Name</td><td class="wide">{name}</td>"#),
+                &format!(
+                    r#"<td class="header">Tag</td><td class="wide"><span class="phui-tag-view phui-tag-type-shade phui-tag-disabled phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-lock" data-meta="0_3" aria-hidden="true"></span>{name}</span></span></td>"#
+                ),
+                &format!(
+                    r#"<td class="header">Link</td><td class="wide"><span class="phui-handle"><span class="visual-only phui-icon-view phui-font-fa fa-lock lightgreytext" data-meta="0_0" aria-hidden="true"></span>{name}</span></td>"#
+                ),
+                r#"<a href="/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Done</a>"#,
+            ],
+        )
+        .await;
+    }
+    assert_page_contains(
+        &test_db,
+        "/search/handle/PHID-CMIT-missing/",
+        &[
+            r#"<td class="header">Icon</td><td class="wide"><span class="visual-only phui-icon-view phui-font-fa fa-code" data-meta="0_1" aria-hidden="true"></span></td>"#,
+            r#"<td class="header">Full Name</td><td class="wide">Unknown Object (Diffusion Commit)</td>"#,
+            r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-code" data-meta="0_2" aria-hidden="true"></span>Unknown Object (Diffusion Commit)</span></span>"#,
+            r#"<td class="header">Link</td><td class="wide"><span class="phui-handle">Unknown Object (Diffusion Commit)</span></td>"#,
+        ],
+    )
+    .await;
+    // The modern style of a hidden object and query strings stay PHP's.
+    for (path, cookie, reason) in [
+        (
+            "/search/handle/PHID-CMIT-bobs/",
+            ALICE_MODERN,
+            "handles of objects the viewer can't see",
+        ),
+        (
+            "/search/handle/PHID-CMIT-bobs/?x=1",
+            ALICE,
+            "query parameters",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(cookie)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// What a logged-out visitor of a public install gets of the policy
+/// dialogs and handles of commits and repositories (`wip/diffusion-tail-4`):
+/// PHP's login page for those they can't see (the policy exception, before
+/// the capability is read), PHP's 404 page for those which don't exist and
+/// for `diffusion.push` (repositories have no such capability), the
+/// handles they see, and "Restricted" handles for the others.
+#[tokio::test]
+async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 2; \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (2, 2, 'PHID-CMIT-open', 'aaaa2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'Open', 1035, NULL); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}', \
+               1, 1, 0)",
+        )
+        .await;
+    for path in [
+        "/policy/explain/PHID-CMIT-one/view/",
+        "/policy/explain/PHID-REPO-parity/edit/",
+        "/policy/explain/PHID-REPO-parity/diffusion.push/",
+    ] {
+        // Rust login on, as on the copies (`PHAB_RUST_LOGIN`).
+        let response = get_logged_out_with(&test_db, path, None, true).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+        assert!(!page.contains("Parity"), "{path}: {page}");
+    }
+    for path in [
+        "/policy/explain/PHID-CMIT-missing/view/",
+        "/policy/explain/PHID-REPO-missing/view/",
+        "/policy/explain/PHID-REPO-empty/diffusion.push/",
+        "/policy/explain/PHID-CMIT-open/edit2/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {reason:?}"
+        );
+        assert!(
+            text(response)
+                .await
+                .contains("<title>404 Not Found</title>")
+        );
+    }
+    for (path, expected) in [
+        ("/policy/explain/PHID-CMIT-open/view/", "Commits inherit"),
+        ("/search/handle/PHID-CMIT-open/", "R2:aaaa2e3d4b5a: Open"),
+        ("/search/handle/PHID-REPO-empty/", "R2 Empty"),
+        (
+            "/search/handle/PHID-CMIT-one/",
+            "Restricted Diffusion Commit",
+        ),
+        ("/search/handle/PHID-REPO-parity/", "Restricted Repository"),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains(expected), "{path}: {page}");
+        assert!(!page.contains("Parity"), "{path}: {page}");
+    }
+    test_db.drop_databases().await;
+}

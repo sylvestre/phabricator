@@ -444,6 +444,8 @@ check "handles go to Rust" "rust /search/handle/PHID-DREV-abc/" -b "$optin" "$si
 check "handles of files, diffs and Herald rules go to Rust" "rust /search/handle/PHID-HRUL-abc/" -b "$optin" "$site/search/handle/PHID-HRUL-abc/"
 check "handles of files go to Rust" "rust /search/handle/PHID-FILE-abc/" -b "$optin" "$site/search/handle/PHID-FILE-abc/"
 check "handles of diffs go to Rust" "rust /search/handle/PHID-DIFF-abc/" -b "$optin" "$site/search/handle/PHID-DIFF-abc/"
+check "handles of commits go to Rust" "rust /search/handle/PHID-CMIT-abc/" -b "$optin" "$site/search/handle/PHID-CMIT-abc/"
+check "handles of repositories go to Rust" "rust /search/handle/PHID-REPO-abc/" -b "$optin" "$site/search/handle/PHID-REPO-abc/"
 check "handles of other objects go to PHP" "php /search/handle/PHID-TASK-abc/ " -b "$optin" "$site/search/handle/PHID-TASK-abc/"
 check "the diff form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/differential/diff/create/"
 check "diff form posts Rust leaves are replayed with their body" "php /differential/diff/create/ x=fallback" -X POST -d 'x=fallback' -b "$optin" "$site/differential/diff/create/"

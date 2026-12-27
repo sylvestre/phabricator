@@ -635,3 +635,72 @@ async fn login_required_dialogs_of_users_only_pages() {
     }
     test_db.drop_databases().await;
 }
+
+/// `wip/diffusion-tail-4`: the policy dialogs of commits and repositories
+/// a visitor can't see are PHP's policy exception, its login page (the
+/// "Login Required" dialog of a workflow request), before the capability
+/// is read. `styles.rs` draws the pages (`visitors_get_the_policies_and_
+/// handles_of_commits_and_repositories`).
+#[tokio::test]
+async fn commits_and_repositories_of_visitors() {
+    const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
+    const SESSION: &str = "phsid=A/visitortoken";
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (1, 'PHID-REPO-open', 'Open', NULL, NULL, 'git', \
+               '{\"tracking-enabled\":\"active\"}', 1, 1, 'public', 'users', 'no-one', \
+               '/nowhere/1/'), \
+             (2, 'PHID-REPO-closed', 'Closed <secret>', NULL, NULL, 'git', \
+               '{\"tracking-enabled\":\"active\"}', 1, 1, 'users', 'users', 'no-one', \
+               '/nowhere/2/'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (1, 1, 'PHID-CMIT-open', 'aaaa2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'Open commit', 1035, NULL), \
+             (2, 2, 'PHID-CMIT-closed', 'bbbb2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'Secret commit', 1035, NULL)",
+        )
+        .await;
+    let body = |response: Response| async move {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    };
+    for path in [
+        "/policy/explain/PHID-CMIT-closed/view/",
+        "/policy/explain/PHID-REPO-closed/view/",
+        "/policy/explain/PHID-REPO-closed/diffusion.push/",
+    ] {
+        // The login page of a page load: PHP's here (this install lacks
+        // what Rust's login page draws; `styles.rs` draws it), not the
+        // policy dialog's own fallback.
+        for cookie in [None, Some(SESSION)] {
+            let response = get(&test_db, path, cookie).await;
+            assert_eq!(
+                fallback_reason(&response),
+                Some("logged out"),
+                "{path} {cookie:?}"
+            );
+        }
+        let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[]).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let dialog = body(response).await;
+        assert!(dialog.contains("Login Required"), "{path}: {dialog}");
+    }
+    // A private install: PHP's login page everywhere.
+    for path in [
+        "/policy/explain/PHID-CMIT-closed/view/",
+        "/search/handle/PHID-CMIT-open/",
+    ] {
+        let response = send(&test_db, false, Method::GET, path, None).await;
+        assert_eq!(fallback_reason(&response), Some("logged out"), "{path}");
+    }
+    test_db.drop_databases().await;
+}
