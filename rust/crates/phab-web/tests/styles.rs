@@ -11926,6 +11926,42 @@ async fn get_logged_out_with(
         .unwrap()
 }
 
+/// A logged-out visitor's post of the form fields `pairs` to `path`, on a
+/// public install, without any cookie (PHP makes the anonymous session).
+async fn post_logged_out(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+            ("policy.allow-public".to_owned(), serde_json::json!(true)),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
+        config,
+    });
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let request = Request::post(path)
+        .header(header::HOST, "phab-rust-1.tail153c3.ts.net")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+}
+
 /// On a public install the builtin forms' view policy is "public"
 /// (`getMostOpenPolicy()`): a stored copy restricted to users is no longer
 /// the builtin form, and the home menu's form item goes to PHP, which shows
@@ -12497,6 +12533,41 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
             )),
             "{path}: {page}"
         );
+    }
+    // The Ajax loads of changesets the visitor doesn't see (diff 20 is
+    // for users) or which don't exist, as PHP's revision pages post them:
+    // the same 404 page, in the request's metadata block.
+    for reference in ["999", "21", "21/22", "999/21"] {
+        let response = post_logged_out(
+            &test_db,
+            "/differential/changeset/",
+            &[
+                ("ref", reference),
+                ("__ajax__", "true"),
+                ("__metablock__", "3"),
+            ],
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{reference}: {reason:?}"
+        );
+        assert!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with("phsid=A%2F")),
+            "{reference}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{reference}: {page}"
+        );
+        assert!(page.contains("data-meta=\"3_"), "{reference}: {page}");
     }
     for (path, title) in [
         ("/herald/", "Query: Active"),

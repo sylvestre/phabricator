@@ -405,6 +405,20 @@ async fn feedback_is_sent_like_php() {
         taken(&recorded)[0].2,
         r#"{"comment_id":"7","feedback_type":"up","user_id":"11","user_name":"alice","acting_capacity":"author"}"#
     );
+    // As the feedback buttons' `JX.Request` posts it: the token in the
+    // header only, which `hasCSRF()` reads.
+    let request = Request::post("/reviewhelper/feedback/")
+        .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Phabricator-Csrf", token.as_str())
+        .body(Body::from("__ajax__=true&commentID=8&feedbackType=down"))
+        .unwrap();
+    let body = text(crate::send(&test_db, &ok, request).await).await;
+    assert_eq!(
+        body,
+        r#"for (;;);{"error":null,"payload":{"message":"Queued","status":"queued","extra":[]}}"#
+    );
+    assert_eq!(taken(&recorded).len(), 1);
 
     // PHP's web requests reset a URL its validator refuses (plain HTTP)
     // to the default: the service isn't configured, and nothing is sent.

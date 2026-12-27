@@ -253,17 +253,9 @@ impl WebUser {
     }
 
     /// [`Self::public_from_parts()`] of a request's method, URI and
-    /// headers, and the anonymous session [`anonymous_session()`] gave it.
-    pub(crate) async fn public_from<S: WebState>(
-        state: &S,
-        (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),
-        pending: Option<&PendingAnonymousSession>,
-    ) -> Result<Self, PageError> {
-        Self::public_from_with(state, (method, uri, headers), pending, false).await
-    }
-
-    /// [`Self::public_from()`] for a visitor's posts too: the answers
-    /// which don't depend on the method (the "Login Required" dialog).
+    /// headers, and the anonymous session [`anonymous_session()`] gave it,
+    /// for a visitor's posts too: the answers which don't depend on the
+    /// method (the "Login Required" dialog, the 404 of a public page).
     pub(crate) async fn public_posting_from<S: WebState>(
         state: &S,
         (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),
@@ -272,7 +264,8 @@ impl WebUser {
         Self::public_from_with(state, (method, uri, headers), pending, true).await
     }
 
-    /// [`Self::public_from()`], for a visitor's posts too when `posts`.
+    /// [`Self::public_posting_from()`], for a visitor's posts too only when
+    /// `posts`.
     async fn public_from_with<S: WebState>(
         state: &S,
         (method, uri, headers): (&Method, &axum::http::Uri, &HeaderMap),

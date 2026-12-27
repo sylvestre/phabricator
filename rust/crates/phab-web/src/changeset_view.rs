@@ -206,27 +206,20 @@ async fn view_request<S: WebState>(
         return Err(PageError::Fallback("logged out"));
     }
     let Some(reference) = request.str("ref") else {
-        return Err(if is_ajax {
-            PageError::Fallback("Ajax requests without a changeset")
-        } else {
-            PageError::NotFound
-        });
+        return Err(PageError::NotFound);
     };
     let (id, vs) = parse_reference(reference)?;
-    let (changeset, diff) = match load(state, &viewer, id).await {
-        Err(PageError::NotFound) if is_ajax => {
-            return Err(PageError::Fallback(
-                "Ajax requests for changesets not found",
-            ));
-        }
-        found => found?,
-    };
+    // PHP loads both changesets at once, then answers its 404 (the same
+    // page for an Ajax request, in its metadata block) when the viewer
+    // doesn't see the first, then the second, before anything else.
+    let (changeset, diff) = load(state, &viewer, id).await?;
+    if vs > 0 {
+        load(state, &viewer, vs).await?;
+    }
     if let Some(view) = request.nonempty_str("view") {
         if !phab_core::php::is_truthy_str(view) {
             return Err(PageError::Fallback("a view of \"0\""));
         }
-        // The changeset compared with is loaded first: PHP's 404 when the
-        // viewer doesn't see it.
         let versus = if vs > 0 {
             Some(load(state, &viewer, vs).await?)
         } else {
@@ -1731,14 +1724,18 @@ async fn inline_comments<S: WebState>(
 }
 
 /// The CSRF token of a post, and the metadata block the answer numbers
-/// its metadata in.
+/// its metadata in. PHP's controller checks no token; Rust leaves a post
+/// without a valid one to PHP, as it may save the view state. The token
+/// is `validateCSRF()`'s: the `__csrf__` parameter, or else the header
+/// `JX.Workflow` sends it in (browsers' changeset loads have no
+/// parameter).
 fn ajax_block<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<i64, PageError> {
     if request.is_post() {
-        let token = request.str("__csrf__").unwrap_or_default();
+        let token = crate::workflow::csrf_token(request);
         if !viewer.is_valid_csrf_token(token, state.now())? {
             return Err(PageError::Fallback("invalid CSRF tokens"));
         }
@@ -2013,14 +2010,7 @@ async fn comparison_sides<S: WebState>(
     let (left, left_diff, right) = if vs == -1 {
         (changeset, diff, None)
     } else {
-        let (vs_changeset, vs_diff) = match load(state, viewer, vs).await {
-            Err(PageError::NotFound) => {
-                return Err(PageError::Fallback(
-                    "Ajax requests for changesets not found",
-                ));
-            }
-            found => found?,
-        };
+        let (vs_changeset, vs_diff) = load(state, viewer, vs).await?;
         (vs_changeset, vs_diff, Some((changeset, diff)))
     };
     if !is_text(&left, true)

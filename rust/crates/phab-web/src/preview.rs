@@ -106,10 +106,13 @@ pub(crate) mod php {
         .await
     }
 
-    /// `GET` or `POST /differential/preview/`.
+    /// `GET` or `POST /differential/preview/`. PHP shows it only to users
+    /// (`PhabricatorMarkupPreviewController` isn't public): a logged-out
+    /// visitor gets the "Login Required" dialog of an Ajax request, the
+    /// login page of a page load.
     pub(crate) async fn markup<S: WebState>(
         State(state): State<Arc<S>>,
-        viewer: WebUser,
+        crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
         RawQuery(query): RawQuery,
         headers: HeaderMap,
         body: Bytes,

@@ -1,0 +1,215 @@
+[
+ {
+  "name": "web: differential tail 5: changeset Ajax of a changeset which doesn't exist",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "999999",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: changeset Ajax comparing with a changeset which doesn't exist",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1/999999",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: changeset Ajax comparing a missing changeset with D1's",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "999999/1",
+   "device": "1up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: changeset Ajax without a changeset",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a view option on a changeset which doesn't exist (nothing saved)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "999999",
+   "device": "2up",
+   "hide": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: Show Older of the secure revision D51, which alice can't see",
+  "path": "/transactions/showolder/PHID-DREV-paritysecure00/?quoteTargetID=UQ0_2&quoteRef=D51",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"951\",\"right\":\"951\",\"old\":\"\",\"new\":\"\"}"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: Show Older of a revision which doesn't exist",
+  "path": "/transactions/showolder/PHID-DREV-nosuchrevision000000/?quoteTargetID=UQ0_2&quoteRef=D1",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"1\",\"right\":\"1\",\"old\":\"\",\"new\":\"\"}"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a changeset of D1 as browsers load it (the CSRF token in the header only)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a changeset of D3, unified, as browsers load it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "3",
+   "device": "1up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a production changeset as browsers load it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: a comparison of two diffs as browsers load it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91139/91132",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: show context of D1's changeset as browsers ask it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "1",
+   "device": "2up",
+   "range": "0-0/1-1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: hide a changeset of D1 as browsers post it (view state saved)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "1",
+   "device": "2up",
+   "hide": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "web: differential tail 5: highlight a changeset of D3 as Python as browsers post it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "3",
+   "device": "2up",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ }
+]
