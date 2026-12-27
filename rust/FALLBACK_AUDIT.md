@@ -1971,6 +1971,39 @@ What stays PHP's, and why: `--system` is unchanged: jumps (`r <name>` searches r
 
 Checks (release build of the branch): full `parity-all.sh` on two fresh copies: writes 1770 / 55 / 0 (1825), web-writes 2834 / 126 / 0 (2960), verdicts == scenarios; page-compare on a fresh copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4, system-tail-3 19 / 8 / 0 (admin) and 24 / 3 / 0 (alice); public copy: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, system-tail-3-anonymous 54 / 8 / 0; every DIFFERENT is D9115's; the other lists as in `RUST_PORT_STATUS.md`. Workspace tests 2265 / 2265.
 
+## CSRF tokens of header-only requests, the rest of the handlers (`wip/csrf-tail`)
+
+From `rust-port` d5a387504d (`fabrique-20261226.10`), on fresh copies of the dump (`cebu-20261216.sql`), release builds. `wip/differential-tail-5` found that `JX.Workflow` and `JX.Request` send the CSRF token in the `X-Phabricator-Csrf` header only (`behavior-refresh-csrf.js` adds it to every Ajax request; only forms rendered by `phabricator_form()` carry `__csrf__` too), and fixed changesets, view options and Review Helper. About twenty other handlers still read `__csrf__` alone, or had their own copy of the header rule. The census can't show these fallbacks: `fallback-sweep.py` sends the token in the body.
+
+Each handler was checked against the JavaScript which calls it in PHP (`webroot/rsrc/js`):
+
+| Handler | Who sends it in PHP | Token in the body? | Before (header only, straight to Rust) |
+|---|---|---|---|
+| `/settings/adjust/` | `PHUIXFormationColumnView` (file tree visibility and width), `behavior-detect-timezone`, `behavior-search-typeahead` (scope): `JX.Request` | no | 421 "adjustments which aren't Ajax calls" |
+| `/harbormaster/log/render/<id>/` | `behavior-harbormaster-log`: `JX.Request` | no | 421 "invalid CSRF tokens" |
+| `/notification/clear/` (`GET`) | the panel's "Mark All Read" is a workflow link (a post, already Rust's); a `GET` with the header is `hasCSRF()` | no | 200: the dialog, where PHP clears |
+| `/flag/delete/<id>/` (`GET`) | the curtain's workflow link (a post, already Rust's) | no | 200: Rust's dialog, where PHP deletes |
+| `/services/{encoding,highlight,viewas}/`, `/policy/edit/` (project selection, custom policies), `/daemon/bulk/monitor/`, `/file/upload/` (dialog and multipart form), `/spaces/` forms, settings panels | dialogs and forms rendered by `phabricator_form()` | yes (and the header) | 421 "an invalid CSRF token" for a header-only post, which PHP accepts |
+| `/search/order/`, `/dashboard/adjust/`, icon sets, login forms, Diffusion's `lastmodified/` | `JX.Request` / forms | varies | already read the header, each with its own copy (`/dashboard/adjust/` without `empty()`, icon sets and saved query orders without `"0"`) |
+| `/rust-ui/preview`, `/D<id>/action` | Rust's own `phab.js` | always | not PHP endpoints: left as they are |
+
+Ported:
+
+1. **One reader of the token** (`workflow::csrf_token()`, and `csrf_token_of()` for multipart forms and repository requests): `__csrf__` from the post, else the query (`getStr()`), the header only when that is empty as `empty()` reads it (`""`, `"0"`), exactly `validateCSRF()`. Every handler which checks a token goes through it; the copies are gone. Nothing PHP checks is loosened: `__form__`, `__ajax__`, `__dialog__` and form-post requirements stay where they were.
+2. **`/settings/adjust/`**: real browsers' calls are Rust's; the file tree's settings (`nav-collapsed`, `filetree.width`, `PhabricatorInternalSetting`s, stored as posted) are now in Rust's editor, so toggling or resizing the file tree of a revision is Rust's end to end. The search scope (a select whose options are the main menu's scopes) stays PHP's.
+3. **`/harbormaster/log/render/`**: the log view's fragments as browsers load them.
+4. **`/notification/clear/`** decides as PHP: `hasCSRF()` with the header too; a valid token is PHP's clear (fallback), an invalid one gets the dialog (it went to PHP). **`/flag/delete/`**: a token in the header, as one in the field, leaves the link to PHP.
+5. **Show Older** (Transactions' controller, `require_application(DIFFERENTIAL)` before): only the Spaces roadblock of `willBeginExecution()` applies (Transactions can't be uninstalled); a viewer who can't use Differential gets PHP's 404, since `PhabricatorPHIDType::loadObjects()` filters the revision query of an application the viewer can't use (`executeOne()` finds nothing). Before: the application's policy exception.
+6. **`?reviewers=<username>`** on revision lists: PHP's reviewers field (`PhabricatorSearchDatasourceField`) keeps the text as given, and no component of `DifferentialReviewerFunctionDatasource` evaluates it (no `evaluateValues()`): PHP saves the query, shows an "Unknown Object (????)" token and finds no revision. Rust does the same; PHIDs of other types (packages) and functions (`none()`, `blocking()`) stay PHP's. A status name in the reviewers field is now an unknown token there, not a status token.
+
+After, the same header-only requests (`/tmp/claude-csrf-tail/probe.sh`, straight to Rust through the copy's proxy): `/settings/adjust/` 200 for the file tree and time zone keys (search scope: "settings Rust doesn't know"); `/harbormaster/log/render/1/` 200; `/services/encoding/` 200; `GET /notification/clear/` with a valid header 421 "clearing from a link", with an invalid one the dialog; without any token every one of them is still refused as before.
+
+What stays PHP's, and why: the search scope setting (options from the main menu's scopes); `GET` clears and flag deletions from a link with a token (PHP writes on a `GET`; Rust doesn't); reviewers' packages and functions; logged-out visitors' Harbormaster logs; login, MFA, OAuth and one-time tokens (unchanged: the login forms only share the token reader).
+
+Evidence: `parity/web-writes/csrf-tail-alice.json` (14 scenarios: header-only settings adjustments, log fragments, chooser posts, Mark All Read and flag links with and without a valid header, `?reviewers=`: 11 same, 3 left to PHP, 0 different), `parity/web-writes-public/csrf-tail-anonymous.json` (5 scenarios on a public copy: header-only chooser posts, a visitor's settings adjustment, a log fragment, `?reviewers=`: 4 same, 1 left to PHP). Tests: `settings_menus.rs` (`adjustments_read_the_token_of_the_header`), `harbormaster.rs` (header-only log posts), `notification_panel.rs` (`hasCSRF()` with the header), `mail_pages.rs` (flag links with a header token), `styles.rs` (Show Older without Differential, `?reviewers=alice` for a visitor), `workflow.rs` and `revision_queries.rs` unit tests; each fails without its fix.
+
+**Checks**: release build of the branch (`c1f85f6328`), `rust-port` d5a387504d unchanged: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825), web-writes 2861 / 129 / 0 (2990; the 14 new scenarios 11 / 3 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 (as at the tag; every DIFFERENT is D9115's). `web-writes-public/csrf-tail-anonymous` on a public copy 4 / 1 / 0. Workspace tests with MySQL 2271 passed / 0 failed (2268 at the tag, 3 new), nginx routing 503 ok / 0 non-ok (no route changed), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

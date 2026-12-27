@@ -9572,3 +9572,28 @@ checks). Details in `rust/FALLBACK_AUDIT.md` ("System's tail 3").
   projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 66 / 7,
   search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL
   2265 passed / 0 failed (2265 announced), nginx routing 501 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-27 (CSRF tokens of header-only requests, the rest of the handlers)
+
+Branch `wip/csrf-tail`, from `rust-port` d5a387504d (`fabrique-20261226.10`);
+rust/FALLBACK_AUDIT.md has the table ("CSRF tokens of header-only requests").
+
+- **Found**: `JX.Request` sends the CSRF token in the `X-Phabricator-Csrf` header only, and
+  several handlers still read `__csrf__` alone: every `/settings/adjust/` call a browser made (the
+  file tree's column, the time zone check) and every Harbormaster log fragment went to PHP; a
+  `GET /notification/clear/` or `/flag/delete/` link with the token in the header got Rust's
+  dialog where PHP writes. Five handlers had their own copy of the header rule, two of them
+  slightly off (`empty()`, `"0"`).
+- **Ported**: one token reader for every handler (`workflow::csrf_token()` / `csrf_token_of()`,
+  `validateCSRF()`'s order); the file tree's settings (`nav-collapsed`, `filetree.width`) in Rust's
+  preferences editor; `hasCSRF()` for Mark All Read links; Show Older's 404 (not Differential's
+  policy exception) for viewers who can't use Differential; `?reviewers=<username>` on revision
+  lists, kept as given as PHP does (unknown token, no results, the query saved).
+- **Left to PHP**: the search scope setting, `GET` clears and flag deletions carrying a token,
+  reviewers' packages and functions, visitors' Harbormaster logs; login, MFA, OAuth, one-time
+  tokens.
+- New: `parity/web-writes/csrf-tail-alice.json` (11 / 3 / 0),
+  `parity/web-writes-public/csrf-tail-anonymous.json` (4 / 1 / 0); tests in `settings_menus.rs`,
+  `harbormaster.rs`, `notification_panel.rs`, `mail_pages.rs`, `styles.rs`, `workflow.rs`,
+  `revision_queries.rs`.
+- **Checks**: release build of the branch (`c1f85f6328`), `rust-port` d5a387504d unchanged: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825), web-writes 2861 / 129 / 0 (2990; the 14 new scenarios 11 / 3 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 (as at the tag; every DIFFERENT is D9115's). `web-writes-public/csrf-tail-anonymous` on a public copy 4 / 1 / 0. Workspace tests with MySQL 2271 passed / 0 failed (2268 at the tag, 3 new), nginx routing 503 ok / 0 non-ok (no route changed), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
