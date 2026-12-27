@@ -854,7 +854,7 @@ async fn render_saved_of<S: WebState>(
     let page = phab_app_differential::search::saved_query_paged(
         &scope.request(),
         constraints,
-        saved.order.as_deref(),
+        Some(saved.query_order()),
         &search_page::PageCursor::paging(cursor, size),
     )
     .await
@@ -971,7 +971,7 @@ async fn saved_controls<S: WebState>(
                 ..
             } => {
                 let value = if name == "order" {
-                    saved.order.clone()
+                    saved.form_order()
                 } else {
                     saved.bucket.clone()
                 };
@@ -1056,7 +1056,7 @@ pub(crate) async fn render_advanced_saved<S: WebState>(
     key: &str,
 ) -> Result<Response, PageError> {
     ENGINE.check_saved(state, viewer, None).await?;
-    let saved = RevisionQuery::load_for_form(state, viewer, key).await?;
+    let saved = RevisionQuery::load(state, viewer, key).await?;
     let controls = saved_controls(state, viewer, &saved, false).await?;
     render_results(
         state,
@@ -1379,7 +1379,7 @@ impl QueryPanel {
             let page = phab_app_differential::search::saved_query_paged(
                 &scope.request(),
                 constraints,
-                saved.order.as_deref(),
+                Some(saved.query_order()),
                 &search_page::PageCursor::paging(None, size),
             )
             .await

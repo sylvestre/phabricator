@@ -949,6 +949,91 @@ async fn the_revision_list_renders_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// The revision queries alice's `GET`s of `/differential/` saved, as
+/// `<key> <parameters>` lines.
+async fn saved_revision_queries(test_db: &TestDatabase) -> Vec<String> {
+    rows(
+        test_db,
+        "SELECT CAST(CONCAT(queryKey, ' ', parameters) AS CHAR) AS line \
+         FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'DifferentialRevisionSearchEngine' ORDER BY id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    let page = |path: &'static str| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, path, Some(ALICE)).await;
+            let reason = response.headers().get(FALLBACK_HEADER).cloned();
+            assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+            text(response).await
+        }
+    };
+    let position = |page: &str, title: &str| {
+        page.find(title)
+            .unwrap_or_else(|| panic!("{title}: {page}"))
+    };
+    // `created` is an alias of `newest` (`getBuiltinOrderAliasMap()`):
+    // saved as given, run and shown as `newest`.
+    let created = page("/differential/?order=created").await;
+    assert!(
+        position(&created, "Bug 123 - Two") < position(&created, "One &lt;b&gt;"),
+        "{created}"
+    );
+    assert!(
+        created.contains(r#"<option selected="selected" value="newest">"#),
+        "{created}"
+    );
+    let saved = saved_revision_queries(&test_db).await;
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].contains(r#""order":"created","bucket":null}"#), "{saved:?}");
+    // An order no query has is the first builtin order; the select
+    // shows none.
+    let unknown = page("/differential/?order=nope").await;
+    assert!(
+        position(&unknown, "Bug 123 - Two") < position(&unknown, "One &lt;b&gt;"),
+        "{unknown}"
+    );
+    assert!(
+        !unknown.contains(r#"<option selected="selected" value="newest">"#),
+        "{unknown}"
+    );
+    // `limit` and a link's own parameters: no field reads them, so the
+    // query is saved without them (`?limit=` doesn't page either).
+    let oldest = page("/differential/?order=oldest&limit=1&utm_source=x").await;
+    assert!(
+        position(&oldest, "One &lt;b&gt;") < position(&oldest, "Bug 123 - Two"),
+        "{oldest}"
+    );
+    let saved = saved_revision_queries(&test_db).await;
+    assert_eq!(saved.len(), 3, "{saved:?}");
+    assert!(saved[2].contains(r#""order":"oldest","bucket":null}"#), "{saved:?}");
+    assert!(!saved[2].contains("limit") && !saved[2].contains("utm"), "{saved:?}");
+    // What the fields read and Rust doesn't run stays PHP's, before
+    // anything is written.
+    for (path, reason) in [
+        ("/differential/?order=relevance", "orders Rust doesn't run"),
+        (
+            "/differential/?modifiedStart=1700000000",
+            "search parameters Rust doesn't read",
+        ),
+        ("/differential/?ids%5B0%5D=1", "search parameters Rust doesn't read"),
+        ("/differential/?limit=1&__print__=1", "search parameters Rust doesn't read"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    assert_eq!(saved_revision_queries(&test_db).await.len(), 3);
+    test_db.drop_databases().await;
+}
+
 /// Once PHP composed bob's avatar, Rust computes the URI the cache lacks
 /// (on the people list) and caches it as PHP does (`fillUserCaches()`).
 async fn bob_avatar_is_cached(test_db: &TestDatabase) {
