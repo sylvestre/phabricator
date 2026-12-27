@@ -1,0 +1,114 @@
+[
+ {
+  "name": "visitor: differential tail 6: a public standalone changeset unified (nothing saved)",
+  "path": "/differential/changeset/?ref=91145&renderer=1up",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: a public standalone changeset with a language",
+  "path": "/differential/changeset/?ref=91145&highlight=python",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: a public standalone changeset in a forced encoding",
+  "path": "/differential/changeset/?ref=91145&encoding=ISO-8859-1",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: a public standalone changeset hidden",
+  "path": "/differential/changeset/?ref=91146&hidden=1",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: a public standalone changeset with whitespace and large (ignored)",
+  "path": "/differential/changeset/?ref=91146&whitespace=ignore-all&large=true",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: a public standalone comparison unified",
+  "path": "/differential/changeset/?ref=91139/91132&renderer=1up",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: the advanced search of revisions (its empty query saved)",
+  "path": "/differential/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: revisions of a repository visitors can't see",
+  "path": "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-tk2tekowvewl4wfqh24m",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: revisions by ?order=created",
+  "path": "/differential/?order=created",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: revisions with ?limit=10",
+  "path": "/differential/?limit=10",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydifftail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: differential tail 6: the hovercard of D9112, whose reviewer project visitors can't see",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DREV-hscfqol4k5fdjgiy6sel/": {
+     "objectPHID": "PHID-DREV-hscfqol4k5fdjgiy6sel"
+    }
+   },
+   "__form__": null,
+   "__csrf__": null
+  },
+  "cookies": "phsid=A/paritydifftail6visitor"
+ },
+ {
+  "name": "visitor: differential tail 6: the hovercard of D9125, whose reviewer project visitors can't see",
+  "path": "/search/hovercard/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "cards": {
+    "PHID-DREV-lrfbznmozdi7nxtzlgmb/": {
+     "objectPHID": "PHID-DREV-lrfbznmozdi7nxtzlgmb"
+    }
+   },
+   "__form__": null,
+   "__csrf__": null
+  },
+  "cookies": "phsid=A/paritydifftail6visitor"
+ }
+]

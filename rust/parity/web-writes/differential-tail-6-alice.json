@@ -1,0 +1,104 @@
+[
+ {
+  "name": "web: differential tail 6: the standalone changeset unified (the renderer saved on a GET)",
+  "path": "/differential/changeset/?ref=2&renderer=1up",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset with a language (saved)",
+  "path": "/differential/changeset/?ref=2&highlight=python",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset in a forced encoding (saved, the hunks read again)",
+  "path": "/differential/changeset/?ref=2&encoding=ISO-8859-1",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset hidden (saved)",
+  "path": "/differential/changeset/?ref=2&hidden=1",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset with the source engine (saved, the builtin rendering)",
+  "path": "/differential/changeset/?ref=91145&engine=source",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset with a repeated renderer (the last one saved)",
+  "path": "/differential/changeset/?ref=91146&renderer=2up&renderer=1up",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset with whitespace (ignored)",
+  "path": "/differential/changeset/?ref=2&whitespace=ignore-all",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the standalone changeset with large (ignored)",
+  "path": "/differential/changeset/?ref=3&large=true",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: a standalone comparison unified (the comparison's state saved)",
+  "path": "/differential/changeset/?ref=91139/91132&renderer=1up",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: a standalone comparison with whitespace (ignored)",
+  "path": "/differential/changeset/?ref=91156/91148&whitespace=ignore-all",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: a standalone comparison in a forced encoding (left to PHP)",
+  "path": "/differential/changeset/?ref=91139/91132&encoding=ISO-8859-1",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: revisions by ?order=created (an alias of newest)",
+  "path": "/differential/?order=created",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: revisions by ?order=order-modified (an alias of updated)",
+  "path": "/differential/?order=order-modified",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: revisions by an unknown order (newest)",
+  "path": "/differential/?order=nope",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: revisions with ?limit=10 (no field reads it)",
+  "path": "/differential/?limit=10",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: open revisions oldest first with a link's parameter",
+  "path": "/differential/?statuses=open()&order=oldest&utm_source=x",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: revisions by relevance (left to PHP)",
+  "path": "/differential/?order=relevance",
+  "method": "GET",
+  "fields": {}
+ }
+]

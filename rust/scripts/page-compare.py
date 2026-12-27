@@ -1697,6 +1697,41 @@ DIFFERENTIAL_TAIL_4_PAGES = [
     # "Similar": the other open revisions affecting the same files.
     "/D2", "/D3", "/D4", "/D5", "/D6", "/D7", "/D52", "/D53", "/D54", "/D9101?id=9102",
 ]
+# `wip/differential-tail-6`: standalone changesets and comparisons with
+# the view state changes PHP saves on a `GET` (renderer, language, forced
+# encoding, hiding) and the parameters it ignores (`whitespace`,
+# `large`), and revision lists by order aliases, unknown orders and
+# `?limit=`: `--viewer-pages differential-tail-6 <phsid>`, as alice and
+# admin, last (the pages save view states and queries).
+DIFFERENTIAL_TAIL_6_PAGES = [
+    "/differential/changeset/?ref=2&whitespace=ignore-all",
+    "/differential/changeset/?ref=3&large=true",
+    "/differential/changeset/?ref=91146&renderer=1up",
+    "/differential/changeset/?ref=91146&highlight=python",
+    "/differential/changeset/?ref=91145&encoding=ISO-8859-1",
+    "/differential/changeset/?ref=91145&hidden=1",
+    "/differential/changeset/?ref=91139/91132&renderer=1up",
+    "/differential/changeset/?ref=91156/91148&whitespace=ignore-all",
+    "/differential/?order=created", "/differential/?order=order-modified",
+    "/differential/?order=nope", "/differential/?limit=10",
+    "/differential/?statuses=open()&order=oldest&utm_source=x",
+]
+# The same for a logged-out visitor of a public install (nothing saved
+# but the queries), with the advanced search and the tokens of the
+# repositories visitors can't see. After `seed-public-install.sh`:
+# `--viewer-pages differential-tail-6-anonymous`.
+DIFFERENTIAL_TAIL_6_VISITOR_PAGES = [
+    "/differential/changeset/?ref=91145&renderer=1up",
+    "/differential/changeset/?ref=91145&highlight=python",
+    "/differential/changeset/?ref=91145&encoding=ISO-8859-1",
+    "/differential/changeset/?ref=91146&hidden=1",
+    "/differential/changeset/?ref=91146&whitespace=ignore-all&large=true",
+    "/differential/changeset/?ref=91139/91132&renderer=1up",
+    "/differential/query/advanced/",
+    "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-tk2tekowvewl4wfqh24m",
+    "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-wsjgxglylx2klxfvabgk",
+    "/differential/?order=created", "/differential/?limit=10",
+]
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
 # file hidden from all but its author), the notifications of a subscriber
@@ -2267,6 +2302,11 @@ VIEWER_PAGES = {
     # Not a viewer: merge conflict statuses, after
     # `seed-differential-tail-4.py`, as alice and admin.
     "differential-tail-4": DIFFERENTIAL_TAIL_4_PAGES,
+    # Not a viewer: standalone changesets with view state changes and
+    # revision lists by order, as alice and admin, last.
+    "differential-tail-6": DIFFERENTIAL_TAIL_6_PAGES,
+    # The pages of `wip/differential-tail-6` for a logged-out visitor.
+    "differential-tail-6-anonymous": DIFFERENTIAL_TAIL_6_VISITOR_PAGES,
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,
