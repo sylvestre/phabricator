@@ -9415,3 +9415,46 @@ the tables.
   policy gets PHP's error); project corpora on a fresh copy writes 111 / 9 / 0, web-writes
   131 / 1 / 0. `logged-out-6-anonymous` 231 / 124 / 0 is also what `rust-port` d5cf2a7cf6 gives
   on a fresh public copy (the same pages PHP's): copy state, not the branch.
+
+## 2026-12-26 (Logged-out visitors of public installs, seventh pass)
+
+Branch `wip/logged-out-7`, from `rust-port` 942b48dea2 (unmoved at the checks). Details in
+`rust/FALLBACK_AUDIT.md` ("Logged-out visitors of public installs, seventh pass").
+
+- **Users-only controllers**: `UsersOnly` (the login page of a `GET` with Rust login on, the
+  "Login Required" dialog of Ajax and workflow requests, before anything is loaded) on people's
+  administration dialogs and forms, Herald's rule forms, disable dialogs, test console and webhook
+  forms, project and favorites menu items, Harbormaster's plan and step forms and build commands,
+  edit engines' form pages, revision and diff forms, comment previews, subscriptions and mute,
+  notification lists, menu and clear, settings panels, adjust and time zone.
+- **Visitors' 404s** (`ShownToVisitors`) of revisions, files (`/F`, `/file/view/`, `/file/info/`),
+  Herald rules, build plans and steps which don't exist.
+- **nginx** routes only `[1-9][0-9]*` IDs (as PHP's routes) for revisions, people, projects and
+  project menus.
+- **File policy dialogs** use the file pages' visibility (diffs, repositories, projects, build logs
+  too), for users and visitors; files a visitor can't see get PHP's policy exception.
+- **What stays PHP's**: changesets a visitor can't see, `/differential/preview/`, view state
+  changes and query parameters, the home menu (a public controller) and portals, policy dialogs of
+  commits and repositories a visitor can't see, handles of other objects, Diffusion
+  (`wip/diffusion-tail-3`), `/tag/<missing slug>` and `/p/<missing user>` (as for users), visitors
+  without a session, form posts without Ajax, the modern style.
+- **Census** (anonymous visitor, every mode, fresh public copies): 5,487 → 1,320 requests to PHP
+  (people 1,771 → 54, search 2,083 → 250, differential 421 → 285, dashboards 185 → 87, Herald
+  135 → 2, projects 77 → 1, pages 56 → 21, Harbormaster 56 → 23, transactions 55 → 20).
+- New: `parity/web-writes-public/logged-out-7-anonymous.json` (55 / 2 / 0), page-compare list
+  `logged-out-7-anonymous` (29 / 0 / 0); tests `anonymous.rs`
+  `login_required_dialogs_of_users_only_pages`, `logged_out_visitors` (file dialogs), `styles.rs`
+  `logged_out_visitors_get_404s_of_missing_objects_and_login_pages`; nginx routing checks.
+- **Checks** (release build of the branch): `parity-all.sh` on two fresh copies (fab65, fab66):
+  writes 1768 / 57 / 0 (1825), web-writes 2827 / 125 / 0 (2952), verdicts == scenarios.
+  page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0; on a
+  fresh public fab68 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  logged-out-6-anonymous 340 / 15 / 0 (232 / 123 / 0 before), logged-out-7-anonymous
+  29 / 0 / 0, people-tail 13 / 0 / 0 (5 / 8 / 0), transactions-tail-2 48 / 19 / 0 (35 / 32 / 0),
+  projects-tail-2-anonymous 26 / 0 / 0, search-tail-3-anonymous 27 / 1 / 0,
+  system-tail-2-anonymous 92 / 7 / 0, system-tail-anonymous 37 / 12 / 0, diffusion-files
+  132 / 22 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT
+  (diffusion-tail-2 6 / 1, logged-out-7 55 / 2, projects-tail-3 33 / 5, raw-files 12 / 1,
+  search-queries 7 / 2, search-tail-3 65 / 8, search-tail 21 / 0, system-tail 31 / 0,
+  transactions-tail 16 / 0). Workspace tests with MySQL 2259 passed / 0 failed (2259 announced),
+  nginx routing 494 ok / 0 non-ok, fmt and clippy clean.

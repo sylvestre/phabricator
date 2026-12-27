@@ -1865,6 +1865,8 @@ What stays PHP's, and why: changeset Ajax of changesets a visitor can't see and 
 
 Evidence: `parity/web-writes-public/logged-out-7-anonymous.json` (57 scenarios on a public copy: the workflow requests of the converted routes, the notification panel, a comment preview, the Log In post, the no-session and non-Ajax posts, the login pages and 404s: 55 same, 2 left to PHP, 0 different). Tests: `anonymous.rs` `login_required_dialogs_of_users_only_pages` and `logged_out_visitors` (file dialogs), `styles.rs` `logged_out_visitors_get_404s_of_missing_objects_and_login_pages`; `test-nginx-routing.sh` checks the IDs PHP doesn't route.
 
+Checks (release build of the branch): `parity-all.sh` on two fresh copies writes 1768 / 57 / 0, web-writes 2827 / 125 / 0, verdicts == scenarios; page-compare alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 and the visitors' lists above; every `web-writes-public` corpus without DIFFERENT; workspace tests 2259 / 0 (2259 announced), nginx routing 494 ok / 0 non-ok, fmt and clippy clean. Details in RUST_PORT_STATUS.md.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
