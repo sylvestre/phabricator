@@ -300,6 +300,55 @@ async fn hovercards_are_php_answers() {
     assert_eq!(fallback_reason(&response), "viewers with another language");
 }
 
+/// A reviewer project the viewer can't see: its policy-filtered handle
+/// ("Restricted Project", a span with the lock icon, as PHP's
+/// `renderHovercardLink()` of a handle without URI), not a fallback; a
+/// project which doesn't exist stays PHP's.
+#[tokio::test]
+async fn revision_cards_name_restricted_reviewer_projects() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_project`.project SET viewPolicy = 'no-one' \
+             WHERE phid = 'PHID-PROJ-fw4ppopw3mj73juscyek'",
+        )
+        .await;
+    let cards = format!(r#"[{{"objectPHID":"{D1_PHID}"}}]"#);
+    let answer = text(send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await).await;
+    assert!(
+        answer.contains(concat!(
+            r#"\u003ca href=\"\/p\/bob\/\" class=\"phui-handle phui-link-person\" "#,
+            r#"data-sigil=\"hovercard\" data-meta=\"0_0\"\u003ebob\u003c\/a\u003e, "#,
+            r#"\u003cspan class=\"phui-handle\" data-sigil=\"hovercard\" data-meta=\"0_1\"\u003e"#,
+            r#"\u003cspan class=\"visual-only phui-icon-view phui-font-fa fa-lock lightgreytext\" "#,
+            r#"data-meta=\"0_2\" aria-hidden=\"true\"\u003e\u003c\/span\u003eRestricted Project"#,
+            r#"\u003c\/span\u003e"#,
+        )),
+        "{answer}"
+    );
+    assert!(!answer.contains("Build Reviewers"), "{answer}");
+    assert!(!answer.contains("build_reviewers"), "{answer}");
+    assert!(
+        answer.contains(
+            r#"{"hovercardSpec":{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}}"#
+        ),
+        "{answer}"
+    );
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_project`.project \
+             WHERE phid = 'PHID-PROJ-fw4ppopw3mj73juscyek'",
+        )
+        .await;
+    let response = send(&test_db, &[("__ajax__", "1"), ("cards", &cards)]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "authors and reviewers which aren't users or projects"
+    );
+}
+
 /// Cards PHP draws from handles alone, and users marked as not seeing the
 /// object of the card's context.
 #[tokio::test]
