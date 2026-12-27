@@ -1116,10 +1116,29 @@ pub(crate) async fn render<S: WebState>(
     let database = state.database();
     let config = state.config();
     let user = &viewer.user;
-    let (Some(view_policy), Some(_)) = (
-        policy_name(&revision.view_policy),
-        policy_name(&revision.edit_policy),
-    ) else {
+    let view_policy = match policy_name(&revision.view_policy) {
+        Some((icon, name)) => Some((icon.to_owned(), name.to_owned())),
+        // A single user's policy (`TYPE_USER`): the user's handle's full
+        // name, "username (Real Name)", and `fa-user`.
+        None if Phid::new(revision.view_policy.as_str()).phid_type() == PhidType::USER => {
+            phab_auth::user::load_users_by_phid(
+                database,
+                &[Phid::new(revision.view_policy.as_str())],
+            )
+            .await?
+            .pop()
+            .map(|user| {
+                let name = if user.real_name.is_empty() {
+                    user.user_name
+                } else {
+                    format!("{} ({})", user.user_name, user.real_name)
+                };
+                ("fa-user".to_owned(), name)
+            })
+        }
+        None => None,
+    };
+    let (Some(view_policy), Some(_)) = (view_policy, policy_name(&revision.edit_policy)) else {
         return Err(PageError::Fallback(
             "policies other than global and custom ones",
         ));
@@ -1989,8 +2008,8 @@ pub(crate) async fn render<S: WebState>(
             }),
             policy: Some((
                 revision.phid.as_str().to_owned(),
-                view_policy.0.to_owned(),
-                view_policy.1.to_owned(),
+                view_policy.0.clone(),
+                view_policy.1.clone(),
             )),
             // `buildHeader()`: a revision which doesn't broadcast yet is
             // tagged as a draft too.

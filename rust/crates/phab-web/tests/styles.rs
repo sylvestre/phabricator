@@ -3395,6 +3395,33 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
          notified until the revision is submitted for review."
     ));
     assert!(!page.contains("&quot;accept&quot;"));
+    // A single user's view policy: the user's full name and icon.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET viewPolicy = '{ALICE_PHID}'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-user bluegrey""#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-DREV-two/view/" data-sigil="workflow">alice (Alice Liddell)</a>"#,
+        ],
+    )
+    .await;
+    // A user who doesn't exist (PHP's "Unknown Object" handle) is PHP's.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision \
+             SET viewPolicy = 'PHID-USER-nobody', authorPHID = '{ALICE_PHID}'"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policies other than global and custom ones"
+    );
     test_db.drop_databases().await;
 }
 
