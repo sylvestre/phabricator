@@ -766,6 +766,18 @@ async fn scripts(fixture: &Fixture) {
         "/diffusion/GIT/lastmodified/master/?paths=%5B%22README%22%2C%22dir%2Fa.txt%22%5D&__ajax__=1",
     )
     .await;
+    // PHP loads the repository before it reads `paths`: a missing or hidden
+    // one is its 404 or policy error whatever the paths say.
+    check_eq!(
+        get(
+            fixture,
+            "/diffusion/NOPE/lastmodified/master/?paths=nope&__ajax__=1",
+            ALICE
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
     let commit = format!("<a href=\"/rGIT{C2}\">rGIT{}</a>", &C2[..12]);
     check_eq!(modified["README"]["commit"], json!(commit));
     check_eq!(modified["dir/a.txt"]["commit"], json!(commit));

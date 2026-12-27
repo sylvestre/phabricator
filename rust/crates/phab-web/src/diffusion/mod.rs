@@ -1225,11 +1225,13 @@ async fn dispatch<S: WebState>(
             {
                 return Err(PageError::Fallback("a request with an invalid CSRF token"));
             }
-            let paths = ajax::parse_paths(paths.as_deref())?;
+            // PHP loads the repository before it reads `paths`: a missing or
+            // hidden one is its 404 or policy error whatever the paths are.
             let context = match load(blob).await {
                 Ok(context) => context,
                 Err(response) => return Ok(*response),
             };
+            let paths = ajax::parse_paths(paths.as_deref())?;
             return ajax::last_modified(&*state, &context, &paths).await;
         }
         "blame" | "pathtree" => {
