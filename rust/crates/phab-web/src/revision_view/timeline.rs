@@ -1366,7 +1366,14 @@ async fn policy_filtered_mentions<S: WebState>(
         hidden.extend(existing.into_iter().filter(|phid| !visible.contains(phid)));
     }
     let panels = of_type(PhidType::new(*b"DSHP"));
-    if !panels.is_empty() {
+    // A viewer who can't use Dashboards gets every panel policy-filtered
+    // (`canViewerUseQueryApplication()` in `loadObjects()`), existing or
+    // not: the mention is hidden.
+    if !panels.is_empty()
+        && !crate::harbormaster::can_use(state, viewer, "PhabricatorDashboardApplication").await?
+    {
+        hidden.extend(panels.iter().cloned());
+    } else if !panels.is_empty() {
         let found = phab_app_dashboard::storage::load_panels(database, &panels).await?;
         let existing: Vec<Phid> = found.iter().map(|panel| panel.phid.clone()).collect();
         let visible: HashSet<Phid> = phab_app_dashboard::storage::visible(

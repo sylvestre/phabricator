@@ -857,7 +857,11 @@ pub(crate) async fn load_handles<S: WebState>(
         .filter(|phid| phid.phid_type() == PhidType::new(*b"DSHP"))
         .cloned()
         .collect();
-    if !panel_phids.is_empty() {
+    // `loadObjects()` filters every panel of a viewer who can't use
+    // Dashboards (`canViewerUseQueryApplication()`): no handle.
+    if !panel_phids.is_empty()
+        && crate::harbormaster::can_use(state, viewer, "PhabricatorDashboardApplication").await?
+    {
         let found = phab_app_dashboard::storage::load_panels(database, &panel_phids).await?;
         for panel in phab_app_dashboard::storage::visible(
             database,

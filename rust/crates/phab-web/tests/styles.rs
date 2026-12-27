@@ -3052,6 +3052,16 @@ async fn the_revision_page_shows_mentions_by_panels_and_hides_filtered_ones() {
     let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
     assert!(page.contains(">W83 Secret</a>."), "{page}");
     assert!(page.contains(">D3: Three</a>."), "{page}");
+    // A viewer who can't use Dashboards gets every panel policy filtered
+    // (`canViewerUseQueryApplication()`): PHP hides their mentions.
+    let dashboards_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDashboardApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let page = text(get_configured(&test_db, "/D2", Some(ALICE), &dashboards_hidden).await).await;
+    assert!(!page.contains("/W8"), "{page}");
+    assert!(page.contains(">D3: Three</a>."), "{page}");
+    assert_eq!(page.matches(" mentioned this in ").count(), 1, "{page}");
 
     test_db.drop_databases().await;
 }
