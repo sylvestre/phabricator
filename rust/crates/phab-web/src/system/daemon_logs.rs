@@ -659,10 +659,8 @@ pub(crate) async fn bulk_monitor<S: WebState>(
     job.job_name()?;
     let is_form_post =
         request.is_post() && request.exists("__form__") && !request.exists("__hisec__");
-    if is_form_post {
-        if !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
-            return Err(PageError::Fallback("an invalid CSRF token"));
-        }
+    if is_form_post && !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
+        return Err(PageError::Fallback("an invalid CSRF token"));
     }
     if request.nonempty_str("done").is_some_and(|done| done != "0") && is_form_post {
         return Ok(crate::diffusion::redirect(state.config(), &job.done_uri()?));

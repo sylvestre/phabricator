@@ -12427,6 +12427,15 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
             .any(|query| query.contains(r#""reviewerPHIDs":["alice"]"#)),
         "{queries:?}"
     );
+    // The text is escaped where the token shows it.
+    let response = get_logged_out(&test_db, "/differential/?reviewers=%3Cb%3E%22", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(r#"name="reviewerPHIDs[]" value="&lt;b&gt;&quot;" />"#),
+        "{page}"
+    );
+    assert!(!page.contains("<b>\""), "{page}");
     // Other PHIDs and functions in the reviewers' field stay PHP's.
     for path in [
         "/differential/?reviewers=PHID-OPKG-nosuchpackage",
@@ -12435,7 +12444,7 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
-    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 2);
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 3);
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.

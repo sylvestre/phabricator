@@ -447,7 +447,7 @@ async fn select_project<S: WebState>(
     if !(request.is_post() && request.exists("__form__") && !request.exists("__hisec__")) {
         return Err(unsupported);
     }
-    if !crate::workflow::has_valid_csrf(state, viewer, &request)? {
+    if !crate::workflow::has_valid_csrf(state, viewer, request)? {
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     if state.config().is_read_only() {

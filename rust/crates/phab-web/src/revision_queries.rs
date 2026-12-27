@@ -398,9 +398,9 @@ impl RevisionQuery {
         let phids: Vec<String> = values
             .iter()
             .filter(|token| {
-                !is_function_token(token)
-                    && !(statuses && STATUSES.contains(&token.as_str()))
-                    && !unknown(token)
+                !(is_function_token(token)
+                    || unknown(token)
+                    || (statuses && STATUSES.contains(&token.as_str())))
             })
             .cloned()
             .collect();
