@@ -277,6 +277,12 @@ impl Choices {
     }
 }
 
+/// `getDefaultIconKey()` and `getDefaultColorKey()`: the icon and the
+/// color of a new project, if the configuration marks them.
+pub fn default_icon_and_color(config: &phab_core::Config) -> (Option<String>, Option<String>) {
+    IconSet::load(config).default_keys()
+}
+
 /// An icon of `PhabricatorProjectIconSet::newIcons()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetIcon {

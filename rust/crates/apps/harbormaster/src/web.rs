@@ -931,6 +931,9 @@ pub enum TransactionTable {
     Application,
     /// `PhabricatorUserTransaction`, whose rows have the same columns.
     User,
+    /// `PhabricatorEditEngineConfigurationTransaction`, whose rows have the
+    /// same columns.
+    EditEngineConfig,
 }
 
 impl TransactionTable {
@@ -951,6 +954,7 @@ impl TransactionTable {
             Self::Project => ("project", "project_transaction"),
             Self::Application => ("application", "application_applicationtransaction"),
             Self::User => ("user", "user_transaction"),
+            Self::EditEngineConfig => ("search", "search_editengineconfigurationtransaction"),
         }
     }
 }

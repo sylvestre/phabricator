@@ -1628,6 +1628,18 @@ pub(crate) async fn manage<S: WebState>(
     engine: &Engine<'_>,
     crumb_actions: Vec<CrumbAction>,
 ) -> Result<Response, PageError> {
+    manage_with(state, viewer, headers, engine, (crumb_actions, Vec::new())).await
+}
+
+/// [`manage()`], with the controller's navigation items
+/// (`setNavigationItems()`) after the engine's.
+pub(crate) async fn manage_with<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    engine: &Engine<'_>,
+    (crumb_actions, navigation): (Vec<CrumbAction>, Vec<ListItem>),
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, engine.application.class)
         .await?;
@@ -1670,6 +1682,7 @@ pub(crate) async fn manage<S: WebState>(
             item.view.classes.push("phui-list-item-selected".to_owned());
         }
     }
+    items.extend(navigation.iter().cloned());
     let mut application_menu = Vec::new();
     if engine.menu_crumb_actions && !crumb_actions.is_empty() {
         application_menu.push(ListItem::label("Create"));
@@ -1678,6 +1691,7 @@ pub(crate) async fn manage<S: WebState>(
         }
     }
     application_menu.extend(engine.frame_navigation(&frame, None));
+    application_menu.extend(navigation);
     let application = engine.application;
     // `buildApplicationCrumbs()` of the delegating controller: the
     // application's, then the engine's parents (Diffusion's "Commits").

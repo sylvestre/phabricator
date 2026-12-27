@@ -58,6 +58,9 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{harbormaster, system, web_edit, workflow};
 
+mod view;
+pub(crate) use view::view;
+
 /// `PhabricatorEditEngineConfigurationEditEngine::ENGINECONST`.
 const CONFIG_ENGINE: &str = "transactions.editengine.config";
 /// The request parts the routes read.
@@ -1250,8 +1253,14 @@ pub(crate) async fn defaults<S: WebState>(
     let engine = engine(state, &viewer, &engine_key).await?;
     let form = load_form(state, &viewer, (engine, &key), true).await?;
     let request = LoginRequest::new(method, uri, headers, &body);
-    if !request.is_post() || workflow::is_workflow(&request) {
+    if workflow::is_workflow(&request) {
         return Err(PageError::Fallback("the fields of the engine"));
+    }
+    if !request.is_post() {
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("the fields of the engine"));
+        }
+        return view::defaults_page(state, &viewer, request.headers(), (engine, &form, &key)).await;
     }
     if !request.exists("__form__") {
         // PHP shows the form.
@@ -1491,9 +1500,25 @@ async fn editable_form<S: WebState>(
 ) -> Result<Form, PageError> {
     // `edit/0/` creates, as `if ($id)` reads it.
     let Some(id) = id.filter(|id| *id != "0") else {
-        // `requireCreateCapability()`: the application's edit policy.
+        // `requireCreateCapability()`: the application's edit policy, whose
+        // exception names no object (`getCreateNewObjectPolicy()`).
         if !can_edit(state, viewer, engine).await? {
-            return Err(PageError::PolicyDenied);
+            let config = state.config();
+            let policy = phab_policy::ApplicationPolicies::from_config(config)
+                .policy(
+                    engine.application,
+                    phab_policy::Capability::EDIT,
+                    config.allow_public(),
+                )
+                .to_owned();
+            return Err(crate::error_pages::edit_rejection(
+                state,
+                viewer,
+                ("Unknown Object (????)", &policy),
+                &[],
+                controller(engine),
+            )
+            .await);
         }
         return Ok(Form::new(state.config(), engine));
     };
@@ -1520,30 +1545,42 @@ async fn editable_form<S: WebState>(
     load_form(state, viewer, (engine, &form.identifier()), true).await
 }
 
-/// The form of the forms (`PhabricatorEditEngineConfigurationEditEngine`):
-/// a new form of `engine`, or the stored form `id`.
-async fn edit_page<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    (engine_key, id): (&str, Option<&str>),
-    (method, uri, headers, body): Parts,
-) -> Result<Response, PageError> {
-    let engine = engine(state, viewer, engine_key).await?;
-    let form = editable_form(state, viewer, engine, id).await?;
-    // The forms of this engine's own forms.
+/// Whether forms of the form engine itself are stored: its forms are
+/// then PHP's (the builtin one is Rust's).
+async fn has_forms_of_forms<S: WebState>(state: &S) -> Result<bool, PageError> {
     let database = state.database();
     let sql = format!(
         "SELECT id FROM {} WHERE engineKey = ? LIMIT 1",
         database.table("search", "search_editengineconfiguration")
     );
-    if phab_db::sqlx::query(&sql)
+    Ok(phab_db::sqlx::query(&sql)
         .bind(CONFIG_ENGINE)
         .fetch_optional(database.pool())
         .await
         .map_err(phab_db::DbError::from)?
-        .is_some()
-    {
+        .is_some())
+}
+
+/// The form of the forms (`PhabricatorEditEngineConfigurationEditEngine`):
+/// a new form of `engine`, or the stored form `id`; `form_key` is the
+/// form of forms the URI names (`edit/form/<key>/`), which only the
+/// builtin `default` is when none is stored.
+async fn edit_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (engine_key, id, form_key): (&str, Option<&str>, Option<&str>),
+    (method, uri, headers, body): Parts,
+) -> Result<Response, PageError> {
+    let engine = engine(state, viewer, engine_key).await?;
+    let form = editable_form(state, viewer, engine, id).await?;
+    // The forms of this engine's own forms.
+    if has_forms_of_forms(state).await? {
         return Err(PageError::Fallback("configured forms of forms"));
+    }
+    // `loadEditEngineConfigurationWithIdentifier()`: only the builtin
+    // form of forms exists.
+    if form_key.is_some_and(|key| key != "default") {
+        return Err(PageError::NotFound);
     }
     let preamble = match form.property("preamble") {
         None | Some(Value::Null) => None,
@@ -1897,21 +1934,96 @@ pub(crate) async fn edit_create<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let parts = (method, uri, headers, body);
-    edit_page(state.as_ref(), &viewer, (&engine_key, None), parts).await
+    edit_page(state.as_ref(), &viewer, (&engine_key, None, None), parts).await
 }
 
-/// `/transactions/editengine/{engineKey}/edit/{id}/`.
-pub(crate) async fn edit_form<S: WebState>(
+/// `/transactions/editengine/{engineKey}/edit/form/{formKey}/`: a new
+/// form, with the form of forms the URI names (the crumb "Create Form" of
+/// the form lists links there).
+pub(crate) async fn edit_create_with<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
-    Path((engine_key, id)): Path<(String, String)>,
+    Path((engine_key, form_key)): Path<(String, String)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
     let parts = (method, uri, headers, body);
-    edit_page(state.as_ref(), &viewer, (&engine_key, Some(&id)), parts).await
+    edit_page(
+        state.as_ref(),
+        &viewer,
+        (&engine_key, None, Some(&form_key)),
+        parts,
+    )
+    .await
+}
+
+/// `edit/nocreate/` (`buildNoCreateResponse()` of the form engine), which
+/// the disabled "Create Form" crumb of the form lists opens: the "No
+/// Create Permission" dialog, whoever asks, its cancel button to the
+/// engine's forms. The default create form of forms is the builtin one
+/// (stored forms of forms are PHP's).
+async fn no_create<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine_key: &str,
+    ((method, uri, headers, body), style): (Parts, Style),
+) -> Result<Response, PageError> {
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let engine = in_workflow(&request, engine(state, viewer, engine_key).await)?;
+    if has_forms_of_forms(state).await? {
+        return Err(PageError::Fallback("configured forms of forms"));
+    }
+    let title = "No Create Permission";
+    let paragraph = "You do not have permission to create these objects.";
+    let cancel = format!("/transactions/editengine/{}/", engine.key);
+    let Some(resources) = dialog_resources(state, viewer, (&request, &uri), style).await? else {
+        return Ok(project_edit::dialog(
+            state,
+            viewer,
+            &uri,
+            (title, vec![paragraph], None),
+            Vec::new(),
+            cancel,
+        ));
+    };
+    let dialog = simple_dialog(uri.path(), (title, &[paragraph], None), cancel);
+    send_dialog(state, viewer, &request, (engine, resources), &dialog).await
+}
+
+/// `/transactions/editengine/{engineKey}/edit/{id}/`, and the edit
+/// action `nocreate` ([`no_create()`]); the other actions are PHP's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
+pub(crate) async fn edit_form<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    Path((engine_key, id)): Path<(String, String)>,
+    method: Method,
+    style: Style,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let parts = (method, uri, headers, body);
+    match id.as_str() {
+        "nocreate" => no_create(state.as_ref(), &viewer, &engine_key, (parts, style)).await,
+        "parameters" | "nodefault" | "nomanage" | "comment" => {
+            Err(PageError::Fallback("the edit actions of the form engine"))
+        }
+        _ => {
+            edit_page(
+                state.as_ref(),
+                &viewer,
+                (&engine_key, Some(&id), None),
+                parts,
+            )
+            .await
+        }
+    }
 }
 
 #[cfg(test)]

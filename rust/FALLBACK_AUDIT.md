@@ -2036,6 +2036,46 @@ Evidence: `parity/web-writes/csrf-tail-alice.json` (14 scenarios: header-only se
 
 **Checks**: release build of the branch (`c1f85f6328`), `rust-port` d5a387504d unchanged: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825), web-writes 2861 / 129 / 0 (2990; the 14 new scenarios 11 / 3 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 (as at the tag; every DIFFERENT is D9115's). `web-writes-public/csrf-tail-anonymous` on a public copy 4 / 1 / 0. Workspace tests with MySQL 2271 passed / 0 failed (2268 at the tag, 3 new), nginx routing 503 ok / 0 non-ok (no route changed), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
 
+## Transactions, edit engines and Conduit core, third pass (`wip/transactions-tail-3`)
+
+From `rust-port` 13c09ae1b0 (`fabrique-20261226.11`), on fresh copies of the dump (`cebu-20261216.sql`), release builds. Census: `fallback-sweep.py --transactions` as alice, admin, mak and sthompson on a private copy (978 URLs, 2,467 requests), then as a visitor without a session on a public copy after `seed-public-install.sh` (502 requests); the same seeds in the same order before and after.
+
+| Reason (requests left to PHP, users) | before | after |
+|---|---|---|
+| (not routed) edit engine pages nginx sent to PHP: form previews (`view/<key>/`), field defaults (`defaults/<key>/`), `edit/nocreate/`, the form of forms (`edit/form/<key>/`) | 72 | 0 |
+| a saved search query (the advanced search and saved queries of the engine and form lists) | 48 | 0 |
+| human-readable output (Conduit's console output, `output=human`) | 36 | 36 |
+| `diffusion.repository.edit` on `R1` (monograms, then unknown types, then repositories the viewer can't edit) | 16 | 0 |
+| (not routed) unknown methods and methods of removed applications (`nope.nope`, `maniphest.search`) | 8 | 8 |
+| `diffusion.commit.edit` with an empty list | 4 | 0 |
+| `phid.lookup` of names no PHID type loads (`T1`) | 4 | 0 |
+| the fields of an engine not ported (calendar events: lock, reorder, then also view and defaults once routed) | 2 | 7 |
+| list values other than PHIDs (`differential.revision.edit`'s subscribers: Differential's) | 2 | 2 |
+| total, users | 192 | 53 |
+| total, visitor (pages nginx sent to PHP 14, saved search queries 6 → the calendar event form's preview 1) | 20 | 1 |
+
+Ported:
+
+1. **Form previews** (`/transactions/editengine/<engine>/view/<key>/`, `edit_engines/forms/view.rs`), Phabricator style, for users and logged-out visitors: PHP's `PhabricatorEditEngineConfigurationViewController` byte for byte: the header ("Edit Form: <name>", the form's state and view policy), the curtain (edit, defaults, reorder, locks, create and edit toggles, disable), the "Form Preview" box and the form's timeline. The preview is every field of `getFieldsForConfig()` drawn with `setIsPreview()`: disabled controls (`disabled="disabled"` text, selects, icon sets, tokenizers, remarkup areas without drag and drop or tooltips, policy controls), hidden fields marked "Hidden" (`aphront-form-preview-hidden`), locked ones "Locked", each with the new object's values (the application's default policies, the default icon and color of projects). Logged-out visitors' policy controls (`policy_control.rs`) now list what PHP lists for them: no user policy of their own, no projects, no favorites.
+2. **Field defaults** (`defaults/<key>/`, GET): the form with the defaultable fields (`setIsEditDefaults()`: enabled controls, `"disabled": false` in their behaviors), "Save Defaults" to the preview; the post was already Rust's.
+3. **`edit/nocreate/`** (PHP's "No Create Permission" dialog), **the form of forms by its key** (`edit/form/default/`: its page and post, other keys 404, `rejectObject()`'s page for viewers who can't edit the application, "Unknown Object (????)").
+4. **The advanced search and saved queries** of the engine list (`/transactions/editengine/query/advanced/`, `query/edit/`) and of each engine's form list: the empty queries PHP saves on a GET (`{"order":null}` for the engines, the forms' five parameters), with PHP's keys, as `wip/diffusion-tail-4` did for repositories.
+5. **`diffusion.repository.edit`**: repositories named by monogram (`R1`, `rVCT`), loaded as the viewer, with PHP's exception for monograms naming nothing; every type checked against the engine's list (`getConduitTransactions()`'s exception, the Projects application's types when it is installed), then the editor's policy exception for viewers who can't edit (global edit policies).
+6. **`diffusion.commit.edit` with an empty list**: saved as an edit without effect (the commit and its publish task), as PHP's editor continues on no effect.
+7. **`phid.lookup`**: names no PHID type loads (`canLoadNamedObject()` of the types in this install: tasks, pastes...) name nothing; names Rust doesn't load (rules, files, commits, repositories, hashes...) stay PHP's.
+
+What stays PHP's, and why:
+
+- Conduit's console output, `output=human` and web-session calls: security-sensitive (the session's CSRF path), as before.
+- Unknown methods and methods of removed applications: nginx sends them to PHP, whose error lists the methods it has.
+- The calendar event engine's forms (its fields aren't in `catalog/editengine.json`); forms with a preamble or default values (previews), `edit/parameters/`, `nodefault`, `nomanage` and `comment`.
+- `diffusion.repository.edit` types Rust doesn't write (policies, symbols, space, vcs), edit policies PHP explains with other objects; `differential.revision.edit` list values (Differential's area).
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule.
+
+Evidence: `parity/writes/transactions-tail-3.json` (8 calls as admin) and `-alice.json` (7 as alice): all same; `parity/web-writes/transactions-tail-3.json` (9 as admin, including the form of forms' post) and `-alice.json` (9): all same; `parity/web-writes-public/transactions-tail-3-anonymous.json` (8 on a public copy): all same; page-compare's `transactions-tail-3` list (28 pages: the advanced searches and saved queries, `nocreate` of each engine, the form of forms, previews and defaults of revision forms 1 and 2 and of the builtin forms of Files, projects and forms) as alice and admin, and `transactions-tail-3-anonymous` as a visitor: all same. Tests: `edit_engine_forms.rs` (`create_refusals_forms_of_forms_and_saved_searches_of_edit_engines`, `form_previews_and_defaults_forms`, `logged_out_visitors_preview_the_forms_they_see`), `phui/form.rs` and `phui/comment.rs` unit tests, `repository_edit.rs` (`names_repositories_by_monogram`), `commit_edit.rs` (`saves_empty_edits`), `phid.rs`; each fails without its fix.
+
+**Checks**: release build of the branch (`b017f0b85d`), `rust-port` 13c09ae1b0 unchanged: full `parity-all.sh` on two fresh copies (fab70, fab71): writes 1785 / 55 / 0 (1840; the 15 new scenarios all same, the others as at the tag), web-writes 2879 / 129 / 0 (3008; the 18 new all same), verdicts == scenarios. Page-compare on a fresh fab72: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 (alice and admin), `transactions-tail-3` 28 / 0 / 0 (alice and admin); on a fresh public fab73 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, `transactions-tail-2` 48 / 19 / 0, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), `transactions-tail-3-anonymous` 28 / 0 / 0; every DIFFERENT is D9115's. `web-writes-public/transactions-tail-3-anonymous` on a public copy 8 / 0 / 0. Workspace tests with MySQL 2286 passed / 0 failed (2277 at the tag, 9 new), nginx routing 512 ok / 0 non-ok (507 at the tag, 5 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

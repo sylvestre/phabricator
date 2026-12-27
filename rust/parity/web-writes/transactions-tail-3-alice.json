@@ -1,0 +1,11 @@
+[
+  {"name": "transactions tail 3: alice's advanced search of edit engines", "path": "/transactions/editengine/query/advanced/", "method": "GET"},
+  {"name": "transactions tail 3: alice's saved queries of edit engines", "path": "/transactions/editengine/query/edit/", "method": "GET"},
+  {"name": "transactions tail 3: alice's advanced search of file forms", "path": "/transactions/editengine/files.file/query/advanced/", "method": "GET"},
+  {"name": "transactions tail 3: alice's saved queries of revision forms", "path": "/transactions/editengine/differential.revision/query/edit/", "method": "GET"},
+  {"name": "transactions tail 3: alice can't create file forms", "path": "/transactions/editengine/files.file/edit/nocreate/", "method": "GET"},
+  {"name": "transactions tail 3: alice previews the builtin project form", "path": "/transactions/editengine/projects.project/view/default/", "method": "GET"},
+  {"name": "transactions tail 3: alice previews revision form 1", "path": "/transactions/editengine/differential.revision/view/1/", "method": "GET"},
+  {"name": "transactions tail 3: alice can't open the defaults of revision form 2", "path": "/transactions/editengine/differential.revision/defaults/2/", "method": "GET"},
+  {"name": "transactions tail 3: alice can't post the form of forms", "path": "/transactions/editengine/transactions.editengine.config/edit/form/default/", "fields": {"name": "Mine", "preamble": "", "preamble_metadata": "{}", "policy.view": "users", "editEngine": "true"}}
+]

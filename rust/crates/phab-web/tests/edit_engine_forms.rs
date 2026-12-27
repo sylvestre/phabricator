@@ -40,6 +40,8 @@ const DATABASES: &[&str] = &[
     "application",
     "project",
     "cache",
+    "calendar",
+    "file",
 ];
 
 struct State {
@@ -102,7 +104,8 @@ async fn setup() -> Option<TestDatabase> {
              (2, 'PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, '{secret}', 0, \
                0); \
              INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, dateModified) \
-             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1); \
+             VALUES ('session.digest', '{DIGEST_KEY_HEX}', 1, 1), ('csrf', '6b3379', 1, 1), \
+               ('csrf.alternate', '7c4480', 1, 1); \
              INSERT INTO `{{ns}}_user`.phabricator_session \
                (userPHID, type, sessionKey, sessionStart, sessionExpires, phid, isPartial, \
                 highSecurityUntil) VALUES \
@@ -137,7 +140,11 @@ async fn csrf_token(test_db: &TestDatabase, user: &str) -> String {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
-    let config = config();
+    send_with(test_db, config(), request).await
+}
+
+/// [`send()`] on an install with `config`.
+async fn send_with(test_db: &TestDatabase, config: Config, request: Request<Body>) -> Response {
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -297,7 +304,12 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         ("lock/1/", r#"name="locks[title]""#),
     ] {
         let response = get(&test_db, BOB, &format!("{BASE}/{path}")).await;
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path} {:?}",
+            response.headers()
+        );
         let page = body_of(response).await;
         assert!(page.contains(expected), "{path}: {page}");
     }
@@ -575,6 +587,214 @@ async fn edit_engine_dialogs_answer_workflow_requests() {
         ["1 differential.revision - Security admin 1 0 1 0 0 \
           {\"preamble\":\"Careful.\",\"locks\":{\"title\":\"locked\"}}"]
     );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn create_refusals_forms_of_forms_and_saved_searches_of_edit_engines() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let config_engine = "/transactions/editengine/transactions.editengine.config";
+
+    // "No Create Permission", which the lists link to.
+    let response = get(&test_db, ALICE, &format!("{BASE}/edit/nocreate/")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(
+        body.contains("You do not have permission to create these objects."),
+        "{body}"
+    );
+    assert!(body.contains("No Create Permission"), "{body}");
+    // The other actions of the edit page stay PHP's.
+    assert_eq!(
+        fallback_reason(&get(&test_db, BOB, &format!("{BASE}/edit/parameters/")).await),
+        "the edit actions of the form engine"
+    );
+
+    // The form of forms, by its form's key: only "default" exists.
+    let response = get(
+        &test_db,
+        BOB,
+        &format!("{config_engine}/edit/form/default/"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(
+        body.contains(
+            "action=\"/transactions/editengine/transactions.editengine.config/edit/form/default/\""
+        ),
+        "{body}"
+    );
+    let response = get(&test_db, BOB, &format!("{config_engine}/edit/form/other/")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Alice can't create forms: the policy exception of no object.
+    let body = body_of(
+        get(
+            &test_db,
+            ALICE,
+            &format!("{config_engine}/edit/form/default/"),
+        )
+        .await,
+    )
+    .await;
+    assert!(body.contains("Unknown Object (????)"), "{body}");
+    assert!(
+        body.contains("You do not have permission to edit this object."),
+        "{body}"
+    );
+
+    // The advanced searches save their empty query, as PHP does (in the
+    // Phabricator style: the modern one leaves them to PHP). The page
+    // itself needs the profile images PHP caches, which this database
+    // doesn't have (page-compare checks it on copies).
+    let alice = (
+        ALICE.0,
+        "phsid=alice-token; phab_ui=rust; phab_style=phabricator",
+    );
+    for path in [
+        "/transactions/editengine/query/advanced/",
+        &format!("{BASE}/query/advanced/"),
+        &format!("{BASE}/query/edit/"),
+    ] {
+        let response = get(&test_db, alice, path).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "profile images PHP must cache",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', engineClassName, queryKey) AS line \
+             FROM `{ns}_search`.search_savedquery ORDER BY id",
+        )
+        .await,
+        [
+            "PhabricatorEditEngineSearchEngine 2c8X5RNC..3A",
+            "PhabricatorEditEngineConfigurationSearchEngine ow25udinxzSE",
+        ]
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn form_previews_and_defaults_forms() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let alice = (
+        ALICE.0,
+        "phsid=alice-token; phab_ui=rust; phab_style=phabricator",
+    );
+    let bob = (
+        BOB.0,
+        "phsid=bob-token; phab_ui=rust; phab_style=phabricator",
+    );
+    // The pages draw their fields, then need the profile images PHP
+    // caches, which this database doesn't have (page-compare checks the
+    // pages on copies).
+    let drawn = "profile images PHP must cache";
+    for path in [
+        "/transactions/editengine/files.file/view/default/",
+        "/transactions/editengine/projects.project/view/default/",
+        "/transactions/editengine/transactions.editengine.config/view/default/",
+        "/transactions/editengine/differential.revision/view/default/",
+    ] {
+        assert_eq!(
+            fallback_reason(&get(&test_db, alice, path).await),
+            drawn,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        fallback_reason(&get(&test_db, bob, &format!("{BASE}/view/1/")).await),
+        "forms with a preamble"
+    );
+    // Alice can't see form 1, and form 9 doesn't exist: PHP's policy
+    // exception and 404 page (the Phabricator style's).
+    for id in [1, 9] {
+        assert_eq!(
+            get(&test_db, alice, &format!("{BASE}/view/{id}/"))
+                .await
+                .status(),
+            StatusCode::MISDIRECTED_REQUEST
+        );
+    }
+    // The modern style is PHP's.
+    assert_eq!(
+        fallback_reason(
+            &get(
+                &test_db,
+                ALICE,
+                "/transactions/editengine/files.file/view/default/"
+            )
+            .await
+        ),
+        "the modern style of form previews"
+    );
+
+    // The defaults form, for those who may edit the form.
+    for path in [
+        "/transactions/editengine/files.file/defaults/default/",
+        &format!("{BASE}/defaults/1/"),
+    ] {
+        // The chrome of an administrator asks for setup issues first.
+        assert_eq!(
+            fallback_reason(&get(&test_db, bob, path).await),
+            "setup issues PHP hasn't recorded",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        fallback_reason(&get(&test_db, BOB, &format!("{BASE}/defaults/1/")).await),
+        "the fields of the engine"
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_search`.search_editengineconfiguration \
+             SET properties = '{\"defaults\":{\"title\":\"T\"}}' WHERE id = 1",
+        )
+        .await;
+    assert_eq!(
+        fallback_reason(&get(&test_db, bob, &format!("{BASE}/defaults/1/")).await),
+        "forms with default values"
+    );
+    assert_eq!(
+        fallback_reason(&get(&test_db, bob, &format!("{BASE}/view/1/")).await),
+        "forms with default values"
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn logged_out_visitors_preview_the_forms_they_see() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let mut config = config();
+    let mut values = Map::new();
+    values.insert("policy.allow-public".to_owned(), json!(true));
+    config.push_layer("public", values);
+    let request = Request::get("/transactions/editengine/files.file/view/default/")
+        .header(
+            header::COOKIE,
+            "phsid=visitor-token; phab_ui=rust; phab_style=phabricator",
+        )
+        .header(header::HOST, "phabricator.test")
+        .body(Body::empty())
+        .unwrap();
+    // The policy control lists the visitor's options (no user of their
+    // own, no projects): the page gets to its chrome, whose favicons PHP
+    // caches, which this database doesn't have (page-compare checks the
+    // page on copies).
+    let response = send_with(&test_db, config, request).await;
+    assert_eq!(fallback_reason(&response), "a favicon template PHP creates");
 
     test_db.drop_databases().await;
 }

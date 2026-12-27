@@ -645,6 +645,7 @@ pub(crate) fn render_editor(
             sigil: Some("inline-content-text"),
             disable_full_screen: true,
             monospaced: setup.monospaced,
+            disabled: None,
         },
     );
     let control = phutil_tag(

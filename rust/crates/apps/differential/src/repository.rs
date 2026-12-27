@@ -240,8 +240,9 @@ enum Identifier {
     Slug,
 }
 
-/// `/^(r[A-Z]+|R[1-9]\d*)\z/`.
-fn is_monogram(identifier: &str) -> bool {
+/// `/^(r[A-Z]+|R[1-9]\d*)\z/`: the names of repositories
+/// (`canLoadNamedObject()`).
+pub fn is_monogram(identifier: &str) -> bool {
     let bytes = identifier.as_bytes();
     match bytes.split_first() {
         Some((b'r', rest)) => !rest.is_empty() && rest.iter().all(u8::is_ascii_uppercase),

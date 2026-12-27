@@ -156,6 +156,36 @@ fn plain_slug(hashtag: &str) -> Option<String> {
     plain.then_some(slug)
 }
 
+/// Whether a PHID type may load an object of this name
+/// (`canLoadNamedObject()` of the types which have names: Herald rules
+/// `H1`, users `@alice`, events `E1`, repositories `R1` and `rXYZ`,
+/// commits (`rXYZ1`, `R1:abc`, hashes), buildables `B1`, projects
+/// `#tag`, revisions `D1`, panels `W1`, spaces `S1`, files `F1`), loosely:
+/// a name it doesn't match names nothing.
+fn may_name_an_object(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let rest = chars.as_str();
+    let digits = !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit());
+    let has_nonzero = rest.bytes().any(|byte| (b'1'..=b'9').contains(&byte));
+    // PCRE's `$` takes a final newline.
+    name.contains('\n')
+        || matches!(first, '@' | '#')
+        || (matches!(first.to_ascii_lowercase(), 'h' | 'b' | 'w' | 'e' | 'd' | 's')
+            && digits
+            && has_nonzero)
+        || (first == 'F' && digits && has_nonzero)
+        || (first == 'r' && rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        || (first == 'R' && rest.starts_with(|c: char| c.is_ascii_digit()))
+        // `MINIMUM_UNQUALIFIED_HASH`.
+        || (name.len() >= 7
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+}
+
 /// The objects named by `names` the viewer can see, by name
 /// (`PhabricatorObjectQuery::withNames()` and `getNamedResults()`).
 async fn named_objects(
@@ -178,9 +208,11 @@ async fn named_objects(
             users.push((name, user.to_lowercase()));
         } else if let Some(slug) = name.strip_prefix('#').and_then(plain_slug) {
             slugs.push((name, slug));
-        } else {
+        } else if may_name_an_object(name) {
             return Err(MethodError::Unsupported("objects of other names"));
         }
+        // No PHID type loads the name (`canLoadNamedObject()`): it names
+        // nothing, whatever the objects.
     }
 
     // Objects named by their PHIDs are those the handles load.

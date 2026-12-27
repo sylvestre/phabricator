@@ -307,19 +307,22 @@ pub(crate) async fn render_advanced<S: WebState>(
             // status `null` (its first option).
             controls: controls("", false),
             crumb_actions: vec![create_action(state, viewer).await?],
+            navigation: Vec::new(),
         },
     )
     .await
 }
 
 /// What [`empty_advanced()`] shows of an engine.
-pub(super) struct Advanced {
+pub(crate) struct Advanced {
     /// The parameters `buildSavedQueryFromRequest()` reads from a request
     /// without any, in the order of the engine's fields.
-    pub(super) empty: serde_json::Map<String, serde_json::Value>,
+    pub(crate) empty: serde_json::Map<String, serde_json::Value>,
     /// The form of that query, its button "Search" alone.
-    pub(super) controls: Vec<Control>,
-    pub(super) crumb_actions: Vec<crate::phui::views::CrumbAction>,
+    pub(crate) controls: Vec<Control>,
+    pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
+    /// The controller's navigation items (`setNavigationItems()`).
+    pub(crate) navigation: Vec<crate::phui::views::ListItem>,
 }
 
 /// `query/advanced/[?query=<key>]` of `engine`: the form alone
@@ -329,7 +332,7 @@ pub(super) struct Advanced {
 /// a saved query with those parameters; a key no query has is PHP's 404
 /// page. Builtin and named queries (titled with their names), other saved
 /// queries and other parameters are PHP's.
-pub(super) async fn empty_advanced<S: WebState>(
+pub(crate) async fn empty_advanced<S: WebState>(
     state: &S,
     viewer: &WebUser,
     (headers, path, query): (&HeaderMap, &str, Option<&str>),
@@ -397,6 +400,7 @@ pub(super) async fn empty_advanced<S: WebState>(
         query,
         search_page::Saved {
             advanced: true,
+            navigation: advanced.navigation,
             ..search_page::Saved::default()
         },
     )

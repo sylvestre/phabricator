@@ -303,6 +303,18 @@ pub(crate) enum Control {
     /// A control whose ID was set before it rendered (`setID()`), with
     /// a `celerity_generate_unique_node_id()` made earlier.
     WithId(Box<Self>, String),
+    /// A disabled control (`setDisabled(true)`), as the form previews of
+    /// edit engines draw every field: the text, select and icon inputs
+    /// `disabled`, the tokenizers, policy and remarkup controls with
+    /// their behaviors' `disabled`.
+    Disabled(Box<Self>),
+    /// A control enabled on purpose (`setDisabled(false)`, as the defaults
+    /// form of an edit engine's form draws its fields): the behaviors'
+    /// `disabled` is `false`, not `null`.
+    Enabled(Box<Self>),
+    /// A field hidden by its form, in a form preview
+    /// (`addClass('aphront-form-preview-hidden')`).
+    PreviewHidden(Box<Self>),
 }
 
 /// The label of a checkbox, which renders with its row.
@@ -359,6 +371,9 @@ impl Control {
             Self::Required(inner)
             | Self::Error(inner, _)
             | Self::WithId(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::PreviewHidden(inner)
             | Self::Captioned(inner, _) => inner.label(),
             Self::Text { label, .. }
             | Self::EditText { label, .. }
@@ -396,6 +411,9 @@ impl Control {
             Self::Required(inner)
             | Self::Error(inner, _)
             | Self::WithId(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::PreviewHidden(inner)
             | Self::Captioned(inner, _) => inner.custom_class(),
             Self::Text { .. } | Self::EditText { .. } => "aphront-form-control-text",
             Self::Tokenizer { .. } | Self::SourceTokenizer { .. } | Self::EditTokenizer { .. } => {
@@ -428,7 +446,11 @@ impl Control {
     /// Whether the control shows "Required" (`setError(true)`).
     fn required(&self) -> bool {
         match self {
-            Self::WithId(inner, _) | Self::Captioned(inner, _) => inner.required(),
+            Self::WithId(inner, _)
+            | Self::Captioned(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::PreviewHidden(inner) => inner.required(),
             _ => matches!(
                 self,
                 Self::EditText { required: true, .. }
@@ -443,9 +465,12 @@ impl Control {
         match self {
             Self::EditText { caption, .. } => caption.as_deref(),
             Self::Captioned(_, caption) => Some(caption),
-            Self::Required(inner) | Self::Error(inner, _) | Self::WithId(inner, _) => {
-                inner.caption()
-            }
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::WithId(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::PreviewHidden(inner) => inner.caption(),
             _ => None,
         }
     }
@@ -454,12 +479,27 @@ impl Control {
         clippy::too_many_lines,
         reason = "PHP renders it in one method, whose order the metadata follows"
     )]
-    fn input(&self, resources: &mut Resources, id: &str, user_name: &str) -> String {
+    fn input(
+        &self,
+        resources: &mut Resources,
+        (id, user_name): (&str, &str),
+        disabled: Option<bool>,
+    ) -> String {
+        let disabled_attr = || {
+            if disabled == Some(true) {
+                A::from("disabled")
+            } else {
+                A::Null
+            }
+        };
         match self {
             Self::Required(inner)
             | Self::Error(inner, _)
             | Self::WithId(inner, _)
-            | Self::Captioned(inner, _) => inner.input(resources, id, user_name),
+            | Self::PreviewHidden(inner)
+            | Self::Captioned(inner, _) => inner.input(resources, (id, user_name), disabled),
+            Self::Disabled(inner) => inner.input(resources, (id, user_name), Some(true)),
+            Self::Enabled(inner) => inner.input(resources, (id, user_name), Some(false)),
             Self::File { name, .. } => phutil_tag(
                 "input",
                 &Attrs::new().with("type", "file").with("name", name),
@@ -586,6 +626,7 @@ impl Control {
                     .with("type", "text")
                     .with("name", name)
                     .with("value", value.clone())
+                    .with("disabled", disabled_attr())
                     .with("id", id),
                 None,
             ),
@@ -602,7 +643,7 @@ impl Control {
                 (id, user_name),
                 (name, datasource, placeholder),
                 tokens,
-                (*limit, initial),
+                (*limit, initial, disabled),
             ),
             Self::Remarkup {
                 name,
@@ -620,6 +661,7 @@ impl Control {
                     sigil: None,
                     disable_full_screen: false,
                     monospaced: false,
+                    disabled,
                 },
             ),
             Self::Policy {
@@ -629,13 +671,18 @@ impl Control {
                 groups,
                 edit_uri,
                 ..
-            } => policy_input(resources, (name, value, capability), groups, edit_uri),
+            } => policy_input(
+                resources,
+                (name, value, capability),
+                groups,
+                (edit_uri, disabled),
+            ),
             Self::SubmitCancel { value, cancel_uri } => Self::SubmitCancelText {
                 value: value.clone(),
                 cancel_uri: cancel_uri.clone(),
                 cancel_text: "Cancel".to_owned(),
             }
-            .input(resources, id, user_name),
+            .input(resources, (id, user_name), disabled),
             Self::SubmitCancelText {
                 value,
                 cancel_uri,
@@ -744,7 +791,7 @@ impl Control {
                     "select",
                     Attrs::new()
                         .with("name", name)
-                        .with("disabled", A::Null)
+                        .with("disabled", disabled_attr())
                         .with("id", id),
                     Some(&rendered),
                 )
@@ -971,7 +1018,14 @@ impl Control {
                     "a",
                     Attrs::new()
                         .with("href", "#")
-                        .with("class", "button button-grey")
+                        .with(
+                            "class",
+                            if disabled == Some(true) {
+                                "button button-grey disabled"
+                            } else {
+                                "button button-grey"
+                            },
+                        )
                         .with("sigil", "phui-form-iconset-button"),
                     Some(&escape(button_text)),
                 );
@@ -1021,7 +1075,7 @@ impl Control {
                     "input",
                     &Attrs::new()
                         .with("type", "hidden")
-                        .with("disabled", A::Null)
+                        .with("disabled", disabled_attr())
                         .with("name", name)
                         .with("value", value)
                         .with("id", &input_id),
@@ -1082,10 +1136,27 @@ impl Control {
     fn preset_id(&self) -> Option<&str> {
         match self {
             Self::WithId(_, id) => Some(id),
-            Self::Required(inner) | Self::Error(inner, _) | Self::Captioned(inner, _) => {
-                inner.preset_id()
-            }
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::PreviewHidden(inner)
+            | Self::Captioned(inner, _) => inner.preset_id(),
             _ => None,
+        }
+    }
+
+    /// Whether a form preview hides the field ([`Self::PreviewHidden`]).
+    fn preview_hidden(&self) -> bool {
+        match self {
+            Self::PreviewHidden(_) => true,
+            Self::Required(inner)
+            | Self::Error(inner, _)
+            | Self::Disabled(inner)
+            | Self::Enabled(inner)
+            | Self::WithId(inner, _)
+            | Self::Captioned(inner, _) => inner.preview_hidden(),
+            _ => false,
         }
     }
 
@@ -1105,8 +1176,14 @@ impl Control {
             Some(id) => id.to_owned(),
             None => resources.unique_id(),
         };
-        let input = div("aphront-form-input", &self.input(resources, &id, user_name));
+        let input = div(
+            "aphront-form-input",
+            &self.input(resources, (&id, user_name), None),
+        );
         let mut custom_class = self.custom_class().to_owned();
+        if self.preview_hidden() {
+            custom_class.push_str(" aphront-form-preview-hidden");
+        }
         let error = if let Self::Error(_, message) = self {
             phutil_tag(
                 "span",
@@ -1260,7 +1337,7 @@ fn edit_tokenizer(
     (id, user_name): (&str, &str),
     (name, datasource, placeholder): (&str, &str, &str),
     tokens: &[Token],
-    (limit, initial): (Option<i64>, &[String]),
+    (limit, initial, disabled): (Option<i64>, &[String], Option<bool>),
 ) -> String {
     let browse = format!("/typeahead/browse/{datasource}/");
     let map = |field: &dyn Fn(&Token) -> Value| -> Value {
@@ -1289,7 +1366,7 @@ fn edit_tokenizer(
             "username": (!user_name.is_empty()).then_some(user_name),
             "placeholder": placeholder,
             "browseURI": browse,
-            "disabled": null,
+            "disabled": disabled,
         }),
     );
     // `AphrontTokenizerTemplateView`.
@@ -1377,7 +1454,7 @@ fn policy_input(
     resources: &mut Resources,
     (name, value, capability): (&str, &str, &str),
     groups: &[(&'static str, Vec<PolicyChoice>)],
-    edit_uri: &str,
+    (edit_uri, disabled): (&str, Option<bool>),
 ) -> String {
     let control_id = resources.unique_id();
     let input_id = resources.unique_id();
@@ -1419,7 +1496,7 @@ fn policy_input(
             "editURI": edit_uri,
             "customKey": "select:custom",
             "projectKey": "select:project",
-            "disabled": null,
+            "disabled": disabled,
         }),
     );
     let caret = phutil_tag("span", &Attrs::new().with("class", "caret"), Some(""));
@@ -1598,4 +1675,101 @@ pub(crate) fn form_view_encoded(
             .with("id", A::Null),
         &layout,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered(control: &Control) -> (String, Resources) {
+        let mut resources = Resources::new(0);
+        let html = control.render(&mut resources, "alice");
+        (html, resources)
+    }
+
+    #[test]
+    fn disabled_controls_render_as_form_previews_draw_them() {
+        let text = Control::EditText {
+            label: "Name".to_owned(),
+            name: "name".to_owned(),
+            value: None,
+            required: true,
+            caption: None,
+        };
+        let (html, _) = rendered(&Control::Disabled(Box::new(text.clone())));
+        assert_eq!(
+            html,
+            "<div class=\"aphront-form-control grouped aphront-form-control-text\">\
+             <label class=\"aphront-form-label\" for=\"UQ0_0\">Name<span class=\"aphront-form-error \
+             aphront-form-required\">Required</span></label><span class=\"aphront-form-error \
+             aphront-form-required\">Required</span><div class=\"aphront-form-input\"><input \
+             type=\"text\" name=\"name\" disabled=\"disabled\" id=\"UQ0_0\" /></div></div>"
+        );
+        // A hidden field: the class, and "Hidden" in the place of "Required".
+        let hidden = Control::Error(
+            Box::new(Control::PreviewHidden(Box::new(Control::Disabled(
+                Box::new(text.clone()),
+            )))),
+            "Hidden".to_owned(),
+        );
+        let (html, _) = rendered(&hidden);
+        assert!(
+            html.starts_with(
+                "<div class=\"aphront-form-control grouped aphront-form-control-text \
+                 aphront-form-preview-hidden\"><label class=\"aphront-form-label\" \
+                 for=\"UQ0_0\">Name<span class=\"aphront-form-error\">Hidden</span></label>"
+            ),
+            "{html}"
+        );
+        // Enabled controls don't change.
+        let (html, _) = rendered(&text);
+        assert!(!html.contains("disabled"), "{html}");
+    }
+
+    #[test]
+    fn disabled_selects_icons_and_tokenizers() {
+        let select = Control::Disabled(Box::new(Control::Select {
+            label: "Color".to_owned(),
+            name: "color".to_owned(),
+            value: Some("blue".to_owned()),
+            options: vec![("blue".to_owned(), "Blue".to_owned())],
+        }));
+        let (html, _) = rendered(&select);
+        assert!(
+            html.contains("<select name=\"color\" disabled=\"disabled\" id=\"UQ0_0\">"),
+            "{html}"
+        );
+        let icons = Control::Disabled(Box::new(Control::IconSet {
+            label: "Icon".to_owned(),
+            name: "icon".to_owned(),
+            value: "project".to_owned(),
+            display: Some(("fa-briefcase".to_owned(), "Project".to_owned())),
+            select_uri: "/file/iconset/projects/select/".to_owned(),
+            button_text: "Choose Icon...".to_owned(),
+        }));
+        let (html, _) = rendered(&icons);
+        assert!(
+            html.contains("<input type=\"hidden\" disabled=\"disabled\" name=\"icon\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("class=\"button button-grey disabled\""),
+            "{html}"
+        );
+        let tokenizer = Control::Disabled(Box::new(Control::EditTokenizer {
+            label: "Subscribers".to_owned(),
+            name: "subscriberPHIDs".to_owned(),
+            datasource: "PhabricatorMetaMTAMailableDatasource".to_owned(),
+            placeholder: "Type...".to_owned(),
+            tokens: Vec::new(),
+            limit: None,
+            initial: Vec::new(),
+        }));
+        let (_, resources) = rendered(&tokenizer);
+        let behaviors = format!("{resources:?}");
+        assert!(
+            behaviors.contains("\"disabled\": Bool(true)"),
+            "{behaviors}"
+        );
+    }
 }

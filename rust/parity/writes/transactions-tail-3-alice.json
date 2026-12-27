@@ -1,0 +1,9 @@
+[
+  {"name": "transactions tail 3: alice's empty edit of a commit", "method": "diffusion.commit.edit", "params": {"objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns", "transactions": []}},
+  {"name": "transactions tail 3: alice names no repository", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R99", "transactions": []}},
+  {"name": "transactions tail 3: alice's phid.lookup of a task and a revision", "method": "phid.lookup", "params": {"names": ["D1", "T1"]}},
+  {"name": "transactions tail 3: alice renames R1, which only administrators edit", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R1", "transactions": [{"type": "name", "value": "Mine"}]}},
+  {"name": "transactions tail 3: alice's empty edit of rVCT", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "rVCT", "transactions": []}},
+  {"name": "transactions tail 3: alice's unknown type on R1", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R1", "transactions": [{"type": "name", "value": "Mine"}, {"type": "nope", "value": "x"}]}},
+  {"name": "transactions tail 3: alice's description of repository 2, by ID", "method": "diffusion.repository.edit", "params": {"objectIdentifier": 2, "transactions": [{"type": "description", "value": "Hello"}]}}
+]
