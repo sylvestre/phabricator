@@ -13672,5 +13672,35 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
         let response = get(&test_db, path, cookie).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // Without Projects, PHP's empty query has no `projectPHIDs` (its
+    // extension is disabled), so another key: PHP's, nothing saved.
+    let projects_uninstalled = [(
+        "phabricator.uninstalled-applications",
+        serde_json::json!({"PhabricatorProjectApplication": true}),
+    )];
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
+        )
+        .await;
+    let response = get_configured(
+        &test_db,
+        "/diffusion/query/advanced/",
+        Some(ALICE),
+        &projects_uninstalled,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of an install without Projects"
+    );
+    let saved = rows(
+        &test_db,
+        "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'PhabricatorRepositorySearchEngine'",
+    )
+    .await;
+    assert!(saved.is_empty(), "{saved:?}");
     test_db.drop_databases().await;
 }

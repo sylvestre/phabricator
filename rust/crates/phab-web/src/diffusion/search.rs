@@ -286,6 +286,16 @@ pub(crate) async fn render_advanced<S: WebState>(
             "the advanced search of an install with Spaces",
         ));
     }
+    // `projectPHIDs` comes from `PhabricatorProjectsSearchEngineExtension`,
+    // enabled only while Projects is installed: without it PHP's empty
+    // query has other parameters and another key.
+    if !phab_policy::ApplicationPolicies::from_config(state.config())
+        .is_installed("PhabricatorProjectApplication")
+    {
+        return Err(PageError::Fallback(
+            "the advanced search of an install without Projects",
+        ));
+    }
     empty_advanced(
         state,
         viewer,
