@@ -500,6 +500,72 @@ async fn handles_are_shown(test_db: &TestDatabase) {
         let response = get(test_db, path, ALICE).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    handles_of_files_diffs_and_rules(test_db).await;
+}
+
+/// The handles of files, diffs and Herald rules (`wip/system-tail-3`):
+/// their names, icons and links, as PHP's handle page shows them.
+async fn handles_of_files_diffs_and_rules(test_db: &TestDatabase) {
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (31, 'PHID-FILE-31', 'notes.txt', 'text/plain', 5, 'blob', 'raw', '1', 1, 1, \
+               'PHID-USER-alice', 'key31xxxxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 1); \
+             INSERT INTO `{ns}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, repositoryPHID, sourceMachine, sourcePath, sourceControlSystem, \
+               sourceControlBaseRevision, sourceControlPath, lintStatus, unitStatus, lineCount, \
+               branch, bookmark, creationMethod, description, dateCreated, dateModified, \
+               repositoryUUID, viewPolicy, commitPHID) VALUES \
+             (7, 'PHID-DIFF-7', 7, 'PHID-USER-alice', NULL, NULL, NULL, NULL, NULL, NULL, 0, \
+               0, 0, NULL, NULL, 'web', NULL, 1, 1, NULL, 'users', NULL), \
+             (31, 'PHID-DIFF-31', NULL, 'PHID-USER-alice', NULL, NULL, NULL, NULL, NULL, \
+               NULL, 0, 0, 0, NULL, NULL, 'web', NULL, 1, 1, NULL, 'users', NULL), \
+             (32, 'PHID-DIFF-32', NULL, 'PHID-USER-root', NULL, NULL, NULL, NULL, NULL, \
+               NULL, 0, 0, 0, NULL, NULL, 'web', NULL, 1, 1, NULL, 'PHID-USER-root', NULL); \
+             INSERT INTO `{ns}_herald`.herald_rule (id, name, phid, authorPHID, \
+               contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, isDisabled, triggerObjectPHID) VALUES \
+             (31, 'Watch <it>', 'PHID-HRUL-31', 'PHID-USER-alice', 'differential', 1, 38, \
+               1, 1, 'every', 'personal', 0, NULL)",
+        )
+        .await;
+    for (path, expected) in [
+        (
+            "/search/handle/PHID-FILE-31/",
+            &[
+                "<dt>PHID Type</dt><dd>FILE</dd>",
+                "<dt>Full Name</dt><dd>F31: notes.txt</dd>",
+                r#"<dt>Link</dt><dd><a href="/F31">F31: notes.txt</a></dd>"#,
+            ][..],
+        ),
+        (
+            "/search/handle/PHID-DIFF-31/",
+            &[
+                "<dt>PHID Type</dt><dd>DIFF</dd>",
+                "<dt>Full Name</dt><dd>Diff 31</dd>",
+            ][..],
+        ),
+        (
+            "/search/handle/PHID-HRUL-31/",
+            &[
+                "<dt>PHID Type</dt><dd>HRUL</dd>",
+                "<dt>Full Name</dt><dd>H31 Watch &lt;it&gt;</dd>",
+            ][..],
+        ),
+    ] {
+        let body = page(test_db, path, ALICE).await;
+        for expected in expected {
+            assert!(body.contains(expected), "{expected} in {body}");
+        }
+    }
+    // A diff the viewer can't see is PHP's.
+    let response = get(test_db, "/search/handle/PHID-DIFF-32/", ALICE).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "handles of objects the viewer can't see"
+    );
 }
 
 async fn the_home_page_and_its_menu(test_db: &TestDatabase) {

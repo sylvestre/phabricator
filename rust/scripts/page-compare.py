@@ -2051,6 +2051,35 @@ SYSTEM_TAIL_2_VISITOR_PAGES = SYSTEM_TAIL_2_PAGES + [
         ("PhabricatorSearchApplication", "view"),
         ("PhabricatorDaemonsApplication", "view"),
     ]]
+# `wip/system-tail-3`: the handles of files, diffs (of a revision, without
+# one, in a repository) and Herald rules, the policy dialogs of diffs (a
+# hidden one and one in a repository without a revision stay PHP's), the
+# home menu's labels viewed alone, and the feeds naming the stories of
+# `seed-projects-tail.py` (statuses, locks, hashtags, images), as alice and
+# admin.
+SYSTEM_TAIL_3_DIFFS = [
+    "24l22bu33yx5lepjwaea", "2dcka5khimnpgrgovtjo", "34t3jhefouxl2tup4qnv",
+    "3n47puuvhwazl5jztw3a", "4zrni7x2txdw4qts4ocn", "bmajaa62lq33gmfgup4y",
+    "hiddenparity00", "5afxieajnnzhxfjb3pge"]
+SYSTEM_TAIL_3_PAGES = [
+    f"/search/handle/PHID-{phid}/" for phid in [
+        "FILE-2fpqjkoio57siiclduze", "FILE-64npamwls6jm53cd4koc",
+        "FILE-6bsskhij2q4jcxjmfhil", "FILE-at5ny77gwwv4xwxkwpwy",
+        "HRUL-actblocking00012", "HRUL-actemail0000014", "HRUL-acttag0000000013"]
+] + [f"/search/handle/PHID-DIFF-{diff}/" for diff in SYSTEM_TAIL_3_DIFFS] + [
+    f"/policy/explain/PHID-DIFF-{diff}/view/" for diff in SYSTEM_TAIL_3_DIFFS] + [
+    "/home/menu/view/2/", "/home/menu/view/18/", "/feed/", "/p/admin/"]
+# The same for a logged-out visitor of a public install (the diffs whose
+# view policy is "users" are hidden from them: PHP's), with the panel and
+# portal lists, the dashboard console, the home menu's items and the
+# forms PHP answers with its login page.
+SYSTEM_TAIL_3_VISITOR_PAGES = SYSTEM_TAIL_3_PAGES + [
+    "/dashboard/panel/", "/dashboard/panel/query/all/", "/dashboard/panel/query/active/",
+    "/dashboard/panel/query/authored/", "/portal/", "/portal/query/all/",
+    "/dashboard/console/", "/dashboard/edit/", "/dashboard/panel/edit/",
+    "/dashboard/panel/edit/?panelType=text", "/dashboard/edit/1/",
+    "/dashboard/panel/edit/1/", "/portal/edit/1/", "/dashboard/archive/1/",
+    "/dashboard/panel/archive/1/"] + [f"/home/menu/view/{item}/" for item in range(1, 21)]
 # `wip/logged-out-6`: what logged-out visitors of a public install load
 # besides the pages of the earlier lists, after `seed-public-install.sh`:
 # Diffusion's pages at a commit (their login link's `next` with an escaped
@@ -2227,6 +2256,10 @@ VIEWER_PAGES = {
     "system-tail-2": SYSTEM_TAIL_2_PAGES,
     # The pages of `wip/system-tail-2` for a logged-out visitor.
     "system-tail-2-anonymous": SYSTEM_TAIL_2_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/system-tail-3`, as alice and admin.
+    "system-tail-3": SYSTEM_TAIL_3_PAGES,
+    # The pages of `wip/system-tail-3` for a logged-out visitor.
+    "system-tail-3-anonymous": SYSTEM_TAIL_3_VISITOR_PAGES,
     # The pages of `wip/logged-out-6` for a logged-out visitor.
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
     # The pages of `wip/logged-out-7` for a logged-out visitor.
@@ -2407,6 +2440,7 @@ def listed_pages(args):
     if args[:1] == ["--viewer-pages"] and args[1:2] in (["anonymous"], ["realdata-anonymous"],
                                                       ["system-tail-anonymous"],
                                                       ["system-tail-2-anonymous"],
+                                                      ["system-tail-3-anonymous"],
                                                       ["logged-out-6-anonymous"],
                                                       ["logged-out-7-anonymous"],
                                                       ["search-tail-3-anonymous"],

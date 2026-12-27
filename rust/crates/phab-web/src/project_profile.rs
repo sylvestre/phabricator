@@ -149,7 +149,15 @@ pub(crate) fn menu_list_items(
                 },
                 ..ListItem::default()
             },
-            MenuView::Label(name) => ListItem::label(name),
+            MenuView::Label(name) => {
+                let mut item = ListItem::label(name);
+                // `selectFilter()` selects a label viewed alone too
+                // (`/home/menu/view/<label>/`).
+                if selected == Some(index) {
+                    item.view.classes.push("phui-list-item-selected".to_owned());
+                }
+                item
+            }
             MenuView::Picture { disabled } => {
                 let image = image.ok_or(PageError::Fallback("a picture item without a picture"))?;
                 let class = if disabled {

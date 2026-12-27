@@ -364,10 +364,11 @@ pub(crate) async fn dashboard_query<S: WebState>(
         .map(IntoResponse::into_response)
 }
 
-/// `GET /dashboard/panel/`.
+/// `GET /dashboard/panel/`: public (`PhabricatorDashboardPanelListController`),
+/// for logged-out visitors in the Phabricator style.
 pub(crate) async fn panels<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -384,6 +385,7 @@ pub(crate) async fn panels<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     default_list(
         state.as_ref(),
         &viewer,
@@ -398,7 +400,7 @@ pub(crate) async fn panels<S: WebState>(
 /// `GET /dashboard/panel/query/{key}/`.
 pub(crate) async fn panel_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -406,16 +408,21 @@ pub(crate) async fn panel_query<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
-        return super::phabricator::panels(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            uri.path(),
-            Some(&key),
-            query.as_deref(),
-        )
-        .await;
+        // The 404 of a query a logged-out visitor doesn't have
+        // ("Authored") is the same page as for users.
+        return crate::error_pages::shown_to_visitors(
+            super::phabricator::panels(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                uri.path(),
+                Some(&key),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
+    viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;
     let list = (Kind::Panels, key.as_str());
     list_page(state.as_ref(), &viewer, list, query.as_deref(), &uri)

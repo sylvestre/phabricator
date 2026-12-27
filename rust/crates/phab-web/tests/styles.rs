@@ -12497,6 +12497,19 @@ async fn logged_out_visitors_get_the_login_page() {
             "/diffusion/identity/",
             Some("1700000000%2C%2Fdiffusion%2Fidentity%2F"),
         ),
+        // The dashboard, panel and portal forms (`wip/system-tail-3`).
+        (
+            "/dashboard/edit/",
+            Some("1700000000%2C%2Fdashboard%2Fedit%2F"),
+        ),
+        (
+            "/dashboard/panel/edit/1/",
+            Some("1700000000%2C%2Fdashboard%2Fpanel%2Fedit%2F1%2F"),
+        ),
+        (
+            "/portal/edit/1/",
+            Some("1700000000%2C%2Fportal%2Fedit%2F1%2F"),
+        ),
         // The user directory needs "Browse User Directory", "users" by
         // default: a policy exception.
         ("/people/", None),
@@ -13284,6 +13297,114 @@ async fn logged_out_visitors_get_404s_of_missing_objects_and_login_pages() {
         // Without Rust login, PHP's.
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// The dashboard lists, the console and the home menu's items, which PHP
+/// shows to visitors, are Rust's in the Phabricator style
+/// (`wip/system-tail-3`), without "Authored", which PHP lists only for
+/// users (its 404); the modern style is PHP's.
+#[tokio::test]
+async fn visitors_see_the_dashboard_lists_and_home_items() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for (path, expected) in [
+        ("/dashboard/panel/", "All Panels"),
+        ("/dashboard/panel/query/all/", "All Panels"),
+        ("/portal/", "All Portals"),
+        ("/dashboard/console/", "Dashboard Console"),
+        (
+            "/home/menu/view/1/",
+            "<span class=\"phui-list-item-name\">Favorites</span>",
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains(expected), "{path}: {page}");
+        assert!(!page.contains("/query/authored/"), "{path}: {page}");
+    }
+    let response = get_logged_out(&test_db, "/dashboard/panel/query/authored/", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get_logged_out(&test_db, "/dashboard/panel/", Some("phab_style=modern")).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    test_db.drop_databases().await;
+}
+
+/// `/policy/explain/PHID-DIFF-.../view/` (`wip/system-tail-3`): a diff of
+/// a revision inherits its policies (the revision's tag, the most open
+/// policy), a diff without one has its own and its author's rule.
+#[tokio::test]
+async fn policies_of_diffs_are_explained() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (71, 'Fix <it>', 'PHID-DREV-71', 'published', '', '', '{ALICE_PHID}', 1, 1, \
+               '{{}}', 'k', 'users', 'users', NULL, '{{}}', 'PHID-DIFF-71'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, repositoryPHID, lintStatus, unitStatus, lineCount, creationMethod, \
+               dateCreated, dateModified, viewPolicy) VALUES \
+             (71, 'PHID-DIFF-71', 71, '{ALICE_PHID}', NULL, 0, 0, 0, 'web', 1, 1, 'users'), \
+             (72, 'PHID-DIFF-72', NULL, '{ALICE_PHID}', NULL, 0, 0, 0, 'web', 1, 1, 'users'), \
+             (73, 'PHID-DIFF-73', NULL, '{BOB_PHID}', NULL, 0, 0, 0, 'web', 1, 1, '{BOB_PHID}'), \
+             (74, 'PHID-DIFF-74', NULL, '{ALICE_PHID}', 'PHID-REPO-x', 0, 0, 0, 'web', 1, 1, \
+               'users')"
+        ))
+        .await;
+    let response = get(&test_db, "/policy/explain/PHID-DIFF-71/view/", Some(ALICE)).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for expected in [
+        "<title>Policy Details: Diff 71</title>",
+        "Required Capabilities on Other Objects",
+        r#"<strong>Can View:</strong> <a href="/D71" class="phui-tag-view"#,
+        "D71: Fix &lt;it&gt;",
+        "This diff is attached to a revision, and inherits its policies.",
+        "<p><strong>Can View:</strong> All Users</p>",
+        r#"href="/differential/diff/71/""#,
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    let response = get(&test_db, "/policy/explain/PHID-DIFF-72/view/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("The author of a diff can see it."), "{page}");
+    assert!(!page.contains("Required Capabilities"), "{page}");
+    for path in [
+        "/policy/explain/PHID-DIFF-72/edit/",
+        "/policy/explain/PHID-DIFF-99/view/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    for (path, reason) in [
+        (
+            "/policy/explain/PHID-DIFF-73/view/",
+            "the policies of objects the viewer can't see",
+        ),
+        // The repository's (here missing) view policy hides it.
+        (
+            "/policy/explain/PHID-DIFF-74/view/",
+            "the policies of objects the viewer can't see",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
     }
     test_db.drop_databases().await;
 }

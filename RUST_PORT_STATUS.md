@@ -9524,3 +9524,51 @@ rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 5").
   `parity/web-writes-public/differential-tail-5-anonymous.json` (20 / 1 / 0); tests in
   `changeset_pages.rs`, `review_helper.rs`, `styles.rs`.
 - **Checks** (release build of the branch, `rust-port` 08e1e29251 unchanged): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1768 / 57 / 0 (1825), web-writes 2850 / 126 / 0 (2976; the 16 new scenarios all same), verdicts == scenarios. Page-compare on a fresh fab67, in the tag run's seed order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 517 / 32 / 4 as alice (the extra one is `/settings/`, alice's redirect, which page-compare counts as PHP's; the tag run's list was admin's, 518 / 31 / 4), differential-tail-3 17 / 1 / 0 and, after every seed of the full run, differential-tail-4 22 / 1 / 0 as alice and admin (19 / 4 / 0 at the tag; `/D52` is PHP's by design); on a fresh public fab68 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT (differential-tail-5 20 / 1, diffusion-tail-2 6 / 1, diffusion-tail-3 18 / 1, logged-out-7 55 / 2, projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 65 / 8, search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL 2264 passed / 0 failed (2264 announced), nginx routing 499 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-27 (System's tail 3: system pages, search and the common leftovers, third pass)
+
+Branch `wip/system-tail-3`, from `rust-port` 08e1e29251 (`fabrique-20261226.9`, unmoved at the
+checks). Details in `rust/FALLBACK_AUDIT.md` ("System's tail 3").
+
+- **Remarkup**: hashtags PHP's slug normalization would rewrite stay text unless a project has the
+  slug as written (`loadNamedObjects()`); links to profiles render as the user's handle tag
+  (profile icon, a mailing list's envelope). This was the full run's "remarkup Rust can't render
+  like PHP" on `/feed/`, `/notification/` and `/p/admin/` (seed-shared-tail.py's D52 comment).
+- **Project feed titles**: statuses, membership locks, hashtags and images (seed-projects-tail.py's
+  stories, which sent the same feeds to PHP).
+- **Visitors' dashboard pages**: panel and portal lists (without "Authored", its page PHP's 404),
+  the dashboard console and the home menu's items, in the Phabricator style; the dashboard, panel
+  and portal forms and archive dialogs give PHP's login page (`UsersOnly`). A home menu label viewed
+  alone is selected, as PHP selects it.
+- **Handles of files, diffs and Herald rules**, and **diff policy dialogs** (pages and workflow
+  requests, users and visitors: a revision's diff inherits its policies, a diff without one has its
+  own and its author's rule; hidden diffs and diffs in a repository without a revision stay PHP's);
+  nginx routes them.
+- **What stays PHP's**: `--system`'s jumps (`r <name>`, commit hashes, PHIDs), daemon statuses,
+  compiler errors, mail to projects or lists, the test datasource, Search's panel; the home menu's
+  forms for visitors (PHP's 404, 500, redirects); commit and repository handles (Diffusion's);
+  handles and policies of hidden objects; saved queries and their parameters.
+- **Census** (fresh copies; alice and admin, and a visitor on a public copy): `--search` users
+  412 → 38, visitor 250 → 63; `--dashboards` visitor 87 → 55 (users 0); `--system` unchanged
+  (53 users, 41 visitor).
+- New: page-compare lists `system-tail-3` (alice 24 / 3 / 0, admin 19 / 8 / 0) and
+  `system-tail-3-anonymous` (54 / 8 / 0); tests `remarkup.rs`
+  `unnormalized_hashtags_and_links_to_profiles_render_as_php`, `system.rs` (handles of files, diffs
+  and rules), `styles.rs` `policies_of_diffs_are_explained`,
+  `visitors_see_the_dashboard_lists_and_home_items` and the dashboard forms in
+  `logged_out_visitors_get_the_login_page`, `title.rs`
+  `project_statuses_locks_hashtags_and_images`; nginx routing checks.
+- **Checks** (release build of the branch): `parity-all.sh` on two fresh copies (fab70, fab71):
+  writes 1770 / 55 / 0 (1825), web-writes 2834 / 126 / 0 (2960), verdicts == scenarios.
+  page-compare on a fresh fab70: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0,
+  leftovers 75 / 14 / 0, system-tail 8 / 31 / 0, system-tail-2 84 / 5 / 0, search-tail-2
+  10 / 3 / 0, shared-tail-2 32 / 0 / 0, dashboards (alice) 202 / 6 / 0, system-tail-3 (admin
+  19 / 8 / 0, alice 24 / 3 / 0), after `seed-herald-tail.py` realdata 518 / 31 / 4; on a fresh
+  public fab71 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0, system-tail-anonymous
+  37 / 12 / 0, system-tail-2-anonymous 92 / 7 / 0, system-tail-3-anonymous 54 / 8 / 0,
+  search-tail-3-anonymous 27 / 1 / 0; every DIFFERENT is D9115's. Every `web-writes-public`
+  corpus without DIFFERENT (diffusion-tail-2 6 / 1, diffusion-tail-3 18 / 1, logged-out-7 55 / 2,
+  projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 66 / 7,
+  search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL
+  2265 passed / 0 failed (2265 announced), nginx routing 501 ok / 0 non-ok, fmt and clippy clean.

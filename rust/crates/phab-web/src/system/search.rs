@@ -723,12 +723,71 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
                 closed: revision.is_closed(),
             })
         }
+        PhidType::FILE | PhidType::DIFF | PhidType::HERALD_RULE => {
+            other_names(state, viewer, phid).await?
+        }
         _ => return Err(PageError::Fallback("handles of other objects")),
     };
     // PHP names the others "Restricted" or "Unknown Object".
     names.ok_or(PageError::Fallback(
         "handles of objects the viewer can't see",
     ))
+}
+
+/// The names of a file (`PhabricatorFileFilePHIDType`), a diff
+/// (`DifferentialDiffPHIDType`) or a Herald rule (`HeraldRulePHIDType`)
+/// the viewer sees, through the handle loaders of the pages which name
+/// them; `None` for the others. A type whose application the viewer can't
+/// use loads nothing in PHP ("Unknown Object" whether it exists or not):
+/// PHP's.
+async fn other_names<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<Option<Names>, PageError> {
+    let application = match phid.phid_type() {
+        PhidType::FILE => "PhabricatorFilesApplication",
+        PhidType::DIFF => "PhabricatorDifferentialApplication",
+        _ => "PhabricatorHeraldApplication",
+    };
+    if !harbormaster::can_use(state, viewer, application).await? {
+        return Err(PageError::Fallback(
+            "handles of applications the viewer can't use",
+        ));
+    }
+    let scope = harbormaster::Scope::new(state, viewer);
+    if phid.phid_type() == PhidType::HERALD_RULE {
+        let rules = phab_app_herald::web::load_rules(
+            state.database(),
+            &phab_app_herald::web::RuleFilter {
+                phids: Some(std::slice::from_ref(phid)),
+                ..phab_app_herald::web::RuleFilter::default()
+            },
+        )
+        .await?;
+        let visible = crate::herald::rule::visible_rules(state, &scope, rules).await?;
+        return Ok(visible.first().map(|rule| {
+            let monogram = format!("H{}", rule.id);
+            Names {
+                full_name: format!("{monogram} {}", rule.name),
+                object_name: monogram.clone(),
+                uri: format!("/{monogram}"),
+                name: monogram,
+                // `STATUS_CLOSED` of disabled rules.
+                closed: rule.is_disabled,
+            }
+        }));
+    }
+    let handles = harbormaster::load_handles(state, &scope, std::slice::from_ref(phid)).await?;
+    Ok(handles.get(phid).and_then(|handle| {
+        handle.uri.as_ref().map(|uri| Names {
+            name: handle.name.clone(),
+            full_name: handle.full_name.clone(),
+            object_name: handle.name.clone(),
+            uri: uri.clone(),
+            closed: false,
+        })
+    }))
 }
 
 /// `PhabricatorSearchApplication`, as the chrome of its dialogs' pages,
@@ -799,7 +858,19 @@ async fn icon_and_color<S: WebState>(
                 .unwrap_or("blue");
             (icon, color)
         }
-        PhidType::REVISION => ("fa-cog".to_owned(), "blue"),
+        // The application's icon (`getTypeIcon()`), but for files.
+        PhidType::REVISION | PhidType::DIFF => ("fa-cog".to_owned(), "blue"),
+        PhidType::HERALD_RULE => ("fa-bullhorn".to_owned(), "blue"),
+        PhidType::FILE => {
+            let file = phab_app_files::load_by_phids(state.database(), std::slice::from_ref(phid))
+                .await?
+                .pop()
+                .ok_or(PageError::NotFound)?;
+            (
+                crate::files::engines::file_type_icon(&file.name).to_owned(),
+                "blue",
+            )
+        }
         _ => return Err(PageError::Fallback("handles of other objects")),
     })
 }

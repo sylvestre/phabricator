@@ -92,6 +92,44 @@ pub async fn load_profile(database: &Database, user_phid: &Phid) -> Result<UserP
     })
 }
 
+/// The icon keys of the profiles of `user_phids`, by PHID; users without
+/// a `user_profile` row have the default icon, as [`load_profile()`].
+pub async fn load_icon_keys(
+    database: &Database,
+    user_phids: &[Phid],
+) -> Result<std::collections::HashMap<String, String>, DbError> {
+    let mut icons: std::collections::HashMap<String, String> = user_phids
+        .iter()
+        .map(|phid| (phid.as_str().to_owned(), ICONS[0].0.to_owned()))
+        .collect();
+    if user_phids.is_empty() {
+        return Ok(icons);
+    }
+    let sql = format!(
+        "SELECT userPHID, icon FROM {} WHERE userPHID IN ({})",
+        database.table("user", "user_profile"),
+        phab_db::placeholders(user_phids.len())
+    );
+    let rows = phab_db::bind_all(
+        phab_db::sqlx::query(&sql),
+        user_phids.iter().map(Phid::as_str),
+    )
+    .fetch_all(database.pool())
+    .await?;
+    for row in &rows {
+        icons.insert(rows::text(row, "userPHID")?, rows::text(row, "icon")?);
+    }
+    Ok(icons)
+}
+
+/// `PhabricatorPeopleIconSet::getIconIcon()` of an icon key.
+pub fn icon_icon(key: &str) -> Option<&'static str> {
+    ICONS
+        .iter()
+        .find(|(icon, _, _)| *icon == key)
+        .map(|(_, icon, _)| *icon)
+}
+
 /// Whether the user has a `user_profile` row.
 pub async fn profile_exists(database: &Database, user_phid: &Phid) -> Result<bool, DbError> {
     let sql = format!(

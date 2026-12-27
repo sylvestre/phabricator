@@ -116,6 +116,8 @@ enum Argument {
     Part(Part),
     /// `phutil_count()` or `PhutilNumber`: rendered as the number.
     Count(usize),
+    /// Several parts in one argument: `renderValueList()`.
+    Parts(Vec<Part>),
 }
 
 /// `pht($format, ...)`: `%s` and positional `%N$s` arguments.
@@ -143,6 +145,18 @@ fn pht(format: &str, arguments: &[Argument]) -> Title {
         match &arguments[index] {
             Argument::Count(count) => text.push_str(&count.to_string()),
             Argument::Part(Part::Text(piece)) => text.push_str(piece),
+            Argument::Parts(list) => {
+                for part in list {
+                    if let Part::Text(piece) = part {
+                        text.push_str(piece);
+                        continue;
+                    }
+                    if !text.is_empty() {
+                        parts.push(Part::Text(std::mem::take(&mut text)));
+                    }
+                    parts.push(part.clone());
+                }
+            }
             Argument::Part(part) => {
                 if !text.is_empty() {
                     parts.push(Part::Text(std::mem::take(&mut text)));
@@ -505,6 +519,46 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
                 ],
             )
         })),
+        // `PhabricatorProjectStatusTransaction`: `$old == 0`, PHP's loose
+        // comparison of the stored status (`"0"`, `0`, `null`...).
+        "project:status" => Ok(Some(if loosely_zero(&transaction.old_value)? {
+            pht("%s archived %s.", &[author, object])
+        } else {
+            pht("%s activated %s.", &[author, object])
+        })),
+        // `PhabricatorProjectLockTransaction`: `if ($new)`.
+        "project:locked" => Ok(Some(if truthy(Some(&transaction.new_value)) {
+            pht("%s locked %s membership.", &[author, object])
+        } else {
+            pht("%s unlocked %s membership.", &[author, object])
+        })),
+        "project:slugs" => slugs_feed_title(transaction, author, object),
+        // `PhabricatorProjectImageTransaction`: the files as handles.
+        "project:image" => {
+            let file = |value: &Value| match value {
+                Value::Null => Ok(None),
+                Value::String(phid) if phid.is_empty() => Ok(None),
+                Value::String(phid) if phid.starts_with("PHID-FILE-") => {
+                    Ok(Some(handle(&Phid::new(phid.as_str()))))
+                }
+                _ => Err(Unsupported("a project image which isn't a file")),
+            };
+            Ok(Some(
+                match (file(&transaction.old_value)?, file(&transaction.new_value)?) {
+                    (None, Some(new)) => {
+                        pht("%s set the image for %s to %s.", &[author, object, new])
+                    }
+                    (None, None) => {
+                        return Err(Unsupported("a project image set to nothing"));
+                    }
+                    (Some(_), None) => pht("%s removed the image for %s.", &[author, object]),
+                    (Some(old), Some(new)) => pht(
+                        "%s updated the image for %s from %s to %s.",
+                        &[author, object, old, new],
+                    ),
+                },
+            ))
+        }
         "core:create" | "core:view-policy" | "core:edit-policy" | "core:join-policy"
         | "core:subscribers" | "core:edge" | "core:mfa" => core_title(transaction),
         // The description field's `getApplicationTransactionTitleForFeed()`
@@ -525,6 +579,88 @@ pub fn project_feed_title(transaction: &Transaction) -> Result<Option<Title>, Un
             "feed title of this project transaction type is not ported",
         )),
     }
+}
+
+/// `$value == 0` in PHP 8, for the values a project's status takes.
+fn loosely_zero(value: &Value) -> Result<bool, Unsupported> {
+    match value {
+        Value::Null => Ok(true),
+        Value::Bool(flag) => Ok(!flag),
+        Value::Number(number) => Ok(number.as_f64() == Some(0.0)),
+        // A numeric string compares as a number; "0" and "100" are what
+        // projects store.
+        Value::String(text)
+            if text.bytes().all(|byte| byte.is_ascii_digit()) && !text.is_empty() =>
+        {
+            Ok(text.bytes().all(|byte| byte == b'0'))
+        }
+        _ => Err(Unsupported("an unusual project status")),
+    }
+}
+
+/// `PhabricatorProjectSlugsTransaction::getTitleForFeed()`: the hashtags
+/// added and removed (`array_diff()`, in the list's order), as
+/// `PhabricatorUSEnglishTranslation` words them.
+fn slugs_feed_title(
+    transaction: &Transaction,
+    author: Argument,
+    object: Argument,
+) -> Result<Option<Title>, Unsupported> {
+    let strings = |value: &Value| -> Result<Vec<String>, Unsupported> {
+        let items: Vec<&Value> = match value {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(entries) => entries.values().collect(),
+            _ => return Err(Unsupported("hashtags which aren't a list")),
+        };
+        items
+            .into_iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_owned)
+                    .ok_or(Unsupported("hashtags which aren't strings"))
+            })
+            .collect()
+    };
+    let (old, new) = (
+        strings(&transaction.old_value)?,
+        strings(&transaction.new_value)?,
+    );
+    let added: Vec<&String> = new.iter().filter(|slug| !old.contains(slug)).collect();
+    let removed: Vec<&String> = old.iter().filter(|slug| !new.contains(slug)).collect();
+    // `renderValueList(renderHashtags(...))`.
+    let list = |slugs: &[&String]| {
+        let mut parts = Vec::new();
+        for (index, slug) in slugs.iter().enumerate() {
+            if index > 0 {
+                parts.push(Part::Text(", ".to_owned()));
+            }
+            parts.push(Part::Value(format!("#{slug}")));
+        }
+        Argument::Parts(parts)
+    };
+    Ok(match (added.is_empty(), removed.is_empty()) {
+        (false, false) => Some(pht(
+            "%s changed hashtags for %s, added %s; removed %s.",
+            &[author, object, list(&added), list(&removed)],
+        )),
+        (false, true) => Some(pht(
+            plural(
+                added.len(),
+                "%s added a hashtag to %s: %s.",
+                "%s added hashtags to %s: %s.",
+            ),
+            &[author, object, list(&added)],
+        )),
+        (true, false) => Some(pht(
+            plural(
+                removed.len(),
+                "%s removed a hashtag from %s: %s.",
+                "%s removed hashtags from %s: %s.",
+            ),
+            &[author, object, list(&removed)],
+        )),
+        (true, true) => None,
+    })
 }
 
 /// `getTitleForFeed()` of a `PhabricatorUserTransaction`: the modular types
@@ -1321,6 +1457,77 @@ mod tests {
             "[PHID-USER-alice] failed to build [PHID-HMBB-1] for [PHID-CMIT-1]!"
         );
         assert!(buildable("PHID-DREV-1", "building").is_err());
+    }
+
+    #[test]
+    fn project_statuses_locks_hashtags_and_images() {
+        let project = |kind: &str, old: Value, new: Value| {
+            project_feed_title(&of("PHID-PROJ-1", kind, old, new, json!({})))
+        };
+        let text = |kind: &str, old: Value, new: Value| text_of(project(kind, old, new));
+        assert_eq!(
+            text("project:status", json!("0"), json!(100)),
+            "[PHID-USER-alice] archived [PHID-PROJ-1]."
+        );
+        assert_eq!(
+            text("project:status", json!("100"), json!(0)),
+            "[PHID-USER-alice] activated [PHID-PROJ-1]."
+        );
+        assert!(project("project:status", json!("x"), json!(0)).is_err());
+        assert_eq!(
+            text("project:locked", json!(0), json!(1)),
+            "[PHID-USER-alice] locked [PHID-PROJ-1] membership."
+        );
+        assert_eq!(
+            text("project:locked", json!(1), json!(0)),
+            "[PHID-USER-alice] unlocked [PHID-PROJ-1] membership."
+        );
+        assert_eq!(
+            text(
+                "project:slugs",
+                json!(["builders", "build-team"]),
+                json!(["build-team", "bt"])
+            ),
+            "[PHID-USER-alice] changed hashtags for [PHID-PROJ-1], added \"#bt\"; removed \
+             \"#builders\"."
+        );
+        assert_eq!(
+            text("project:slugs", json!([]), json!(["a", "b"])),
+            "[PHID-USER-alice] added hashtags to [PHID-PROJ-1]: \"#a\", \"#b\"."
+        );
+        assert_eq!(
+            text("project:slugs", json!(["a"]), json!([])),
+            "[PHID-USER-alice] removed a hashtag from [PHID-PROJ-1]: \"#a\"."
+        );
+        assert_eq!(
+            project("project:slugs", json!(["a"]), json!(["a"])),
+            Ok(None)
+        );
+        let title = project("project:slugs", json!([]), json!(["a", "b"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            &title.0[4..],
+            &[
+                Part::Value("#a".to_owned()),
+                Part::Text(", ".to_owned()),
+                Part::Value("#b".to_owned()),
+                Part::Text(".".to_owned()),
+            ]
+        );
+        assert_eq!(
+            text("project:image", Value::Null, json!("PHID-FILE-1")),
+            "[PHID-USER-alice] set the image for [PHID-PROJ-1] to [PHID-FILE-1]."
+        );
+        assert_eq!(
+            text("project:image", json!("PHID-FILE-1"), json!("PHID-FILE-2")),
+            "[PHID-USER-alice] updated the image for [PHID-PROJ-1] from [PHID-FILE-1] to \
+             [PHID-FILE-2]."
+        );
+        assert_eq!(
+            text("project:image", json!("PHID-FILE-1"), Value::Null),
+            "[PHID-USER-alice] removed the image for [PHID-PROJ-1]."
+        );
     }
 
     #[test]

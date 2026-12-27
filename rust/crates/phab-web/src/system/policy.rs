@@ -233,6 +233,7 @@ async fn explain_object_policy<S: WebState>(
         "HRUL" => explain_herald_rule(state, viewer, answer, request).await,
         "REPO" => explain_repository(state, viewer, answer, request).await,
         "CMIT" => explain_commit(state, viewer, answer, request).await,
+        "DIFF" => explain_diff(state, viewer, answer, request).await,
         _ => return None,
     })
 }
@@ -842,6 +843,112 @@ async fn explain_object<S: WebState>(
             html
         }))),
         cancel_uri: uri,
+        cancel_text: "Done".to_owned(),
+        ..Dialog::default()
+    };
+    answer.dialog(state, viewer, resources, &dialog).await
+}
+
+/// `PhabricatorPolicyExplainController` for a diff
+/// (`/policy/explain/PHID-DIFF-.../view/`, the only capability diffs
+/// have): a diff of a revision has the most open policy, the revision's
+/// view capability (`getExtendedPolicy()`, its handle as a tag, rendered
+/// as the section is built) and inherits its policies
+/// (`describeAutomaticCapability()`); a diff without a revision has its
+/// own policy and its author's rule. Diffs without a revision in a
+/// repository (whose tag would be the extended section) go to PHP, as do
+/// diffs the viewer can't see (PHP's policy exception).
+async fn explain_diff<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml, Tag};
+    // `PhabricatorObjectQuery` finds nothing in an application the viewer
+    // can't use.
+    if !harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let scope = Scope::new(state, viewer);
+    let diff =
+        phab_app_differential::diff_search::explained_diff(&scope.request(), &Phid::new(phid))
+            .await
+            .map_err(harbormaster::method_error)?
+            .ok_or(PageError::NotFound)?
+            .ok_or(PageError::Fallback(
+                "the policies of objects the viewer can't see",
+            ))?;
+    if capability != "view" {
+        return Err(PageError::NotFound);
+    }
+    let (identifier, special) = match (&diff.revision, &diff.repository_phid) {
+        (Some(_), _) => (
+            most_open_policy(state).to_owned(),
+            "This diff is attached to a revision, and inherits its policies.",
+        ),
+        (None, None) => (diff.view_policy.clone(), "The author of a diff can see it."),
+        (None, Some(_)) => {
+            return Err(PageError::Fallback(
+                "the policies of diffs in repositories without a revision",
+            ));
+        }
+    };
+    let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
+    let policy = &described[&identifier];
+    let mut resources = answer.resources(state, viewer).await?;
+    // `buildExtendedSection()`: the revision's tag (`renderTag()`: its
+    // full name, the type's icon, blue whatever its status).
+    let extended = diff.revision.as_ref().map(|revision| {
+        let tag = Tag {
+            name: format!("D{}: {}", revision.id, revision.title),
+            icon: Some("fa-cog".to_owned()),
+            color: Some("blue".to_owned()),
+            href: Some(format!("/D{}", revision.id)),
+            ..Tag::default()
+        }
+        .render(&mut resources);
+        format!(
+            "<p>To access this object, users must have first have access capabilities on these \
+             other objects:</p><ul class=\"remarkup-list\"><li \
+             class=\"remarkup-list-item\"><strong>Can View:</strong> {tag}</li></ul>"
+        )
+    });
+    let special = format!(
+        "<p>This object has special rules which override normal object policy rules:</p><ul \
+         class=\"remarkup-list\"><li class=\"remarkup-list-item\">{special}</li></ul>"
+    );
+    let rules = custom_rules(state, viewer, &mut resources, (&identifier, policy)).await?;
+    let body = object_section_body("Can View", policy, &rules);
+    let dialog = Dialog {
+        title: format!("Policy Details: Diff {}", diff.id),
+        class: Some("aphront-access-dialog aphront-policy-explain-dialog"),
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            let mut html = String::new();
+            if let Some(extended) = &extended {
+                html.push_str(&policy_section(
+                    resources,
+                    "fa-link",
+                    "Required Capabilities on Other Objects",
+                    extended,
+                ));
+            }
+            html.push_str(&policy_section(
+                resources,
+                "fa-unlock-alt red",
+                "Special Rules",
+                &special,
+            ));
+            // The diff handle's icon (Differential's).
+            html.push_str(&policy_section(
+                resources,
+                "fa-cog bluegrey",
+                "Object Policy",
+                &body,
+            ));
+            html
+        }))),
+        cancel_uri: format!("/differential/diff/{}/", diff.id),
         cancel_text: "Done".to_owned(),
         ..Dialog::default()
     };

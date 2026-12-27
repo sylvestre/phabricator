@@ -619,11 +619,16 @@ pub(crate) async fn portals<S: WebState>(
         key,
         title,
         controls: vec![fulltext(), tags(), order(), submit()],
-        crumb_actions: vec![create_action(
-            "Create Portal",
-            "/portal/edit/form/default/",
-            "fa-plus",
-        )],
+        // A logged-out visitor can't create (the edit engine's policy is
+        // "users"): the `nocreate/` workflow, as for dashboards.
+        crumb_actions: vec![if viewer.is_anonymous() {
+            CrumbAction {
+                workflow: true,
+                ..create_action("Create Portal", "/portal/edit/nocreate/", "fa-plus-square")
+            }
+        } else {
+            create_action("Create Portal", "/portal/edit/form/default/", "fa-plus")
+        }],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

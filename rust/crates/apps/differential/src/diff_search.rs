@@ -257,6 +257,62 @@ impl PolicyAwareQuery for Diffs<'_> {
     }
 }
 
+/// What `PhabricatorPolicyExplainController` reads of a diff: its policy
+/// fields and its revision.
+#[derive(Debug, Clone)]
+pub struct ExplainedDiff {
+    /// The diff's ID.
+    pub id: i64,
+    /// Its revision (which the viewer sees), if any.
+    pub revision: Option<Revision>,
+    /// The diff's repository, if any.
+    pub repository_phid: Option<String>,
+    /// The diff's own view policy (diffs without a revision).
+    pub view_policy: String,
+}
+
+/// A diff as `PhabricatorObjectQuery` loads it for a policy explanation:
+/// `None` when no diff has this PHID, `Some(None)` when the viewer can't
+/// see it.
+pub async fn explained_diff(
+    request: &ApiRequest<'_>,
+    phid: &Phid,
+) -> Result<Option<Option<ExplainedDiff>>, MethodError> {
+    let query = Diffs {
+        request,
+        revision_ids: None,
+        ids: None,
+        phids: Some(vec![phid.as_str().to_owned()]),
+        order: IdOrder::Newest,
+        revisions: std::sync::Mutex::default(),
+    };
+    let rows = query.load(None, None, Direction::Forward, None).await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let Some(row) = query.filter(rows).await?.pop() else {
+        return Ok(Some(None));
+    };
+    let revision = match row.revision_id {
+        Some(id) => Some(
+            query
+                .revisions
+                .lock()
+                .map_err(|_| MethodError::internal("revision map poisoned"))?
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| MethodError::internal("a visible diff without its revision"))?,
+        ),
+        None => None,
+    };
+    Ok(Some(Some(ExplainedDiff {
+        id: row.id,
+        revision,
+        repository_phid: row.repository_phid,
+        view_policy: row.view_policy,
+    })))
+}
+
 /// The diffs with these PHIDs the viewer can see, as `(ID, PHID)`
 /// (`DifferentialDiffQuery::withPHIDs()`).
 pub async fn visible_diffs(

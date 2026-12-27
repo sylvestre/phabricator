@@ -290,3 +290,115 @@ async fn files_rules_repositories_and_commits_resolve_under_policy() {
 
     test_db.drop_databases().await;
 }
+
+/// What `wip/shared-tail` left to PHP in the pages' remarkup (a comment of
+/// `seed-shared-tail.py` on D52, in every feed): hashtags PHP's slug
+/// normalization would rewrite, which `loadNamedObjects()` matches only
+/// against the slugs as written, lowercased, and links to profiles, which
+/// show the user's handle tag.
+#[tokio::test]
+async fn unnormalized_hashtags_and_links_to_profiles_render_as_php() {
+    let Some(test_db) =
+        TestDatabase::create(&["user", "project", "policy", "spaces", "calendar"]).await
+    else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user (phid, userName, realName, dateCreated, dateModified, \
+               conduitCertificate, isSystemAgent, isDisabled, isAdmin, isEmailVerified, isApproved, \
+               accountSecret, isEnrolledInMultiFactor, isMailingList) VALUES \
+             ('PHID-USER-alice', 'alice', 'Alice', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0), \
+             ('PHID-USER-bot', 'Bot', 'Bot', 1, 1, 'c', 1, 1, 0, 1, 1, 's', 0, 0), \
+             ('PHID-USER-list', 'devs', 'Devs', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 1), \
+             ('PHID-USER-odd', 'odd', 'Odd', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0); \
+             INSERT INTO `{ns}_user`.user_profile (userPHID, title, blurb, profileImagePHID, \
+               dateCreated, dateModified, icon) VALUES \
+             ('PHID-USER-bot', '', '', NULL, 1, 1, 'android'), \
+             ('PHID-USER-odd', '', '', NULL, 1, 1, 'no-such-icon'); \
+             INSERT INTO `{ns}_project`.project (name, phid, authorPHID, dateCreated, dateModified, status, \
+               viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, hasWorkboard, hasMilestones, \
+               hasSubprojects, projectPath, projectDepth, projectPathKey, properties, subtype, primarySlug) VALUES \
+             ('Build Reviewers', 'PHID-PROJ-build', 'x', 1, 1, '0', 'users', 'users', 'users', 'group', 'red', \
+               'k', 0, 0, 0, 'a', 0, 'k001', '{}', 'default', 'build_reviewers'), \
+             ('Old', 'PHID-PROJ-old', 'x', 1, 1, '0', 'users', 'users', 'users', 'group', 'blue', \
+               'k', 0, 0, 0, 'b', 0, 'k002', '{}', 'default', 'old'); \
+             INSERT INTO `{ns}_project`.project_slug (projectPHID, slug, dateCreated, dateModified) VALUES \
+               ('PHID-PROJ-build', 'build_reviewers', 1, 1), ('PHID-PROJ-old', 'old', 1, 1), \
+               ('PHID-PROJ-old', 'old__style', 1, 1)",
+        )
+        .await;
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) =
+        serde_json::json!({"phabricator.base-uri": "https://phabricator.test/"})
+    {
+        config.push_layer("test", map);
+    }
+    let options = phab_web::remarkup::engine_config(&config);
+    let state = State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        php: None,
+        config,
+    };
+    let as_alice = Viewer::user(Phid::new("PHID-USER-alice"), false);
+    let render = |text: &'static str| {
+        let (state, as_alice, options) = (&state, &as_alice, options.clone());
+        async move {
+            phab_web::remarkup::render_conduit(state, as_alice, &[text], options)
+                .await
+                .map(|mut outputs| outputs.remove(0))
+        }
+    };
+
+    // `#build__reviewers` normalizes to Build Reviewers' slug, which isn't
+    // written so: text, as PHP. A project's own unnormalized slug, in any
+    // case, is a tag.
+    let html = render("#build__reviewers, #build_reviewers_ and #Old__Style")
+        .await
+        .unwrap();
+    assert!(
+        html.starts_with("<p>#build__reviewers, #build_reviewers_ and <a href=\"/tag/old/\""),
+        "{html}"
+    );
+    assert!(html.contains(">Old</span></a></p>"), "{html}");
+    // Non-ASCII hashtags lowercase as `mb_strtolower()` may not: PHP's.
+    assert!(render("#Ölm").await.is_err());
+
+    // Links to profiles: the handle's tag, named by the link, with the
+    // profile's icon (the default one without a profile), blue even for a
+    // disabled bot; a mailing list's envelope.
+    let html = render(
+        "https://phabricator.test/@alice and https://phabricator.test/@Bot, \
+         https://phabricator.test/@devs, https://phabricator.test/@nobody",
+    )
+    .await
+    .unwrap();
+    assert!(
+        html.starts_with(
+            "<p><a href=\"https://phabricator.test/@alice\" class=\"phui-tag-view \
+             phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view \" \
+             data-sigil=\"hovercard\" data-meta=\"0_1\"><span class=\"phui-tag-core \">\
+             <span class=\"visual-only phui-icon-view phui-font-fa fa-user\" data-meta=\"0_0\" \
+             aria-hidden=\"true\"></span>https://phabricator.test/@alice</span></a> and "
+        ),
+        "{html}"
+    );
+    assert!(html.contains("fa-android\""), "{html}");
+    assert!(
+        html.contains("</span>https://phabricator.test/@Bot</span></a>"),
+        "{html}"
+    );
+    assert!(html.contains("fa-envelope-o\""), "{html}");
+    assert!(
+        html.ends_with(
+            ", <a href=\"https://phabricator.test/@nobody\" class=\"remarkup-link\" \
+             target=\"_blank\" rel=\"noreferrer\">https://phabricator.test/@nobody</a></p>"
+        ),
+        "{html}"
+    );
+    // A profile icon `PhabricatorPeopleIconSet` doesn't know: PHP's.
+    assert!(render("https://phabricator.test/@odd").await.is_err());
+
+    test_db.drop_databases().await;
+}
