@@ -3200,6 +3200,30 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // A viewer who can't use Differential: the controller is
+    // Transactions', and `loadObjects()` filters the revision query of an
+    // application she can't use, so the revision isn't found: PHP's 404,
+    // not the application's policy exception.
+    let differential_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDifferentialApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(
+        &test_db,
+        &query("quoteTargetID=UQ0_2&quoteRef=D2&__wflow__=true&"),
+        Some(ALICE),
+        &differential_hidden,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get_configured(
+        &test_db,
+        &query("quoteTargetID=UQ0_2&quoteRef=D2&"),
+        Some(ALICE),
+        &differential_hidden,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 

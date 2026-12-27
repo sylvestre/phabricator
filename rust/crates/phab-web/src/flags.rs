@@ -631,7 +631,9 @@ pub(crate) async fn delete<S: WebState>(
         }
         return Ok(request.redirect(state.config(), "/flag/"));
     }
-    if request.exists("__csrf__") || is_workflow {
+    // A link carrying a token, in the field or in the header
+    // (`validateCSRF()` reads both): PHP's write guard lets it delete.
+    if request.exists("__csrf__") || workflow::has_csrf_token(&request) || is_workflow {
         return Err(PageError::Fallback("a workflow request"));
     }
     let title = "Remove Flag".to_owned();

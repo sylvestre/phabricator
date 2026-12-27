@@ -36,6 +36,9 @@ use crate::error::PageError;
 use crate::herald::rule_page::TimelineCursor;
 use crate::state::WebState;
 
+/// `PhabricatorTransactionsApplication`, the controller's.
+const TRANSACTIONS: &str = "PhabricatorTransactionsApplication";
+
 /// `GET` or `POST /transactions/showolder/<phid>/`. Its 404 (a revision
 /// which doesn't exist) is the same page for logged-out visitors as for
 /// users ([`crate::error_pages::ShownToVisitors`]), in the workflow
@@ -92,10 +95,19 @@ async fn show_older_request<S: WebState>(
     if other && viewer.is_anonymous() {
         return Err(PageError::Fallback("logged out"));
     }
-    if !other {
-        viewer
-            .require_application(state, application::DIFFERENTIAL)
-            .await?;
+    // The controller is Transactions' (which can't be uninstalled: only
+    // the Spaces roadblock of `willBeginExecution()` applies); a viewer
+    // who can't use Differential finds no revision, as
+    // `PhabricatorPHIDType::loadObjects()` filters the query of an
+    // application the viewer can't use: PHP's 404.
+    viewer.require_application(state, TRANSACTIONS).await?;
+    if !other
+        && !viewer
+            .can_see_applications(state, &[application::DIFFERENTIAL])
+            .await?
+            .contains(&true)
+    {
+        return Err(PageError::NotFound);
     }
     // `AphrontCursorPagerView::readFromRequest()`: `after`, or `before`
     // (newer transactions); both at once slice the page oddly, PHP's.

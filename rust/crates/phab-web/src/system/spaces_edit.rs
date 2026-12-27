@@ -163,8 +163,7 @@ fn form_request<S: WebState>(
     let is_form_post =
         request.is_post() && request.exists("__form__") && !request.exists("__hisec__");
     if is_form_post {
-        let token = request.str("__csrf__").unwrap_or_default();
-        if !viewer.is_valid_csrf_token(token, state.now())? {
+        if !crate::workflow::has_valid_csrf(state, viewer, &request)? {
             return Err(PageError::Fallback("an invalid CSRF token"));
         }
     }

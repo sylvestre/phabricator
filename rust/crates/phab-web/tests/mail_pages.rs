@@ -160,6 +160,16 @@ async fn setup() -> Option<TestDatabase> {
 }
 
 async fn get(test_db: &TestDatabase, path: &str, cookie: &str) -> Response {
+    get_with(test_db, path, cookie, &[]).await
+}
+
+/// [`get()`] with extra headers.
+async fn get_with(
+    test_db: &TestDatabase,
+    path: &str,
+    cookie: &str,
+    headers: &[(&str, &str)],
+) -> Response {
     let mut config = Config::default();
     if let serde_json::Value::Object(map) = json!({"phabricator.base-uri": "http://phab.test/"}) {
         config.push_layer("test", map);
@@ -173,8 +183,12 @@ async fn get(test_db: &TestDatabase, path: &str, cookie: &str) -> Response {
         .layer(axum::middleware::map_request(modern_style))
         .with_state(state)
         .oneshot(
-            Request::get(path)
-                .header(header::COOKIE, cookie)
+            headers
+                .iter()
+                .fold(
+                    Request::get(path).header(header::COOKIE, cookie),
+                    |request, (name, value)| request.header(*name, *value),
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -714,6 +728,20 @@ async fn flags_are_edited_and_removed() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = get(&test_db, "/flag/delete/99/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // A link carrying a token deletes in PHP (its write guard reads the
+    // field or the `X-Phabricator-Csrf` header): PHP's, never the dialog.
+    for headers in [
+        &[("X-Phabricator-Csrf", "B@any")][..],
+        &[
+            ("X-Phabricator-Csrf", "B@any"),
+            ("X-Phabricator-Via", "/D1"),
+        ][..],
+    ] {
+        let response = get_with(&test_db, "/flag/delete/1/", ALICE, headers).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    }
+    let response = get(&test_db, "/flag/delete/1/?__csrf__=B@any", ALICE).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     // The curtain's workflows: the dialog, standalone, and the deletion
     // its link posts, answered as Ajax.
     let workflow = [("__ajax__", "true"), ("__wflow__", "true")];

@@ -835,8 +835,9 @@ pub(crate) async fn clear<S: WebState>(
         mark_read(state, &viewer, chrono_key).await?;
         return Ok(request.redirect(state.config(), "/notification/"));
     }
-    if request.exists("__csrf__") {
-        // hasCSRF(): a link carrying a token clears without a dialog.
+    if crate::workflow::has_valid_csrf(state, &viewer, &request)? {
+        // `hasCSRF()`: a link carrying a valid token, in the field or in
+        // the header, clears without a dialog; an invalid one gets it.
         return Err(PageError::Fallback("clearing from a link"));
     }
     clear_dialog(state, &viewer, style, &headers, &uri, chrono_key).await

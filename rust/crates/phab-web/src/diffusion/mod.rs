@@ -832,8 +832,9 @@ struct RepositoryRequest {
 
 /// The `paths` and CSRF token of a `lastmodified/` request, from its
 /// query string and body; the token of the `X-Phabricator-Csrf` header
-/// when the body has none (`validateCSRF()`), as `JX.Workflow` sends it.
-fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<String>) {
+/// when the body has none (`validateCSRF()`, [`crate::workflow::csrf_token_of()`]),
+/// as `JX.Workflow` sends it.
+fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, String) {
     let mut paths = None;
     let mut token = None;
     let body = request.body.as_deref().unwrap_or_default();
@@ -849,15 +850,7 @@ fn lastmodified_params(request: &RepositoryRequest) -> (Option<String>, Option<S
             }
         }
     }
-    let token = token
-        .filter(|token| phab_core::php::is_truthy_str(token))
-        .or_else(|| {
-            request
-                .headers
-                .get("x-phabricator-csrf")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        });
+    let token = crate::workflow::csrf_token_of(token.as_deref(), &request.headers).to_owned();
     (paths, token)
 }
 
@@ -1220,9 +1213,7 @@ async fn dispatch<S: WebState>(
         }
         "lastmodified" => {
             let (paths, token) = lastmodified_params(&request);
-            if request.body.is_some()
-                && !viewer.is_valid_csrf_token(token.as_deref().unwrap_or_default(), state.now())?
-            {
+            if request.body.is_some() && !viewer.is_valid_csrf_token(&token, state.now())? {
                 return Err(PageError::Fallback("a request with an invalid CSRF token"));
             }
             // PHP loads the repository before it reads `paths`: a missing or

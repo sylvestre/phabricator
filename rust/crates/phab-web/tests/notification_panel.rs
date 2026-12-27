@@ -437,6 +437,37 @@ async fn clearing_marks_notifications_read() {
         )),
         "{page}"
     );
+    // `hasCSRF()` reads the header too: with a valid token there, PHP
+    // clears from the link (its decision, left to it); an invalid one
+    // gets the dialog, as without a token.
+    let token = csrf_token(&test_db).await;
+    let with_header = |value: String| {
+        Request::get(&path)
+            .header(header::COOKIE, ALICE)
+            .header(header::HOST, "phabricator.test")
+            .header("X-Phabricator-Csrf", value)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = send(&test_db, with_header(token.clone())).await;
+    assert_eq!(fallback(&response), Some("clearing from a link"));
+    let page = text(send(&test_db, with_header("B@bad".to_owned())).await).await;
+    assert!(
+        page.contains("Really mark all notifications as read?"),
+        "{page}"
+    );
+    // An invalid field is no token either: the dialog.
+    let request = Request::get(format!("{path}&__csrf__=B@bad"))
+        .header(header::COOKIE, ALICE)
+        .header(header::HOST, "phabricator.test")
+        .body(Body::empty())
+        .unwrap();
+    let page = text(send(&test_db, request).await).await;
+    assert!(
+        page.contains("Really mark all notifications as read?"),
+        "{page}"
+    );
+    assert_eq!(unread(&test_db).await, 1);
 
     // A workflow request, and a post without a valid token.
     let response = post(
@@ -455,7 +486,6 @@ async fn clearing_marks_notifications_read() {
     assert_eq!(fallback(&response), Some("invalid CSRF tokens"));
     assert_eq!(unread(&test_db).await, 1);
 
-    let token = csrf_token(&test_db).await;
     let response = post(
         &test_db,
         "/notification/clear/",

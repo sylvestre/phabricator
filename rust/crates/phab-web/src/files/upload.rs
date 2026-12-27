@@ -284,8 +284,7 @@ pub(crate) async fn upload_dialog<S: WebState>(
     if request.nonempty_str("__dialog__").is_none() {
         return Err(PageError::Fallback("the upload dialog"));
     }
-    let token = request.str("__csrf__").unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
+    if !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     // `getStrList()`.
@@ -659,7 +658,11 @@ pub(crate) async fn upload<S: WebState>(
     if form.str("__form__").is_none() {
         return Err(PageError::Fallback("requests which aren't form posts"));
     }
-    let token = form.str("__csrf__").unwrap_or_default();
+    // `getStr()`: the form's field, else the query's; else the header.
+    let token = crate::workflow::csrf_token_of(
+        form.str("__csrf__").or_else(|| query.str("__csrf__")),
+        &headers,
+    );
     if !viewer.is_valid_csrf_token(token, state.now())? {
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }

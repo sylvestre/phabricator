@@ -378,6 +378,52 @@ async fn page(test_db: &TestDatabase, path: &str, cookie: &str) -> String {
     text
 }
 
+/// A post of the log behavior's `JX.Request` as Alice: `__ajax__` in the
+/// body, the token in the header only.
+async fn post_log(
+    test_db: &TestDatabase,
+    path: &str,
+    token: Option<&str>,
+) -> (StatusCode, Option<String>, String) {
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) =
+        serde_json::json!({"phabricator.base-uri": "http://phab.test/"})
+    {
+        config.push_layer("test", map);
+    }
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let mut request = Request::post(path)
+        .header(header::COOKIE, ALICE)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Phabricator-Via", "/harbormaster/log/view/3/");
+    if let Some(token) = token {
+        request = request.header("X-Phabricator-Csrf", token);
+    }
+    let response = phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
+        .with_state(state)
+        .oneshot(
+            request
+                .body(Body::from("__ajax__=1&__metablock__=2"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, reason, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
 async fn status(test_db: &TestDatabase, path: &str, cookie: &str) -> StatusCode {
     get(test_db, path, Some(cookie)).await.status()
 }
@@ -1891,6 +1937,28 @@ async fn log_fragments(test_db: &TestDatabase) {
     );
     let page_text = page(test_db, "/harbormaster/log/render/4/", ALICE).await;
     assert!(page_text.contains("Follow Log"), "{page_text}");
+    // `behavior-harbormaster-log.js` posts with `JX.Request`, its token in
+    // the `X-Phabricator-Csrf` header only (PHP checks none: Rust wants a
+    // valid one on a post, from the field or the header).
+    let alice_token = page_text
+        .split("name=\"csrf-token\" content=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a CSRF token")
+        .to_owned();
+    let (answered, reason, answer) =
+        post_log(test_db, "/harbormaster/log/render/3/", Some(&alice_token)).await;
+    assert_eq!(answered, StatusCode::OK, "{reason:?}");
+    assert!(
+        answer.starts_with("for (;;);{\"error\":null,\"payload\":{\"markup\""),
+        "{answer}"
+    );
+    let (answered, reason, _) =
+        post_log(test_db, "/harbormaster/log/render/3/", Some("B@bad")).await;
+    assert_eq!(answered, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(reason.as_deref(), Some("invalid CSRF tokens"));
+    let (answered, _, _) = post_log(test_db, "/harbormaster/log/render/3/", None).await;
+    assert_eq!(answered, StatusCode::MISDIRECTED_REQUEST);
     // PHP fails on logs without a line map.
     assert_eq!(
         fallback(

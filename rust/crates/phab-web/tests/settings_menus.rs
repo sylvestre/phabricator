@@ -302,6 +302,113 @@ async fn settings_are_adjusted() {
     test_db.drop_databases().await;
 }
 
+/// `JX.Request` (the formation columns, the time zone check, the search
+/// scope menu) sends the token in the `X-Phabricator-Csrf` header only:
+/// `validateCSRF()` reads it when `__csrf__` is empty.
+#[tokio::test]
+async fn adjustments_read_the_token_of_the_header() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let csrf = token(&test_db, "alice").await;
+    let adjust = |pairs: Vec<(&'static str, &'static str)>, header: Option<String>| {
+        let body = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(pairs)
+            .finish();
+        let mut request = Request::post("/settings/adjust/")
+            .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("X-Phabricator-Via", "/D1");
+        if let Some(token) = header {
+            request = request.header("X-Phabricator-Csrf", token);
+        }
+        request.body(Body::from(body)).unwrap()
+    };
+    let body = text(
+        send(
+            &test_db,
+            adjust(
+                vec![
+                    ("__ajax__", "1"),
+                    ("key", "time.offset.ignore"),
+                    ("value", "-60"),
+                ],
+                Some(csrf.clone()),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(body, r#"for (;;);{"error":null,"payload":[]}"#);
+    assert_eq!(
+        preferences(&test_db, "alice").await,
+        json!({"time.offset.ignore": "-60"})
+    );
+    // An empty field (`empty()`) reads the header too.
+    let body = text(
+        send(
+            &test_db,
+            adjust(
+                vec![
+                    ("__ajax__", "1"),
+                    ("__csrf__", "0"),
+                    ("key", "time.offset.ignore"),
+                    ("value", "60"),
+                ],
+                Some(csrf.clone()),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(body, r#"for (;;);{"error":null,"payload":[]}"#);
+    assert_eq!(
+        preferences(&test_db, "alice").await,
+        json!({"time.offset.ignore": "60"})
+    );
+    // A field which isn't empty is the token, even if the header's is
+    // valid; a bad header, or none, is PHP's, and nothing is written.
+    for (pairs, header) in [
+        (
+            vec![
+                ("__ajax__", "1"),
+                ("__csrf__", "B@bad"),
+                ("key", "time.offset.ignore"),
+                ("value", "1"),
+            ],
+            Some(csrf.clone()),
+        ),
+        (
+            vec![
+                ("__ajax__", "1"),
+                ("key", "time.offset.ignore"),
+                ("value", "1"),
+            ],
+            Some("B@bad".to_owned()),
+        ),
+        (
+            vec![
+                ("__ajax__", "1"),
+                ("key", "time.offset.ignore"),
+                ("value", "1"),
+            ],
+            None,
+        ),
+        // Not an Ajax call: still PHP's, with the header.
+        (
+            vec![("key", "time.offset.ignore"), ("value", "1")],
+            Some(csrf.clone()),
+        ),
+    ] {
+        let response = send(&test_db, adjust(pairs, header)).await;
+        assert!(fallback(&response).is_some());
+    }
+    assert_eq!(
+        preferences(&test_db, "alice").await,
+        json!({"time.offset.ignore": "60"})
+    );
+}
+
 #[tokio::test]
 async fn setup_issues_are_listed() {
     let Some(test_db) = setup().await else {

@@ -296,8 +296,7 @@ impl<S: WebState> PanelRequest<'_, S> {
                 || crate::error_pages::Controller::new(&phabricator::SETTINGS_DIALOG, "/settings/"),
             );
         }
-        let token = self.request.str("__csrf__").unwrap_or_default();
-        if self.viewer.is_valid_csrf_token(token, self.state.now())? {
+        if crate::workflow::has_valid_csrf(self.state, self.viewer, &self.request)? {
             Ok(())
         } else {
             Err(PageError::BadRequest(

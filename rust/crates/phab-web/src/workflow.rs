@@ -18,7 +18,7 @@
 //! [`dialog_in()`] and [`redirect_in()`] let the controller require its
 //! own first (the profile menus' navigation).
 
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::Response;
 use serde_json::{Value, json};
 
@@ -58,17 +58,34 @@ pub(crate) fn is_form_post(request: &LoginRequest) -> bool {
 /// The token `validateCSRF()` checks: the `__csrf__` parameter, or else
 /// (when it is empty, as PHP's `empty()` reads it: `""` or `"0"`) the
 /// header Ajax requests carry.
+///
+/// The only reader of the token: every handler which checks one reads it
+/// here (or through [`csrf_token_of()`] when the request isn't a
+/// [`LoginRequest`]), so none reads only the field while browsers send
+/// only the header (`JX.Request`, links with the `workflow` sigil).
 pub(crate) fn csrf_token(request: &LoginRequest) -> &str {
-    request
-        .str("__csrf__")
-        .filter(|token| !token.is_empty() && *token != "0")
+    csrf_token_of(request.str("__csrf__"), request.headers())
+}
+
+/// [`csrf_token()`] of a request parsed otherwise (a multipart form, a
+/// repository request): `field` is `getStr('__csrf__')`, the post's value,
+/// else the query's.
+pub(crate) fn csrf_token_of<'a>(field: Option<&'a str>, headers: &'a HeaderMap) -> &'a str {
+    field
+        .filter(|token| phab_core::php::is_truthy_str(token))
         .or_else(|| {
-            request
-                .headers()
+            headers
                 .get(CSRF_HEADER)
                 .and_then(|value| value.to_str().ok())
         })
         .unwrap_or_default()
+}
+
+/// Whether the request carries a token `validateCSRF()` would read, valid
+/// or not: the decisions PHP leaves to `hasCSRF()` or to its write guard
+/// (a link which writes) are PHP's when there is one.
+pub(crate) fn has_csrf_token(request: &LoginRequest) -> bool {
+    !csrf_token(request).is_empty()
 }
 
 /// `validateCSRF()`: whether the request's token ([`csrf_token()`]) is
@@ -469,5 +486,35 @@ mod tests {
         assert_eq!(csrf_token(&request("__csrf__=")), "header-token");
         assert_eq!(csrf_token(&request("__csrf__=0")), "header-token");
         assert_eq!(csrf_token(&request("order=1")), "header-token");
+    }
+
+    #[test]
+    fn tokens_of_other_requests_are_read_the_same_way() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(csrf_token_of(Some("field"), &headers), "field");
+        assert_eq!(csrf_token_of(Some("0"), &headers), "");
+        assert_eq!(csrf_token_of(None, &headers), "");
+        headers.insert(CSRF_HEADER, HeaderValue::from_static("header-token"));
+        assert_eq!(csrf_token_of(Some("field"), &headers), "field");
+        assert_eq!(csrf_token_of(Some(""), &headers), "header-token");
+        assert_eq!(csrf_token_of(None, &headers), "header-token");
+        // A token, valid or not, in either place.
+        assert!(has_csrf_token(&request("order=1")));
+        let mut bare = HeaderMap::new();
+        bare.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        let without = |body: &'static str| {
+            LoginRequest::new(
+                axum::http::Method::POST,
+                axum::http::Uri::from_static("/flag/delete/1/"),
+                bare.clone(),
+                &axum::body::Bytes::from_static(body.as_bytes()),
+            )
+        };
+        assert!(has_csrf_token(&without("__csrf__=B@x")));
+        assert!(!has_csrf_token(&without("__csrf__=0")));
+        assert!(!has_csrf_token(&without("order=1")));
     }
 }
