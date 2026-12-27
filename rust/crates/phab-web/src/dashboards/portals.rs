@@ -24,10 +24,11 @@ use crate::viewer::WebUser;
 /// `PhabricatorDashboardPortalSearchEngine`.
 const PORTAL_ENGINE: &str = "PhabricatorDashboardPortalSearchEngine";
 
-/// `GET /dashboard/console/`.
+/// `GET /dashboard/console/`: public (`PhabricatorDashboardConsoleController`),
+/// for logged-out visitors in the Phabricator style.
 pub(crate) async fn console<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -38,6 +39,7 @@ pub(crate) async fn console<S: WebState>(
     if style == Style::Phabricator {
         return super::phabricator::console(state, &viewer, &headers, query.as_deref()).await;
     }
+    viewer.require_logged_in()?;
     let item = |name: &str, uri: &str, icon: &str, text: &str| Item {
         name: name.to_owned(),
         uri: Some(uri.to_owned()),
@@ -124,7 +126,7 @@ async fn portal_page<S: WebState>(
 /// saved or reordered queries.
 pub(crate) async fn portals<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
@@ -142,6 +144,7 @@ pub(crate) async fn portals<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     viewer.require_application(state, APPLICATION).await?;
     if phab_app_harbormaster::web::has_named_queries(
         state.database(),
@@ -160,7 +163,7 @@ pub(crate) async fn portals<S: WebState>(
 /// `GET /portal/query/{key}/`.
 pub(crate) async fn portal_query<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(key): Path<String>,
@@ -169,16 +172,19 @@ pub(crate) async fn portal_query<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     if style == Style::Phabricator {
-        return super::phabricator::portals(
-            state,
-            &viewer,
-            &headers,
-            uri.path(),
-            Some(&key),
-            query.as_deref(),
-        )
-        .await;
+        return crate::error_pages::shown_to_visitors(
+            super::phabricator::portals(
+                state,
+                &viewer,
+                &headers,
+                uri.path(),
+                Some(&key),
+                query.as_deref(),
+            )
+            .await,
+        );
     }
+    viewer.require_logged_in()?;
     viewer.require_application(state, APPLICATION).await?;
     if key != "all" {
         return Err(PageError::Fallback("a saved search query"));

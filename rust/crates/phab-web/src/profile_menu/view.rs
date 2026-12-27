@@ -240,15 +240,19 @@ pub(crate) async fn project_item<S: WebState>(
     .await
 }
 
-/// `GET /home/menu/view/{item}/`.
+/// `GET /home/menu/view/{item}/`: public (`PhabricatorHomeMenuItemController`),
+/// for logged-out visitors in the Phabricator style, as the home page.
 pub(crate) async fn home_item<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     (style, headers): (Style, HeaderMap),
     Path(item): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     let menu = (MenuRef::Home, Some(item.as_str()));
     page(
         state.as_ref(),

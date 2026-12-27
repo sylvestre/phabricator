@@ -702,7 +702,7 @@ fn panel_form(panel: &Panel) -> edit_page::Form {
 )]
 pub(crate) async fn panel_edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -935,7 +935,7 @@ fn phid_strings(tags: &[Phid]) -> Vec<String> {
 /// `GET|POST /portal/edit/{id}/`.
 pub(crate) async fn portal_edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -1055,7 +1055,7 @@ fn known_layout(layout: &str) -> Result<(), PageError> {
 /// the layout mode; the policies and the tags must not change.
 pub(crate) async fn dashboard_edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -1257,7 +1257,7 @@ fn check_query(uri: &Uri, known: &[&str]) -> Result<(), PageError> {
 )]
 pub(crate) async fn dashboard_create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -1437,7 +1437,7 @@ async fn panel_context<S: WebState>(
 )]
 pub(crate) async fn panel_create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -1878,7 +1878,7 @@ async fn archivable<S: WebState, T: Policied + Named + Clone>(
 /// (`PhabricatorDashboardPanelArchiveController`).
 pub(crate) async fn panel_archive<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -1936,7 +1936,7 @@ pub(crate) async fn panel_archive<S: WebState>(
 /// (`PhabricatorDashboardArchiveController`).
 pub(crate) async fn dashboard_archive<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,

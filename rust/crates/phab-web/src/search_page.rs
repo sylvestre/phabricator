@@ -88,6 +88,8 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("DifferentialChangesetSearchEngine", &[]),
     ("HarbormasterBuildPlanSearchEngine", &[]),
     ("PhabricatorDashboardSearchEngine", &["authored"]),
+    ("PhabricatorDashboardPanelSearchEngine", &["authored"]),
+    ("PhabricatorDashboardPortalSearchEngine", &[]),
     ("PhabricatorAppSearchEngine", &[]),
     ("PhabricatorConduitSearchEngine", &[]),
     ("PhabricatorFlagSearchEngine", &[]),
