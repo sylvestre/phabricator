@@ -1031,6 +1031,56 @@ async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
     assert_eq!(saved_revision_queries(&test_db).await.len(), 3);
+
+    // A repository and a project alice can't see: their policy-filtered
+    // handles' tokens (`newFromHandle()`: "Restricted Repository",
+    // `fa-lock`, the `disabled` color), and no revision.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (3, 'Secret', 'PHID-PROJ-secret', 'x', 1, 1, '0', 'no-one', 'no-one', 'no-one', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{}', 'default', 'secret'); \
+             INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (7, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{}', 1, 1, 'admin', \
+               'admin', 'admin', '/nowhere/7/')",
+        )
+        .await;
+    let hidden = page("/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-hidden").await;
+    assert!(
+        hidden.contains(concat!(
+            r#"<a class="jx-tokenizer-token disabled "><span class="phui-icon-view "#,
+            r#"phui-font-fa fa-lock"></span>Restricted Repository<input "#,
+            r#"type="hidden" name="repositoryPHIDs[]" value="PHID-REPO-hidden" />"#,
+        )),
+        "{hidden}"
+    );
+    assert!(!hidden.contains("Bug 123 - Two"), "{hidden}");
+    let secret = page("/differential/?projects=PHID-PROJ-secret").await;
+    assert!(
+        secret.contains(concat!(
+            r#"<a class="jx-tokenizer-token disabled "><span class="phui-icon-view "#,
+            r#"phui-font-fa fa-lock"></span>Restricted Project<input "#,
+            r#"type="hidden" name="projectPHIDs[]" value="PHID-PROJ-secret" />"#,
+        )),
+        "{secret}"
+    );
+    assert!(!secret.contains("Secret"), "{secret}");
+    // Objects which don't exist stay PHP's.
+    let response = get(
+        &test_db,
+        "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-nosuchrepository",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "tokens of repositories the viewer can't see"
+    );
     test_db.drop_databases().await;
 }
 
@@ -12700,6 +12750,25 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
     assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 3);
+    // The advanced search: its form, and the empty query PHP saves for
+    // visitors too; editing a saved query stays PHP's.
+    let response = get_logged_out(&test_db, "/differential/query/advanced/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>\u{2699} Query: Advanced Search</title>"),
+        "{page}"
+    );
+    assert!(!page.contains("Save Query"), "{page}");
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 4);
+    let response = get_logged_out(
+        &test_db,
+        "/differential/query/advanced/?query=aaaaaaaaaaaa",
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.

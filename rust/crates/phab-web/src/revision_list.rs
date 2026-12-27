@@ -655,11 +655,15 @@ pub(crate) async fn render<S: WebState>(
     // A logged-out visitor: the builtin queries PHP gives them ("All
     // Revisions") and their pages, PHP's 404 for the builtin queries of
     // logged-in viewers, and queries built from the parameters (which PHP
-    // saves for them too); saved queries and the forms are PHP's.
+    // saves for them too); saved queries and the forms but the empty
+    // advanced search are PHP's.
     ENGINE
         .check_hidden_builtin(state, viewer, key, query)
         .await?;
-    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") {
+    // The advanced search without a query to edit is theirs too: PHP
+    // saves its empty query for them as for users.
+    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") && !plain_advanced {
         return Err(PageError::Fallback("logged out"));
     }
     if let Some(saved) = key

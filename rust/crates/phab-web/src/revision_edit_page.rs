@@ -108,9 +108,54 @@ pub(crate) async fn tokens<S: WebState>(
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?;
+    // The projects and repositories the viewer can't see: their handles
+    // are policy filtered ("Restricted Project", `fa-lock`, the
+    // `disabled` tag color). Those which don't exist are PHP's.
+    let hidden: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| match phid.phid_type() {
+            PhidType::PROJECT => !projects.iter().any(|project| project.phid == **phid),
+            PhidType::REPOSITORY => !repositories
+                .iter()
+                .any(|repository| repository.phid == **phid),
+            _ => false,
+        })
+        .cloned()
+        .collect();
+    let restricted = if hidden.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        phab_app_harbormaster::web::existing(database, &hidden)
+            .await?
+            .unwrap_or_default()
+    };
     let icons = phab_app_project::typeahead::Icons::load(config);
     let mut tokens = Vec::new();
     for (value, phid) in values.iter().zip(&phids) {
+        if restricted.contains(phid) {
+            let name = match phid.phid_type() {
+                PhidType::PROJECT => "Restricted Project",
+                _ => "Restricted Repository",
+            };
+            tokens.push(if value.starts_with("blocking(") {
+                Token {
+                    key: value.clone(),
+                    value: format!("Blocking: {name}"),
+                    icon: Some("fa-asterisk".to_owned()),
+                    color: Some("red".to_owned()),
+                    kind: "function",
+                }
+            } else {
+                Token {
+                    key: value.clone(),
+                    value: name.to_owned(),
+                    icon: Some("fa-lock".to_owned()),
+                    color: Some("disabled".to_owned()),
+                    kind: "object",
+                }
+            });
+            continue;
+        }
         // The handle: its full name, token icon, tag color and whether it
         // is disabled or closed.
         let (name, icon, color, disabled) = match phid.phid_type() {
