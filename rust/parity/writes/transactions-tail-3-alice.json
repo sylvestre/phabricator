@@ -1,0 +1,5 @@
+[
+  {"name": "transactions tail 3: alice's empty edit of a commit", "method": "diffusion.commit.edit", "params": {"objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns", "transactions": []}},
+  {"name": "transactions tail 3: alice names no repository", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R99", "transactions": []}},
+  {"name": "transactions tail 3: alice's phid.lookup of a task and a revision", "method": "phid.lookup", "params": {"names": ["D1", "T1"]}}
+]
