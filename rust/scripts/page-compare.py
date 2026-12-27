@@ -1785,6 +1785,42 @@ DIFFUSION_TAIL_3_VISITOR_PAGES = [
     "/diffusion/identity/edit/1/", "/diffusion/picture/2/", "/diffusion/edit/2/",
     "/diffusion/edit/2/page/basics/",
 ]
+# `wip/diffusion-tail-4`: the handles of every repository and commit of
+# the dump (an unknown commit and repository too), their policy dialogs,
+# `diffusion.push` (PHP's 404), the repositories' and identities'
+# advanced searches (the empty query PHP saves, its key, a key no query
+# has): `--viewer-pages diffusion-tail-4 <phsid>`, as alice and admin.
+DIFFUSION_TAIL_4_REPOSITORIES = [
+    "REPO-tk2tekowvewl4wfqh24m", "REPO-paritygit000000", "REPO-wsjgxglylx2klxfvabgk",
+    "REPO-doesnotexist000"]
+DIFFUSION_TAIL_4_COMMITS = [
+    "CMIT-3eggks6trcbkxwbswzns", "CMIT-5c74hp4k2q2wuooxuvzs", "CMIT-cepxgumi2qreeyvpwcxh",
+    "CMIT-ud2h6npg3j27sqabkmxy", "CMIT-vqemp2qgus42cz67dsut", "CMIT-paritygit0000001",
+    "CMIT-paritygit0000002", "CMIT-paritygit0000003", "CMIT-doesnotexist000"]
+DIFFUSION_TAIL_4_OBJECT_PAGES = [
+    f"/search/handle/PHID-{phid}/"
+    for phid in DIFFUSION_TAIL_4_REPOSITORIES + DIFFUSION_TAIL_4_COMMITS
+] + [
+    f"/policy/explain/PHID-{phid}/{capability}/"
+    for phid in DIFFUSION_TAIL_4_REPOSITORIES
+    for capability in ("view", "edit", "diffusion.push")
+] + [f"/policy/explain/PHID-{phid}/view/" for phid in DIFFUSION_TAIL_4_COMMITS]
+DIFFUSION_TAIL_4_PAGES = DIFFUSION_TAIL_4_OBJECT_PAGES + [
+    "/diffusion/query/advanced/", "/diffusion/query/advanced/?query=rDRa0Sb8AFen",
+    "/diffusion/query/advanced/?query=authored", "/diffusion/identity/query/advanced/",
+    "/diffusion/identity/query/advanced/?query=GTc07d.4YXoK",
+    "/diffusion/identity/query/advanced/?query=nope",
+]
+# The same objects for a logged-out visitor of a public install
+# (`seed-public-install.sh`: R2 public, R1's and R3's commits hidden):
+# "Restricted" handles, PHP's login page of hidden objects' policies
+# (`diffusion.push` of R1 and R3 too), PHP's 404 page of R2's and of
+# missing objects; and the repository form pages nginx now routes (PHP's
+# login page). `--viewer-pages diffusion-tail-4-anonymous`.
+DIFFUSION_TAIL_4_VISITOR_PAGES = DIFFUSION_TAIL_4_OBJECT_PAGES + [
+    "/diffusion/edit/1/page/policies/", "/diffusion/edit/2/page/symbols/",
+    "/diffusion/edit/3/page/extensions/",
+]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -2240,6 +2276,10 @@ VIEWER_PAGES = {
     "diffusion-tail-3": DIFFUSION_TAIL_3_PAGES,
     # The Diffusion pages of `wip/diffusion-tail-3` for a logged-out visitor.
     "diffusion-tail-3-anonymous": DIFFUSION_TAIL_3_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-4`, as alice and admin.
+    "diffusion-tail-4": DIFFUSION_TAIL_4_PAGES,
+    # The pages of `wip/diffusion-tail-4` for a logged-out visitor.
+    "diffusion-tail-4-anonymous": DIFFUSION_TAIL_4_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -2445,7 +2485,8 @@ def listed_pages(args):
                                                       ["logged-out-7-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["projects-tail-2-anonymous"],
-                                                      ["diffusion-tail-3-anonymous"]):
+                                                      ["diffusion-tail-3-anonymous"],
+                                                      ["diffusion-tail-4-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]

@@ -16,8 +16,8 @@
 //! the query without checking one).
 //!
 //! `/search/handle/<phid>/` (`PhabricatorSearchHandleController`), the
-//! properties of an object's handle, for users, projects and revisions the
-//! viewer can see; PHP shows the other handles, and the dialog its pages
+//! properties of an object's handle, for users, projects, revisions,
+//! diffs, files, Herald rules, commits and repositories the viewer can see; PHP shows the other handles, and the dialog its pages
 //! open as a workflow. The handle's icon and tag, which PHP renders with
 //! its own views, are left out.
 
@@ -723,9 +723,11 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
                 closed: revision.is_closed(),
             })
         }
-        PhidType::FILE | PhidType::DIFF | PhidType::HERALD_RULE => {
-            other_names(state, viewer, phid).await?
-        }
+        PhidType::FILE
+        | PhidType::DIFF
+        | PhidType::HERALD_RULE
+        | PhidType::COMMIT
+        | PhidType::REPOSITORY => other_names(state, viewer, phid).await?,
         _ => return Err(PageError::Fallback("handles of other objects")),
     };
     // PHP names the others "Restricted" or "Unknown Object".
@@ -735,9 +737,12 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
 }
 
 /// The names of a file (`PhabricatorFileFilePHIDType`), a diff
-/// (`DifferentialDiffPHIDType`) or a Herald rule (`HeraldRulePHIDType`)
-/// the viewer sees, through the handle loaders of the pages which name
-/// them; `None` for the others. A type whose application the viewer can't
+/// (`DifferentialDiffPHIDType`), a Herald rule (`HeraldRulePHIDType`), a
+/// commit (`PhabricatorRepositoryCommitPHIDType`: an unreachable commit is
+/// closed, with its rewrite hint) or a repository
+/// (`PhabricatorRepositoryRepositoryPHIDType`: closed unless active) the
+/// viewer sees, through the handle loaders of the pages which name them;
+/// `None` for the others. A type whose application the viewer can't
 /// use loads nothing in PHP ("Unknown Object" whether it exists or not):
 /// PHP's.
 async fn other_names<S: WebState>(
@@ -748,6 +753,7 @@ async fn other_names<S: WebState>(
     let application = match phid.phid_type() {
         PhidType::FILE => "PhabricatorFilesApplication",
         PhidType::DIFF => "PhabricatorDifferentialApplication",
+        PhidType::COMMIT | PhidType::REPOSITORY => "PhabricatorDiffusionApplication",
         _ => "PhabricatorHeraldApplication",
     };
     if !harbormaster::can_use(state, viewer, application).await? {
@@ -785,7 +791,7 @@ async fn other_names<S: WebState>(
             full_name: handle.full_name.clone(),
             object_name: handle.name.clone(),
             uri: uri.clone(),
-            closed: false,
+            closed: handle.closed,
         })
     }))
 }
@@ -861,6 +867,9 @@ async fn icon_and_color<S: WebState>(
         // The application's icon (`getTypeIcon()`), but for files.
         PhidType::REVISION | PhidType::DIFF => ("fa-cog".to_owned(), "blue"),
         PhidType::HERALD_RULE => ("fa-bullhorn".to_owned(), "blue"),
+        // The repository type's icon, and the Diffusion application's for
+        // commits, whose type has none.
+        PhidType::COMMIT | PhidType::REPOSITORY => ("fa-code".to_owned(), "blue"),
         PhidType::FILE => {
             let file = phab_app_files::load_by_phids(state.database(), std::slice::from_ref(phid))
                 .await?
@@ -884,13 +893,8 @@ async fn handle_phabricator<S: WebState>(
     (phid, names, path): (&Phid, Names, &str),
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    use crate::phui::views::{Crumb, Dialog, Icon, LazyHtml, Tag};
-    if let Some(reason) = crate::phui::page::unsupported_request(query) {
-        return Err(PageError::Fallback(reason));
-    }
-    if query.is_some_and(|query| !query.is_empty()) {
-        return Err(PageError::Fallback("query parameters"));
-    }
+    use crate::phui::views::Tag;
+    no_handle_query(query)?;
     let (icon, color) = icon_and_color(state, phid).await?;
     let is_user = phid.phid_type() == PhidType::USER;
     let link = if is_user {
@@ -912,32 +916,96 @@ async fn handle_phabricator<S: WebState>(
             false,
         )
     };
-    let escape = crate::diff_html::escape;
-    let phid_text = phid.as_str().to_owned();
     let link_name = if is_user {
         names.name.clone()
     } else {
         names.full_name.clone()
     };
-    let cancel_uri = names.uri.clone();
+    let tag = Tag {
+        name: link_name,
+        icon: Some(icon.clone()),
+        color: Some(color.to_owned()),
+        href: Some(names.uri.clone()),
+        ..Tag::default()
+    };
+    handle_dialog_page(
+        state,
+        viewer,
+        headers,
+        crate::phui::Resources::new(0),
+        HandleRows {
+            phid,
+            path,
+            uri: Some(names.uri.clone()),
+            icon,
+            names: [names.object_name, names.name, names.full_name],
+            tag,
+            link,
+        },
+    )
+    .await
+}
+
+/// The handle page's refusals of query strings: PHP's page reads none.
+fn no_handle_query(query: Option<&str>) -> Result<(), PageError> {
+    if let Some(reason) = crate::phui::page::unsupported_request(query) {
+        return Err(PageError::Fallback(reason));
+    }
+    if query.is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback("query parameters"));
+    }
+    Ok(())
+}
+
+/// What the handle page's table shows.
+struct HandleRows<'a> {
+    phid: &'a Phid,
+    /// The page's path, which the dialog's form posts to.
+    path: &'a str,
+    /// `getURI()`; `None` for objects the viewer can't see ("Done" then
+    /// goes to `/`).
+    uri: Option<String>,
+    icon: String,
+    /// The object name, the name and the full name.
+    names: [String; 3],
+    tag: crate::phui::views::Tag,
+    /// `renderLink()`, already rendered.
+    link: String,
+}
+
+/// The handle dialog as a page, in `resources` (where the controller may
+/// have rendered views already: `renderLink()` renders as the rows are
+/// built, the icon and the tag as the dialog renders).
+async fn handle_dialog_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    resources: crate::phui::Resources,
+    rows: HandleRows<'_>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Crumb, Dialog, Icon, LazyHtml};
+    let escape = crate::diff_html::escape;
+    let phid_text = rows.phid.as_str().to_owned();
+    let cancel_uri = rows.uri.clone().unwrap_or_else(|| "/".to_owned());
+    let HandleRows {
+        uri,
+        icon,
+        names: [object_name, name, full_name],
+        tag,
+        link,
+        ..
+    } = rows;
     let table = LazyHtml(Arc::new(move |resources| {
         let icon_html = Icon::new(icon.clone()).render(resources);
-        let tag = Tag {
-            name: link_name.clone(),
-            icon: Some(icon.clone()),
-            color: Some(color.to_owned()),
-            href: Some(names.uri.clone()),
-            ..Tag::default()
-        }
-        .render(resources);
+        let tag = tag.render(resources);
         let rows = [
             ("PHID", escape(&phid_text)),
             ("PHID Type", escape(phid_text.get(5..9).unwrap_or_default())),
-            ("URI", escape(&names.uri)),
+            ("URI", escape(uri.as_deref().unwrap_or_default())),
             ("Icon", icon_html),
-            ("Object Name", escape(&names.object_name)),
-            ("Name", escape(&names.name)),
-            ("Full Name", escape(&names.full_name)),
+            ("Object Name", escape(&object_name)),
+            ("Name", escape(&name)),
+            ("Full Name", escape(&full_name)),
             ("Tag", tag),
             ("Link", link.clone()),
         ];
@@ -953,8 +1021,8 @@ async fn handle_phabricator<S: WebState>(
         .render(resources)
     }));
     let dialog = Dialog {
-        title: format!("Handle: {phid}"),
-        submit_uri: Some(path.to_owned()),
+        title: format!("Handle: {}", rows.phid),
+        submit_uri: Some(rows.path.to_owned()),
         width_form: true,
         children: Some(table),
         cancel_uri,
@@ -966,12 +1034,98 @@ async fn handle_phabricator<S: WebState>(
         href: Some("/search/".to_owned()),
         icon: Some(SEARCH_DIALOG.icon.to_owned()),
     }];
-    crate::revision_edit_page::application_dialog_page(
+    crate::revision_edit_page::application_dialog_page_in(
         state,
         viewer,
         headers,
-        &dialog,
+        (resources, &dialog),
         (&SEARCH_DIALOG, crumbs),
+        None,
+    )
+    .await
+}
+
+/// `GET /search/handle/{phid}/` of a commit or a repository the viewer
+/// can't see, in the Phabricator style: the handle the handle query loads
+/// without the object, "Restricted <type>" when the object query filtered
+/// it out (`setPolicyFiltered()`: the lock icon, the disabled tag, the
+/// link a `span` with a grey lock, rendered first) or "Unknown Object
+/// (<type>)" when it doesn't exist (the type's icon, a blue tag, a plain
+/// `span`), without a URI. PHP draws the same page for users and visitors
+/// (it has the same oracle). A viewer who can't use Diffusion (PHP loads
+/// nothing of its types) is PHP's, as is the modern style.
+async fn hidden_handle_phabricator<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &axum::http::HeaderMap,
+    (phid, path): (&Phid, &str),
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Icon, Tag};
+    no_handle_query(query)?;
+    if !harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+        return Err(PageError::Fallback(
+            "handles of applications the viewer can't use",
+        ));
+    }
+    let scope = harbormaster::Scope::new(state, viewer);
+    let handles = harbormaster::load_handles(state, &scope, std::slice::from_ref(phid)).await?;
+    let handle = harbormaster::handle(&handles, phid);
+    if handle.uri.is_some() {
+        return Err(PageError::Fallback("handles Rust can't render"));
+    }
+    let type_name = if phid.phid_type() == PhidType::COMMIT {
+        "Diffusion Commit"
+    } else {
+        "Repository"
+    };
+    let restricted = handle.name == format!("Restricted {type_name}");
+    let mut resources = crate::phui::Resources::new(0);
+    let escape = crate::diff_html::escape;
+    let (icon, color, link) = if restricted {
+        let lock = Icon::new("fa-lock lightgreytext").render(&mut resources);
+        (
+            "fa-lock",
+            "disabled",
+            format!(
+                "<span class=\"phui-handle\">{lock}{}</span>",
+                escape(&handle.name)
+            ),
+        )
+    } else {
+        (
+            "fa-code",
+            "blue",
+            format!(
+                "<span class=\"phui-handle\">{}</span>",
+                escape(&handle.name)
+            ),
+        )
+    };
+    let tag = Tag {
+        name: handle.name.clone(),
+        icon: Some(icon.to_owned()),
+        color: Some(color.to_owned()),
+        ..Tag::default()
+    };
+    handle_dialog_page(
+        state,
+        viewer,
+        headers,
+        resources,
+        HandleRows {
+            phid,
+            path,
+            uri: None,
+            icon: icon.to_owned(),
+            names: [
+                handle.name.clone(),
+                handle.name.clone(),
+                handle.name.clone(),
+            ],
+            tag,
+            link,
+        },
     )
     .await
 }
@@ -990,7 +1144,24 @@ pub(crate) async fn handle<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let phid = Phid::new(phid.as_str());
-    let names = names(state, &viewer, &phid).await?;
+    let names = match names(state, &viewer, &phid).await {
+        Err(PageError::Fallback(reason @ "handles of objects the viewer can't see")) => {
+            if style == crate::style::Style::Phabricator
+                && matches!(phid.phid_type(), PhidType::COMMIT | PhidType::REPOSITORY)
+            {
+                return hidden_handle_phabricator(
+                    state,
+                    &viewer,
+                    &headers,
+                    (&phid, uri.path()),
+                    uri.query(),
+                )
+                .await;
+            }
+            return Err(PageError::Fallback(reason));
+        }
+        names => names?,
+    };
     if style == crate::style::Style::Phabricator {
         return handle_phabricator(
             state,

@@ -500,6 +500,20 @@ async fn finds_commits_of_paths(context: &Context) {
             json!("Repository was not found.")
         )
     );
+    // An empty identifier is a short name no repository has
+    // (`withIdentifiers()`), not a missing one (`wip/diffusion-tail-4`).
+    assert_eq!(
+        error(
+            context,
+            "diffusion.getrecentcommitsbypath",
+            json!({"callsign": "", "path": "/", "limit": 5}),
+        )
+        .await,
+        (
+            "ERR_NOT_FOUND".to_owned(),
+            json!("Repository was not found.")
+        )
+    );
 }
 
 async fn browses(context: &Context) {
@@ -619,6 +633,26 @@ async fn searches(context: &Context) {
         )
         .await,
         json!([{"path": "README", "line": "2", "code": "X1"}])
+    );
+    // Without a branch with lint, `files` isn't read (`wip/diffusion-tail-4`):
+    // empty or missing, the answer is PHP's `[]`; with lint, `qsprintf()`
+    // refuses an empty list (PHP's).
+    for params in [
+        json!({"repositoryPHID": "PHID-REPO-git", "branch": "nope", "files": []}),
+        json!({"repositoryPHID": "PHID-REPO-git", "branch": "nope"}),
+    ] {
+        assert_eq!(
+            answer(context, "diffusion.getlintmessages", params).await,
+            json!([])
+        );
+    }
+    assert!(
+        is_fallback(
+            context,
+            "diffusion.getlintmessages",
+            json!({"repositoryPHID": "PHID-REPO-git", "branch": "", "files": []}),
+        )
+        .await
     );
 }
 

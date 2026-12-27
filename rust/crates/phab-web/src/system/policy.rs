@@ -275,7 +275,15 @@ pub(crate) async fn explain<S: WebState>(
         && let Some(explained) =
             explain_object_policy(state, &viewer, &answer, (&phid, &capability)).await
     {
-        return explained.map_err(|error| answer.refusal(error));
+        let explained = explained.map_err(|error| answer.refusal(error));
+        // The controller is public: its 404 (an object which doesn't
+        // exist, a capability the object doesn't have, like a
+        // repository's `diffusion.push`) is the page PHP shows visitors
+        // as users, for commits and repositories (checked against PHP).
+        if matches!(phid.get(5..9), Some("CMIT" | "REPO")) {
+            return crate::error_pages::shown_to_visitors(explained);
+        }
+        return explained;
     }
     let Some(class) = phid.strip_prefix("PHID-APPS-") else {
         return Err(PageError::Fallback("the policies of an object not ported"));
@@ -1132,7 +1140,7 @@ async fn explain_repository<S: WebState>(
         return Err(PageError::NotFound);
     }
     // `executeOne()` raises a policy exception, which PHP explains.
-    let repository = repository::visible(
+    let Some(repository) = repository::visible(
         database,
         state.config(),
         &viewer.user.viewer(),
@@ -1141,10 +1149,9 @@ async fn explain_repository<S: WebState>(
     )
     .await
     .map_err(|error| PageError::Internal(Box::new(error)))?
-    .pop()
-    .ok_or(PageError::Fallback(
-        "the policies of objects the viewer can't see",
-    ))?;
+    .pop() else {
+        return Err(hidden_object_refusal(state, viewer).await?);
+    };
     let (capability, capability_name) = match capability {
         "view" => (Capability::VIEW, "Can View"),
         "edit" => (Capability::EDIT, "Can Edit"),
@@ -1169,6 +1176,24 @@ async fn explain_repository<S: WebState>(
         &[],
     )
     .await
+}
+
+/// The refusal of a commit or repository which exists but which the
+/// viewer can't see (`executeOne()`'s policy exception): PHP answers a
+/// logged-out visitor's with the login page (the "Login Required" dialog
+/// of a workflow request); a user's, and any refusal on an install with
+/// Spaces (whose query may find nothing in a space the viewer can't see:
+/// a 404), are PHP's.
+async fn hidden_object_refusal<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<PageError, PageError> {
+    if viewer.is_anonymous() && !crate::hovercard::spaces_exist(state).await? {
+        return Ok(PageError::PolicyDenied);
+    }
+    Ok(PageError::Fallback(
+        "the policies of objects the viewer can't see",
+    ))
 }
 
 /// `PhabricatorPolicyExplainController` for a commit
@@ -1212,7 +1237,7 @@ async fn explain_commit<S: WebState>(
             .map_err(phab_db::DbError::from)?
             .is_some();
         return Err(if exists {
-            PageError::Fallback("the policies of objects the viewer can't see")
+            hidden_object_refusal(state, viewer).await?
         } else {
             PageError::NotFound
         });

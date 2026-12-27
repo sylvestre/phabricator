@@ -531,6 +531,16 @@ pub(crate) async fn list_query<S: WebState>(
     if style == Style::Phabricator && key == "edit" {
         return super::search::manage(state.as_ref(), &viewer, &headers, query.as_deref()).await;
     }
+    if style == Style::Phabricator && key == "advanced" && !viewer.is_anonymous() {
+        return super::search::render_advanced(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            uri.path(),
+            query.as_deref(),
+        )
+        .await;
+    }
     if style == Style::Phabricator && key != "advanced" {
         return super::search::render(
             state.as_ref(),
