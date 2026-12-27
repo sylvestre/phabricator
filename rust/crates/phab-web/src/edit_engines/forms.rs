@@ -58,6 +58,9 @@ use crate::style::Style;
 use crate::viewer::WebUser;
 use crate::{harbormaster, system, web_edit, workflow};
 
+mod view;
+pub(crate) use view::view;
+
 /// `PhabricatorEditEngineConfigurationEditEngine::ENGINECONST`.
 const CONFIG_ENGINE: &str = "transactions.editengine.config";
 /// The request parts the routes read.
@@ -1250,8 +1253,14 @@ pub(crate) async fn defaults<S: WebState>(
     let engine = engine(state, &viewer, &engine_key).await?;
     let form = load_form(state, &viewer, (engine, &key), true).await?;
     let request = LoginRequest::new(method, uri, headers, &body);
-    if !request.is_post() || workflow::is_workflow(&request) {
+    if workflow::is_workflow(&request) {
         return Err(PageError::Fallback("the fields of the engine"));
+    }
+    if !request.is_post() {
+        if Style::from_headers(request.headers()) != Style::Phabricator {
+            return Err(PageError::Fallback("the fields of the engine"));
+        }
+        return view::defaults_page(state, &viewer, request.headers(), (engine, &form, &key)).await;
     }
     if !request.exists("__form__") {
         // PHP shows the form.
@@ -2005,7 +2014,15 @@ pub(crate) async fn edit_form<S: WebState>(
         "parameters" | "nodefault" | "nomanage" | "comment" => {
             Err(PageError::Fallback("the edit actions of the form engine"))
         }
-        _ => edit_page(state.as_ref(), &viewer, (&engine_key, Some(&id), None), parts).await,
+        _ => {
+            edit_page(
+                state.as_ref(),
+                &viewer,
+                (&engine_key, Some(&id), None),
+                parts,
+            )
+            .await
+        }
     }
 }
 

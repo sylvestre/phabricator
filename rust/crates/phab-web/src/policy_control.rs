@@ -202,29 +202,35 @@ impl Policies {
         if spaced == Spaced::Yes && crate::hovercard::spaces_exist(state).await? {
             return Err(PageError::Fallback("policy controls with spaces"));
         }
-        let preferences = phab_app_settings::preferences::load(database, &viewer.user.phid)
-            .await
-            .map_err(|error| PageError::Internal(Box::new(error)))?;
-        let globals = phab_app_settings::preferences::load_global(database)
-            .await
-            .map_err(|error| PageError::Internal(Box::new(error)))?;
-        if has_favorites(preferences.values.get("policy.favorites"))
-            || has_favorites(
-                globals
-                    .as_ref()
-                    .and_then(|globals| globals.get("policy.favorites")),
-            )
-        {
-            return Err(PageError::Fallback("favorite policy projects"));
-        }
-        let projects = default_projects(state, viewer).await?;
-
-        // `loadObjectPolicyPHIDs()`.
+        // `loadObjectPolicyPHIDs()`: a logged-out visitor has no projects
+        // nor a user policy of their own.
+        let projects = if viewer.is_anonymous() {
+            Vec::new()
+        } else {
+            let preferences = phab_app_settings::preferences::load(database, &viewer.user.phid)
+                .await
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+            let globals = phab_app_settings::preferences::load_global(database)
+                .await
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+            if has_favorites(preferences.values.get("policy.favorites"))
+                || has_favorites(
+                    globals
+                        .as_ref()
+                        .and_then(|globals| globals.get("policy.favorites")),
+                )
+            {
+                return Err(PageError::Fallback("favorite policy projects"));
+            }
+            default_projects(state, viewer).await?
+        };
         let mut wanted: Vec<String> = projects
             .iter()
             .map(|project| project.phid.as_str().to_owned())
             .collect();
-        wanted.push(viewer.user.phid.as_str().to_owned());
+        if !viewer.is_anonymous() {
+            wanted.push(viewer.user.phid.as_str().to_owned());
+        }
         wanted.extend(values.iter().map(|value| (*value).to_owned()));
         let show_public = config
             .value("policy.allow-public")

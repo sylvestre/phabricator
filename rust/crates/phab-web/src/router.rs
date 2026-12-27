@@ -724,6 +724,10 @@ fn edit_engine_writes<S: WebState>() -> Router<Arc<S>> {
             "/transactions/editengine/{engine}/subtype/{key}/",
             routing::get(edit_engines::subtype::<S>).post(edit_engines::subtype::<S>),
         )
+        .route(
+            "/transactions/editengine/{engine}/view/{key}/",
+            routing::get(edit_engines::view::<S>),
+        )
 }
 
 /// Herald: rules, transcripts, the read side of its forms and webhooks.

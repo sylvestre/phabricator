@@ -262,7 +262,7 @@ check "older events of builds go to Rust with the opt-in" "rust" -X POST -d '__w
 check "older events of projects go to PHP" "php /transactions/showolder/PHID-PROJ-abc/ __wflow__=true" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/showolder/PHID-PROJ-abc/"
 check "edit engines go to Rust with the opt-in" "rust /transactions/editengine/" -b "$optin" "$site/transactions/editengine/"
 check "edit engine forms go to Rust with the opt-in" "rust /transactions/editengine/files.file/query/all/" -b "$optin" "$site/transactions/editengine/files.file/query/all/"
-check "edit engine form previews go to PHP" "php /transactions/editengine/files.file/view/default/ " -b "$optin" "$site/transactions/editengine/files.file/view/default/"
+check "edit engine form previews go to Rust" "rust /transactions/editengine/files.file/view/default/" -b "$optin" "$site/transactions/editengine/files.file/view/default/"
 check "custom policies of project transactions go to PHP" "php /transactions/old/PHID-XACT-PROJ-abc/ " -b "$optin" "$site/transactions/old/PHID-XACT-PROJ-abc/"
 check "quotes of other objects go to PHP" "php /transactions/quote/PHID-XACT-TASK-abc/ " -b "$optin" "$site/transactions/quote/PHID-XACT-TASK-abc/"
 check "the inline comment editor goes to Rust with the opt-in" "rust" -X POST -d 'op=done' -b "$optin" "$site/differential/comment/inline/edit/1/"
