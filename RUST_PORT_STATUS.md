@@ -9631,3 +9631,33 @@ rust/FALLBACK_AUDIT.md has the table ("CSRF tokens of header-only requests").
   `harbormaster.rs`, `notification_panel.rs`, `mail_pages.rs`, `styles.rs`, `workflow.rs`,
   `revision_queries.rs`.
 - **Checks**: release build of the branch (`c1f85f6328`), `rust-port` d5a387504d unchanged: full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825), web-writes 2861 / 129 / 0 (2990; the 14 new scenarios 11 / 3 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab67: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 (as at the tag; every DIFFERENT is D9115's). `web-writes-public/csrf-tail-anonymous` on a public copy 4 / 1 / 0. Workspace tests with MySQL 2271 passed / 0 failed (2268 at the tag, 3 new), nginx routing 503 ok / 0 non-ok (no route changed), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+
+## 2026-12-27 (Differential, sixth pass: view options as links, orders of revision lists, restricted handles)
+
+Branch `wip/differential-tail-6`, from `rust-port` 13c09ae1b0 (`fabrique-20261226.11`);
+rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 6").
+
+- **Found**: the visitors' two hovercards were revisions whose reviewer project visitors can't see,
+  not authors which aren't users; PHP draws comparisons in a forced encoding as they are (the
+  synthetic hunks' lines are split before the encoding is forced).
+- **Ported**: the standalone changeset saves the view state changes of a `GET` as PHP does
+  (renderer, language, forced encoding, engine, hiding; drawn first, saved after; nothing for
+  visitors) and ignores the parameters nobody reads (`whitespace`, `large`); comparisons in a forced
+  encoding, page and Ajax; every saved order of revision lists (`created`, `order-modified`,
+  unknown orders as `newest`) and the parameters no field reads ignored (`limit`); tokens and
+  hovercards naming hidden projects and repositories as PHP's restricted handles; the visitors'
+  empty advanced search; `differential.changeset.search` with moz-phab's source control path `/`;
+  the raw diff of a diff without changesets (PHP's unhandled exception page).
+- **Census** (fresh copies, same order): visitors `--ajax` 2 → 0, visitors `--differential`
+  255 → 0, users `--ajax` 32 → 32 (D9124's view options), users `--differential` 1,952 → 25
+  (D9124 12, changesets of diffs without a revision 9, the census's concurrent writes 4). Sites in
+  `fallback-sites.py`: Differential 909 → 906.
+- **Left to PHP**: D9124's view options (PHP saves, then fails); changesets of diffs without a
+  revision (PHP's aggregate exception); raw diffs empty for other reasons; `relevance` and the
+  parameters of fields Rust doesn't read; reviewers' packages and functions; the Jupyter engine;
+  non-Ajax posts of view options.
+- New: `parity/web-writes/differential-tail-6-alice.json` (20 / 1 / 0),
+  `parity/web-writes-public/differential-tail-6-anonymous.json` (12 / 0 / 0), page-compare lists
+  `differential-tail-6` and `differential-tail-6-anonymous`; tests in `styles.rs`, `hovercard.rs`,
+  `changeset_search.rs`, `revision_queries.rs`.
+- **Checks** (release build of the branch, `rust-port` 13c09ae1b0 unchanged): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825, as at the tag), web-writes 2881 / 130 / 0 (3011; the 21 new scenarios 20 / 1 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab65, in the tag run's seed order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 517 / 32 / 4 (alice), differential-tail-3 17 / 1 / 0, differential-tail-4 23 / 0 / 0 and, last, differential-tail-6 17 / 0 / 0, as alice and admin; on a fresh public fab66 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0, differential-tail-6-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT (differential-tail-6 12 / 0, differential-tail-5 20 / 1, csrf-tail 4 / 1, the others as at the tag). Workspace tests with MySQL 2283 passed / 0 failed (2277 at the tag), nginx routing 507 ok / 0 non-ok (no new route), fmt and clippy clean.
