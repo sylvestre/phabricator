@@ -173,17 +173,33 @@ fn may_name_an_object(name: &str) -> bool {
     // PCRE's `$` takes a final newline.
     name.contains('\n')
         || matches!(first, '@' | '#')
-        || (matches!(first.to_ascii_lowercase(), 'h' | 'b' | 'w' | 'e' | 'd' | 's')
-            && digits
+        || (matches!(
+            first.to_ascii_lowercase(),
+            'h' | 'b' | 'w' | 'e' | 'd' | 's'
+        ) && digits
             && has_nonzero)
         || (first == 'F' && digits && has_nonzero)
-        || (first == 'r' && rest.starts_with(|c: char| c.is_ascii_uppercase()))
-        || (first == 'R' && rest.starts_with(|c: char| c.is_ascii_digit()))
-        // `MINIMUM_UNQUALIFIED_HASH`.
-        || (name.len() >= 7
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        || commit_like(name)
+}
+
+/// The commits' `canLoadNamedObject()`: PHP wraps its pattern as
+/// `(^A|B|C$)`, so only the first alternative is anchored at the start
+/// and only the last at the end: a name with `r<UPPER>` or `R<digit>`
+/// anywhere (a superset of the first two), or ending in a hash of
+/// `MINIMUM_UNQUALIFIED_HASH` (7) characters, may name a commit
+/// (`r12:abcdef0`, which `DiffusionCommitQuery` resolves, among them).
+fn commit_like(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let qualified = bytes.windows(2).any(|pair| {
+        (pair[0] == b'r' && pair[1].is_ascii_uppercase())
+            || (pair[0] == b'R' && pair[1].is_ascii_digit())
+    });
+    let trailing_hash = bytes
+        .iter()
+        .rev()
+        .take_while(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+        .count();
+    qualified || trailing_hash >= 7
 }
 
 /// The objects named by `names` the viewer can see, by name
@@ -340,6 +356,26 @@ mod tests {
         assert_eq!(plain_slug("a b"), None);
         assert_eq!(plain_slug("-a"), None);
         assert_eq!(plain_slug("a__b"), None);
+    }
+
+    /// The commits' pattern, `(^A|B|C$)` in PHP: `r12:abcdef0` (which
+    /// `DiffusionCommitQuery` resolves) and names ending in a hash may
+    /// name a commit, so they are PHP's; `T1` names nothing.
+    #[test]
+    fn names_which_may_name_commits() {
+        for name in [
+            "r12:abcdef0",
+            "x-abcdef0",
+            "rABC12",
+            "R1:abc12",
+            "abcdef0",
+            "zrXYZ",
+        ] {
+            assert!(may_name_an_object(name), "{name}");
+        }
+        for name in ["T1", "P12", "abcdef", "r12", "x-abcdeg0"] {
+            assert!(!may_name_an_object(name), "{name}");
+        }
     }
 
     #[test]
