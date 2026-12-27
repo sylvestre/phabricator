@@ -962,6 +962,10 @@ async fn saved_revision_queries(test_db: &TestDatabase) -> Vec<String> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the orders, then the parameters, then the restricted tokens"
+)]
 async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -993,7 +997,10 @@ async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
     );
     let saved = saved_revision_queries(&test_db).await;
     assert_eq!(saved.len(), 1);
-    assert!(saved[0].contains(r#""order":"created","bucket":null}"#), "{saved:?}");
+    assert!(
+        saved[0].contains(r#""order":"created","bucket":null}"#),
+        "{saved:?}"
+    );
     // An order no query has is the first builtin order; the select
     // shows none.
     let unknown = page("/differential/?order=nope").await;
@@ -1014,8 +1021,14 @@ async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
     );
     let saved = saved_revision_queries(&test_db).await;
     assert_eq!(saved.len(), 3, "{saved:?}");
-    assert!(saved[2].contains(r#""order":"oldest","bucket":null}"#), "{saved:?}");
-    assert!(!saved[2].contains("limit") && !saved[2].contains("utm"), "{saved:?}");
+    assert!(
+        saved[2].contains(r#""order":"oldest","bucket":null}"#),
+        "{saved:?}"
+    );
+    assert!(
+        !saved[2].contains("limit") && !saved[2].contains("utm"),
+        "{saved:?}"
+    );
     // What the fields read and Rust doesn't run stays PHP's, before
     // anything is written.
     for (path, reason) in [
@@ -1024,8 +1037,14 @@ async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
             "/differential/?modifiedStart=1700000000",
             "search parameters Rust doesn't read",
         ),
-        ("/differential/?ids%5B0%5D=1", "search parameters Rust doesn't read"),
-        ("/differential/?limit=1&__print__=1", "search parameters Rust doesn't read"),
+        (
+            "/differential/?ids%5B0%5D=1",
+            "search parameters Rust doesn't read",
+        ),
+        (
+            "/differential/?limit=1&__print__=1",
+            "search parameters Rust doesn't read",
+        ),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
@@ -2434,6 +2453,10 @@ async fn insert_older_diff(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the comparison, its new changes, then the raw diffs"
+)]
 async fn the_revision_page_compares_diffs() {
     let Some(test_db) = setup().await else {
         return;
@@ -7002,10 +7025,14 @@ async fn changesets_alone_save_the_view_state_of_their_parameters() {
         assert_eq!(page(path, Some(ALICE)).await, plain, "{path}");
     }
     assert_eq!(
-        page("/differential/changeset/?ref=101/-1&large=true", Some(ALICE)).await,
+        page(
+            "/differential/changeset/?ref=101/-1&large=true",
+            Some(ALICE)
+        )
+        .await,
         page("/differential/changeset/?ref=101/-1", Some(ALICE)).await
     );
-    assert!(stored_view_state(&test_db).await.is_empty());
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
 
     // The renderer, saved for alice (`newViewStateFromRequest()` on a
     // `GET`), then drawn.
@@ -7119,7 +7146,7 @@ async fn changesets_alone_save_the_view_state_of_their_parameters() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
-    assert!(stored_view_state(&test_db).await.is_empty());
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
     // A post which isn't Ajax stays PHP's.
     let response = post(
         &test_db,
@@ -7149,7 +7176,7 @@ async fn changesets_alone_save_the_view_state_of_their_parameters() {
     let reason = response.headers().get(FALLBACK_HEADER).cloned();
     assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
     assert!(text(response).await.contains("diff-1up"));
-    assert!(stored_view_state(&test_db).await.is_empty());
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
     test_db.drop_databases().await;
 }
 

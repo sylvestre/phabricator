@@ -485,6 +485,10 @@ fn standalone_parameters(query: Option<&str>) -> bool {
 /// the right one, built, parsed and highlighted as for its Ajax answer,
 /// with the inline comments of both sides, on the page of the left
 /// side's diff (`newComparisonChangeset()` attaches it).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the comparison's page in the controller's order, its view state saved last"
+)]
 async fn phabricator_comparison_page<S: WebState>(
     state: &S,
     viewer: &WebUser,

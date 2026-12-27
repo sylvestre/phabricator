@@ -331,9 +331,7 @@ async fn revision_cards_name_restricted_reviewer_projects() {
     assert!(!answer.contains("Build Reviewers"), "{answer}");
     assert!(!answer.contains("build_reviewers"), "{answer}");
     assert!(
-        answer.contains(
-            r#"{"hovercardSpec":{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}}"#
-        ),
+        answer.contains(r#"{"hovercardSpec":{"objectPHID":"PHID-PROJ-fw4ppopw3mj73juscyek"}}"#),
         "{answer}"
     );
     test_db

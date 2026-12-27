@@ -224,7 +224,10 @@ async fn reads_mozphabs_source_control_path_as_no_base() {
     )
     .await;
     assert!(
-        matches!(response, Response::Fallback("diffs with a source control path")),
+        matches!(
+            response,
+            Response::Fallback("diffs with a source control path")
+        ),
         "{response:?}"
     );
     test_db.drop_databases().await;
