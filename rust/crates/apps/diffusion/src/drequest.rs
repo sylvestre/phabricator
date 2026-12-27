@@ -93,7 +93,9 @@ impl DiffusionRequest {
                     "One of \"repository\" and \"callsign\" is required.".to_owned(),
                 ));
             }
-            Some(Value::String(identifier)) if !identifier.is_empty() => identifier,
+            // An empty string is a short name, which no repository has
+            // (`withIdentifiers()`): not found, as PHP.
+            Some(Value::String(identifier)) => identifier,
             Some(_) => {
                 return Err(MethodError::Unsupported(
                     "a repository identifier which is not a string",

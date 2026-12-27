@@ -2,8 +2,10 @@
 //! the lint messages stored for files of a repository branch.
 //!
 //! Ported: every parameter. Left to PHP: repositories the viewer can't
-//! see (`executeOne()` raises a policy exception), an empty `files` list
-//! (`qsprintf()` refuses it), and values of unusual types.
+//! see (`executeOne()` raises a policy exception), an empty or missing
+//! `files` list for a branch with lint (`qsprintf()` refuses it; without
+//! lint, PHP answers `[]` before reading it), and values of unusual
+//! types.
 
 use phab_app_differential::repository;
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture, pager};
@@ -69,15 +71,6 @@ impl Method for GetLintMessages {
                     "repositories without a default branch",
                 ));
             };
-            let files: Vec<String> = match request.value("files") {
-                Some(Value::Array(files)) if !files.is_empty() => files
-                    .iter()
-                    .map(|file| file.as_str().map(str::to_owned))
-                    .collect::<Option<_>>()
-                    .ok_or(MethodError::Unsupported("files which are not strings"))?,
-                _ => return Err(MethodError::Unsupported("files which are not a list")),
-            };
-
             let sql = format!(
                 "SELECT id, lintCommit FROM {} WHERE repositoryID = ? AND name = ? LIMIT 2",
                 database.table("repository", "repository_branch")
@@ -100,6 +93,16 @@ impl Method for GetLintMessages {
             if !lint_commit.as_deref().is_some_and(core_php::is_truthy_str) {
                 return Ok(json!([]));
             }
+            // `files` is only read by the query: a branch without lint
+            // answers `[]` whatever it is (missing, empty), as PHP.
+            let files: Vec<String> = match request.value("files") {
+                Some(Value::Array(files)) if !files.is_empty() => files
+                    .iter()
+                    .map(|file| file.as_str().map(str::to_owned))
+                    .collect::<Option<_>>()
+                    .ok_or(MethodError::Unsupported("files which are not strings"))?,
+                _ => return Err(MethodError::Unsupported("files which are not a list")),
+            };
             let sql = format!(
                 "SELECT path, line, code FROM {} WHERE branchID = ? AND path IN ({})",
                 database.table("repository", "repository_lintmessage"),
