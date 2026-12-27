@@ -5886,6 +5886,36 @@ async fn referenced_files_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    // `wip/logged-out-8`: a visitor of a public install gets the dialog of
+    // a public revision in PHP's workflow, posted as the curtain's link
+    // posts it (PHP checks no token there), with or without a session;
+    // as a page in the modern style, the login page.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+               WHERE id = 1; \
+             UPDATE `{ns}_file`.file SET viewPolicy = 'public' WHERE id = 5; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for cookie in [None, Some("phsid=A%2Fvisitor")] {
+        let response = post_logged_out_with(
+            &test_db,
+            "/file/ui/curtain/list/PHID-DREV-one/",
+            &[
+                ("__wflow__", "true"),
+                ("__ajax__", "true"),
+                ("__metablock__", "1"),
+            ],
+            cookie,
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{cookie:?}: {reason:?}");
+        let answer = text(response).await;
+        assert!(answer.contains("F5: attached.bin"), "{answer}");
+    }
     test_db.drop_databases().await;
 }
 
