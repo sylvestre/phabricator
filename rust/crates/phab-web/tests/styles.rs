@@ -6765,7 +6765,7 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     .await;
     let response = get(
         &test_db,
-        "/differential/changeset/?ref=101&x=1",
+        "/differential/changeset/?ref=101&view=",
         Some(ALICE),
     )
     .await;
@@ -6786,7 +6786,7 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     .await;
     let response = get(
         &test_db,
-        "/differential/changeset/?ref=101/-1&x=1",
+        "/differential/changeset/?ref=101/-1&device=1up",
         Some(ALICE),
     )
     .await;
@@ -6794,6 +6794,176 @@ async fn changesets_alone_render_in_the_phabricator_style() {
         fallback_reason(&response),
         "the standalone page of comparisons"
     );
+    test_db.drop_databases().await;
+}
+
+/// The view state stored for alice on D1 (`differential_viewstate`).
+async fn stored_view_state(test_db: &TestDatabase) -> Vec<String> {
+    let database = test_db.database();
+    phab_db::sqlx::query_scalar::<_, String>(&format!(
+        "SELECT CAST(viewState AS CHAR) FROM {} WHERE objectPHID = (SELECT phid FROM {} WHERE \
+         id = 1)",
+        database.table("differential", "differential_viewstate"),
+        database.table("differential", "differential_revision"),
+    ))
+    .fetch_all(database.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the parameters ignored, then each change saved"
+)]
+async fn changesets_alone_save_the_view_state_of_their_parameters() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_oracle_changeset(&test_db).await;
+    let page = |path: &'static str, cookie: Option<&'static str>| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, path, cookie).await;
+            let reason = response.headers().get(FALLBACK_HEADER).cloned();
+            assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+            without_csrf_tokens(&text(response).await)
+        }
+    };
+    // Parameters the controller doesn't read (`whitespace`, `large`, a
+    // link's own) draw the same page, and save nothing.
+    let plain = page("/differential/changeset/?ref=101", Some(ALICE)).await;
+    for path in [
+        "/differential/changeset/?ref=101&whitespace=ignore-all",
+        "/differential/changeset/?ref=101&large=true&x=1",
+    ] {
+        assert_eq!(page(path, Some(ALICE)).await, plain, "{path}");
+    }
+    assert_eq!(
+        page("/differential/changeset/?ref=101/-1&large=true", Some(ALICE)).await,
+        page("/differential/changeset/?ref=101/-1", Some(ALICE)).await
+    );
+    assert!(stored_view_state(&test_db).await.is_empty());
+
+    // The renderer, saved for alice (`newViewStateFromRequest()` on a
+    // `GET`), then drawn.
+    let unified = page("/differential/changeset/?ref=101&renderer=1up", Some(ALICE)).await;
+    assert!(unified.contains("diff-1up"), "{unified}");
+    assert!(
+        unified.contains("&quot;rendererKey&quot;:&quot;1up&quot;"),
+        "{unified}"
+    );
+    let hash = hash::digest_for_index(b"src/main.c");
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"renderer\":{{\"101\":{{\"value\":\"1up\",\
+             \"epoch\":{NOW},\"diffID\":7,\"changesetID\":101}}}}}}}}}}"
+        )]
+    );
+    // The stored renderer applies without the parameter.
+    assert!(
+        page("/differential/changeset/?ref=101", Some(ALICE))
+            .await
+            .contains("diff-1up")
+    );
+    // A language, and an encoding the viewer forces: the hunks read
+    // again in it, as the Ajax answer reads them.
+    let highlighted = page("/differential/changeset/?ref=101&highlight=c", Some(ALICE)).await;
+    assert!(
+        highlighted.contains("&quot;highlight&quot;:&quot;c&quot;"),
+        "{highlighted}"
+    );
+    let forced = page(
+        "/differential/changeset/?ref=101&encoding=ISO-8859-1",
+        Some(ALICE),
+    )
+    .await;
+    assert!(
+        forced.contains("&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;"),
+        "{forced}"
+    );
+    let stored = stored_view_state(&test_db).await;
+    assert_eq!(stored.len(), 1);
+    assert!(
+        stored[0].contains("\"highlight\":{\"101\":{\"value\":\"c\",")
+            && stored[0].contains("\"encoding\":{\"101\":{\"value\":\"ISO-8859-1\","),
+        "{stored:?}"
+    );
+    // Comparisons save the comparison's state (`*`: it has no ID).
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    let comparison = page(
+        "/differential/changeset/?ref=101/-1&renderer=1up",
+        Some(ALICE),
+    )
+    .await;
+    assert!(comparison.contains("diff-1up"), "{comparison}");
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"renderer\":{{\"*\":{{\"value\":\"1up\",\
+             \"epoch\":{NOW}}}}}}}}}}}"
+        )]
+    );
+    // A forced encoding is PHP's on comparisons, and the Jupyter engine
+    // anywhere: nothing is written first.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    for (path, reason) in [
+        (
+            "/differential/changeset/?ref=101/-1&encoding=ISO-8859-1",
+            "comparisons in a forced encoding",
+        ),
+        (
+            "/differential/changeset/?ref=101&engine=jupyter",
+            "document engines the viewer picks",
+        ),
+        (
+            "/differential/changeset/?ref=101&discard=1&hidden=1",
+            "view state changes",
+        ),
+        (
+            "/differential/changeset/?ref=101&highlight%5B%5D=c",
+            "query parameters",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    assert!(stored_view_state(&test_db).await.is_empty());
+    // A post which isn't Ajax stays PHP's.
+    let response = post(
+        &test_db,
+        "/differential/changeset/?ref=101&renderer=1up",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "view state changes");
+    // A logged-out visitor's changes apply to the page only
+    // (`makeEphemeral()`).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 1; \
+             UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public' WHERE id = 7; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(
+        &test_db,
+        "/differential/changeset/?ref=101&renderer=1up&whitespace=ignore-all",
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    assert!(text(response).await.contains("diff-1up"));
+    assert!(stored_view_state(&test_db).await.is_empty());
     test_db.drop_databases().await;
 }
 

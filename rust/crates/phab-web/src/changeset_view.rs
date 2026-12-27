@@ -254,7 +254,14 @@ async fn view_request<S: WebState>(
         };
     }
     let changes = ViewStateChanges::from_request(&request);
-    if !changes.is_empty() && !is_ajax {
+    // The standalone page saves the view state of a `GET` too
+    // (`newViewStateFromRequest()` writes unguarded, before rendering);
+    // other requests with changes which aren't Ajax stay PHP's, and a
+    // `discard` answers PHP's empty Ajax response.
+    if !changes.is_empty()
+        && !is_ajax
+        && (request.is_post() || changes.discard || style != crate::style::Style::Phabricator)
+    {
         return Err(PageError::Fallback("view state changes"));
     }
     if changes.discard {
@@ -277,7 +284,7 @@ async fn view_request<S: WebState>(
             &viewer,
             &headers,
             (changeset, diff),
-            (vs, reference),
+            (vs, reference, &changes),
         )
         .await;
     }
@@ -307,16 +314,18 @@ async fn view_request<S: WebState>(
         return Err(PageError::Fallback("ranges of a changeset"));
     }
     if style == crate::style::Style::Phabricator {
-        if let Some(reason) = crate::phui::page::unsupported_request(uri.query()) {
-            return Err(PageError::Fallback(reason));
-        }
-        if form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-            .any(|(key, _)| key != "ref")
-        {
+        if !standalone_parameters(uri.query()) {
             return Err(PageError::Fallback("query parameters"));
         }
         let reference = reference.to_owned();
-        return phabricator_page(state, &viewer, &headers, (changeset, diff), reference).await;
+        return phabricator_page(
+            state,
+            &viewer,
+            &headers,
+            (changeset, diff),
+            (reference, &changes),
+        )
+        .await;
     }
     page(state, &viewer, changeset, diff, &uri).await
 }
@@ -330,7 +339,7 @@ async fn phabricator_page<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     (changeset, diff): (Changeset, VisibleDiff),
-    reference: String,
+    (reference, changes): (String, &ViewStateChanges),
 ) -> Result<Response, PageError> {
     use crate::phui::page::Chrome;
 
@@ -342,34 +351,61 @@ async fn phabricator_page<S: WebState>(
     let container = revision
         .as_ref()
         .map_or_else(|| diff.phid.clone(), |revision| revision.phid.clone());
-    let view_state = view_state(state, viewer, &container, ViewKey::of(&changeset)).await?;
+    // The request's view state changes, which PHP saves for a user before
+    // it renders: saved here once the page is drawn, so that nothing is
+    // written before a fallback.
+    let (view_state, pending) = changed_view_state(
+        state,
+        viewer,
+        &container,
+        (ViewKey::of(&changeset), changes),
+    )
+    .await?;
     // A diff engine the viewer picked goes to PHP; others render as the
     // builtin rendering.
     view_state.picks_builtin_engine()?;
-    if view_state.encoding.is_some() {
-        return Err(PageError::Fallback("an encoding the viewer forced"));
-    }
+    // `forceEncoding()` of the hunks: read again in the encoding forced.
+    let forced_encoding = view_state
+        .encoding
+        .as_deref()
+        .filter(|encoding| !encoding.is_empty() && *encoding != "0");
+    let changeset = match forced_encoding {
+        Some(encoding) => reload_as(state, &changeset, encoding).await?,
+        None => changeset,
+    };
     // No device: the viewer's renderer, or the side by side one.
     let one_up = is_one_up(state, viewer, &view_state, None).await?;
     let results = build_results(state, viewer, &diff, &changeset).await?;
     let mut resources = crate::phui::Resources::new(0);
     // The controller marks the comments up before the page renders: their
     // views' metadata are the page's first.
-    let (comments, cache) = match comments_and_parse(
+    let found = comments_and_parse(
         state,
         viewer,
         (revision.as_ref(), &changeset),
         (lint_inlines(&changeset, &results, 0)?, true),
-        (view_state.highlight.as_deref(), false),
+        // `$character_encoding !== null`: even an empty one.
+        (
+            view_state.highlight.as_deref(),
+            view_state.encoding.is_some(),
+        ),
         &mut resources,
     )
-    .await
-    {
+    .await;
+    // PHP's exception page when the comments fail as PHP's do, once the
+    // view state, which PHP saves first, is unchanged.
+    let (comments, cache) = match found {
         Ok(found) => found,
-        Err(error) => return changeset_inlines::page_answer(error),
+        Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
+        Err(error) => return Err(error),
     };
     check_rendering(&changeset, &cache)?;
-    let encoding = first_hunk_encoding(state, &changeset).await?;
+    // The renderer's original encoding: the forced one, or the first
+    // hunk's.
+    let encoding = match forced_encoding {
+        Some(forced) => Some(forced.to_owned()),
+        None => first_hunk_encoding(state, &changeset).await?,
+    };
     let request = changeset_ajax::Request {
         reference,
         range: (None, None, Vec::new()),
@@ -399,7 +435,7 @@ async fn phabricator_page<S: WebState>(
     // parser first: its metadata come after the comments' views'.
     Chrome::will_render(&mut resources);
     let (rendered, view_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
-    standalone_layout(
+    let response = standalone_layout(
         state,
         viewer,
         headers,
@@ -407,15 +443,39 @@ async fn phabricator_page<S: WebState>(
         (rendered, view_state, None),
         (&diff, &changeset),
     )
-    .await
+    .await?;
+    if let Some(pending) = pending {
+        pending.save(state, viewer).await?;
+    }
+    Ok(response)
 }
 
 /// Whether Rust draws the standalone page of a comparison: in the
-/// Phabricator style, with only `ref` in the query string.
+/// Phabricator style, with [`standalone_parameters()`].
 fn is_plain_comparison(style: crate::style::Style, query: Option<&str>) -> bool {
-    style == crate::style::Style::Phabricator
-        && crate::phui::page::unsupported_request(query).is_none()
-        && form_urlencoded::parse(query.unwrap_or_default().as_bytes()).all(|(key, _)| key == "ref")
+    style == crate::style::Style::Phabricator && standalone_parameters(query)
+}
+
+/// Whether Rust draws the standalone page of a query string: `ref`, the
+/// view state changes the page saves (`highlight`, `encoding`, `engine`,
+/// `renderer`, `hidden`), and parameters the controller doesn't read
+/// (`whitespace`, `large`: ignored like PHP, which draws no link from the
+/// request URI there), with plain names. The parameters `AphrontRequest`
+/// reads itself (every name starting with `__`), the controller's others
+/// (`view`, `range`, `device`, `discard`) and names PHP would read as
+/// arrays or rename are PHP's.
+fn standalone_parameters(query: Option<&str>) -> bool {
+    if crate::phui::page::unsupported_request(query).is_some() {
+        return false;
+    }
+    form_urlencoded::parse(query.unwrap_or_default().as_bytes()).all(|(key, _)| {
+        !key.is_empty()
+            && !key.starts_with("__")
+            && !matches!(key.as_ref(), "view" | "range" | "device" | "discard")
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
 }
 
 /// The standalone page of a comparison (`ref=<id>/<vs>`) in the
@@ -429,7 +489,7 @@ async fn phabricator_comparison_page<S: WebState>(
     viewer: &WebUser,
     headers: &HeaderMap,
     (changeset, diff): (Changeset, VisibleDiff),
-    (vs, reference): (i64, String),
+    (vs, reference, changes): (i64, String, &ViewStateChanges),
 ) -> Result<Response, PageError> {
     use crate::phui::page::Chrome;
 
@@ -446,7 +506,14 @@ async fn phabricator_comparison_page<S: WebState>(
         .map_or(&left, |(right, _)| right)
         .filename
         .clone();
-    let view_state = view_state(state, viewer, &container, ViewKey::comparison(&filename)).await?;
+    // The request's view state changes, saved once the page is drawn.
+    let (view_state, pending) = changed_view_state(
+        state,
+        viewer,
+        &container,
+        (ViewKey::comparison(&filename), changes),
+    )
+    .await?;
     view_state.check_comparison()?;
     let (lint, coverage) = comparison_results(
         state,
@@ -468,7 +535,8 @@ async fn phabricator_comparison_page<S: WebState>(
         .await;
         match found {
             Ok(found) => Some(found),
-            Err(error) => return changeset_inlines::page_answer(error),
+            Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
+            Err(error) => return Err(error),
         }
     } else {
         lint_without_revision(&lint)?;
@@ -521,7 +589,7 @@ async fn phabricator_comparison_page<S: WebState>(
     };
     Chrome::will_render(&mut resources);
     let (rendered, list_state) = changeset_ajax::standalone(&rendering, &mut resources)?;
-    standalone_layout(
+    let response = standalone_layout(
         state,
         viewer,
         headers,
@@ -529,7 +597,11 @@ async fn phabricator_comparison_page<S: WebState>(
         (rendered, list_state, Some(reference)),
         (&left_diff, &comparison),
     )
-    .await
+    .await?;
+    if let Some(pending) = pending {
+        pending.save(state, viewer).await?;
+    }
+    Ok(response)
 }
 
 /// The page around a changeset rendered alone (`rendered`, with its
@@ -837,18 +909,6 @@ fn property_entries<'a>(properties: &'a Value, key: &str) -> Vec<&'a Value> {
     let epoch = |entry: &Value| entry.get("epoch").and_then(Value::as_i64).unwrap_or(0);
     entries.sort_by_key(|entry| epoch(entry));
     entries
-}
-
-async fn view_state<S: WebState>(
-    state: &S,
-    viewer: &WebUser,
-    container: &Phid,
-    key: ViewKey<'_>,
-) -> Result<ViewState, PageError> {
-    match load_view_state(state, viewer, container).await? {
-        Some(stored) => read_view_state(&stored.value, key),
-        None => Ok(ViewState::default()),
-    }
 }
 
 /// The viewer's `differential_viewstate` row of a revision or a diff.
