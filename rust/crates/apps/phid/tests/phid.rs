@@ -320,6 +320,17 @@ async fn looks_up_names() {
         answer(&context, "phid.lookup", json!({"names": ["D3"]})).await,
         json!([])
     );
+    // Names no PHID type loads (tasks, pastes: no such application here)
+    // name nothing.
+    assert_eq!(
+        answer(
+            &context,
+            "phid.lookup",
+            json!({"names": ["D1", "T1", "P1", "Zork", "f1"]})
+        )
+        .await,
+        json!({"D1": revision()})
+    );
 
     test_db.drop_databases().await;
 }
@@ -334,7 +345,10 @@ async fn leaves_the_rest_to_php() {
         ("phid.query", json!({"phids": ["PHID-TASK-1"]})),
         ("phid.query", json!({"phids": "PHID-USER-bob"})),
         ("phid.info", json!({"phid": "PHID-CMIT-1"})),
-        ("phid.lookup", json!({"names": ["T1"]})),
+        ("phid.lookup", json!({"names": ["H1"]})),
+        ("phid.lookup", json!({"names": ["F1"]})),
+        ("phid.lookup", json!({"names": ["deadbeef"]})),
+        ("phid.lookup", json!({"names": ["D1\n"]})),
         ("phid.lookup", json!({"names": ["rVCT"]})),
         ("phid.lookup", json!({"names": ["#two words"]})),
     ] {
