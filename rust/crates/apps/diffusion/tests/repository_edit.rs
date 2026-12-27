@@ -361,3 +361,67 @@ async fn edits_repositories() {
 
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn names_repositories_by_monogram() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+
+    // `R<id>` and `r<callsign>` name repositories, which are then loaded
+    // by PHID.
+    for (identifier, id, phid) in [("R1", 1, "PHID-REPO-one"), ("rOTHER", 2, "PHID-REPO-two")] {
+        let response = call(
+            &context,
+            edit(
+                json!(identifier),
+                json!([{"type": "name", "value": "Renamed"}]),
+            ),
+        )
+        .await;
+        let Response::Envelope(Envelope {
+            result,
+            error_code: None,
+            ..
+        }) = response
+        else {
+            panic!("expected an answer for {identifier}, got {response:?}");
+        };
+        assert_eq!(result["object"], json!({"id": id, "phid": phid}));
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT name AS value FROM `{ns}_repository`.repository WHERE id IN (1, 2) \
+             ORDER BY id",
+        )
+        .await,
+        ["Renamed", "Renamed"]
+    );
+
+    // A monogram naming no repository, before the transactions are read.
+    for identifier in ["R9", "rNOPE"] {
+        let response = call(
+            &context,
+            edit(json!(identifier), json!([{"type": "nope", "value": "x"}])),
+        )
+        .await;
+        assert_eq!(
+            response,
+            Response::Envelope(Envelope::error(
+                "ERR-CONDUIT-CORE",
+                format!("Monogram \"{identifier}\" does not identify a valid object."),
+            )),
+            "{identifier}"
+        );
+    }
+    // Repository 3, which Alice can't edit, stays PHP's.
+    let response = call(
+        &context,
+        edit(json!("R3"), json!([{"type": "name", "value": "X"}])),
+    )
+    .await;
+    assert!(matches!(response, Response::Fallback(_)), "{response:?}");
+
+    test_db.drop_databases().await;
+}

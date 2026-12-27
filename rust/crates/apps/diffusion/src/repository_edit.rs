@@ -139,6 +139,48 @@ struct Row {
     details: Map<String, Value>,
 }
 
+/// The `objectIdentifier` when it is the monogram of a repository (`R1`,
+/// `rXYZ`), which [`edit::identifier()`] leaves to PHP.
+fn monogram<'a>(request: &'a ApiRequest<'_>) -> Option<&'a str> {
+    match request.value("objectIdentifier") {
+        Some(Value::String(text)) if repository::is_monogram(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// The repository a monogram names: `newObjectFromIdentifier()` loads it
+/// by name as the viewer (a repository they can't see names nothing),
+/// then by PHID.
+async fn monogram_identifier(
+    request: &ApiRequest<'_>,
+    text: &str,
+) -> Result<Identifier, MethodError> {
+    let context = request.context;
+    let found = repository::load_by_identifiers(&context.database, &[text.to_owned()])
+        .await?
+        .remove(text);
+    let visible = match found {
+        Some(found) => repository::visible(
+            &context.database,
+            &context.config,
+            &request.viewer,
+            vec![found],
+            request.now,
+        )
+        .await
+        .map_err(MethodError::internal)?
+        .into_iter()
+        .next(),
+        None => None,
+    };
+    match visible {
+        Some(found) => Ok(Identifier::Phid(found.phid.as_str().to_owned())),
+        None => Err(phab_conduit::pager::core_error(format!(
+            "Monogram \"{text}\" does not identify a valid object."
+        ))),
+    }
+}
+
 /// `newObjectFromIdentifier()` with `CAN_VIEW`, then `CAN_EDIT`, which
 /// every transaction needs (`applyCapabilityChecks()`).
 async fn load(request: &ApiRequest<'_>, identifier: Identifier) -> Result<Row, MethodError> {
@@ -985,10 +1027,19 @@ impl RepositoryEdit {
         control: Option<&Value>,
     ) -> Result<Value, MethodError> {
         let raw = edit::raw_transactions(request)?;
-        let Some(identifier) = edit::identifier(request)? else {
-            return Err(unsupported("creating repositories"));
+        let monogram = monogram(request);
+        let identifier = match monogram {
+            Some(_) => None,
+            None => Some(
+                edit::identifier(request)?.ok_or_else(|| unsupported("creating repositories"))?,
+            ),
         };
         edit::require_writes(request)?;
+        let identifier = match (identifier, monogram) {
+            (Some(identifier), _) => identifier,
+            (None, Some(text)) => monogram_identifier(request, text).await?,
+            (None, None) => return Err(unsupported("creating repositories")),
+        };
         let actor = edit::actor(request)?;
         let row = load(request, identifier).await?;
         let changes = changes(request, &raw)?;
