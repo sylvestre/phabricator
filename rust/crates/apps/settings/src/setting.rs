@@ -302,6 +302,26 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Internal,
         default: |_| Value::Null,
     },
+    // The file tree's column (`PHUIXFormationColumnView` saves both with
+    // `JX.Request` as the viewer toggles or resizes it).
+    Setting {
+        key: "nav-collapsed",
+        name: "Filetree Visible",
+        panel: None,
+        order: 1000,
+        instructions: None,
+        kind: Kind::Internal,
+        default: |_| Value::Null,
+    },
+    Setting {
+        key: "filetree.width",
+        name: "Filetree Width",
+        panel: None,
+        order: 1000,
+        instructions: None,
+        kind: Kind::Internal,
+        default: |_| Value::Null,
+    },
     Setting {
         key: POLICY_FAVORITES,
         name: "Policy Favorites",

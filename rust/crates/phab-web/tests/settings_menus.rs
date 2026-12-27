@@ -407,6 +407,36 @@ async fn adjustments_read_the_token_of_the_header() {
         preferences(&test_db, "alice").await,
         json!({"time.offset.ignore": "60"})
     );
+    // The file tree's column (`PHUIXFormationColumnView`): internal
+    // settings, stored as posted.
+    for (key, value) in [("nav-collapsed", "1"), ("filetree.width", "312")] {
+        let body = text(
+            send(
+                &test_db,
+                adjust(
+                    vec![("__ajax__", "1"), ("key", key), ("value", value)],
+                    Some(csrf.clone()),
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(body, r#"for (;;);{"error":null,"payload":[]}"#);
+    }
+    assert_eq!(
+        preferences(&test_db, "alice").await,
+        json!({"time.offset.ignore": "60", "nav-collapsed": "1", "filetree.width": "312"})
+    );
+    // The search scope's options are the main menu's: PHP's.
+    let response = send(
+        &test_db,
+        adjust(
+            vec![("__ajax__", "1"), ("key", "search-scope"), ("value", "all")],
+            Some(csrf.clone()),
+        ),
+    )
+    .await;
+    assert_eq!(fallback(&response), Some("settings Rust doesn't know"));
 }
 
 #[tokio::test]
