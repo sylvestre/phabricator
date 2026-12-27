@@ -1,0 +1,358 @@
+[
+ {
+  "name": "visitor: a public changeset as browsers load it (the CSRF token in the header only)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax of a revision visitors can't see (D1), side by side",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax of a revision visitors can't see (D1), unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1",
+   "device": "1up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax comparing a public changeset with a hidden one",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91146/1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax comparing a hidden changeset with a public one",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1/91146",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax of a changeset which doesn't exist",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "999999",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax without a changeset",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: view option (hide) on a hidden changeset",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1",
+   "device": "2up",
+   "hide": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: view option (highlighting) on a hidden changeset",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "3",
+   "device": "2up",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, side by side",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91284",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, side by side, as JX.Workflow loads it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91284",
+   "device": "2up",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, unified, as JX.Workflow loads it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "1up",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "1up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset with a view option (ephemeral, PHP fails)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "2up",
+   "highlight": "python"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: changeset Ajax of a hidden changeset without any cookie",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: Show Older of a revision visitors can't see (D1)",
+  "path": "/transactions/showolder/PHID-DREV-edjtusnk22iepdwjfktk/?quoteTargetID=UQ0_2&quoteRef=D1",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"1\",\"right\":\"1\",\"old\":\"1,2\",\"new\":\"1,2\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: Show Older of the secure revision D51",
+  "path": "/transactions/showolder/PHID-DREV-paritysecure00/?quoteTargetID=UQ0_2&quoteRef=D51",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"951\",\"right\":\"951\",\"old\":\"\",\"new\":\"\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: Show Older of a revision which doesn't exist",
+  "path": "/transactions/showolder/PHID-DREV-nosuchrevision000000/?quoteTargetID=UQ0_2&quoteRef=D1",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"1\",\"right\":\"1\",\"old\":\"\",\"new\":\"\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: Show Older of a public revision (D9113)",
+  "path": "/transactions/showolder/PHID-DREV-7zuvkt335aylezz7rsva/?quoteTargetID=UQ0_2&quoteRef=D9113",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "viewData": "{\"left\":\"9116\",\"right\":\"9116\",\"old\":\"91147,91146\",\"new\":\"91147,91146\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: remarkup preview of the comment form (Login Required)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "text": "See D1."
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: remarkup preview without a cookie (Login Required)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "text": "See **D9113**."
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ }
+]

@@ -897,6 +897,24 @@ async fn ajax_answers_are_php_ones() {
 }
 
 #[tokio::test]
+async fn ranges_without_rows_render_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let oracle: Vec<Value> = serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    insert_oracle_case(&test_db, &oracle[0]).await;
+    // In either renderer (`wrapChangeInTable()` of no rows).
+    for path in [
+        ajax_path("101", Some("0-0/1-1")),
+        ajax_path("101", Some("0-0")).replace("device=2up", "device=1up"),
+    ] {
+        let (changeset, _) = ajax_answer(&test_db, &path).await;
+        assert_eq!(changeset, "", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn ajax_requests_rust_cannot_answer_go_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -981,6 +999,25 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
         fallback_reason(&send(&test_db, request).await),
         "invalid CSRF tokens"
     );
+    // `JX.Workflow` sends the token in the header only, as browsers load
+    // changesets: `validateCSRF()` reads it there.
+    let token = csrf_token(&test_db).await;
+    for (header_token, ok) in [(token.as_str(), true), ("nope", false)] {
+        let request = Request::post("/differential/changeset/")
+            .header(header::COOKIE, "phsid=alice-token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("X-Phabricator-Csrf", header_token)
+            .body(Body::from(
+                "ref=101&device=2up&__ajax__=true&__wflow__=true&__metablock__=1",
+            ))
+            .unwrap();
+        let response = send(&test_db, request).await;
+        if ok {
+            assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+        } else {
+            assert_eq!(fallback_reason(&response), "invalid CSRF tokens");
+        }
+    }
     test_db.drop_databases().await;
 }
 
@@ -1524,12 +1561,17 @@ async fn comparisons_are_parsed_like_php() {
     assert_eq!(answer["javelin_metadata"][1]["changesetID"], json!("10"));
     assert_eq!(answer["javelin_metadata"][1]["isGhost"], Value::Null);
 
-    // What isn't ported goes to PHP: changesets which don't load, the
-    // standalone page.
-    assert_eq!(
-        fallback_reason(&get(&test_db, &ajax_path("12/99", None)).await),
-        "Ajax requests for changesets not found"
-    );
+    // A changeset which doesn't load, on either side: PHP's 404, Ajax or
+    // not.
+    for reference in ["12/99", "99/12", "99"] {
+        let response = get(&test_db, &ajax_path(reference, None)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{reference}");
+        assert!(
+            response.headers().get("x-phab-fallback").is_none(),
+            "{reference}"
+        );
+    }
+    // What isn't ported goes to PHP: unusual references.
     assert_eq!(
         fallback_reason(&get(&test_db, &ajax_path("12/-2", None)).await),
         "unusual changeset references"

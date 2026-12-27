@@ -584,6 +584,24 @@ async fn alice_csrf_token(test_db: &TestDatabase) -> String {
     phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
 }
 
+/// The CSRF token of the logged-out visitor whose session cookie is
+/// `phsid=A%2F<token>`.
+async fn visitor_csrf_token(test_db: &TestDatabase, token: &str) -> String {
+    let phab_auth::Outcome::Done(key) =
+        phab_auth::csrf::load_key(test_db.database()).await.unwrap()
+    else {
+        panic!("no CSRF key");
+    };
+    let phab_auth::Outcome::Done(secret) =
+        phab_auth::csrf::CsrfSecret::for_logged_out(test_db.database(), &format!("A/{token}"))
+            .await
+            .unwrap()
+    else {
+        panic!("no csrf.alternate key");
+    };
+    phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
 /// Posts `pairs` to `path` as `cookie`, with the CSRF header `JX.Request`
 /// sends, in a form of `content_type`.
 async fn post_as(
@@ -2971,6 +2989,74 @@ async fn the_revision_page_shows_its_stack() {
 }
 
 #[tokio::test]
+async fn the_revision_page_shows_mentions_by_panels_and_hides_filtered_ones() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // D2 is mentioned in text panels (one archived), in a panel and a
+    // revision alice can't see.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (3, 'Three', 'PHID-DREV-three', 'needs-review', '', '', '{BOB_PHID}', 1, 1, \
+               '{{}}', 'k', '{BOB_PHID}', 'users', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES \
+             (81, 'PHID-DSHP-readme', 'Wide: Read <Me>', 'text', 'users', 'users', 0, '{{}}', \
+               1, 1, '{BOB_PHID}'), \
+             (82, 'PHID-DSHP-old', 'Old', 'text', 'users', 'users', 1, '{{}}', 1, 1, \
+               '{BOB_PHID}'), \
+             (83, 'PHID-DSHP-secret', 'Secret', 'text', '{BOB_PHID}', 'users', 0, '{{}}', 1, 1, \
+               '{BOB_PHID}'); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
+               oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             (40, 'PHID-XACT-DREV-ment0001', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edge', '[]', '[\"PHID-DSHP-readme\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":51}}', 2000, 2000), \
+             (41, 'PHID-XACT-DREV-ment0002', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edge', '[]', '[\"PHID-DSHP-old\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":51}}', 3000, 3000), \
+             (42, 'PHID-XACT-DREV-ment0003', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edge', '[]', '[\"PHID-DSHP-secret\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":51}}', 4000, 4000), \
+             (43, 'PHID-XACT-DREV-ment0004', '{BOB_PHID}', 'PHID-DREV-two', 'public', \
+               '{BOB_PHID}', NULL, 0, 'core:edge', '[]', '[\"PHID-DREV-three\"]', \
+               '{{\"source\":\"web\"}}', '{{\"edge:type\":51}}', 5000, 5000)"
+        ))
+        .await;
+    let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
+    for expected in [
+        r#"</a> mentioned this in <a href="/W81" class="phui-handle" data-sigil="hovercard" data-meta="0_"#,
+        ">W81 Wide: Read &lt;Me&gt;</a>.",
+        r#"</a> mentioned this in <a href="/W82" class="phui-handle handle-status-closed" data-sigil="hovercard" data-meta="0_"#,
+    ] {
+        assert!(page.contains(expected), "{expected} not in {page}");
+    }
+    // PHP hides the mentions by objects alice can't see.
+    assert!(!page.contains("/W83"), "{page}");
+    assert!(!page.contains("/D3"), "{page}");
+    assert_eq!(page.matches(" mentioned this in ").count(), 2, "{page}");
+    // Once she can see them, the mentions show.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_panel SET viewPolicy = 'users' WHERE id = 83; \
+             UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'users' \
+             WHERE id = 3",
+        )
+        .await;
+    let page = text(get(&test_db, "/D2", Some(ALICE)).await).await;
+    assert!(page.contains(">W83 Secret</a>."), "{page}");
+    assert!(page.contains(">D3: Three</a>."), "{page}");
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the page, then the older events it hides and their fallbacks"
@@ -3094,6 +3180,16 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     }
     let response = get(&test_db, &query("quoteTargetID=UQ0_2&quoteRef=D2&"), None).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // A revision which doesn't exist: PHP's 404 (`PhabricatorObjectQuery`
+    // finds nothing), not a fallback.
+    let response = get(
+        &test_db,
+        "/transactions/showolder/PHID-DREV-nosuchrevision/?quoteTargetID=UQ0_2&quoteRef=D2&\
+         viewData=%7B%7D&__ajax__=1&__wflow__=true",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
@@ -3317,6 +3413,42 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
          notified until the revision is submitted for review."
     ));
     assert!(!page.contains("&quot;accept&quot;"));
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_renders_single_user_policies() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    // A single user's view policy: the user's full name and icon.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision SET viewPolicy = '{ALICE_PHID}'"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/D2",
+        &[
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-user bluegrey""#,
+            r#"<a class="policy-link" href="/policy/explain/PHID-DREV-two/view/" data-sigil="workflow">alice (Alice Liddell)</a>"#,
+        ],
+    )
+    .await;
+    // A user who doesn't exist (PHP's "Unknown Object" handle) is PHP's.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_differential`.differential_revision \
+             SET viewPolicy = 'PHID-USER-nobody', authorPHID = '{ALICE_PHID}'"
+        ))
+        .await;
+    let response = get(&test_db, "/D2", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policies other than global and custom ones"
+    );
     test_db.drop_databases().await;
 }
 
@@ -11926,6 +12058,56 @@ async fn get_logged_out_with(
         .unwrap()
 }
 
+/// A logged-out visitor's post of the form fields `pairs` to `path`, on a
+/// public install, without any cookie (PHP makes the anonymous session).
+async fn post_logged_out(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    post_logged_out_with(test_db, path, pairs, None).await
+}
+
+/// [`post_logged_out()`] with a cookie: the anonymous session (`A/<token>`)
+/// a visitor's later requests send.
+async fn post_logged_out_with(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    cookie: Option<&str>,
+) -> Response {
+    let mut config = Config::default();
+    config.push_layer(
+        "test",
+        serde_json::Map::from_iter([
+            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+            (
+                "security.alternate-file-domain".to_owned(),
+                serde_json::json!(BASE),
+            ),
+            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+            ("policy.allow-public".to_owned(), serde_json::json!(true)),
+        ]),
+    );
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        login: None,
+        config,
+    });
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let mut request = Request::post(path)
+        .header(header::HOST, "phab-rust-1.tail153c3.ts.net")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(state)
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap()
+}
+
 /// On a public install the builtin forms' view policy is "public"
 /// (`getMostOpenPolicy()`): a stored copy restricted to users is no longer
 /// the builtin form, and the home menu's form item goes to PHP, which shows
@@ -12440,6 +12622,29 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
                viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
              (3, 'Bug 9 - Hidden', 'PHID-DREV-hidden', 'accepted', '', '', '{BOB_PHID}', 1, 1, \
                '{{}}', 'k', 'users', 'users', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (30, 'PHID-DIFF-hidden', 3, '{BOB_PHID}', 4, 4, 3, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_differential`.differential_changeset (id, phid, diffID, oldFile, \
+               filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
+               addLines, delLines, dateCreated, dateModified) VALUES \
+             (31, 'PHID-DCHG-hidden', 30, 'src/h.c', 'src/h.c', '[]', 2, 1, '{{}}', '[]', '[]', \
+               1, 1, 1, 1), \
+             (23, 'PHID-DCHG-gone', 20, 'src/gone.c', 'src/gone.c', '[]', 3, 1, '{{}}', '[]', \
+               '[]', 0, 1, 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_hunk (id, changesetID, oldOffset, \
+               oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, \
+               dateModified) VALUES \
+             (23, 23, 1, 1, 0, 0, 'text', 'utf8', 'byte', '-int gone;\\n', 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-gone', 'PHID-XACT-DREV-gone', '{BOB_PHID}', 'public', '{BOB_PHID}', 1, \
+               'Gone?', '{{}}', 0, 1000, 1000, 'PHID-DREV-two', 23, 1, 1, 0, NULL, 0, NULL, \
+               '{{}}'); \
              INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
                objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
                oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
@@ -12497,6 +12702,112 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
             )),
             "{path}: {page}"
         );
+    }
+    // The Ajax loads of changesets the visitor doesn't see (D3's, for
+    // users) or which don't exist, as PHP's revision pages post them: the
+    // same 404 page, in the request's metadata block.
+    for reference in ["999", "31", "21/31", "31/21", "999/21"] {
+        let response = post_logged_out(
+            &test_db,
+            "/differential/changeset/",
+            &[
+                ("ref", reference),
+                ("__ajax__", "true"),
+                ("__metablock__", "3"),
+            ],
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{reference}: {reason:?}"
+        );
+        assert!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with("phsid=A%2F")),
+            "{reference}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{reference}: {page}"
+        );
+        assert!(page.contains("data-meta=\"3_"), "{reference}: {page}");
+    }
+    // "Show Older Changes" of a revision the visitor can't see: the
+    // An inline comment on the new side of a deleted file, whose context
+    // PHP fails to read (D9124): the visitor gets PHP's unhandled
+    // exception as users do, its Ajax error or, as `JX.Workflow` loads
+    // changesets, its dialog.
+    let token = visitor_csrf_token(&test_db, "visitor").await;
+    for workflow in [false, true] {
+        let mut pairs = vec![
+            ("ref", "23"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__csrf__", token.as_str()),
+        ];
+        if workflow {
+            pairs.push(("__wflow__", "true"));
+        }
+        let response = post_logged_out_with(
+            &test_db,
+            "/differential/changeset/",
+            &pairs,
+            Some("phsid=A%2Fvisitor"),
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_ne!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{workflow}: {reason:?}"
+        );
+        let page = String::from_utf8(
+            body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.contains("TypeError"), "{workflow}: {page}");
+        assert!(!page.contains("Gone?"), "{workflow}: {page}");
+    }
+    // policy exception's "Login Required" dialog; of one which doesn't
+    // exist, the 404 page. The comment form's preview is for users only.
+    for (path, fields, status, expected) in [
+        (
+            "/transactions/showolder/PHID-DREV-hidden/?quoteTargetID=UQ0_2&quoteRef=D3",
+            vec![("viewData", "{}"), ("__wflow__", "true")],
+            StatusCode::OK,
+            "Login Required",
+        ),
+        (
+            "/transactions/showolder/PHID-DREV-nosuchrevision/?quoteTargetID=UQ0_2&quoteRef=D3",
+            vec![("viewData", "{}"), ("__wflow__", "true")],
+            StatusCode::NOT_FOUND,
+            "<title>404 Not Found</title>",
+        ),
+        (
+            "/differential/preview/",
+            vec![("text", "See D2.")],
+            StatusCode::OK,
+            "Login Required",
+        ),
+    ] {
+        let mut pairs = vec![("__ajax__", "true"), ("__metablock__", "1")];
+        pairs.extend(fields);
+        let response =
+            post_logged_out_with(&test_db, path, &pairs, Some("phsid=A%2Fvisitor")).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), status, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains(expected), "{path}: {page}");
+        assert!(!page.contains("Hidden"), "{path}: {page}");
     }
     for (path, title) in [
         ("/herald/", "Query: Active"),

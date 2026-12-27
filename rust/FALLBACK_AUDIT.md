@@ -1903,6 +1903,45 @@ Evidence: `parity/web-writes-public/logged-out-7-anonymous.json` (57 scenarios o
 
 Checks (release build of the branch): `parity-all.sh` on two fresh copies writes 1768 / 57 / 0, web-writes 2827 / 125 / 0, verdicts == scenarios; page-compare alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0 and the visitors' lists above; every `web-writes-public` corpus without DIFFERENT; workspace tests 2259 / 0 (2259 announced), nginx routing 494 ok / 0 non-ok, fmt and clippy clean. Details in RUST_PORT_STATUS.md.
 
+## Differential's tail 5: changesets as browsers load them, visitors' Ajax, the full run's revision pages (`wip/differential-tail-5`)
+
+From `rust-port` 08e1e29251 (`fabrique-20261226.9`), on fresh copies of the dump (`cebu-20261216.sql`), release builds. Census: `fallback-sweep.py --differential` and `--ajax` as the anonymous visitor (public copy, `seed-public-install.sh`) and as alice, admin, emilio and valentin, in the same order before and after.
+
+Before (release build of 08e1e29251):
+
+| Census | Requests | To PHP | Reasons |
+|---|---|---|---|
+| visitors `--ajax` | 3,201 | 294 | changesets the visitor can't see or which don't exist ("Ajax requests for changesets not found") 170; "logged out" 105 (`/differential/preview/` 67, D9124's changesets 38); Show Older of revisions the visitor can't see ("objects which don't load") 17; hovercards of revisions whose author isn't a user 2 |
+| visitors `--differential` | 4,818 | 285 | view state changes 150 and query parameters 100 on `GET`s of changesets (census artefacts), `?reviewers=` 30, repository tokens 2, `/differential/query/advanced/`, `?order=created`, `?limit=10` |
+| users `--ajax` | 12,429 | 32 | D9124's view options (the write before PHP's exception) |
+| users `--differential` | 34,545 | 2,071 | the census's view state and forced encodings 1,880, `?reviewers=` 120, seeded diffs with a source control path 44, others 27 |
+
+Two things the census didn't show:
+
+- **Every changeset a browser loaded went to PHP.** `DiffChangeset.js` loads changesets with `JX.Workflow`, whose token goes in the `X-Phabricator-Csrf` header only (`behavior-refresh-csrf.js`); Rust read only `__csrf__` and fell back with "invalid CSRF tokens". The census sends `__csrf__` in the body, so it counted them as Rust's. Review Helper's feedback (`JX.Request`) had the same flaw.
+- **Full runs sent D1, `D1?id=1` and D53 to PHP** (page-compare's `differential-tail-4` list: 19 / 4 / 0). Seeds run in the tag run's order on a fresh copy, with the reasons checked after each: `seed-wide-dashboards.php` mentions D1 in a text panel ("handles Rust can't render": the panel's handle); `seed-shared-tail.py` mentions it from D53, which neither alice nor admin can see (PHP hides that mention, `shouldHide()` with a policy-filtered handle); `seed-differential-tail-4.py` gives D53 a single user's view policy. D52 is PHP's by design (`seed-shared-tail.py`'s hashtag and link to a user in a comment, remarkup `wip/shared-tail` leaves to PHP).
+
+Ported:
+
+1. **The CSRF token from the header** (`workflow::csrf_token()`, `validateCSRF()`'s order: `__csrf__`, then `X-Phabricator-Csrf`) for changeset loads and view options (`changeset_view.rs`) and Review Helper's feedback (`review_helper.rs`). PHP checks no token on `/differential/changeset/`; Rust still wants a valid one, since the same request may save view state.
+2. **PHP's 404 of changesets** (`changeset_view.rs`): both changesets of `ref=<id>/<vs>` loaded first, the first's then the second's 404, Ajax or not (the page in the request's metadata block), for users and visitors; no `ref`, the 404 too.
+3. **Visitors' Ajax errors** (`error_pages.rs`): for handlers marked `ShownToVisitors`, a visitor's Ajax post gets the 404 page, and the unhandled exception a page raised (D9124's `TypeError`: its Ajax error, or its dialog in a workflow), as users get them.
+4. **Show Older** (`timeline_ajax.rs`): a revision which doesn't exist is the 404, one the viewer can't see the policy exception (`visible_or_rejected()`: "You Shall Not Pass", or a visitor's "Login Required" dialog), as `PhabricatorObjectQuery->executeOne()`.
+5. **`/differential/preview/`** is for users only (`UsersOnly`): a visitor gets the "Login Required" dialog.
+6. **Timeline mentions** (`revision_view/timeline.rs`, `mod.rs`): mentions by dashboard panels ("W<id> <name>", `/W<id>`, closed when archived), and the mentions PHP hides because their first object added is policy filtered (revisions and panels the viewer can't see).
+7. **A single user's view policy** in the revision header (`TYPE_USER`: "username (Real Name)", `fa-user`).
+8. **Changeset ranges without rows** render nothing, as `wrapChangeInTable()` (found by the corpus: Rust drew an empty table).
+
+After (release build of the branch, fresh copies, same order): visitors `--ajax` 294 → 2 (the two hovercards); visitors `--differential` 285 → 285 (the census's `GET`s of changeset options, `?reviewers=`, unchanged); users `--ajax` 32 → 32 (D9124's view options); users `--differential` 2,071 → 2,069 (the 2 gone were the census's own concurrent writes). Page-compare's `differential-tail-4` list in the full run's order (fab67, every seed of the tag run): D1, `D1?id=1` and D53 now Rust's and the same as PHP's, as alice and admin.
+
+What stays PHP's, and why: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's `GET`s of changeset options (no page links them); D9124's view options (PHP saves the view state, then fails); hovercards of revisions whose author isn't a user; D52's remarkup (hashtags PHP normalizes, links to users); mentions by objects of other types and by objects which don't exist; single-user policies of users who don't exist; visitors without a session cookie (the preview's "Login Required" dialog).
+
+Evidence: `parity/web-writes-public/differential-tail-5-anonymous.json` (21 scenarios on a public copy: header-only loads, hidden and missing changesets with and without view options, D9124 in and out of workflows, Show Older, previews: 20 same, 1 left to PHP, 0 different), `parity/web-writes/differential-tail-5-alice.json` (16 scenarios: missing changesets, Show Older of D51 and of a missing revision, header-only loads of changesets, comparisons and ranges, view options saved: 16 same). Tests: `changeset_pages.rs` (`ranges_without_rows_render_nothing`, missing changesets, header tokens), `review_helper.rs` (header token), `styles.rs` (`the_revision_page_shows_mentions_by_panels_and_hides_filtered_ones`, `the_revision_page_renders_single_user_policies`, visitors' changeset 404s, D9124, Show Older and preview in `logged_out_visitors_get_phps_404s_and_lists`).
+
+Sites in `fallback-sites.py`: Differential 907 → 904.
+
+**Checks** (release build of the branch, `rust-port` 08e1e29251 unchanged): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1768 / 57 / 0 (1825), web-writes 2850 / 126 / 0 (2976; the 16 new scenarios all same), verdicts == scenarios. Page-compare on a fresh fab67, in the tag run's seed order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 517 / 32 / 4 as alice (the extra one is `/settings/`, alice's redirect, which page-compare counts as PHP's; the tag run's list was admin's, 518 / 31 / 4), differential-tail-3 17 / 1 / 0 and, after every seed of the full run, differential-tail-4 22 / 1 / 0 as alice and admin (19 / 4 / 0 at the tag; `/D52` is PHP's by design); on a fresh public fab68 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT (differential-tail-5 20 / 1, diffusion-tail-2 6 / 1, diffusion-tail-3 18 / 1, logged-out-7 55 / 2, projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 65 / 8, search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL 2264 passed / 0 failed (2264 announced), nginx routing 499 ok / 0 non-ok, fmt and clippy clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

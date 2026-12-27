@@ -741,6 +741,29 @@ fn request_kind(form: &crate::login::request::LoginRequest) -> Result<RequestKin
     Ok(RequestKind::Page)
 }
 
+/// The kind of answer [`render()`] draws for a logged-out visitor: a
+/// page load's error page, or the 404 page or the unhandled exception a
+/// page raised (its Ajax error, or its dialog in a workflow) of an Ajax
+/// post, as PHP draws them for users too.
+fn visitor_kind(
+    kind: Option<RequestKind>,
+    method: &Method,
+    error_page: &ErrorPage,
+    on_page: bool,
+) -> Option<RequestKind> {
+    match kind? {
+        RequestKind::Page if matches!(*method, Method::GET | Method::HEAD) => {
+            Some(RequestKind::Page)
+        }
+        kind @ RequestKind::Ajax { .. } if *method == Method::POST => match error_page {
+            ErrorPage::NotFound(_) => Some(kind),
+            ErrorPage::Unhandled(_) if on_page => Some(kind),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Draws the error pages of the Phabricator style; see the module.
 ///
 /// A form's body is read here, before the handler, for the magic
@@ -789,18 +812,21 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     let on_page = response.extensions().get::<RaisedOnPage>().is_some();
     let mut drawn = draw_for(state.as_ref(), &headers, (&error_page, on_page), &request).await;
     // A logged-out visitor of a public install, on a page whose 404 or
-    // unhandled exception PHP shows visitors as users ([`ShownToVisitors`]).
-    if matches!(drawn, Err(PageError::Fallback("logged out")))
+    // unhandled exception PHP shows visitors as users ([`ShownToVisitors`]):
+    // a page load, or the Ajax post of a handler which serves visitors'
+    // Ajax posts (changesets): the 404 page in the request's metadata
+    // block, or the Ajax error of an exception the controller raised
+    // whatever the token, which names neither the viewer nor the session.
+    if let Some(kind) = visitor_kind(request_kind(&request).ok(), &method, &error_page, on_page)
+        && matches!(drawn, Err(PageError::Fallback("logged out")))
         && response.extensions().get::<ShownToVisitors>().is_some()
         && state.config().allow_public()
-        && matches!(method, Method::GET | Method::HEAD)
-        && request_kind(&request) == Ok(RequestKind::Page)
     {
         drawn = draw_for_visitor(
             state.as_ref(),
             (&method, &uri, &headers),
             pending.as_ref(),
-            (&error_page, on_page),
+            (&error_page, on_page, kind),
             &request,
         )
         .await;
@@ -1000,16 +1026,18 @@ async fn draw_for<S: WebState>(
 }
 
 /// The 404 or the unhandled exception a page raised ([`RaisedOnPage`])
-/// of a logged-out visitor ([`ShownToVisitors`]): the page users get, in
-/// the logged-out chrome. Anything else is PHP's.
+/// of a logged-out visitor ([`ShownToVisitors`]), for a request of `kind`:
+/// the page users get, in the logged-out chrome, or for an Ajax post
+/// ([`render()`] chose which) the same page in its metadata block and
+/// the exception's Ajax error. Anything else is PHP's.
 async fn draw_for_visitor<S: WebState>(
     state: &S,
     (method, uri, headers): (&Method, &Uri, &HeaderMap),
     pending: Option<&crate::viewer::PendingAnonymousSession>,
-    (error_page, on_page): (&ErrorPage, bool),
+    (error_page, on_page, kind): (&ErrorPage, bool, RequestKind),
     request: &crate::login::request::LoginRequest,
 ) -> Result<Response, PageError> {
-    let viewer = WebUser::public_from(state, (method, uri, headers), pending).await?;
+    let viewer = WebUser::public_posting_from(state, (method, uri, headers), pending).await?;
     if !viewer.is_anonymous() {
         return Err(PageError::Fallback("logged out"));
     }
@@ -1024,7 +1052,7 @@ async fn draw_for_visitor<S: WebState>(
                 state,
                 (headers, request),
                 &viewer,
-                RequestKind::Page,
+                kind,
                 (
                     Some(&exception.controller),
                     exception.class,

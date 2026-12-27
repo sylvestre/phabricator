@@ -744,7 +744,8 @@ pub(crate) async fn feedback<S: WebState>(
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
     let request = LoginRequest::new(method, uri, headers.clone(), &body);
-    let token = request.str("__csrf__").unwrap_or_default();
+    // `hasCSRF()`: the parameter, or else the header `JX.Request` sends.
+    let token = crate::workflow::csrf_token(&request);
     if !request.exists("__ajax__")
         || request.exists("__quicksand__")
         || !viewer.is_valid_csrf_token(token, state.now())?

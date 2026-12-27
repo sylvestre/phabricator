@@ -9494,3 +9494,33 @@ Branch `wip/logged-out-7`, from `rust-port` 942b48dea2 (unmoved at the checks). 
   search-queries 7 / 2, search-tail-3 65 / 8, search-tail 21 / 0, system-tail 31 / 0,
   transactions-tail 16 / 0). Workspace tests with MySQL 2259 passed / 0 failed (2259 announced),
   nginx routing 494 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-27 (Differential, fifth pass: changesets as browsers load them, visitors' Ajax)
+
+Branch `wip/differential-tail-5`, from `rust-port` 08e1e29251 (`fabrique-20261226.9`);
+rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 5").
+
+- **Found**: every changeset a browser loaded went to PHP: `JX.Workflow` sends the CSRF token in
+  the `X-Phabricator-Csrf` header only, and Rust read only `__csrf__` (the census sends it in the
+  body, so it didn't show); Review Helper's feedback likewise. In full runs, D1 (mentioned by a
+  dashboard text panel and by D53, which alice and admin can't see) and D53 (a single user's view
+  policy) went to PHP; D52 stays PHP's by design (remarkup with a hashtag and a link to a user).
+- **Ported**: the CSRF token from the header (`validateCSRF()`'s order) for changeset loads, view
+  options and Review Helper's feedback; PHP's 404 of changesets the viewer doesn't see or which
+  don't exist (both sides loaded first), Ajax or not, for users and visitors; visitors' Ajax 404s
+  and unhandled exceptions of pages (D9124, in and out of workflows) as users get them; Show
+  Older's 404 and policy exception; `/differential/preview/` for users only; timeline mentions by
+  dashboard panels and without the mentions PHP hides (policy-filtered first object); single-user
+  view policies in the revision header; changeset ranges without rows render nothing.
+- **Census** (fresh copies, same order): visitors `--ajax` 294 → 2 (hovercards of revisions whose
+  author isn't a user), visitors `--differential` 285 → 285 (the census's `GET`s of changeset
+  options, `?reviewers=`), users `--ajax` 32 → 32 (D9124's view options), users `--differential`
+  2,071 → 2,069. Sites in `fallback-sites.py`: Differential 907 → 904.
+- **Left to PHP**: `?reviewers=<username>`, `?order=created`, `?limit=`; the census's changeset
+  option `GET`s; D9124's view options; hovercards of revisions with non-user authors; D52's
+  remarkup; mentions by other objects or missing ones; policies of users who don't exist; visitors
+  without a session.
+- New: `parity/web-writes/differential-tail-5-alice.json` (16 / 0 / 0),
+  `parity/web-writes-public/differential-tail-5-anonymous.json` (20 / 1 / 0); tests in
+  `changeset_pages.rs`, `review_helper.rs`, `styles.rs`.
+- **Checks** (release build of the branch, `rust-port` 08e1e29251 unchanged): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1768 / 57 / 0 (1825), web-writes 2850 / 126 / 0 (2976; the 16 new scenarios all same), verdicts == scenarios. Page-compare on a fresh fab67, in the tag run's seed order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 517 / 32 / 4 as alice (the extra one is `/settings/`, alice's redirect, which page-compare counts as PHP's; the tag run's list was admin's, 518 / 31 / 4), differential-tail-3 17 / 1 / 0 and, after every seed of the full run, differential-tail-4 22 / 1 / 0 as alice and admin (19 / 4 / 0 at the tag; `/D52` is PHP's by design); on a fresh public fab68 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT (differential-tail-5 20 / 1, diffusion-tail-2 6 / 1, diffusion-tail-3 18 / 1, logged-out-7 55 / 2, projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 65 / 8, search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL 2264 passed / 0 failed (2264 announced), nginx routing 499 ok / 0 non-ok, fmt and clippy clean.

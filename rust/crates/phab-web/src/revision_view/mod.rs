@@ -850,6 +850,38 @@ pub(crate) async fn load_handles<S: WebState>(
             );
         }
     }
+    // `PhabricatorDashboardPanelPHIDType`: "W<id> <name>", closed when
+    // archived (the dashboards which mention revisions in text panels).
+    let panel_phids: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::new(*b"DSHP"))
+        .cloned()
+        .collect();
+    if !panel_phids.is_empty() {
+        let found = phab_app_dashboard::storage::load_panels(database, &panel_phids).await?;
+        for panel in phab_app_dashboard::storage::visible(
+            database,
+            config,
+            &viewer.user.viewer(),
+            found,
+            state.now(),
+        )
+        .await
+        .map_err(internal)?
+        {
+            links.insert(
+                panel.phid.clone(),
+                Handle {
+                    phid: panel.phid.clone(),
+                    name: format!("{} {}", panel.monogram(), panel.name),
+                    uri: format!("/{}", panel.monogram()),
+                    closed: panel.is_archived,
+                    is_user: false,
+                    availability: crate::hovercard::Availability::Full,
+                },
+            );
+        }
+    }
     // `PhabricatorRepositoryCommitPHIDType`: the full name (with the hash
     // an unreachable commit was rewritten to), closed when unreachable.
     let commit_phids: Vec<Phid> = phids
@@ -1084,10 +1116,29 @@ pub(crate) async fn render<S: WebState>(
     let database = state.database();
     let config = state.config();
     let user = &viewer.user;
-    let (Some(view_policy), Some(_)) = (
-        policy_name(&revision.view_policy),
-        policy_name(&revision.edit_policy),
-    ) else {
+    let view_policy = match policy_name(&revision.view_policy) {
+        Some((icon, name)) => Some((icon.to_owned(), name.to_owned())),
+        // A single user's policy (`TYPE_USER`): the user's handle's full
+        // name, "username (Real Name)", and `fa-user`.
+        None if Phid::new(revision.view_policy.as_str()).phid_type() == PhidType::USER => {
+            phab_auth::user::load_users_by_phid(
+                database,
+                &[Phid::new(revision.view_policy.as_str())],
+            )
+            .await?
+            .pop()
+            .map(|user| {
+                let name = if user.real_name.is_empty() {
+                    user.user_name
+                } else {
+                    format!("{} ({})", user.user_name, user.real_name)
+                };
+                ("fa-user".to_owned(), name)
+            })
+        }
+        None => None,
+    };
+    let (Some(view_policy), Some(_)) = (view_policy, policy_name(&revision.edit_policy)) else {
         return Err(PageError::Fallback(
             "policies other than global and custom ones",
         ));
@@ -1957,8 +2008,8 @@ pub(crate) async fn render<S: WebState>(
             }),
             policy: Some((
                 revision.phid.as_str().to_owned(),
-                view_policy.0.to_owned(),
-                view_policy.1.to_owned(),
+                view_policy.0.clone(),
+                view_policy.1.clone(),
             )),
             // `buildHeader()`: a revision which doesn't broadcast yet is
             // tagged as a draft too.

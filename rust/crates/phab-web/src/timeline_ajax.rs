@@ -12,9 +12,10 @@
 //! (`build_older_events()`), dashboards and panels
 //! (`dashboards::phui_pages::older_events()`) and files
 //! (`files::page::older_events()`); each page holds 100
-//! transactions and links to the next. Left to PHP (`421`):
-//! other objects,
-//! objects which don't load or the viewer can't see (PHP's 404), both
+//! transactions and links to the next. A revision which doesn't exist is
+//! PHP's 404, one the viewer can't see its policy exception (the "Login
+//! Required" dialog of a logged-out visitor). Left to PHP (`421`): other
+//! objects, other objects which don't load or the viewer can't see, both
 //! cursors at once,
 //! requests without the quote target the pages send, view data unlike the
 //! revision page's, what the timeline leaves to PHP, and viewers whose
@@ -35,11 +36,10 @@ use crate::error::PageError;
 use crate::herald::rule_page::TimelineCursor;
 use crate::state::WebState;
 
-/// `GET` or `POST /transactions/showolder/<phid>/`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one page, as PHP's controller draws it"
-)]
+/// `GET` or `POST /transactions/showolder/<phid>/`. Its 404 (a revision
+/// which doesn't exist) is the same page for logged-out visitors as for
+/// users ([`crate::error_pages::ShownToVisitors`]), in the workflow
+/// request's metadata block.
 pub(crate) async fn show_older<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
@@ -48,8 +48,32 @@ pub(crate) async fn show_older<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
-    let parameters = crate::datasource::parameters(query.as_deref(), &body);
+    crate::error_pages::shown_to_visitors(
+        show_older_request(
+            state.as_ref(),
+            viewer,
+            &phid,
+            query.as_deref(),
+            headers,
+            &body,
+        )
+        .await,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
+async fn show_older_request<S: WebState>(
+    state: &S,
+    viewer: crate::viewer::WebUser,
+    phid: &str,
+    query: Option<&str>,
+    headers: HeaderMap,
+    body: &Bytes,
+) -> Result<Response, PageError> {
+    let parameters = crate::datasource::parameters(query, body);
     if parameters.contains_key("__quicksand__") {
         return Err(PageError::Fallback("Quicksand requests"));
     }
@@ -94,7 +118,7 @@ pub(crate) async fn show_older<S: WebState>(
         crate::hovercard::viewer_time_zone(state, &viewer).await?;
         let mut resources = crate::phui::Resources::new(block);
         let target = (
-            &Phid::new(&phid),
+            &Phid::new(phid),
             after,
             (
                 parameters.get("quoteTargetID").map(String::as_str),
@@ -148,7 +172,7 @@ pub(crate) async fn show_older<S: WebState>(
             &viewer,
             &headers,
             (
-                &Phid::new(&phid),
+                &Phid::new(phid),
                 after,
                 (
                     parameters.get("quoteTargetID").map(String::as_str),
@@ -175,7 +199,7 @@ pub(crate) async fn show_older<S: WebState>(
             &viewer,
             &headers,
             (
-                &Phid::new(&phid),
+                &Phid::new(phid),
                 after,
                 (
                     parameters.get("quoteTargetID").map(String::as_str),
@@ -209,22 +233,17 @@ pub(crate) async fn show_older<S: WebState>(
     // The language and the postprocessor of the answer's resources.
     crate::hovercard::viewer_time_zone(state, &viewer).await?;
 
-    let database = state.database();
-    let found = storage::load_revisions(database, &[Phid::new(&phid)])
+    // `PhabricatorObjectQuery`: PHP's 404 for a revision which doesn't
+    // exist, the policy exception of `executeOne()` for one the viewer
+    // doesn't see (a logged-out visitor's "Login Required" dialog).
+    let found = storage::load_revisions(state.database(), &[Phid::new(phid)])
         .await?
         .pop()
-        .ok_or(PageError::Fallback("objects which don't load"))?;
-    let revision = storage::visible_revisions(
-        database,
-        state.config(),
-        &viewer.user.viewer(),
-        vec![found],
-        state.now(),
-    )
-    .await
-    .map_err(|error| PageError::Internal(Box::new(error)))?
-    .pop()
-    .ok_or(PageError::Fallback("objects which don't load"))?;
+        .ok_or(PageError::NotFound)?;
+    let revision = crate::revision::visible_or_rejected(state, &viewer, found, || {
+        crate::error_pages::Controller::new(&crate::transactions::TRANSACTIONS_DIALOG, "")
+    })
+    .await?;
 
     let mut resources = crate::phui::Resources::new(block);
     let timeline = crate::revision_view::older_events(
