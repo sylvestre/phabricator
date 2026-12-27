@@ -16,7 +16,7 @@ mod fields;
 mod forms;
 
 pub(crate) use forms::{
-    default_create, default_edit, defaults, disable, edit_create, edit_form, form_transaction,
+    default_create, default_edit, defaults, disable, edit_create, edit_create_with, edit_form, form_transaction,
     lock, reorder, save, sort, subtype,
 };
 
@@ -219,7 +219,6 @@ async fn engines_phabricator<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     use crate::phui::Resources;
-    use crate::phui::form::Control;
     use crate::phui::views::{Attribute, ObjectItem, ObjectList};
     use crate::search_page::{self, Frame};
 
@@ -227,6 +226,28 @@ async fn engines_phabricator<S: WebState>(
         None => "/transactions/editengine/".to_owned(),
         Some(key) => format!("/transactions/editengine/query/{key}/"),
     };
+    match key {
+        Some("edit") => {
+            search_page::check_manage_request(query)?;
+            return search_page::manage(state, viewer, headers, &ENGINE_SEARCH, Vec::new()).await;
+        }
+        Some("advanced") => {
+            return crate::diffusion::search::empty_advanced(
+                state,
+                viewer,
+                (headers, &path, query),
+                &ENGINE_SEARCH,
+                crate::diffusion::search::Advanced {
+                    empty: engines_empty_query(),
+                    controls: engines_controls(),
+                    crumb_actions: Vec::new(),
+                    navigation: Vec::new(),
+                },
+            )
+            .await;
+        }
+        _ => {}
+    }
     let (key, title) = ENGINE_SEARCH.check(state, viewer, key, query).await?;
     let mut items = Vec::new();
     for engine in &ENGINES {
@@ -256,20 +277,7 @@ async fn engines_phabricator<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            Control::Select {
-                label: "Order By".to_owned(),
-                name: "order".to_owned(),
-                value: None,
-                options: vec![
-                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
-                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
-                ],
-            },
-            Control::Submit {
-                value: "Search".to_owned(),
-            },
-        ],
+        controls: engines_controls(),
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,
@@ -288,6 +296,52 @@ async fn engines_phabricator<S: WebState>(
         Resources::new(0),
         query,
     )
+}
+
+/// The search form of `PhabricatorEditEngineSearchEngine`: the order
+/// alone.
+fn engines_controls() -> Vec<crate::phui::form::Control> {
+    use crate::phui::form::Control;
+    vec![
+        Control::Select {
+            label: "Order By".to_owned(),
+            name: "order".to_owned(),
+            value: None,
+            options: vec![
+                ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+                ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+            ],
+        },
+        Control::Submit {
+            value: "Search".to_owned(),
+        },
+    ]
+}
+
+/// The query `PhabricatorEditEngineSearchEngine::buildSavedQueryFromRequest()`
+/// builds from a request without parameters, which the advanced search
+/// saves.
+fn engines_empty_query() -> Map<String, Value> {
+    let mut parameters = Map::new();
+    parameters.insert("order".to_owned(), Value::Null);
+    parameters
+}
+
+/// The query of `PhabricatorEditEngineConfigurationSearchEngine` built
+/// from a request without parameters, in the order of its fields: the
+/// same for every engine (the engine key isn't a parameter).
+fn forms_empty_query() -> Map<String, Value> {
+    let mut parameters = Map::new();
+    for (key, value) in [
+        ("isCreate", Value::Null),
+        ("isEdit", Value::Null),
+        ("ids", json!([])),
+        ("phids", json!([])),
+        ("order", Value::Null),
+    ] {
+        parameters.insert(key.to_owned(), value);
+    }
+    parameters
 }
 
 /// `addActionToCrumbs()` of the engine which edits forms ("Create Form"):
@@ -887,6 +941,40 @@ async fn forms_phabricator<S: WebState>(
         None => base.clone(),
         Some(key) => format!("{base}query/{key}/"),
     };
+    if let Some(page @ ("edit" | "advanced")) = key {
+        // `getByKey()` of an engine the viewer can't use fails.
+        viewer.require_application(state, APPLICATION).await?;
+        if !harbormaster::can_use(state, viewer, engine.application).await? {
+            return Err(PageError::Fallback("an edit engine the viewer can't use"));
+        }
+        let can_edit = forms::can_edit(state, viewer, engine).await?;
+        let crumb_action = create_form_action(state, viewer, &base, can_edit).await?;
+        let navigation = form_navigation(&base, can_edit);
+        if page == "edit" {
+            search_page::check_manage_request(query)?;
+            return search_page::manage_with(
+                state,
+                viewer,
+                headers,
+                &search,
+                (vec![crumb_action], navigation),
+            )
+            .await;
+        }
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, &path, query),
+            &search,
+            crate::diffusion::search::Advanced {
+                empty: forms_empty_query(),
+                controls: form_controls(None, None),
+                crumb_actions: vec![crumb_action],
+                navigation,
+            },
+        )
+        .await;
+    }
     let (key, title) = search.check(state, viewer, key, query).await?;
     if !harbormaster::can_use(state, viewer, engine.application).await? {
         return Err(PageError::Fallback("an edit engine the viewer can't use"));
@@ -1051,4 +1139,31 @@ async fn forms_page<S: WebState>(
                 .inactive(!can_edit),
         )
         .build(state, viewer, uri))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keys PHP gives the empty queries of the two engines, which
+    /// their advanced searches save (`search_savedquery` on the copies).
+    #[test]
+    fn the_empty_queries_have_phps_keys() {
+        assert_eq!(
+            crate::saved_query_store::query_key(
+                "PhabricatorEditEngineSearchEngine",
+                &engines_empty_query()
+            )
+            .as_deref(),
+            Some("2c8X5RNC..3A")
+        );
+        assert_eq!(
+            crate::saved_query_store::query_key(
+                "PhabricatorEditEngineConfigurationSearchEngine",
+                &forms_empty_query()
+            )
+            .as_deref(),
+            Some("ow25udinxzSE")
+        );
+    }
 }

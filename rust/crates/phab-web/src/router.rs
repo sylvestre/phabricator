@@ -680,6 +680,11 @@ fn edit_engine_writes<S: WebState>() -> Router<Arc<S>> {
             routing::get(edit_engines::edit_create::<S>).post(edit_engines::edit_create::<S>),
         )
         .route(
+            "/transactions/editengine/{engine}/edit/form/{key}/",
+            routing::get(edit_engines::edit_create_with::<S>)
+                .post(edit_engines::edit_create_with::<S>),
+        )
+        .route(
             "/transactions/editengine/{engine}/edit/{id}/",
             routing::get(edit_engines::edit_form::<S>).post(edit_engines::edit_form::<S>),
         )

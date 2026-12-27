@@ -297,7 +297,7 @@ async fn forms_of_edit_engines_are_managed_from_the_web() {
         ("lock/1/", r#"name="locks[title]""#),
     ] {
         let response = get(&test_db, BOB, &format!("{BASE}/{path}")).await;
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.status(), StatusCode::OK, "{path} {:?}", response.headers());
         let page = body_of(response).await;
         assert!(page.contains(expected), "{path}: {page}");
     }
@@ -574,6 +574,73 @@ async fn edit_engine_dialogs_answer_workflow_requests() {
         forms(&test_db).await,
         ["1 differential.revision - Security admin 1 0 1 0 0 \
           {\"preamble\":\"Careful.\",\"locks\":{\"title\":\"locked\"}}"]
+    );
+
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn create_refusals_forms_of_forms_and_saved_searches_of_edit_engines() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let config_engine = "/transactions/editengine/transactions.editengine.config";
+
+    // "No Create Permission", which the lists link to.
+    let response = get(&test_db, ALICE, &format!("{BASE}/edit/nocreate/")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(
+        body.contains("You do not have permission to create these objects."),
+        "{body}"
+    );
+    assert!(body.contains("No Create Permission"), "{body}");
+    // The other actions of the edit page stay PHP's.
+    assert_eq!(
+        fallback_reason(&get(&test_db, BOB, &format!("{BASE}/edit/parameters/")).await),
+        "the edit actions of the form engine"
+    );
+
+    // The form of forms, by its form's key: only "default" exists.
+    let response = get(&test_db, BOB, &format!("{config_engine}/edit/form/default/")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(
+        body.contains("action=\"/transactions/editengine/transactions.editengine.config/edit/form/default/\""),
+        "{body}"
+    );
+    let response = get(&test_db, BOB, &format!("{config_engine}/edit/form/other/")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Alice can't create forms: the policy exception of no object.
+    let body = body_of(get(&test_db, ALICE, &format!("{config_engine}/edit/form/default/")).await)
+        .await;
+    assert!(body.contains("Unknown Object (????)"), "{body}");
+    assert!(body.contains("You do not have permission to edit this object."), "{body}");
+
+    // The advanced searches save their empty query, as PHP does (in the
+    // Phabricator style: the modern one leaves them to PHP). The page
+    // itself needs the profile images PHP caches, which this database
+    // doesn't have (page-compare checks it on copies).
+    let alice = (ALICE.0, "phsid=alice-token; phab_ui=rust; phab_style=phabricator");
+    for path in [
+        "/transactions/editengine/query/advanced/",
+        &format!("{BASE}/query/advanced/"),
+        &format!("{BASE}/query/edit/"),
+    ] {
+        let response = get(&test_db, alice, path).await;
+        assert_eq!(fallback_reason(&response), "profile images PHP must cache", "{path}");
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', engineClassName, queryKey) AS line \
+             FROM `{ns}_search`.search_savedquery ORDER BY id",
+        )
+        .await,
+        [
+            "PhabricatorEditEngineSearchEngine 2c8X5RNC..3A",
+            "PhabricatorEditEngineConfigurationSearchEngine ow25udinxzSE",
+        ]
     );
 
     test_db.drop_databases().await;

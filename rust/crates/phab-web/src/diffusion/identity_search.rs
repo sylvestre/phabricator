@@ -232,6 +232,7 @@ pub(crate) async fn render<S: WebState>(
                 empty: empty_parameters(),
                 controls: controls(),
                 crumb_actions: vec![create_action()],
+                navigation: Vec::new(),
             },
         )
         .await;

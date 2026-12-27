@@ -584,7 +584,12 @@ check "disabling forms goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/
 check "the dialogs of form pages go to Rust" "rust" -X POST -d '__wflow__=true' -b "$optin" "$site/transactions/editengine/differential.revision/reorder/2/"
 check "form dialogs Rust leaves are replayed with their body" "php /transactions/editengine/differential.revision/lock/2/ __wflow__=fallback" -X POST -d '__wflow__=fallback' -b "$optin" "$site/transactions/editengine/differential.revision/lock/2/"
 check "form subtypes go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/projects.project/subtype/default/"
-check "form field defaults go to PHP" "php /transactions/editengine/differential.revision/defaults/default/ x=1" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/defaults/default/"
+check "form field defaults go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/differential.revision/defaults/default/"
+check "the form field defaults page goes to Rust" "rust /transactions/editengine/files.file/defaults/default/" -b "$optin" "$site/transactions/editengine/files.file/defaults/default/"
+check "the create refusal of edit engines goes to Rust" "rust /transactions/editengine/files.file/edit/nocreate/" -b "$optin" "$site/transactions/editengine/files.file/edit/nocreate/"
+check "the form of forms by key goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/transactions/editengine/transactions.editengine.config/edit/form/default/"
+check "other edit actions of the form engine go to PHP" "php /transactions/editengine/files.file/edit/parameters/ " -b "$optin" "$site/transactions/editengine/files.file/edit/parameters/"
+check "edit engine advanced searches go to Rust" "rust /transactions/editengine/files.file/query/advanced/" -b "$optin" "$site/transactions/editengine/files.file/query/advanced/"
 check "the switch always goes to Rust" "rust /rust-ui/on?next=/D1" "$site/rust-ui/on?next=/D1"
 check "Rust static files go to Rust" "rust /rsrc-rust/abc/phab.css" "$site/rsrc-rust/abc/phab.css"
 docker stop routing-rust >/dev/null
