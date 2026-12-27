@@ -20,7 +20,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 
 /// A Herald adapter, as the menus describe it.
 pub(crate) struct Adapter {
@@ -484,7 +484,7 @@ fn target_errors(object_name: Option<&str>) -> Result<TargetForm, PageError> {
 /// `GET|POST /herald/new/` and `/herald/create/`.
 pub(crate) async fn new_rule<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     method: Method,
     uri: Uri,

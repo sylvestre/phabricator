@@ -697,7 +697,7 @@ pub(crate) async fn load_paged<S: WebState>(
 /// `GET|POST /notification/panel/`.
 pub(crate) async fn panel<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
     body: Bytes,
@@ -802,7 +802,7 @@ pub(crate) async fn panel<S: WebState>(
 /// notifications up to `chronoKey` read for its form post.
 pub(crate) async fn clear<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     method: Method,
     uri: Uri,

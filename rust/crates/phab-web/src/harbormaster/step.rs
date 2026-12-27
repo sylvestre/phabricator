@@ -77,14 +77,11 @@ pub(crate) async fn show<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return super::phabricator::step_page(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            id,
-            query.as_deref(),
-        )
-        .await;
+        // A missing step: PHP's 404, for a logged-out visitor too.
+        return crate::error_pages::shown_to_visitors(
+            super::phabricator::step_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
+                .await,
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)

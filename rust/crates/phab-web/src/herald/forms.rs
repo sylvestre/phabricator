@@ -22,7 +22,7 @@ use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::{web_edit, workflow};
 
 /// `GET|POST /herald/disable/{id}/{action}/`: "Really disable this
@@ -31,7 +31,7 @@ use crate::{web_edit, workflow};
 /// without effect saves the rule all the same).
 pub(crate) async fn disable<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path((id, action)): Path<(String, String)>,
     method: Method,
     uri: Uri,

@@ -422,7 +422,7 @@ pub(crate) async fn list<S: WebState>(
 /// `GET /settings/panel/{panel}/`: a panel of the viewer's settings.
 pub(crate) async fn panel_redirect<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(key): Path<String>,
     method: Method,
     uri: Uri,
@@ -438,7 +438,7 @@ pub(crate) async fn panel_redirect<S: WebState>(
 /// `/settings/user/{username}/`: the first panel.
 pub(crate) async fn user_settings<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(username): Path<String>,
     method: Method,
     uri: Uri,
@@ -461,7 +461,7 @@ pub(crate) async fn user_settings<S: WebState>(
 /// `/settings/user/{username}/page/{key}/`.
 pub(crate) async fn user_panel<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((username, key)): Path<(String, String)>,
     method: Method,
     uri: Uri,

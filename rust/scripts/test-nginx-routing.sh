@@ -117,6 +117,13 @@ check "revision queries go to Rust with the opt-in" "rust /differential/query/al
 check "revision query actions go to PHP" "php /differential/query/all/export/ " -b "$optin" "$site/differential/query/all/export/"
 check "raw diffs go to Rust with the opt-in" "rust /D1?download=true" -b "$optin" "$site/D1?download=true"
 check "changes since the last action go to Rust" "rust /D1/new/" -b "$optin" "$site/D1/new/"
+# IDs PHP's routes don't match (`[1-9]\d*`) are PHP's 404 (logged-out-7).
+check "revision IDs PHP doesn't route go to PHP" "php /D0 " -b "$optin" "$site/D0"
+check "revision IDs with a leading zero go to PHP" "php /D01/new/ " -b "$optin" "$site/D01/new/"
+check "user IDs PHP doesn't route go to PHP" "php /people/disable/0/ " -b "$optin" "$site/people/disable/0/"
+check "project IDs PHP doesn't route go to PHP" "php /project/view/0/ " -b "$optin" "$site/project/view/0/"
+check "project menus of IDs PHP doesn't route go to PHP" "php /project/01/item/configure/ " -b "$optin" "$site/project/01/item/configure/"
+check "project edit forms of ID 0 go to Rust" "rust /project/edit/0/" -b "$optin" "$site/project/edit/0/"
 check "diffs go to Rust with the opt-in" "rust /differential/diff/1/" -b "$optin" "$site/differential/diff/1/"
 check "changeset lists go to Rust with the opt-in" "rust /differential/diff/1/changesets/query/all/" -b "$optin" "$site/differential/diff/1/changesets/query/all/"
 check "changesets go to Rust with the opt-in" "rust /differential/changeset/?ref=1" -b "$optin" "$site/differential/changeset/?ref=1"

@@ -28,7 +28,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::web_edit;
 
 /// The instructions of the test console, in Remarkup.
@@ -323,7 +323,7 @@ async fn phabricator_console<S: WebState>(
 /// `GET|POST /herald/test/`.
 pub(crate) async fn test_console<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     style: Style,
     method: Method,
     uri: Uri,

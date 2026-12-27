@@ -1487,7 +1487,7 @@ async fn csrf_after_revision<S: WebState>(
 /// `POST /differential/revision/edit/{id}/comment/`: the comment form.
 pub(crate) async fn comment_form<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -1909,7 +1909,7 @@ async fn save_draft<S: WebState>(
 /// ([`crate::object_subscriptions`]); other objects are left to PHP.
 pub(crate) async fn subscription<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((action, phid)): Path<(String, String)>,
     method: Method,
     uri: Uri,

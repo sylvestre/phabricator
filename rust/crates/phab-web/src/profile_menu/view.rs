@@ -223,7 +223,7 @@ pub(crate) async fn portal_item<S: WebState>(
 /// `GET /project/{id}/item/view/{item}/`.
 pub(crate) async fn project_item<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     (style, headers): (Style, HeaderMap),
     Path((id, item)): Path<(String, String)>,
     RawQuery(query): RawQuery,
@@ -264,7 +264,7 @@ pub(crate) async fn home_item<S: WebState>(
 /// Phabricator style, the list of favorites in the modern one.
 pub(crate) async fn favorites_home<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     (style, headers): (Style, HeaderMap),
     RawQuery(query): RawQuery,
     uri: Uri,
@@ -288,7 +288,7 @@ pub(crate) async fn favorites_home<S: WebState>(
 /// `GET /favorites/menu/view/{item}/`.
 pub(crate) async fn favorites_item<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     (style, headers): (Style, HeaderMap),
     Path(item): Path<String>,
     RawQuery(query): RawQuery,

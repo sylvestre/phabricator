@@ -189,7 +189,7 @@ async fn command_dialog<S: WebState>(
 /// (`{id}/{generation}`, GET only) or a command (`{command}/{id}`).
 pub(crate) async fn run_or_command<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path((first, second)): Path<(String, String)>,
     query: RawQuery,
     method: Method,
@@ -211,9 +211,11 @@ pub(crate) async fn run_or_command<S: WebState>(
         )
         .await;
     };
-    // A logged-out visitor's command dialogs stay PHP's.
-    viewer.require_logged_in()?;
     let id = digits(&second)?;
+    // `HarbormasterBuildActionController` is shown only to users: a
+    // logged-out visitor gets the login page, or the "Login Required"
+    // dialog of a workflow request, before anything is loaded.
+    viewer.require_login()?;
     handle(
         state.as_ref(),
         &viewer,
@@ -227,7 +229,7 @@ pub(crate) async fn run_or_command<S: WebState>(
 /// `/harbormaster/build/{command}/{id}/{via}/`.
 pub(crate) async fn command_via<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((command, id, via)): Path<(String, String, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),

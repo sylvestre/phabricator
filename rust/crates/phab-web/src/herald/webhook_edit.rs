@@ -54,7 +54,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 use crate::web_edit;
 
 /// `HeraldWebhookPHIDType::TYPECONST`.
@@ -106,7 +106,7 @@ pub(crate) struct EditPage {
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -300,7 +300,7 @@ const CAN_CREATE_WEBHOOKS: (&str, &str) = ("herald.webhooks", "admin");
 )]
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

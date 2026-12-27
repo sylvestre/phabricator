@@ -347,7 +347,7 @@ pub(crate) async fn portal_mode<S: WebState>(
 /// `GET /project/{id}/item/configure/`.
 pub(crate) async fn project<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     uri: Uri,
     style: Style,
@@ -366,7 +366,7 @@ pub(crate) async fn project<S: WebState>(
 /// `GET /project/{id}/item/configure/{mode}/`.
 pub(crate) async fn project_mode<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, mode)): Path<(String, String)>,
     uri: Uri,
     style: Style,
@@ -422,7 +422,7 @@ pub(crate) async fn home_mode<S: WebState>(
 /// `GET /favorites/menu/configure/`.
 pub(crate) async fn favorites<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
@@ -440,7 +440,7 @@ pub(crate) async fn favorites<S: WebState>(
 /// `GET /favorites/menu/configure/{mode}/`.
 pub(crate) async fn favorites_mode<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(mode): Path<String>,
     uri: Uri,
     style: Style,

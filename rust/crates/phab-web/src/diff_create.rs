@@ -827,7 +827,7 @@ async fn respond<S: WebState>(
 /// `GET|POST /differential/diff/create/`.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     method: Method,
     uri: Uri,
@@ -846,7 +846,7 @@ pub(crate) async fn create<S: WebState>(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn update<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     Path(id): Path<String>,
     method: Method,

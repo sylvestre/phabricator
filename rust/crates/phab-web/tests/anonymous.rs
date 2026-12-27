@@ -184,11 +184,19 @@ fn set_cookies(response: &Response) -> Vec<String> {
 
 /// "users", a project's and "no-one": PHP's login page, with PHP's cookie.
 async fn restricted_objects(test_db: &TestDatabase) {
-    for path in ["/F2", "/F3", "/F4", "/F5"] {
+    for path in ["/F2", "/F3", "/F4"] {
         let response = get(test_db, path, None).await;
         assert_eq!(fallback_reason(&response), Some("logged out"), "{path}");
         assert!(set_cookies(&response).is_empty(), "{path}");
     }
+    // A file which doesn't exist is PHP's 404 (`wip/logged-out-7`), which
+    // needs the favicon PHP caches once: PHP's here, without a cookie.
+    let response = get(test_db, "/F5", None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        Some("a favicon template PHP creates")
+    );
+    assert!(set_cookies(&response).is_empty(), "/F5");
 }
 
 /// The pages PHP draws only for users, and the other ways a visitor goes
@@ -254,7 +262,9 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     assert!(body.contains("PHID-USER-alice"), "{body}");
     let response = send(test_db, false, Method::GET, path, None).await;
     assert_eq!(fallback_reason(&response), Some("logged out"));
-    // The policy dialog of a file the visitor can't see: PHP's.
+    // The policy dialog of a file the visitor can't see: PHP's policy
+    // exception, the "Login Required" dialog for a visitor with a session
+    // (`wip/logged-out-7`), PHP's without one.
     let response = send(
         test_db,
         true,
@@ -264,6 +274,74 @@ async fn search_requests_of_visitors(test_db: &TestDatabase) {
     )
     .await;
     assert_ne!(response.status(), StatusCode::OK);
+    let response = post_form(
+        test_db,
+        true,
+        "/policy/explain/PHID-FILE-2/view/",
+        (
+            Some("phsid=A/visitortoken"),
+            "__wflow__=true&__ajax__=true&__metablock__=1",
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(body.contains("Login Required"), "{body}");
+    assert!(!body.contains("users.txt"), "{body}");
+    // A file "no one" may see, attached to a public project: the visitor
+    // sees it through the project, as `PhabricatorFileQuery` lets them, and
+    // gets its policy dialog (`wip/logged-out-7`).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (2, 'open', 'PHID-PROJ-open', 'PHID-USER-alice', 1, 1, 0, 'public', 'users', \
+               'users', 'project', 'blue', 'k', 0, NULL, 'open', 0, 'bbbb', 0, 0, 0, NULL, \
+               '{}', 'default'); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-PROJ-open', 'PHID-FILE-4', NULL, 'attach', 1, 1)",
+        )
+        .await;
+    let response = post_form(
+        test_db,
+        true,
+        "/policy/explain/PHID-FILE-4/view/",
+        (
+            Some("phsid=A/visitortoken"),
+            "__wflow__=true&__ajax__=true&__metablock__=1",
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        body.contains("Files attached to objects are visible"),
+        "{body}"
+    );
+    assert!(body.contains("F4"), "{body}");
+    assert!(!body.contains("Login Required"), "{body}");
     let response = send(
         test_db,
         false,
@@ -462,6 +540,98 @@ async fn diffusion_login_routes_of_visitors() {
             "{path}: {:?}",
             response.headers()
         );
+    }
+    test_db.drop_databases().await;
+}
+
+/// `wip/logged-out-7`: the other controllers PHP shows only to users
+/// (people's administration dialogs and forms, Herald's rule forms, a
+/// project's menu items, Harbormaster's forms and commands, edit engines'
+/// form pages, the revision and diff forms, subscriptions, notifications
+/// and settings) give a visitor's workflow request the "Login Required"
+/// dialog before anything is loaded, objects which don't exist included;
+/// a visitor's build page post and form posts without Ajax stay PHP's.
+#[tokio::test]
+async fn login_required_dialogs_of_users_only_pages() {
+    const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
+    const SESSION: &str = "phsid=A/visitortoken";
+    const VIA: (&str, &str) = ("X-Phabricator-Via", "/D1");
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for path in [
+        "/people/disable/1/",
+        "/people/disapprove/1/",
+        "/people/approve/1/via/profile/",
+        "/people/empower/1/",
+        "/people/rename/1/",
+        "/people/delete/1/",
+        "/people/welcome/1/",
+        "/people/editprofile/1/",
+        "/people/picture/99/",
+        "/herald/disable/1/disable/",
+        "/herald/edit/",
+        "/herald/edit/1/",
+        "/herald/new/",
+        "/herald/test/",
+        "/herald/webhook/edit/",
+        "/project/1/item/hide/project.members/",
+        "/project/1/item/edit/1/",
+        "/harbormaster/step/delete/1/",
+        "/harbormaster/step/edit/1/",
+        "/harbormaster/build/abort/1/",
+        "/harbormaster/build/restart/1/buildable/",
+        "/harbormaster/buildable/1/restart/",
+        "/harbormaster/plan/edit/1/",
+        "/harbormaster/plan/disable/1/",
+        "/harbormaster/plan/run/1/",
+        "/harbormaster/plan/behavior/1/arc-lint/",
+        "/transactions/editengine/projects.project/disable/default/",
+        "/transactions/editengine/projects.project/sort/edit/",
+        "/transactions/editengine/projects.project/edit/1/",
+        "/differential/revision/edit/1/",
+        "/differential/revision/edit/1/comment/",
+        "/differential/revision/update/1/",
+        "/differential/diff/create/",
+        "/subscriptions/add/PHID-DREV-1/",
+        "/subscriptions/mute/PHID-DREV-1/",
+        "/notification/panel/",
+        "/notification/clear/",
+        "/settings/user/alice/",
+        "/settings/user/alice/page/display/",
+        "/settings/adjust/",
+        "/settings/timezone/60/",
+    ] {
+        let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        assert_eq!(
+            set_cookies(&response),
+            ["next_uri=1700000000%2C%2FD1; path=/; domain=phab.test; HttpOnly"],
+            "{path}"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("Login Required"), "{path}: {body}");
+        let action = format!("action=\\\"{}\\\"", path.replace('/', "\\/"));
+        assert!(body.contains(&action), "{path}: {body}");
+    }
+    for (path, body, reason) in [
+        (
+            "/people/disable/1/",
+            "__form__=1&__dialog__=1",
+            "logged out",
+        ),
+        ("/harbormaster/build/1/0/", WORKFLOW, "posts to build pages"),
+    ] {
+        let response = post_form(&test_db, true, path, (Some(SESSION), body), &[VIA]).await;
+        assert_eq!(fallback_reason(&response), Some(reason), "{path}");
     }
     test_db.drop_databases().await;
 }

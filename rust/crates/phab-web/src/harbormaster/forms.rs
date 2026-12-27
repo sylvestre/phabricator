@@ -185,7 +185,7 @@ fn buildable_warnings(command: Command, sendable: &[&BuildState<'_>]) -> Vec<&'s
 /// `GET|POST /harbormaster/buildable/{id}/{command}/`.
 pub(crate) async fn buildable_command<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, command)): Path<(String, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -426,7 +426,7 @@ async fn edit_plan<S: WebState>(
 /// `GET|POST /harbormaster/plan/disable/{id}/`.
 pub(crate) async fn plan_disable<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -623,7 +623,7 @@ const PLAN_ENGINE: &str = "harbormaster.buildplan";
 )]
 pub(crate) async fn plan_edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -875,7 +875,7 @@ const DEFAULT_EDIT: (&str, &str) = ("harbormaster.plan.default.edit", "admin");
 /// and workflow requests go to PHP. The modern style has its own form.
 pub(crate) async fn plan_create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
@@ -1296,7 +1296,7 @@ pub(crate) struct BehaviorPage {
 /// `GET|POST /harbormaster/plan/behavior/{id}/{key}/`.
 pub(crate) async fn plan_behavior<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((id, key)): Path<(String, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -1364,7 +1364,7 @@ pub(crate) struct RunPage {
 /// `GET|POST /harbormaster/plan/run/{id}/`.
 pub(crate) async fn plan_run<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -1660,7 +1660,7 @@ async fn run_dialog<S: WebState>(
 /// `GET|POST /harbormaster/step/delete/{id}/`.
 pub(crate) async fn step_delete<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),

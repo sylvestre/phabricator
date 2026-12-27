@@ -268,6 +268,7 @@ pub(crate) async fn explain<S: WebState>(
     let answer = Answer {
         headers: &headers,
         workflow,
+        anonymous: viewer.is_anonymous(),
     };
     if phabricator
         && let Some(explained) =
@@ -362,6 +363,9 @@ const POLICY_DIALOG: crate::phui::page::Application = crate::phui::page::Applica
 struct Answer<'a> {
     headers: &'a axum::http::HeaderMap,
     workflow: Option<&'a LoginRequest>,
+    /// A logged-out visitor's request: PHP answers their policy
+    /// exceptions with the login controller, whatever the exception says.
+    anonymous: bool,
 }
 
 impl Answer<'_> {
@@ -405,10 +409,12 @@ impl Answer<'_> {
 
     /// A refusal: in a workflow, PHP's 404 page and explained policy
     /// exceptions in the Phabricator style are Rust's, as on other
-    /// workflows ([`crate::transactions::in_workflow()`]); PHP answers the
-    /// others.
+    /// workflows ([`crate::transactions::in_workflow()`]), and so is a
+    /// logged-out visitor's policy exception (the "Login Required"
+    /// dialog); PHP answers the others.
     fn refusal(&self, error: PageError) -> PageError {
         match (self.workflow, error) {
+            (Some(_), PageError::PolicyDenied) if self.anonymous => PageError::PolicyDenied,
             (Some(_), PageError::PolicyDenied | PageError::BadRequest(_)) => {
                 PageError::Fallback("the refusals of a policy dialog")
             }
@@ -862,14 +868,21 @@ async fn explain_file<S: WebState>(
     if files.is_empty() {
         return Err(PageError::NotFound);
     }
-    // PHP shows files attached to objects Rust doesn't check (build logs,
-    // for one) to whoever sees those objects.
-    let file = crate::remarkup::visible_files(state, &viewer.user.viewer(), files)
-        .await?
-        .pop()
-        .ok_or(PageError::Fallback(
+    // `PhabricatorFileQuery`'s filter, as the file pages check it: the
+    // file's policy, its author, the revisions, diffs, repositories,
+    // projects and build logs it is attached to, the original of a
+    // thumbnail; files attached to other objects stay PHP's.
+    let Some(file) = crate::files::visible_with_logs(state, viewer, files).await? else {
+        // `executeOne()`'s policy exception: PHP answers a logged-out
+        // visitor's with the login page (the "Login Required" dialog of a
+        // workflow request); a user's is PHP's.
+        if viewer.is_anonymous() {
+            return Err(PageError::PolicyDenied);
+        }
+        return Err(PageError::Fallback(
             "the policies of objects the viewer can't see",
-        ))?;
+        ));
+    };
     let uploaded = "The user who uploaded a file can always view and edit it.";
     let (identifier, capability_name, special) = match capability {
         "view" => {
