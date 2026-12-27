@@ -9415,3 +9415,39 @@ the tables.
   policy gets PHP's error); project corpora on a fresh copy writes 111 / 9 / 0, web-writes
   131 / 1 / 0. `logged-out-6-anonymous` 231 / 124 / 0 is also what `rust-port` d5cf2a7cf6 gives
   on a fresh public copy (the same pages PHP's): copy state, not the branch.
+
+## 2026-12-27 (Diffusion, third pass: visitors' pages, login routes, Saved Queries, tags)
+
+Branch `wip/diffusion-tail-3`, from `rust-port` a53e56833a, merged with 942b48dea2
+(`wip/projects-tail-3`). rust/FALLBACK_AUDIT.md ("Diffusion's tail 3") has the tables.
+
+- **Visitors of public installs**: clone, compare, refs, lint and diff pages, a commit's branches
+  and tags, the last modified columns' posts (token checked against the anonymous session),
+  `/diffusion/lint/` and `/diffusion/external/`, through the same policy-checked context as users.
+- **PHP's login page** (or "Login Required" dialog) for visitors on the routes PHP shows only to
+  users: path trees, URIs, repository edit actions, the repository form, commit and identity
+  forms, the picture form; only on paths PHP's routes match exactly, before the repository loads.
+- **Saved Queries pages** of repositories, commits and identities; **the commits' advanced search**
+  (the empty query saved from the request as PHP's `GET` does; builtin and named queries PHP's).
+- **Directories at a tag**: the "Details" box with the tag and an annotated tag's message.
+- **What stays PHP's**: Mercurial (its commits' edit form too, by rule), Git failures PHP quotes,
+  the advanced searches of repositories and identities, the commit, ref and tagged repository
+  typeaheads (census artifacts), the repository form's other pages and creation, the synclog.
+- **Census** (fresh copies, `--diffusion --file-ajax`): users 2,645 requests, 544 → 524 fall back;
+  visitors 1,296, 400 → 145 (`fallback-sweep.py` now sends visitors' tokens with Ajax posts).
+  `fallback-sites.py`: 3,816 → 3,822 (Diffusion 484 → 488).
+- New: `parity/web-writes/diffusion-tail-3-alice.json` (7 / 1 / 0),
+  `parity/web-writes-public/diffusion-tail-3-anonymous.json` (18 / 1 / 0), page-compare lists
+  `diffusion-tail-3` and `diffusion-tail-3-anonymous`; tests `anonymous.rs`
+  `diffusion_login_routes_of_visitors`, `styles.rs` (lint for visitors, Saved Queries, advanced
+  search, tag directories), `diffusion::route_tests`.
+- **Checks** (release build of 345756431b): `parity-all.sh` on fresh fab70 and fab71: writes
+  1768 / 57 / 0 (1825), web-writes 2834 / 126 / 0 (2960), verdicts == scenarios. page-compare on a
+  fresh fab72: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, diffusion-tail-3 8 / 0 / 0
+  (both), realdata 518 / 31 / 4 after `seed-herald-tail.py`, diffusion-files 150 / 4 / 0 (both,
+  149 / 5 / 0 before) after `seed-diffusion-files.sh`; on a fresh public copy
+  logged-out-6-anonymous 238 / 117 / 0 (231 / 124 / 0 before); on a public copy anonymous
+  61 / 0 / 0, realdata-anonymous 786 / 12 / 5, diffusion-tail-3-anonymous 15 / 0 / 0,
+  diffusion-files as a visitor 135 / 19 / 0 (132 / 22 / 0 before); every DIFFERENT is D9115's;
+  every public web-write corpus without DIFFERENT. Workspace tests with MySQL 2259 passed / 0
+  failed (2259 announced), nginx routing 488 ok / 0 other, fmt and clippy clean.

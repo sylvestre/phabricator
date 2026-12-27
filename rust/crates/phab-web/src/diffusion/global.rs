@@ -124,14 +124,18 @@ async fn phabricator_lint<S: WebState>(
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let user = &viewer.user;
+    // A logged-out visitor's PHID is `null`: the token of a handle which
+    // doesn't load, without an icon.
     let owner = Token {
         key: user.phid.as_str().to_owned(),
-        value: if user.real_name.is_empty() {
+        value: if viewer.is_anonymous() {
+            "Unknown Object (????)".to_owned()
+        } else if user.real_name.is_empty() {
             user.user_name.clone()
         } else {
             format!("{} ({})", user.user_name, user.real_name)
         },
-        icon: Some("fa-user".to_owned()),
+        icon: (!viewer.is_anonymous()).then(|| "fa-user".to_owned()),
         color: Some("blue".to_owned()),
         kind: "object",
     };
@@ -228,7 +232,7 @@ async fn phabricator_lint<S: WebState>(
 /// frequent first (`loadLintCodes()`).
 pub(crate) async fn lint<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     uri: Uri,
@@ -527,7 +531,7 @@ async fn phabricator_unknown_external<S: WebState>(
 /// redirect to its browse page, or the commits sharing it.
 pub(crate) async fn external<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,

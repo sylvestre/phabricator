@@ -1,0 +1,63 @@
+[
+ {
+  "name": "web: alice opens the advanced commit search (saves the empty query)",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorCommitSearchEngine'"
+  ]
+ },
+ {
+  "name": "web: alice opens the advanced commit search again (the saved empty query)",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice edits a saved commit query in the advanced search",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "difftail3001"
+  },
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE queryKey = 'difftail3001'",
+   "INSERT INTO phabricator_search.search_savedquery (parameters, dateCreated, dateModified, queryKey, engineClassName) VALUES ('{\"responsiblePHIDs\":[],\"authorPHIDs\":[],\"auditorPHIDs\":[],\"statuses\":[\"needs-audit\",\"audited\"],\"repositoryPHIDs\":[],\"unreachable\":false,\"permanent\":null,\"ancestorsOf\":[],\"identifiers\":[],\"query\":\"\",\"ids\":[],\"phids\":[],\"subscriberPHIDs\":[],\"projectPHIDs\":[],\"order\":\"oldest\",\"bucket\":null}', 1, 1, 'difftail3001', 'PhabricatorCommitSearchEngine')"
+  ]
+ },
+ {
+  "name": "web: the advanced search of a commit query nobody saved (404)",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "difftail3404"
+  }
+ },
+ {
+  "name": "web: the advanced search of a builtin commit query (PHP's)",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "all"
+  }
+ },
+ {
+  "name": "web: Saved Queries of repositories",
+  "path": "/diffusion/query/edit/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: Saved Queries of commits",
+  "path": "/diffusion/commit/query/edit/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: Saved Queries of identities",
+  "path": "/diffusion/identity/query/edit/",
+  "method": "GET",
+  "fields": {}
+ }
+]

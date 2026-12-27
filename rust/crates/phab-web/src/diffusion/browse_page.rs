@@ -6,8 +6,8 @@
 //! touching the path and the README. Files are [`super::file_page`]'s.
 //!
 //! Left to PHP (`421`), on top of what [`super::phabricator::check()`]
-//! leaves it: tags as symbolic commits (their properties and message),
-//! paths without a listing
+//! leaves it: tags whose message has headers or metadata, paths without a
+//! listing
 //! (deleted, empty, missing), more than a page of paths, branches with
 //! lint messages, submodules, and READMEs which aren't remarkup or text
 //! or which are too large.
@@ -34,6 +34,103 @@ use crate::viewer::WebUser;
 const FILE_DIRECTORY: i64 = 4;
 /// `DifferentialChangeType::FILE_SUBMODULE`.
 const FILE_SUBMODULE: i64 = 8;
+
+/// The "Details" of a directory at a tag (`buildPropertyView()`): the
+/// tag's name, and its message (an annotated tag's) in Diffusion's
+/// remarkup.
+struct TagDetails {
+    name: String,
+    message: Option<String>,
+}
+
+/// `buildPropertyView()` of a tag: `diffusion.tagsquery` with its name and
+/// messages. Messages whose remarkup has headers (the Diffusion engine
+/// generates their table of contents) or views with metadata (numbered
+/// when PHP marks the text up, before the page) go to PHP.
+async fn tag_details<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    context: &Context,
+    symbolic: &str,
+) -> Result<TagDetails, PageError> {
+    use phab_app_diffusion::tags_query::TagsQuery;
+    let found = context
+        .call(
+            &Query(TagsQuery),
+            json!({"names": [symbolic], "needMessages": true}),
+        )
+        .await?;
+    // `mpull($tags, null, 'getName')`: the last tag of the name.
+    let message = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rfind(|tag| tag.get("name").and_then(Value::as_str) == Some(symbolic))
+        .and_then(|tag| tag.get("message"))
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty())
+        .map(str::to_owned);
+    let message = match message {
+        None => None,
+        Some(message) => {
+            let html = crate::remarkup::render_phui(state, &viewer.user.viewer(), &[&message])
+                .await?
+                .remove(0);
+            if html.contains(char::from(phab_remarkup::storage::META_MARK))
+                || html.contains("<h1")
+                || html.contains("<h2")
+                || html.contains("<h3")
+                || html.contains("<h4")
+                || html.contains("<h5")
+                || html.contains("<h6")
+            {
+                return Err(PageError::Fallback("tag messages with headers or metadata"));
+            }
+            Some(html)
+        }
+    };
+    Ok(TagDetails {
+        name: symbolic.to_owned(),
+        message,
+    })
+}
+
+impl TagDetails {
+    /// `addPropertySection(pht('Details'), $details)`: the box of the
+    /// property list, its "Tag Content" section after the properties.
+    fn render(&self, resources: &mut Resources) -> String {
+        let mut details = ObjectBox::new();
+        details.header_text = Some("Details".to_owned());
+        details.background = Some("phui-box-blue-property".to_owned());
+        let name = escape(&self.name);
+        let message = self.message.clone();
+        details.children = Box::new(move |resources: &mut Resources| {
+            let mut list = crate::phui::views::property_list(resources, &[("Tag", name)]);
+            if let Some(message) = message {
+                let icon = Icon::new("fa-tag bluegrey").render(resources);
+                let section = format!(
+                    "{}{}",
+                    div(
+                        "phui-property-list-section-header",
+                        &format!(
+                            "<span class=\"phui-property-list-section-header-icon\">{icon}Tag Content</span>"
+                        ),
+                    ),
+                    div(
+                        "phui-property-list-text-content",
+                        &div("phabricator-remarkup", &message)
+                    ),
+                );
+                // The section's header and text go inside the list's section.
+                if let Some(at) = list.rfind("</div>") {
+                    list.insert_str(at, &section);
+                }
+            }
+            list
+        });
+        details.render(resources)
+    }
+}
 
 /// `getIconColorForFileType()`.
 pub(super) fn file_color(file_type: i64) -> &'static str {
@@ -445,14 +542,12 @@ pub(super) async fn render<S: WebState>(
     let checked = if offsets { None } else { query };
     phabricator::check_browse(&context, checked)?;
     // `buildPropertyView()`: a tag's properties and message.
-    if context
-        .commit
-        .as_deref()
-        .is_some_and(phab_core::php::is_truthy_str)
-        && stable.kind == "tag"
-    {
-        return Err(PageError::Fallback("browsing a tag"));
-    }
+    let tag = match context.commit.as_deref() {
+        Some(symbolic) if phab_core::php::is_truthy_str(symbolic) && stable.kind == "tag" => {
+            Some(tag_details(state, viewer, &context, symbolic).await?)
+        }
+        _ => None,
+    };
     // `sliceResults()`.
     let page_size = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
     let mut result = result;
@@ -492,7 +587,12 @@ pub(super) async fn render<S: WebState>(
         super::home_page::search_form(&mut resources, viewer, &context, (path, grep.as_deref()));
     Chrome::will_render(&mut resources);
 
-    // The two-column view renders its footer first.
+    // The two-column view renders its main column first (the tag's
+    // "Details"), then its footer.
+    let main = tag
+        .as_ref()
+        .map(|tag| tag.render(&mut resources))
+        .unwrap_or_default();
     let mut footer = action_bar(&mut resources, "", &action_buttons(&context));
     let name = context
         .path
@@ -551,7 +651,12 @@ pub(super) async fn render<S: WebState>(
     header.classes.push("diffusion-browse-header".to_owned());
     let header = header.render(&mut resources);
     let tabs = phabricator::tabs(&mut resources, &context, "code");
-    let body = crate::phui::views::two_column_tabs(&mut resources, &header, &tabs, &footer);
+    let body = crate::phui::views::two_column_tabs_with_main(
+        &mut resources,
+        (&header, &tabs),
+        &main,
+        &footer,
+    );
     let crumbs = phabricator::crumbs(&context, &Last::View("Browse"));
     phabricator::render(
         state,

@@ -243,7 +243,7 @@ fn description(repository: &Repository) -> Result<String, PageError> {
 )]
 pub(crate) async fn edit_default<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<String>,
     method: Method,
     style: Style,
@@ -251,6 +251,9 @@ pub(crate) async fn edit_default<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // `DiffusionRepositoryEditController` is for users: PHP's login page
+    // for visitors, before anything loads.
+    super::require_login_at(&viewer, &id)?;
     respond(
         state.as_ref(),
         &viewer,
@@ -267,7 +270,7 @@ pub(crate) async fn edit_default<S: WebState>(
 )]
 pub(crate) async fn edit_page<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path((id, page)): Path<(String, String)>,
     method: Method,
     style: Style,
@@ -275,6 +278,9 @@ pub(crate) async fn edit_page<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // `DiffusionRepositoryEditController` is for users: PHP's login page
+    // for visitors, before anything loads.
+    super::require_login_at(&viewer, &id)?;
     let Some(page) = FormPage::from_key(&page) else {
         return Err(PageError::Fallback(
             "the pages of the repository form whose fields Rust doesn't write",

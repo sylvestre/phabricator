@@ -145,6 +145,41 @@ fn controls(key: &str, spaces: bool) -> Vec<Control> {
     controls
 }
 
+/// The "Create Repository" crumb of the builtin repository form, for
+/// viewers who can create repositories; configured forms are PHP's.
+async fn create_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<crate::phui::views::CrumbAction, PageError> {
+    if crate::favorites::has_configured_forms(state).await? {
+        return Err(PageError::Fallback("configured repository forms"));
+    }
+    let form = &crate::favorites::QUICK_CREATE[1];
+    search_page::CreateForm {
+        engine: form.engine,
+        application: form.application,
+        capability: form.capability,
+        name: form.name,
+        edit_uri: "/diffusion/edit/",
+    }
+    .crumb_action(state, viewer)
+    .await
+}
+
+/// `/diffusion/query/edit/` (`processEditRequest()`): the "Saved Queries"
+/// page of repository queries, for users; any query string is PHP's.
+pub(crate) async fn manage<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    viewer.require_logged_in()?;
+    search_page::check_manage_request(query)?;
+    let create = create_action(state, viewer).await?;
+    search_page::manage(state, viewer, headers, &ENGINE, vec![create]).await
+}
+
 /// `/diffusion/` (`key` is `None`) or `/diffusion/query/<key>/` in the
 /// Phabricator style.
 pub(crate) async fn render<S: WebState>(
@@ -158,19 +193,7 @@ pub(crate) async fn render<S: WebState>(
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
-    if crate::favorites::has_configured_forms(state).await? {
-        return Err(PageError::Fallback("configured repository forms"));
-    }
-    let form = &crate::favorites::QUICK_CREATE[1];
-    let create = search_page::CreateForm {
-        engine: form.engine,
-        application: form.application,
-        capability: form.capability,
-        name: form.name,
-        edit_uri: "/diffusion/edit/",
-    }
-    .crumb_action(state, viewer)
-    .await?;
+    let create = create_action(state, viewer).await?;
     let errors = search_page::invalid_cursor(
         state,
         cursor,

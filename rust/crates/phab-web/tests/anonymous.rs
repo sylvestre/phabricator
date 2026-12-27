@@ -400,3 +400,68 @@ async fn login_required_dialogs_of_visitors() {
     }
     test_db.drop_databases().await;
 }
+
+/// Diffusion's controllers PHP shows only to users (`shouldAllowPublic()`
+/// false: path trees, URI and repository edit routes, commit and identity
+/// edits, the repository picture): a visitor's Ajax request gets the
+/// "Login Required" dialog before the repository loads (none exists
+/// here); paths PHP's routes don't match there (the public catch-all, an
+/// identifier `/diffusion/` doesn't take, an ID which isn't a number) and
+/// private installs are PHP's.
+#[tokio::test]
+async fn diffusion_login_routes_of_visitors() {
+    const SESSION: &str = "phsid=A/visitortoken";
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for path in [
+        "/diffusion/1/pathtree/master/",
+        "/source/vct/pathtree/",
+        "/diffusion/VCT/uri/view/12/",
+        "/diffusion/1/uri/disable/3/",
+        "/diffusion/1/uri/edit/",
+        "/diffusion/1/uri/edit/4/",
+        "/diffusion/1/uri/edit/form/default/",
+        "/diffusion/1/edit/activate/",
+        "/diffusion/1/edit/publish/",
+        "/diffusion/commit/edit/7/",
+        "/diffusion/identity/edit/2/",
+        "/diffusion/picture/1/",
+        "/diffusion/edit/1/",
+        "/diffusion/edit/1/page/basics/",
+        "/diffusion/edit/1/page/nowhere/",
+    ] {
+        let response = get(&test_db, &format!("{path}?__ajax__=true"), Some(SESSION)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("Login Required"), "{path}: {body}");
+    }
+    for (allow_public, path) in [
+        (true, "/diffusion/1/uri/view/x/"),
+        (true, "/diffusion/1/edit/other/"),
+        (true, "/diffusion/1/uri/edit/4/form/"),
+        (true, "/diffusion/abc/pathtree/"),
+        (true, "/diffusion/commit/edit/abc/"),
+        (false, "/diffusion/1/pathtree/master/"),
+        (false, "/diffusion/edit/1/page/basics/"),
+    ] {
+        let response = send(
+            &test_db,
+            allow_public,
+            Method::GET,
+            &format!("{path}?__ajax__=true"),
+            Some(SESSION),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{path}: {:?}",
+            response.headers()
+        );
+    }
+    test_db.drop_databases().await;
+}
