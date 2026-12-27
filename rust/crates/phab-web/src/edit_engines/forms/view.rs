@@ -199,6 +199,7 @@ impl NewObject {
 /// for fields which draw nothing: the actions of revisions, Mozilla's
 /// uplift request, the handles of projects (no parent or milestone) and
 /// the space (no spaces: the policy controls refuse them otherwise).
+#[allow(clippy::too_many_lines)]
 fn control(
     state: &impl WebState,
     engine: &Engine,
@@ -286,7 +287,7 @@ fn control(
         {
             return Ok(None);
         }
-        ("files.file", "name") => text("Name", key, None, false),
+        ("files.file" | "transactions.editengine.config", "name") => text("Name", key, None, false),
         ("files.file", "alt") => text("Alt Text", key, None, false),
         ("projects.project", "parent" | "milestone" | "milestone.previous" | "spacePHID") => {
             return Ok(None);
@@ -333,7 +334,6 @@ fn control(
             ("PhabricatorPeopleDatasource", "Type a username..."),
             None,
         ),
-        ("transactions.editengine.config", "name") => text("Name", key, None, false),
         ("transactions.editengine.config", "preamble") => new.remarkup("Preamble", key, false),
         _ => return Err(not_ported()),
     }))

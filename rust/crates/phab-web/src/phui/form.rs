@@ -1766,7 +1766,7 @@ mod tests {
             initial: Vec::new(),
         }));
         let (_, resources) = rendered(&tokenizer);
-        let behaviors = format!("{:?}", resources);
+        let behaviors = format!("{resources:?}");
         assert!(
             behaviors.contains("\"disabled\": Bool(true)"),
             "{behaviors}"

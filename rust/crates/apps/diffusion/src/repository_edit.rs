@@ -1104,12 +1104,9 @@ async fn current_tags(request: &ApiRequest<'_>, phid: &str) -> Result<Vec<String
 pub struct RepositoryEdit;
 
 impl RepositoryEdit {
-    async fn run(
-        request: &ApiRequest<'_>,
-        source: &'static str,
-        control: Option<&Value>,
-    ) -> Result<Value, MethodError> {
-        let raw = edit::raw_transactions(request)?;
+    /// The repository the request names, by ID, PHID or monogram, once
+    /// writes are allowed.
+    async fn identifier(request: &ApiRequest<'_>) -> Result<Identifier, MethodError> {
         let monogram = monogram(request);
         let identifier = match monogram {
             Some(_) => None,
@@ -1118,11 +1115,20 @@ impl RepositoryEdit {
             ),
         };
         edit::require_writes(request)?;
-        let identifier = match (identifier, monogram) {
+        Ok(match (identifier, monogram) {
             (Some(identifier), _) => identifier,
             (None, Some(text)) => monogram_identifier(request, text).await?,
             (None, None) => return Err(unsupported("creating repositories")),
-        };
+        })
+    }
+
+    async fn run(
+        request: &ApiRequest<'_>,
+        source: &'static str,
+        control: Option<&Value>,
+    ) -> Result<Value, MethodError> {
+        let raw = edit::raw_transactions(request)?;
+        let identifier = Self::identifier(request).await?;
         let actor = edit::actor(request)?;
         let found = load(request, identifier).await?;
         // `getConduitTransactions()` checks every type, then each value,

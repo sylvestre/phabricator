@@ -903,6 +903,7 @@ fn form_item(engine: &Engine, form: &Form) -> Item {
 /// the search page of `PhabricatorEditEngineConfigurationSearchEngine`,
 /// with the "Form Order" links after the engine's navigation and the
 /// "Create Form" crumb of `PhabricatorEditEngineConfigurationEditEngine`.
+#[allow(clippy::too_many_lines)]
 async fn forms_phabricator<S: WebState>(
     state: &S,
     viewer: &WebUser,
