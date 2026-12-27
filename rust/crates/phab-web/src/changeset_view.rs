@@ -24,10 +24,11 @@
 //! changeset's (the right side's path, without diff or changeset IDs: the
 //! `*` entry), in the view state of the left side's revision or diff, and
 //! a language picked for it highlights the comparison.
-//! Left to PHP (`421`): the standalone page of a comparison, ranges of the
-//! standalone page (`?range=`), the view state changes of the standalone
-//! page, notebooks with a language the viewer picked, the encoding and
-//! document engine changes (`?encoding=`, `?engine=`). The raw files
+//! The standalone page saves the view state changes of its parameters on
+//! a `GET`, as `newViewStateFromRequest()` does, and ignores those the
+//! controller doesn't read (`whitespace`, `large`). Left to PHP (`421`):
+//! ranges of the standalone page (`?range=`), notebooks with a language
+//! the viewer picked, the Jupyter engine. The raw files
 //! (`?view=old|new`) are stored and redirected to as PHP does
 //! ([`crate::raw_file`]); a binary file's view goes to its file page, as
 //! PHP's does.
@@ -887,14 +888,14 @@ impl ViewState {
         }
     }
 
-    /// The view state a comparison renders with: the Jupyter engine and a
-    /// forced encoding (PHP forces it on the comparison's own hunks) are
-    /// PHP's.
+    /// The view state a comparison renders with: the Jupyter engine is
+    /// PHP's. A forced encoding changes nothing but the state's
+    /// `characterEncoding`: `process()` forces it on the comparison's
+    /// synthetic hunks, whose lines `newEphemeralFromRawChanges()` has
+    /// already split (`getSplitLines()` caches them), so their text is
+    /// never read again.
     fn check_comparison(&self) -> Result<(), PageError> {
         self.picks_builtin_engine()?;
-        if self.encoding.is_some() {
-            return Err(PageError::Fallback("comparisons in a forced encoding"));
-        }
         Ok(())
     }
 }

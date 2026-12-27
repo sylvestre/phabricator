@@ -7042,16 +7042,40 @@ async fn changesets_alone_save_the_view_state_of_their_parameters() {
              \"epoch\":{NOW}}}}}}}}}}}"
         )]
     );
-    // A forced encoding is PHP's on comparisons, and the Jupyter engine
-    // anywhere: nothing is written first.
+    // An encoding forced on a comparison: saved and shown in the state,
+    // the rows as they are (PHP's synthetic hunks are already split).
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    let plain_comparison = page("/differential/changeset/?ref=101/-1", Some(ALICE)).await;
+    let latin1 = page(
+        "/differential/changeset/?ref=101/-1&encoding=ISO-8859-1",
+        Some(ALICE),
+    )
+    .await;
+    assert!(
+        latin1.contains("&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;"),
+        "{latin1}"
+    );
+    assert_eq!(
+        latin1.replace(
+            "&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;",
+            "&quot;characterEncoding&quot;:null"
+        ),
+        plain_comparison
+    );
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"encoding\":{{\"*\":{{\"value\":\"ISO-8859-1\",\
+             \"epoch\":{NOW}}}}}}}}}}}"
+        )]
+    );
+    // The Jupyter engine is PHP's: nothing is written first.
     test_db
         .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
         .await;
     for (path, reason) in [
-        (
-            "/differential/changeset/?ref=101/-1&encoding=ISO-8859-1",
-            "comparisons in a forced encoding",
-        ),
         (
             "/differential/changeset/?ref=101&engine=jupyter",
             "document engines the viewer picks",
