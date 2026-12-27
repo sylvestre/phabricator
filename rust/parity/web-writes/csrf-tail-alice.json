@@ -1,0 +1,203 @@
+[
+ {
+  "name": "web: csrf tail: the file tree's visibility, as PHUIXFormationColumnView's JX.Request posts it (token in the header only)",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "key": "nav-collapsed",
+   "value": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: the file tree's width, as the formation column posts it",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "key": "filetree.width",
+   "value": "312"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: the time zone check clearing its ignored offset (behavior-detect-timezone)",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "key": "time.offset.ignore",
+   "value": ""
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: the search scope menu (behavior-search-typeahead, the key in the query)",
+  "path": "/settings/adjust/?key=search-scope",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "value": "all"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: a setting no one has, posted by JX.Request: PHP's validation error",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "key": "no.such.setting",
+   "value": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: a Harbormaster log's first fragment, as behavior-harbormaster-log loads it",
+  "path": "/harbormaster/log/render/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/log/view/1/"
+  ]
+ },
+ {
+  "name": "web: csrf tail: a Harbormaster log's head lines, as the log's expand links load them",
+  "path": "/harbormaster/log/render/2/?head=5&headOffset=0&tail=0",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/log/view/2/"
+  ]
+ },
+ {
+  "name": "web: csrf tail: the encoding chooser's form post, its token in the header only",
+  "path": "/services/encoding/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "__wflow__": "true",
+   "encoding": "ISO-8859-1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: the highlighting chooser's form post, its token in the header only",
+  "path": "/services/highlight/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "__wflow__": "true",
+   "highlight": "rust"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D1"
+  ]
+ },
+ {
+  "name": "web: csrf tail: Mark All Read from a link with the token in the header (hasCSRF(): PHP clears)",
+  "path": "/notification/clear/",
+  "method": "GET",
+  "fields": {
+   "chronoKey": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: csrf tail: Mark All Read from a link with an invalid token in the header (the dialog)",
+  "path": "/notification/clear/",
+  "method": "GET",
+  "fields": {
+   "chronoKey": "1"
+  },
+  "headers": [
+   "X-Phabricator-Csrf: B@notavalidtoken"
+  ]
+ },
+ {
+  "name": "web: csrf tail: a flag removed from a link with the token in the header (PHP deletes)",
+  "path": "/flag/delete/990001/",
+  "method": "GET",
+  "fields": {},
+  "csrf_header": true,
+  "sql": [
+   "INSERT INTO phabricator_flag.flag (id, ownerPHID, type, objectPHID, reasonPHID, color, note, dateCreated, dateModified) VALUES (990001, '{@alice}', 'DREV', '{D1}', '{@alice}', 3, 'csrf tail', 1700000000, 1700000000)"
+  ]
+ },
+ {
+  "name": "web: csrf tail: ?reviewers=<username> on the revision list (PHP keeps the name, saves the query, finds nothing)",
+  "path": "/differential/?reviewers=alice",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: csrf tail: ?reviewers= with two names and a user's PHID",
+  "path": "/differential/?reviewers=alice,%23build-reviewers,PHID-USER-smtgbo5evsea6efnaz7m",
+  "method": "GET",
+  "fields": {}
+ }
+]

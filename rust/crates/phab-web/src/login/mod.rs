@@ -36,7 +36,7 @@ use axum::response::Response;
 use phab_auth::csrf::{self, CsrfKey, CsrfSecret};
 use phab_auth::session::{self, SESSION_COOKIE, SessionDigest, SessionType, SessionUser};
 use phab_auth::{Outcome, Writes};
-use phab_core::{Config, php};
+use phab_core::Config;
 
 pub use email_verify::email_verify;
 pub use finish::{finish, validate};
@@ -278,15 +278,7 @@ impl<'a, S: WebState> Context<'a, S> {
     /// `X-Phabricator-Csrf` header when the field is `empty()`. PHP throws
     /// on a bad token, an error page which is PHP's to render.
     async fn validate_csrf(&self) -> Result<(), PageError> {
-        let token = self
-            .request
-            .str("__csrf__")
-            .filter(|token| php::is_truthy_str(token))
-            .or_else(|| {
-                self.request
-                    .header(axum::http::HeaderName::from_static("x-phabricator-csrf"))
-            })
-            .unwrap_or_default();
+        let token = crate::workflow::csrf_token(&self.request);
         let Some((secret, key)) = self.csrf().await? else {
             return Err(PageError::Fallback("a form post without a session"));
         };

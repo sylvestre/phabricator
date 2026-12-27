@@ -84,6 +84,12 @@ enum Values {
     Users,
     /// Users, projects and `viewer()`.
     UsersOrProjects,
+    /// [`Self::UsersOrProjects`], and the texts which aren't PHIDs or
+    /// functions (`?reviewers=alice`): `PhabricatorSearchDatasourceField`
+    /// keeps them as given, and neither the people nor the projects
+    /// datasource evaluates them (no `evaluateValues()`), so the query
+    /// looks for a reviewer whose PHID is the text, and finds none.
+    Reviewers,
     Projects,
     Repositories,
     Statuses,
@@ -93,7 +99,7 @@ enum Values {
 const TOKENIZERS: [(&str, Values); 7] = [
     ("responsiblePHIDs", Values::UsersOrProjects),
     ("authorPHIDs", Values::Users),
-    ("reviewerPHIDs", Values::UsersOrProjects),
+    ("reviewerPHIDs", Values::Reviewers),
     ("repositoryPHIDs", Values::Repositories),
     ("statuses", Values::Statuses),
     ("subscriberPHIDs", Values::UsersOrProjects),
@@ -112,10 +118,17 @@ fn evaluates(values: Values, token: &str) -> bool {
         Values::UsersOrProjects => {
             token == "viewer()" || of_type(PhidType::USER) || of_type(PhidType::PROJECT)
         }
+        Values::Reviewers => evaluates(Values::UsersOrProjects, token) || is_unknown_text(token),
         Values::Projects => of_type(PhidType::PROJECT),
         Values::Repositories => of_type(PhidType::REPOSITORY),
         Values::Statuses => token == "open()" || token == "closed()" || STATUSES.contains(&token),
     }
+}
+
+/// A token which is neither a PHID nor a function (`isFunctionToken()`):
+/// its handle is "Unknown Object (????)", and no object has it as PHID.
+fn is_unknown_text(token: &str) -> bool {
+    !token.starts_with("PHID-") && !is_php_function_token(token)
 }
 
 /// `parseDateTime()`'s epochs: digits above 30000000 (smaller numbers
@@ -378,9 +391,17 @@ impl RevisionQuery {
         name: &str,
     ) -> Result<Vec<Token>, PageError> {
         let values = self.tokens_of(name);
+        let statuses = name == "statuses";
+        // The texts a reviewers' tokenizer keeps as given: their handle
+        // (`PhabricatorHandleQuery` of a PHID no type has).
+        let unknown = |token: &str| name == "reviewerPHIDs" && is_unknown_text(token);
         let phids: Vec<String> = values
             .iter()
-            .filter(|token| !is_function_token(token) && !STATUSES.contains(&token.as_str()))
+            .filter(|token| {
+                !(is_function_token(token)
+                    || unknown(token)
+                    || (statuses && STATUSES.contains(&token.as_str())))
+            })
             .cloned()
             .collect();
         let mut handles = crate::revision_edit_page::tokens(state, viewer, &phids)
@@ -399,7 +420,14 @@ impl RevisionQuery {
                 "viewer()" => function("Current Viewer", "fa-user", token),
                 "open()" => function("Any Open Status", "fa-asterisk", token),
                 "closed()" => function("Any Closed Status", "fa-asterisk", token),
-                status if STATUSES.contains(&status) => {
+                text if unknown(text) => Token {
+                    key: text.to_owned(),
+                    value: "Unknown Object (????)".to_owned(),
+                    icon: None,
+                    color: Some("blue".to_owned()),
+                    kind: "object",
+                },
+                status if statuses && STATUSES.contains(&status) => {
                     let (icon, _, name) = crate::revision_list::status(status);
                     Token {
                         key: status.to_owned(),
@@ -1180,11 +1208,42 @@ mod tests {
             json!({"order": "relevance"}),
             json!({"order": ""}),
             json!({"ids": [1]}),
+            // Texts other tokenizers would resolve, and reviewers' PHIDs
+            // of other types or functions Rust doesn't evaluate.
+            json!({"authorPHIDs": ["alice"]}),
+            json!({"subscriberPHIDs": ["alice"]}),
+            json!({"reviewerPHIDs": ["PHID-OPKG-x"]}),
+            json!({"reviewerPHIDs": ["none()"]}),
+            json!({"reviewerPHIDs": ["blocking(PHID-USER-a)"]}),
         ] {
             assert!(
                 RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_err(),
                 "{parameters}"
             );
         }
+    }
+
+    #[test]
+    fn reviewers_keep_texts_as_given() {
+        // `?reviewers=alice`: no datasource evaluates the name, the query
+        // looks for a reviewer whose PHID is `alice`.
+        let query = RevisionQuery::from_parameters(
+            "k",
+            &map(json!({"reviewerPHIDs": ["alice", "PHID-USER-b", "viewer()", "accepted"]})),
+            false,
+        );
+        let constraints = query
+            .as_ref()
+            .ok()
+            .map(|query| query.constraints(&Phid::new("PHID-USER-a"), false))
+            .unwrap_or_default();
+        assert_eq!(
+            constraints.reviewers,
+            ["alice", "PHID-USER-b", "PHID-USER-a", "accepted"]
+        );
+        assert!(is_unknown_text("alice"));
+        assert!(is_unknown_text("#project"));
+        assert!(!is_unknown_text("PHID-USER-b"));
+        assert!(!is_unknown_text("members(x"));
     }
 }

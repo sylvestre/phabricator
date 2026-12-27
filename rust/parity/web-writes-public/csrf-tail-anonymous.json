@@ -1,0 +1,90 @@
+[
+ {
+  "name": "visitor: csrf tail: the highlighting chooser's form post, its token in the header only",
+  "path": "/services/highlight/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "__wflow__": "true",
+   "highlight": "rust"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "cookies": "phsid=A/paritycsrftailvisitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: csrf tail: the encoding chooser's form post, its token in the header only",
+  "path": "/services/encoding/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "__wflow__": "true",
+   "encoding": "ISO-8859-1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "cookies": "phsid=A/paritycsrftailvisitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: csrf tail: the file tree's visibility, posted by JX.Request (users only: the login dialog)",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "key": "nav-collapsed",
+   "value": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ],
+  "cookies": "phsid=A/paritycsrftailvisitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: csrf tail: a Harbormaster log's first fragment, as behavior-harbormaster-log loads it",
+  "path": "/harbormaster/log/render/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true,
+  "headers": [
+   "X-Phabricator-Via: /harbormaster/log/view/1/"
+  ],
+  "cookies": "phsid=A/paritycsrftailvisitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: csrf tail: ?reviewers=<username> on the revision list",
+  "path": "/differential/?reviewers=alice",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritycsrftailvisitor",
+  "csrf_page": "/D9113"
+ }
+]

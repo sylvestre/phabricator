@@ -130,8 +130,9 @@ pub(crate) async fn adjust<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri, headers.clone(), &body);
-    let token = request.str("__csrf__").unwrap_or_default();
-    if !request.exists("__ajax__") || !viewer.is_valid_csrf_token(token, state.now())? {
+    // `JX.Request` (the formation columns, the time zone check, the search
+    // scope) sends the token in its header only.
+    if !request.exists("__ajax__") || !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
         return Err(PageError::Fallback("adjustments which aren't Ajax calls"));
     }
     let key = request

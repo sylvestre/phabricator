@@ -176,11 +176,7 @@ fn check_csrf<S: WebState>(
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<(), PageError> {
-    let token = request
-        .nonempty_str("__csrf__")
-        .or_else(|| request.header(axum::http::HeaderName::from_static("x-phabricator-csrf")))
-        .unwrap_or_default();
-    if viewer.is_valid_csrf_token(token, state.now())? {
+    if crate::workflow::has_valid_csrf(state, viewer, request)? {
         Ok(())
     } else {
         Err(PageError::Fallback("invalid CSRF tokens"))

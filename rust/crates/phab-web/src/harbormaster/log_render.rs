@@ -1008,8 +1008,8 @@ async fn handle<S: WebState>(
     };
     let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     if form.is_post() {
-        let token = form.str("__csrf__").unwrap_or_default();
-        if !viewer.is_valid_csrf_token(token, state.now())? {
+        // `JX.Request` posts the token in its header only.
+        if !crate::workflow::has_valid_csrf(state, viewer, &form)? {
             return Err(PageError::Fallback("invalid CSRF tokens"));
         }
     }

@@ -3200,6 +3200,30 @@ async fn the_revision_page_hides_what_came_before_the_viewers_comment() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // A viewer who can't use Differential: the controller is
+    // Transactions', and `loadObjects()` filters the revision query of an
+    // application she can't use, so the revision isn't found: PHP's 404,
+    // not the application's policy exception.
+    let differential_hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorDifferentialApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(
+        &test_db,
+        &query("quoteTargetID=UQ0_2&quoteRef=D2&__wflow__=true&"),
+        Some(ALICE),
+        &differential_hidden,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = get_configured(
+        &test_db,
+        &query("quoteTargetID=UQ0_2&quoteRef=D2&"),
+        Some(ALICE),
+        &differential_hidden,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
@@ -12379,6 +12403,48 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
     }
     assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 1);
     assert_eq!(saved("PhabricatorProjectSearchEngine").await.len(), 1);
+
+    // `?reviewers=<username>`: PHP's reviewers field keeps the name as
+    // given (no datasource evaluates it), shows it as an unknown handle,
+    // finds no revision whose reviewer's PHID is the name, and saves it.
+    let response = get_logged_out(&test_db, "/differential/?reviewers=alice", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains(
+            r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="reviewerPHIDs[]" value="alice" /><span class="jx-tokenizer-x-placeholder"></span></a>"#
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("Bug 123 - Two"), "{page}");
+    assert!(page.contains("No data."), "{page}");
+    let queries = saved("DifferentialRevisionSearchEngine").await;
+    assert_eq!(queries.len(), 2, "{queries:?}");
+    assert!(
+        queries
+            .iter()
+            .any(|query| query.contains(r#""reviewerPHIDs":["alice"]"#)),
+        "{queries:?}"
+    );
+    // The text is escaped where the token shows it.
+    let response = get_logged_out(&test_db, "/differential/?reviewers=%3Cb%3E%22", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(r#"name="reviewerPHIDs[]" value="&lt;b&gt;&quot;" />"#),
+        "{page}"
+    );
+    assert!(!page.contains("<b>\""), "{page}");
+    // Other PHIDs and functions in the reviewers' field stay PHP's.
+    for path in [
+        "/differential/?reviewers=PHID-OPKG-nosuchpackage",
+        "/differential/?reviewers=none()",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    }
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 3);
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.

@@ -350,11 +350,7 @@ pub(super) fn has_valid_csrf<S: WebState>(
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<bool, PageError> {
-    let token = request
-        .str("__csrf__")
-        .or_else(|| request.header(axum::http::HeaderName::from_static("x-phabricator-csrf")))
-        .unwrap_or_default();
-    viewer.is_valid_csrf_token(token, state.now())
+    crate::workflow::has_valid_csrf(state, viewer, request)
 }
 
 /// What a request selects: a panel, a column and a panel to follow.

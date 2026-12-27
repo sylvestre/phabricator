@@ -859,11 +859,7 @@ pub(crate) async fn order<S: WebState>(
         return Err(PageError::Fallback("orders which aren't posts"));
     }
     // `validateCSRF()`: the field, or the header of Ajax requests.
-    let token = request
-        .nonempty_str("__csrf__")
-        .or_else(|| request.header(axum::http::HeaderName::from_static("x-phabricator-csrf")))
-        .unwrap_or_default();
-    if !viewer.is_valid_csrf_token(token, state.now())? {
+    if !crate::workflow::has_valid_csrf(state, &viewer, &request)? {
         return Err(PageError::Fallback("invalid CSRF tokens"));
     }
     let engine = find_engine(&class)?;
