@@ -129,7 +129,7 @@ async fn load_file(request: &ApiRequest<'_>, phid: &str) -> Result<File, PageErr
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn drop_upload<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -258,7 +258,7 @@ pub(crate) async fn drop_upload<S: WebState>(
 /// changes the form).
 pub(crate) async fn upload_dialog<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: crate::style::Style,
     method: Method,
     uri: Uri,
@@ -626,7 +626,7 @@ fn global_upload_target(
 /// before the redirect to its page.
 pub(crate) async fn upload<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     method: Method,
     uri: Uri,
     headers: HeaderMap,

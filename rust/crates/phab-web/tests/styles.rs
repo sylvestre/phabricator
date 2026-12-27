@@ -10209,6 +10209,24 @@ async fn file_transforms_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // `wip/logged-out-8`: a visitor of a public install gets the page of a
+    // public file with the Files menu PHP draws for them (no "Authored",
+    // no "Edit Queries"), and the login page in the modern style.
+    test_db
+        .execute(
+            "UPDATE `{ns}_file`.file SET viewPolicy = 'public' WHERE id IN (2, 3); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/file/transforms/2/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("pixel &lt;1&gt;.png Transforms"), "{page}");
+    assert!(page.contains(r"\/file\/query\/all\/"), "{page}");
+    assert!(!page.contains(r"\/file\/query\/authored\/"), "{page}");
+    assert!(!page.contains("Edit Queries"), "{page}");
     test_db.drop_databases().await;
 }
 
@@ -13300,6 +13318,46 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         assert!(page.contains("TypeError"), "{workflow}: {page}");
         assert!(!page.contains("Gone?"), "{workflow}: {page}");
     }
+    // `wip/logged-out-8`: PHP's controller checks no token, and a
+    // visitor's view state is ephemeral: the same answer without a
+    // session cookie (a crawler's post; the answer sets PHP's anonymous
+    // session) or with a token which isn't the session's.
+    for (cookie, csrf) in [(None, None), (Some("phsid=A%2Fvisitor"), Some("B@stale"))] {
+        let mut pairs = vec![
+            ("ref", "23"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__wflow__", "true"),
+        ];
+        if let Some(csrf) = csrf {
+            pairs.push(("__csrf__", csrf));
+        }
+        let response =
+            post_logged_out_with(&test_db, "/differential/changeset/", &pairs, cookie).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_ne!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{cookie:?}: {reason:?}"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with("phsid=A%2F")),
+            cookie.is_none(),
+            "{cookie:?}"
+        );
+        let page = String::from_utf8(
+            body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.contains("TypeError"), "{cookie:?}: {page}");
+    }
     // policy exception's "Login Required" dialog; of one which doesn't
     // exist, the 404 page. The comment form's preview is for users only.
     for (path, fields, status, expected) in [
@@ -13996,8 +14054,53 @@ async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // `wip/logged-out-8`: a revision and a project the viewer can't see
+    // are "Restricted" too; one which doesn't exist is PHP's "Unknown
+    // Object".
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (8, 'Secret', 'PHID-DREV-bobs', 'accepted', '', '', '{BOB_PHID}', 1, 1, '{{}}', \
+               'k', '{BOB_PHID}', '{BOB_PHID}', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (80, 'bobs', 'PHID-PROJ-bobs', '{BOB_PHID}', 1, 1, 0, '{BOB_PHID}', \
+               '{BOB_PHID}', '{BOB_PHID}', 'project', 'blue', 'k', 0, NULL, 'bobs', 0, \
+               'bbbb', 0, 0, 0, NULL, '{{}}', 'default')"
+        ))
+        .await;
+    for (path, name) in [
+        (
+            "/search/handle/PHID-DREV-bobs/",
+            "Restricted Differential Revision",
+        ),
+        ("/search/handle/PHID-PROJ-bobs/", "Restricted Project"),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                r#"<td class="header">URI</td><td class="wide"></td>"#,
+                &format!(r#"<td class="header">Full Name</td><td class="wide">{name}</td>"#),
+                &format!(
+                    r#"<td class="header">Link</td><td class="wide"><span class="phui-handle"><span class="visual-only phui-icon-view phui-font-fa fa-lock lightgreytext" data-meta="0_0" aria-hidden="true"></span>{name}</span></td>"#
+                ),
+            ],
+        )
+        .await;
+    }
     // The modern style of a hidden object and query strings stay PHP's.
     for (path, cookie, reason) in [
+        (
+            "/search/handle/PHID-DREV-missing/",
+            ALICE,
+            "handles of objects which don't exist",
+        ),
         (
             "/search/handle/PHID-CMIT-bobs/",
             ALICE_MODERN,

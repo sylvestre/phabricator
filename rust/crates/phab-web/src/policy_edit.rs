@@ -652,7 +652,7 @@ async fn edit<S: WebState>(
 /// `/policy/edit/<kind>/<target>/`.
 async fn edit_new<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((kind, target)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -666,7 +666,7 @@ async fn edit_new<S: WebState>(
 /// `/policy/edit/<kind>/<target>/<phid>/`.
 async fn edit_from<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((kind, target, phid)): Path<(String, String, String)>,
     method: Method,
     uri: Uri,

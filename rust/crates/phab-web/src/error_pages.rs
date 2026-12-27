@@ -1116,6 +1116,25 @@ fn invalid_csrf_message(ajax: bool, had_token: bool) -> String {
     .join("\n")
 }
 
+/// `validateCSRF()`'s exception for the post of a logged-out visitor's
+/// Ajax request, which the login controller raises in
+/// `isDialogFormPost()` before anything else (the "Login Required"
+/// dialog's form posted with a token which isn't the visitor's session's,
+/// or without one): the Ajax error, or the exception's dialog for a
+/// workflow. It names neither the viewer nor the session; nothing is
+/// written.
+pub(crate) async fn visitor_invalid_csrf<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &crate::login::request::LoginRequest,
+) -> Result<Response, PageError> {
+    let kind = request_kind(request).map_err(PageError::Fallback)?;
+    if !viewer.is_anonymous() || kind == RequestKind::Page {
+        return Err(PageError::Fallback("invalid CSRF tokens"));
+    }
+    invalid_csrf(state, (request.headers(), request), viewer, kind, None).await
+}
+
 /// The answer to a request whose CSRF token `validateCSRF()` refused
 /// (`AphrontMalformedRequestException`, unlogged):
 ///

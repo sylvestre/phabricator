@@ -206,7 +206,7 @@ async fn check_view_policy<S: WebState>(
 )]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,

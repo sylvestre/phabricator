@@ -1,0 +1,453 @@
+[
+ {
+  "name": "visitor without a session: subscribe workflow (Login Required)",
+  "path": "/subscriptions/add/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ]
+ },
+ {
+  "name": "visitor without a session: mute workflow (Login Required)",
+  "path": "/subscriptions/mute/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ]
+ },
+ {
+  "name": "visitor without a session: disable dialog of a user (Login Required)",
+  "path": "/people/disable/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "",
+  "headers": [
+   "X-Phabricator-Via: /p/aaronmt/"
+  ]
+ },
+ {
+  "name": "visitor without a session: join a project (Login Required)",
+  "path": "/project/update/2/join/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor without a session: remarkup preview (Login Required, Ajax)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "text": "See **D9113**."
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor without a session: policy of a hidden commit (Login Required)",
+  "path": "/policy/explain/PHID-CMIT-3eggks6trcbkxwbswzns/view/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor without a session: notification menu (Login Required)",
+  "path": "/notification/panel/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: flag dialog of a revision (Login Required)",
+  "path": "/flag/edit/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor",
+  "headers": [
+   "X-Phabricator-Via: /D9113"
+  ]
+ },
+ {
+  "name": "visitor without a session: flag dialog of a file (Login Required)",
+  "path": "/flag/edit/PHID-FILE-226wh3pu2bfrjki64xw3/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: flag removal dialog (Login Required)",
+  "path": "/flag/delete/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: custom policy dialog (Login Required)",
+  "path": "/policy/edit/object/PHID-USER-p2ejxxxls4jnndhjs4qb/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: flag dialog as a page (login page)",
+  "path": "/flag/edit/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged8visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: delete dialog of a file (Login Required)",
+  "path": "/file/delete/1/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: edit form of a file (Login Required)",
+  "path": "/file/edit/5/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: detach dialog (Login Required)",
+  "path": "/file/ui/detach/PHID-REPO-tk2tekowvewl4wfqh24m/PHID-FILE-x2zoiu3b33apdqm4srcl/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: upload dialog (Login Required)",
+  "path": "/file/uploaddialog/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: icon set dialog (Login Required)",
+  "path": "/file/iconset/project/select/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: drop upload (Login Required)",
+  "path": "/file/dropupload/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "name": "x.txt"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: delete page of a file (login page)",
+  "path": "/file/delete/1/",
+  "fields": {},
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: edit form post without Ajax (PHP's login page)",
+  "path": "/file/edit/5/",
+  "fields": {
+   "name": "renamed.txt"
+  },
+  "cookies": "phsid=A/paritylogged8visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: referenced files of a diff (workflow)",
+  "path": "/file/ui/curtain/list/PHID-DIFF-24l22bu33yx5lepjwaea/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: referenced files of a diff (workflow)",
+  "path": "/file/ui/curtain/list/PHID-DIFF-24l22bu33yx5lepjwaea/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: Log In post of the dialog without a token (CSRF exception)",
+  "path": "/subscriptions/add/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__form__": "1",
+   "__dialog__": "1"
+  },
+  "omit": [
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: Log In post of the dialog with a stale token (CSRF exception)",
+  "path": "/flag/edit/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__form__": "1",
+   "__dialog__": "1",
+   "__csrf__": "B@stale0000000000000000000000000000000"
+  },
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: Log In post of the dialog (CSRF exception)",
+  "path": "/people/disable/32/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__form__": "1",
+   "__dialog__": "1"
+  },
+  "omit": [
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: Ajax form post without a token (CSRF exception, Ajax)",
+  "path": "/differential/preview/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__form__": "1",
+   "text": "x"
+  },
+  "omit": [
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor: dialog post with the visitor's token (the redirect)",
+  "path": "/flag/edit/PHID-DREV-7zuvkt335aylezz7rsva/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "__dialog__": "1"
+  },
+  "cookies": "phsid=A/paritylogged8visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor without a session: a public changeset as browsers load it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor without a session: a public changeset, unified",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "1up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: a public changeset with a stale token",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "2up",
+   "__csrf__": "B@stale0000000000000000000000000000000"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: a changeset's context",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "91146",
+   "device": "2up",
+   "range": "0-20/0-20"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor without a session: a hidden revision's changeset (404)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true",
+   "ref": "1",
+   "device": "2up"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ }
+]

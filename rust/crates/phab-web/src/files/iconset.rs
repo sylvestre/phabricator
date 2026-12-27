@@ -187,7 +187,7 @@ fn check_csrf<S: WebState>(
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn select<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     Path(key): Path<String>,
     method: Method,

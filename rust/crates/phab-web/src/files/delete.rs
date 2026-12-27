@@ -99,7 +99,7 @@ pub(super) async fn apply<S: WebState>(
 /// `GET|POST /file/delete/{id}/`.
 pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<i64>,
     method: Method,
     uri: Uri,
