@@ -1455,7 +1455,11 @@ async fn resolve_users<S: WebState>(
                 .and_then(|key| phab_app_people::profile::icon_icon(key))
         };
         let tag_icon = tag_icon
-            .filter(|_| linked.iter().any(|phid| phid.as_str() == user.phid.as_str()))
+            .filter(|_| {
+                linked
+                    .iter()
+                    .any(|phid| phid.as_str() == user.phid.as_str())
+            })
             .map(|icon| icon.as_bytes().to_vec());
         resolved.users.insert(
             user.user_name.to_lowercase().into_bytes(),

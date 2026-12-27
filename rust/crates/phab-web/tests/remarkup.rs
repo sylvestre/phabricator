@@ -298,7 +298,9 @@ async fn files_rules_repositories_and_commits_resolve_under_policy() {
 /// show the user's handle tag.
 #[tokio::test]
 async fn unnormalized_hashtags_and_links_to_profiles_render_as_php() {
-    let Some(test_db) = TestDatabase::create(&["user", "project", "policy", "spaces", "calendar"]).await else {
+    let Some(test_db) =
+        TestDatabase::create(&["user", "project", "policy", "spaces", "calendar"]).await
+    else {
         return;
     };
     test_db
@@ -352,7 +354,9 @@ async fn unnormalized_hashtags_and_links_to_profiles_render_as_php() {
     // `#build__reviewers` normalizes to Build Reviewers' slug, which isn't
     // written so: text, as PHP. A project's own unnormalized slug, in any
     // case, is a tag.
-    let html = render("#build__reviewers, #build_reviewers_ and #Old__Style").await.unwrap();
+    let html = render("#build__reviewers, #build_reviewers_ and #Old__Style")
+        .await
+        .unwrap();
     assert!(
         html.starts_with("<p>#build__reviewers, #build_reviewers_ and <a href=\"/tag/old/\""),
         "{html}"
@@ -381,7 +385,10 @@ async fn unnormalized_hashtags_and_links_to_profiles_render_as_php() {
         "{html}"
     );
     assert!(html.contains("fa-android\""), "{html}");
-    assert!(html.contains("</span>https://phabricator.test/@Bot</span></a>"), "{html}");
+    assert!(
+        html.contains("</span>https://phabricator.test/@Bot</span></a>"),
+        "{html}"
+    );
     assert!(html.contains("fa-envelope-o\""), "{html}");
     assert!(
         html.ends_with(
