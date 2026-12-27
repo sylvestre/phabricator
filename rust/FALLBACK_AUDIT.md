@@ -1930,7 +1930,7 @@ After: users, `--search` 38: handles of commits 16 and repositories 6 (Diffusion
 
 What stays PHP's, and why: `--system` is unchanged: jumps (`r <name>` searches repositories with the Ferret engine, commit hashes, PHIDs), daemon statuses PHP rewrites, compiler errors, mail to projects or lists and mail naming objects Rust doesn't link, the test datasource (PHP fails), Search's application panel, the file domain's robots.txt and favicon on private installs, documentation pages PHP fails for visitors; the home menu's forms for visitors (PHP's 404, 500 and redirects); commit and repository handles (Diffusion's); handles and policies of hidden objects (PHP's exception pages); a file which doesn't exist on the handle page (PHP's unknown handle); the user log type datasource (administrators only); saved queries and their parameters (Saved Queries pages, `?query=`, `?subscribers=`, `?order=relevance`), which save rows.
 
-Checks (release build of the branch): see `RUST_PORT_STATUS.md` (2026-12-27, System's tail 3).
+Checks (release build of the branch): full `parity-all.sh` on two fresh copies: writes 1770 / 55 / 0 (1825), web-writes 2834 / 126 / 0 (2960), verdicts == scenarios; page-compare on a fresh copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4, system-tail-3 19 / 8 / 0 (admin) and 24 / 3 / 0 (alice); public copy: anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, system-tail-3-anonymous 54 / 8 / 0; every DIFFERENT is D9115's; the other lists as in `RUST_PORT_STATUS.md`. Workspace tests 2265 / 2265.
 
 ## Per area
 
