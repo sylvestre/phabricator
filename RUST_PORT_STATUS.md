@@ -9572,3 +9572,37 @@ checks). Details in `rust/FALLBACK_AUDIT.md` ("System's tail 3").
   projects-tail-3 33 / 5, raw-files 12 / 1, search-queries 7 / 2, search-tail-3 66 / 7,
   search-tail 21 / 0, system-tail 31 / 0, transactions-tail 16 / 0). Workspace tests with MySQL
   2265 passed / 0 failed (2265 announced), nginx routing 501 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-27 (Diffusion, fourth pass: handles and policies of commits and repositories)
+
+Branch `wip/diffusion-tail-4`, from `rust-port` d5a387504d (`fabrique-20261226.10`). Details in
+`rust/FALLBACK_AUDIT.md` ("Diffusion's tail 4").
+
+- **Handles of commits and repositories** (`/search/handle/`), for users and visitors: names,
+  the Diffusion icon, closed unreachable commits and inactive repositories; hidden ones get PHP's
+  "Restricted" handle (lock, disabled tag) and missing ones "Unknown Object", as PHP's handle
+  query loads them; nginx routes `CMIT` and `REPO`.
+- **Policy dialogs of commits and repositories a visitor can't see**: PHP's policy exception (the
+  login page, the "Login Required" dialog of workflow requests) before the capability is read;
+  missing objects and `diffusion.push` are PHP's 404 page, shown to visitors as to users. Users'
+  exceptions and Spaces stay PHP's.
+- **Repository form pages**: nginx routes every `page/<key>/` (visitors' login page from Rust;
+  users' Policies, Symbols and Extensions pages 421, replayed with the body).
+- **Advanced searches of repositories and identities** (users): the form of the empty query PHP
+  saves from a request without parameters (PHP's keys), of a saved query with those parameters,
+  PHP's 404 page of unknown keys.
+- **Conduit**: `diffusion.getlintmessages` reads `files` only for a branch with lint; an empty
+  repository identifier is not found (`diffusion.getrecentcommitsbypath`'s `ERR_NOT_FOUND`).
+- **What stays PHP's**: Mercurial, R3's missing working copy, Git failures and the pages quoting
+  PHP's commands, the census's datasources (nobody requests them), repository creation, the sync
+  log and symbol pages, users' repository form pages Rust doesn't write, builtin, named and other
+  saved advanced searches and the visitors', users' policy exceptions.
+- **Census** (fresh copies, same seeds and order): `--search` users 38 → 16 (no Diffusion
+  reason left), visitor (`nobody`) 125 → 101; `--diffusion --file-ajax` users 524 → 500,
+  visitors 145 → 133.
+- New: page-compare lists `diffusion-tail-4` and `diffusion-tail-4-anonymous`; tests `styles.rs`
+  `handles_of_commits_and_repositories_render_in_the_phabricator_style`,
+  `visitors_get_the_policies_and_handles_of_commits_and_repositories`,
+  `the_repository_advanced_search_renders_in_the_phabricator_style`, `anonymous.rs`
+  `commits_and_repositories_of_visitors`, the empty queries' keys, `git_queries.rs`; nginx routing
+  checks.
