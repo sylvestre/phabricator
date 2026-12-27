@@ -584,6 +584,24 @@ async fn alice_csrf_token(test_db: &TestDatabase) -> String {
     phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
 }
 
+/// The CSRF token of the logged-out visitor whose session cookie is
+/// `phsid=A%2F<token>`.
+async fn visitor_csrf_token(test_db: &TestDatabase, token: &str) -> String {
+    let phab_auth::Outcome::Done(key) =
+        phab_auth::csrf::load_key(test_db.database()).await.unwrap()
+    else {
+        panic!("no CSRF key");
+    };
+    let phab_auth::Outcome::Done(secret) =
+        phab_auth::csrf::CsrfSecret::for_logged_out(test_db.database(), &format!("A/{token}"))
+            .await
+            .unwrap()
+    else {
+        panic!("no csrf.alternate key");
+    };
+    phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
+}
+
 /// Posts `pairs` to `path` as `cookie`, with the CSRF header `JX.Request`
 /// sends, in a form of `content_type`.
 async fn post_as(
@@ -3395,6 +3413,15 @@ async fn the_revision_page_renders_custom_policies_and_repositories() {
          notified until the revision is submitted for review."
     ));
     assert!(!page.contains("&quot;accept&quot;"));
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
+async fn the_revision_page_renders_single_user_policies() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
     // A single user's view policy: the user's full name and icon.
     test_db
         .execute(&format!(
@@ -12603,7 +12630,21 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
                filename, awayPaths, changeType, fileType, metadata, oldProperties, newProperties, \
                addLines, delLines, dateCreated, dateModified) VALUES \
              (31, 'PHID-DCHG-hidden', 30, 'src/h.c', 'src/h.c', '[]', 2, 1, '{{}}', '[]', '[]', \
-               1, 1, 1, 1); \
+               1, 1, 1, 1), \
+             (23, 'PHID-DCHG-gone', 20, 'src/gone.c', 'src/gone.c', '[]', 3, 1, '{{}}', '[]', \
+               '[]', 0, 1, 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_hunk (id, changesetID, oldOffset, \
+               oldLen, newOffset, newLen, dataType, dataEncoding, dataFormat, data, dateCreated, \
+               dateModified) VALUES \
+             (23, 23, 1, 1, 0, 0, 'text', 'utf8', 'byte', '-int gone;\\n', 1, 1); \
+             INSERT INTO `{{ns}}_differential`.differential_transaction_comment (phid, \
+               transactionPHID, authorPHID, viewPolicy, editPolicy, commentVersion, content, \
+               contentSource, isDeleted, dateCreated, dateModified, revisionPHID, changesetID, \
+               isNewFile, lineNumber, lineLength, fixedState, hasReplies, replyToCommentPHID, \
+               attributes) VALUES \
+             ('PHID-XCMT-gone', 'PHID-XACT-DREV-gone', '{BOB_PHID}', 'public', '{BOB_PHID}', 1, \
+               'Gone?', '{{}}', 0, 1000, 1000, 'PHID-DREV-two', 23, 1, 1, 0, NULL, 0, NULL, \
+               '{{}}'); \
              INSERT INTO `{{ns}}_differential`.differential_transaction (id, phid, authorPHID, \
                objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, \
                oldValue, newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
@@ -12698,6 +12739,44 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         assert!(page.contains("data-meta=\"3_"), "{reference}: {page}");
     }
     // "Show Older Changes" of a revision the visitor can't see: the
+    // An inline comment on the new side of a deleted file, whose context
+    // PHP fails to read (D9124): the visitor gets PHP's unhandled
+    // exception as users do, its Ajax error or, as `JX.Workflow` loads
+    // changesets, its dialog.
+    let token = visitor_csrf_token(&test_db, "visitor").await;
+    for workflow in [false, true] {
+        let mut pairs = vec![
+            ("ref", "23"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__csrf__", token.as_str()),
+        ];
+        if workflow {
+            pairs.push(("__wflow__", "true"));
+        }
+        let response = post_logged_out_with(
+            &test_db,
+            "/differential/changeset/",
+            &pairs,
+            Some("phsid=A%2Fvisitor"),
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_ne!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{workflow}: {reason:?}"
+        );
+        let page = String::from_utf8(
+            body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.contains("TypeError"), "{workflow}: {page}");
+        assert!(!page.contains("Gone?"), "{workflow}: {page}");
+    }
     // policy exception's "Login Required" dialog; of one which doesn't
     // exist, the 404 page. The comment form's preview is for users only.
     for (path, fields, status, expected) in [

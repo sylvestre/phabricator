@@ -897,6 +897,24 @@ async fn ajax_answers_are_php_ones() {
 }
 
 #[tokio::test]
+async fn ranges_without_rows_render_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let oracle: Vec<Value> = serde_json::from_str(include_str!("oracle/changeset.json")).unwrap();
+    insert_oracle_case(&test_db, &oracle[0]).await;
+    // In either renderer (`wrapChangeInTable()` of no rows).
+    for path in [
+        ajax_path("101", Some("0-0/1-1")),
+        ajax_path("101", Some("0-0")).replace("device=2up", "device=1up"),
+    ] {
+        let (changeset, _) = ajax_answer(&test_db, &path).await;
+        assert_eq!(changeset, "", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn ajax_requests_rust_cannot_answer_go_to_php() {
     let Some(test_db) = setup().await else {
         return;
@@ -913,15 +931,6 @@ async fn ajax_requests_rust_cannot_answer_go_to_php() {
     let path = ajax_path("101", None).replace("device=2up", "device=1up");
     let (_, answer) = ajax_answer(&test_db, &path).await;
     assert_eq!(answer["payload"]["rendererKey"], json!("1up"));
-    // A range without rows renders nothing, in either renderer
-    // (`wrapChangeInTable()` of no rows).
-    for path in [
-        ajax_path("101", Some("0-0/1-1")),
-        ajax_path("101", Some("0-0")).replace("device=2up", "device=1up"),
-    ] {
-        let (changeset, _) = ajax_answer(&test_db, &path).await;
-        assert_eq!(changeset, "", "{path}");
-    }
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_differential`.differential_viewstate (viewerPHID, objectPHID, \

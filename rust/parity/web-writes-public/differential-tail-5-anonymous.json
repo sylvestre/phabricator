@@ -172,6 +172,42 @@
   "csrf_page": "/D9113"
  },
  {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, side by side, as JX.Workflow loads it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91284",
+   "device": "2up",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: D9124's changeset whose inline context PHP fails on, unified, as JX.Workflow loads it",
+  "path": "/differential/changeset/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "ref": "91290",
+   "device": "1up",
+   "__wflow__": "true"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritydifftail5visitor",
+  "csrf_header": true,
+  "csrf_page": "/D9113"
+ },
+ {
   "name": "visitor: D9124's changeset whose inline context PHP fails on, unified",
   "path": "/differential/changeset/",
   "fields": {

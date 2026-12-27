@@ -741,6 +741,29 @@ fn request_kind(form: &crate::login::request::LoginRequest) -> Result<RequestKin
     Ok(RequestKind::Page)
 }
 
+/// The kind of answer [`render()`] draws for a logged-out visitor: a
+/// page load's error page, or the 404 page or the unhandled exception a
+/// page raised (its Ajax error, or its dialog in a workflow) of an Ajax
+/// post, as PHP draws them for users too.
+fn visitor_kind(
+    kind: Option<RequestKind>,
+    method: &Method,
+    error_page: &ErrorPage,
+    on_page: bool,
+) -> Option<RequestKind> {
+    match kind? {
+        RequestKind::Page if matches!(*method, Method::GET | Method::HEAD) => {
+            Some(RequestKind::Page)
+        }
+        kind @ RequestKind::Ajax { .. } if *method == Method::POST => match error_page {
+            ErrorPage::NotFound(_) => Some(kind),
+            ErrorPage::Unhandled(_) if on_page => Some(kind),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Draws the error pages of the Phabricator style; see the module.
 ///
 /// A form's body is read here, before the handler, for the magic
@@ -794,18 +817,7 @@ pub(crate) async fn render<S: WebState>(request: Request, next: Next) -> Respons
     // Ajax posts (changesets): the 404 page in the request's metadata
     // block, or the Ajax error of an exception the controller raised
     // whatever the token, which names neither the viewer nor the session.
-    let visitor_kind = match request_kind(&request) {
-        Ok(RequestKind::Page) if matches!(method, Method::GET | Method::HEAD) => {
-            Some(RequestKind::Page)
-        }
-        Ok(kind @ RequestKind::Ajax { workflow }) if method == Method::POST => match &error_page {
-            ErrorPage::NotFound(_) => Some(kind),
-            ErrorPage::Unhandled(_) if on_page && !workflow => Some(kind),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(kind) = visitor_kind
+    if let Some(kind) = visitor_kind(request_kind(&request).ok(), &method, &error_page, on_page)
         && matches!(drawn, Err(PageError::Fallback("logged out")))
         && response.extensions().get::<ShownToVisitors>().is_some()
         && state.config().allow_public()
