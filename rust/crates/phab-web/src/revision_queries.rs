@@ -60,8 +60,27 @@ const PARAMETERS: [&str; 17] = [
     "bucket",
 ];
 
-/// The orders Rust runs (`relevance` needs a fulltext query).
-const ORDERS: [&str; 4] = ["newest", "oldest", "updated", "outdated"];
+/// `getBuiltinOrderAliasMap()` of `DifferentialRevisionQuery`: each key
+/// and alias, with its order, in PHP's order (`head_key()` is `newest`).
+const ORDER_ALIASES: [(&str, &str); 8] = [
+    ("newest", "newest"),
+    ("created", "newest"),
+    ("order-created", "newest"),
+    ("oldest", "oldest"),
+    ("relevance", "relevance"),
+    ("updated", "updated"),
+    ("order-modified", "updated"),
+    ("outdated", "outdated"),
+];
+
+/// The builtin order of a saved `order` (`buildQueryFromSavedQuery()`):
+/// a key or an alias names its order, anything else (no order, an empty
+/// or unknown one) is the first builtin order, `newest`.
+fn builtin_order(order: Option<&str>) -> &'static str {
+    order
+        .and_then(|order| ORDER_ALIASES.iter().find(|(alias, _)| *alias == order))
+        .map_or("newest", |(_, key)| key)
+}
 
 /// `DifferentialRevisionResultBucket::getAllResultBuckets()`.
 const BUCKETS: [&str; 3] = ["action", "action-with-needs-changes", "action-not-accepted"];
@@ -191,7 +210,7 @@ impl RevisionQuery {
     ) -> Result<Self, PageError> {
         let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
         saved.only(&PARAMETERS)?;
-        Self::from_parameters(key, &saved.parameters, false)
+        Self::from_parameters(key, &saved.parameters)
     }
 
     /// [`Self::load()`] of a query the viewer may have named, for its
@@ -199,28 +218,11 @@ impl RevisionQuery {
     pub(crate) async fn load_any<S: WebState>(state: &S, key: &str) -> Result<Self, PageError> {
         let saved = SavedQuery::load_any(state, ENGINE_CLASS, key).await?;
         saved.only(&PARAMETERS)?;
-        Self::from_parameters(key, &saved.parameters, false)
+        Self::from_parameters(key, &saved.parameters)
     }
 
-    /// The saved query `key` for its search form only, which shows an
-    /// empty order (the form's own value) as no order.
-    pub(crate) async fn load_for_form<S: WebState>(
-        state: &S,
-        viewer: &WebUser,
-        key: &str,
-    ) -> Result<Self, PageError> {
-        let saved = SavedQuery::load(state, viewer, ENGINE_CLASS, key).await?;
-        saved.only(&PARAMETERS)?;
-        Self::from_parameters(key, &saved.parameters, true)
-    }
-
-    /// The query of `parameters`; with `form`, for its form only, an empty
-    /// order is kept.
-    fn from_parameters(
-        key: &str,
-        parameters: &Map<String, Value>,
-        form: bool,
-    ) -> Result<Self, PageError> {
+    /// The query of `parameters`.
+    fn from_parameters(key: &str, parameters: &Map<String, Value>) -> Result<Self, PageError> {
         let unusual = || PageError::Fallback("unusual saved query parameters");
         let get = |name: &str| parameters.get(name).filter(|value| !value.is_null());
         let mut tokens = Vec::new();
@@ -277,10 +279,9 @@ impl RevisionQuery {
             }
         }
         let order = text("order")?;
-        if order
-            .as_deref()
-            .is_some_and(|order| !(ORDERS.contains(&order) || (form && order.is_empty())))
-        {
+        // `relevance` ranks a fulltext query: PHP's. Other orders run as
+        // [`builtin_order()`] reads them.
+        if builtin_order(order.as_deref()) == "relevance" {
             return Err(PageError::Fallback("orders Rust doesn't run"));
         }
         let bucket = text("bucket")?;
@@ -319,6 +320,27 @@ impl RevisionQuery {
             });
         }
         Ok((epochs[0], epochs[1]))
+    }
+
+    /// The builtin order the query runs with ([`builtin_order()`]).
+    pub(crate) fn query_order(&self) -> &'static str {
+        builtin_order(self.order.as_deref())
+    }
+
+    /// The order the form's select shows
+    /// (`PhabricatorSearchOrderField::getValueForControl()`): an alias as
+    /// its order's key when it is truthy, any other value as saved.
+    pub(crate) fn form_order(&self) -> Option<String> {
+        match self.order.as_deref() {
+            Some(order) if php::is_truthy_str(order) => Some(
+                ORDER_ALIASES
+                    .iter()
+                    .find(|(alias, _)| *alias == order)
+                    .map_or(order, |(_, key)| key)
+                    .to_owned(),
+            ),
+            order => order.map(str::to_owned),
+        }
     }
 
     /// The bucket the results are grouped in (`getResultBucket()`): one
@@ -704,9 +726,10 @@ async fn parameters_from_form<S: WebState>(
 /// (`buildSavedQueryFromRequest()`, a tokenizer read as `name[]` or with
 /// `getStrList()`), saves it (`saveQuery()`) and shows its results. Saves
 /// the query Rust runs like PHP, and returns its key; the pager's
-/// `after` and `before` are left out, other parameters the form doesn't
-/// read, lists given both ways and queries Rust doesn't run are PHP's
-/// (before anything is written).
+/// `after` and `before` and the parameters no field reads (`limit`) are
+/// left out; the fields' parameters Rust doesn't read, lists given both
+/// ways and queries Rust doesn't run are PHP's (before anything is
+/// written).
 #[expect(
     clippy::too_many_lines,
     reason = "the parameters read as PHP reads them, then the query saved"
@@ -779,6 +802,9 @@ pub(crate) async fn save_from_get<S: WebState>(
         } else if let Some(index) = TEXTS.iter().position(|text| *text == key) {
             // `getStr()` reads the last value of a repeated parameter.
             posted.texts[index] = Some(value.into_owned());
+        } else if !is_read_by_a_field(&key) {
+            // A parameter no search field reads (`?limit=`, a link's own):
+            // PHP builds the query without it.
         } else {
             return Err(PageError::Fallback("search parameters Rust doesn't read"));
         }
@@ -825,7 +851,7 @@ pub(crate) async fn save_from_get<S: WebState>(
         return Err(PageError::Fallback("writes on a read-only install"));
     }
     // What Rust runs and shows like PHP, before saving.
-    RevisionQuery::from_parameters("", &parameters, false)?
+    RevisionQuery::from_parameters("", &parameters)?
         .created_epochs(state, viewer)
         .await?;
     crate::saved_query_store::save(
@@ -836,6 +862,19 @@ pub(crate) async fn save_from_get<S: WebState>(
         state.now(),
     )
     .await
+}
+
+/// Whether a parameter of the query string may be read by one of the
+/// engine's search fields (`readValueFromRequest()` of each key and
+/// alias), or by `AphrontRequest` (names starting with `__`): its name, or
+/// the name PHP gives the array of `name[...]`, is one of them. PHP's
+/// other renamings (dots and spaces into `_`) make names no field has.
+fn is_read_by_a_field(key: &str) -> bool {
+    let name = key.split_once('[').map_or(key, |(name, _)| name);
+    name.is_empty()
+        || name.starts_with("__")
+        || PARAMETERS.contains(&name)
+        || FIELDS.iter().any(|(_, aliases)| aliases.contains(&name))
 }
 
 /// `name[<index>]`: the name and the index, digits PHP keeps as an
@@ -1021,7 +1060,7 @@ pub(crate) async fn post<S: WebState>(
             return Err(PageError::Fallback("writes on a read-only install"));
         }
         // What Rust runs and shows like PHP, before saving.
-        RevisionQuery::from_parameters("", &parameters, true)?;
+        RevisionQuery::from_parameters("", &parameters)?;
         let key = crate::saved_query_store::save(
             state.database(),
             ENGINE_CLASS,
@@ -1163,7 +1202,7 @@ mod tests {
             json!({"bucket": "action"}),
         ] {
             assert!(
-                RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_ok(),
+                RevisionQuery::from_parameters("k", &map(parameters.clone())).is_ok(),
                 "{parameters}"
             );
         }
@@ -1180,7 +1219,6 @@ mod tests {
                 "order": "updated",
                 "bucket": "none",
             })),
-            false,
         );
         let constraints = query
             .as_ref()
@@ -1206,7 +1244,6 @@ mod tests {
             json!({"createdEnd": "1234"}),
             json!({"modifiedStart": "1700000000"}),
             json!({"order": "relevance"}),
-            json!({"order": ""}),
             json!({"ids": [1]}),
             // Texts other tokenizers would resolve, and reviewers' PHIDs
             // of other types or functions Rust doesn't evaluate.
@@ -1217,9 +1254,49 @@ mod tests {
             json!({"reviewerPHIDs": ["blocking(PHID-USER-a)"]}),
         ] {
             assert!(
-                RevisionQuery::from_parameters("k", &map(parameters.clone()), false).is_err(),
+                RevisionQuery::from_parameters("k", &map(parameters.clone())).is_err(),
                 "{parameters}"
             );
+        }
+    }
+
+    #[test]
+    fn parameters_no_field_reads_are_ignored() {
+        for key in ["limit", "utm_source", "foo[bar]", "query.x", "x"] {
+            assert!(!is_read_by_a_field(key), "{key}");
+        }
+        for key in [
+            "modifiedStart",
+            "affectedPaths[]",
+            "ids[0]",
+            "phids",
+            "tags[]",
+            "__ajax__",
+            "",
+            "[x]",
+        ] {
+            assert!(is_read_by_a_field(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn orders_run_as_php_reads_them() {
+        // A key or an alias names its order; no order, an empty or an
+        // unknown one is the first builtin order.
+        for (order, expected, shown) in [
+            (None, "newest", None),
+            (Some("created"), "newest", Some("newest")),
+            (Some("order-created"), "newest", Some("newest")),
+            (Some("order-modified"), "updated", Some("updated")),
+            (Some("outdated"), "outdated", Some("outdated")),
+            (Some(""), "newest", Some("")),
+            (Some("0"), "newest", Some("0")),
+            (Some("nope"), "newest", Some("nope")),
+        ] {
+            let parameters = order.map_or_else(|| json!({}), |order| json!({ "order": order }));
+            let query = RevisionQuery::from_parameters("k", &map(parameters)).unwrap();
+            assert_eq!(query.query_order(), expected, "{order:?}");
+            assert_eq!(query.form_order().as_deref(), shown, "{order:?}");
         }
     }
 
@@ -1230,7 +1307,6 @@ mod tests {
         let query = RevisionQuery::from_parameters(
             "k",
             &map(json!({"reviewerPHIDs": ["alice", "PHID-USER-b", "viewer()", "accepted"]})),
-            false,
         );
         let constraints = query
             .as_ref()

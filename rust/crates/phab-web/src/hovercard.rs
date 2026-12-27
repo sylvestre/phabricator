@@ -589,7 +589,7 @@ struct RevisionFacts {
 fn revision_card(
     resources: &mut Resources,
     facts: &RevisionFacts,
-    handles: &HashMap<Phid, Handle>,
+    (handles, restricted): (&HashMap<Phid, Handle>, &[Phid]),
 ) -> Result<String, PageError> {
     let revision = &facts.revision;
     resources.require("phui-hovercard-view-css");
@@ -609,6 +609,17 @@ fn revision_card(
     ));
     let mut reviewers = Vec::new();
     for reviewer in &facts.reviewers {
+        // A project the viewer can't see: its policy-filtered handle
+        // (`PhabricatorHandleQuery` names it by its type).
+        if restricted.contains(reviewer) {
+            reviewers.push(crate::page_handles::restricted_link(
+                resources,
+                reviewer,
+                "Restricted Project",
+                true,
+            ));
+            continue;
+        }
         let handle = handles.get(reviewer).ok_or_else(missing)?;
         reviewers.push(handle_link(resources, handle, true));
     }
@@ -638,6 +649,30 @@ fn revision_card(
     ))
 }
 
+/// `canViewerUseQueryApplication()`: a handle of a project or repository
+/// whose application (Projects, Diffusion) the viewer can't use loads
+/// nothing in PHP, which names it "Unknown Object" whether it exists or
+/// not; Rust would name it, or say "Restricted". Such handles are PHP's.
+pub(crate) async fn check_handle_applications<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phids: &[Phid],
+) -> Result<(), PageError> {
+    for (kind, application) in [
+        (PhidType::PROJECT, "PhabricatorProjectApplication"),
+        (PhidType::REPOSITORY, "PhabricatorDiffusionApplication"),
+    ] {
+        if phids.iter().any(|phid| phid.phid_type() == kind)
+            && !harbormaster::can_use(state, viewer, application).await?
+        {
+            return Err(PageError::Fallback(
+                "handles of applications the viewer can't use",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The handles of authors and reviewers which render as PHP's links: users
 /// who can be reached and aren't away, and projects the viewer sees.
 pub(crate) async fn load_handles<S: WebState>(
@@ -645,6 +680,7 @@ pub(crate) async fn load_handles<S: WebState>(
     viewer: &WebUser,
     phids: &[Phid],
 ) -> Result<HashMap<Phid, Handle>, PageError> {
+    check_handle_applications(state, viewer, phids).await?;
     let database = state.database();
     let mut handles = HashMap::new();
     let (users, projects): (Vec<Phid>, Vec<Phid>) = phids
@@ -702,6 +738,33 @@ pub(crate) async fn load_handles<S: WebState>(
         );
     }
     Ok(handles)
+}
+
+/// The projects of `phids` which exist but which [`load_handles()`]
+/// didn't load: those the viewer can't see. Projects which don't exist
+/// are left out (their cards are PHP's).
+async fn restricted_projects<S: WebState>(
+    state: &S,
+    phids: &[Phid],
+    handles: &HashMap<Phid, Handle>,
+) -> Result<Vec<Phid>, PageError> {
+    let mut missing: Vec<Phid> = phids
+        .iter()
+        .filter(|phid| phid.phid_type() == PhidType::PROJECT && !handles.contains_key(*phid))
+        .cloned()
+        .collect();
+    missing.sort();
+    missing.dedup();
+    if missing.is_empty() {
+        return Ok(missing);
+    }
+    let existing = phab_app_harbormaster::web::existing(state.database(), &missing)
+        .await?
+        .unwrap_or_default();
+    Ok(missing
+        .into_iter()
+        .filter(|phid| existing.contains(phid))
+        .collect())
 }
 
 /// Whether Spaces exist, which PHP names in a revision card's header.
@@ -1206,6 +1269,7 @@ pub(crate) async fn hovercards<S: WebState>(
         linked.extend(facts.reviewers.iter().cloned());
     }
     let handles = load_handles(state, &viewer, &linked).await?;
+    let restricted = restricted_projects(state, &linked, &handles).await?;
     let has_calendar =
         harbormaster::can_use(state, &viewer, "PhabricatorCalendarApplication").await?;
 
@@ -1220,7 +1284,7 @@ pub(crate) async fn hovercards<S: WebState>(
                 exiled.contains(&card.key),
             )?
         } else if let Some(facts) = revisions.get(&card.phid) {
-            revision_card(&mut resources, facts, &handles)?
+            revision_card(&mut resources, facts, (&handles, &restricted))?
         } else if let Some(facts) = projects.get(&card.phid) {
             project_card(&mut resources, facts)
         } else if let Some(facts) = commits.get(&card.phid) {

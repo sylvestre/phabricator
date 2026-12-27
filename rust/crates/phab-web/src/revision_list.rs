@@ -655,11 +655,15 @@ pub(crate) async fn render<S: WebState>(
     // A logged-out visitor: the builtin queries PHP gives them ("All
     // Revisions") and their pages, PHP's 404 for the builtin queries of
     // logged-in viewers, and queries built from the parameters (which PHP
-    // saves for them too); saved queries and the forms are PHP's.
+    // saves for them too); saved queries and the forms but the empty
+    // advanced search are PHP's.
     ENGINE
         .check_hidden_builtin(state, viewer, key, query)
         .await?;
-    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") {
+    // The advanced search without a query to edit is theirs too: PHP
+    // saves its empty query for them as for users.
+    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") && !plain_advanced {
         return Err(PageError::Fallback("logged out"));
     }
     if let Some(saved) = key
@@ -854,7 +858,7 @@ async fn render_saved_of<S: WebState>(
     let page = phab_app_differential::search::saved_query_paged(
         &scope.request(),
         constraints,
-        saved.order.as_deref(),
+        Some(saved.query_order()),
         &search_page::PageCursor::paging(cursor, size),
     )
     .await
@@ -971,7 +975,7 @@ async fn saved_controls<S: WebState>(
                 ..
             } => {
                 let value = if name == "order" {
-                    saved.order.clone()
+                    saved.form_order()
                 } else {
                     saved.bucket.clone()
                 };
@@ -1056,7 +1060,7 @@ pub(crate) async fn render_advanced_saved<S: WebState>(
     key: &str,
 ) -> Result<Response, PageError> {
     ENGINE.check_saved(state, viewer, None).await?;
-    let saved = RevisionQuery::load_for_form(state, viewer, key).await?;
+    let saved = RevisionQuery::load(state, viewer, key).await?;
     let controls = saved_controls(state, viewer, &saved, false).await?;
     render_results(
         state,
@@ -1379,7 +1383,7 @@ impl QueryPanel {
             let page = phab_app_differential::search::saved_query_paged(
                 &scope.request(),
                 constraints,
-                saved.order.as_deref(),
+                Some(saved.query_order()),
                 &search_page::PageCursor::paging(None, size),
             )
             .await

@@ -949,6 +949,192 @@ async fn the_revision_list_renders_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// The revision queries alice's `GET`s of `/differential/` saved, as
+/// `<key> <parameters>` lines.
+async fn saved_revision_queries(test_db: &TestDatabase) -> Vec<String> {
+    rows(
+        test_db,
+        "SELECT CAST(CONCAT(queryKey, ' ', parameters) AS CHAR) AS line \
+         FROM `{ns}_search`.search_savedquery \
+         WHERE engineClassName = 'DifferentialRevisionSearchEngine' ORDER BY id",
+    )
+    .await
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the orders, then the parameters, then the restricted tokens"
+)]
+async fn revision_lists_read_orders_and_ignore_other_parameters_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    let page = |path: &'static str| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, path, Some(ALICE)).await;
+            let reason = response.headers().get(FALLBACK_HEADER).cloned();
+            assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+            text(response).await
+        }
+    };
+    let position = |page: &str, title: &str| {
+        page.find(title)
+            .unwrap_or_else(|| panic!("{title}: {page}"))
+    };
+    // `created` is an alias of `newest` (`getBuiltinOrderAliasMap()`):
+    // saved as given, run and shown as `newest`.
+    let created = page("/differential/?order=created").await;
+    assert!(
+        position(&created, "Bug 123 - Two") < position(&created, "One &lt;b&gt;"),
+        "{created}"
+    );
+    assert!(
+        created.contains(r#"<option selected="selected" value="newest">"#),
+        "{created}"
+    );
+    let saved = saved_revision_queries(&test_db).await;
+    assert_eq!(saved.len(), 1);
+    assert!(
+        saved[0].contains(r#""order":"created","bucket":null}"#),
+        "{saved:?}"
+    );
+    // An order no query has is the first builtin order; the select
+    // shows none.
+    let unknown = page("/differential/?order=nope").await;
+    assert!(
+        position(&unknown, "Bug 123 - Two") < position(&unknown, "One &lt;b&gt;"),
+        "{unknown}"
+    );
+    assert!(
+        !unknown.contains(r#"<option selected="selected" value="newest">"#),
+        "{unknown}"
+    );
+    // `limit` and a link's own parameters: no field reads them, so the
+    // query is saved without them (`?limit=` doesn't page either).
+    let oldest = page("/differential/?order=oldest&limit=1&utm_source=x").await;
+    assert!(
+        position(&oldest, "One &lt;b&gt;") < position(&oldest, "Bug 123 - Two"),
+        "{oldest}"
+    );
+    let saved = saved_revision_queries(&test_db).await;
+    assert_eq!(saved.len(), 3, "{saved:?}");
+    assert!(
+        saved[2].contains(r#""order":"oldest","bucket":null}"#),
+        "{saved:?}"
+    );
+    assert!(
+        !saved[2].contains("limit") && !saved[2].contains("utm"),
+        "{saved:?}"
+    );
+    // What the fields read and Rust doesn't run stays PHP's, before
+    // anything is written.
+    for (path, reason) in [
+        ("/differential/?order=relevance", "orders Rust doesn't run"),
+        (
+            "/differential/?modifiedStart=1700000000",
+            "search parameters Rust doesn't read",
+        ),
+        (
+            "/differential/?ids%5B0%5D=1",
+            "search parameters Rust doesn't read",
+        ),
+        (
+            "/differential/?limit=1&__print__=1",
+            "search parameters Rust doesn't read",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    assert_eq!(saved_revision_queries(&test_db).await.len(), 3);
+
+    // A repository and a project alice can't see: their policy-filtered
+    // handles' tokens (`newFromHandle()`: "Restricted Repository",
+    // `fa-lock`, the `disabled` color), and no revision.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (3, 'Secret', 'PHID-PROJ-secret', 'x', 1, 1, '0', 'no-one', 'no-one', 'no-one', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k003', '{}', 'default', 'secret'); \
+             INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (7, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{}', 1, 1, 'admin', \
+               'admin', 'admin', '/nowhere/7/')",
+        )
+        .await;
+    let hidden = page("/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-hidden").await;
+    assert!(
+        hidden.contains(concat!(
+            r#"<a class="jx-tokenizer-token disabled "><span class="phui-icon-view "#,
+            r#"phui-font-fa fa-lock"></span>Restricted Repository<input "#,
+            r#"type="hidden" name="repositoryPHIDs[]" value="PHID-REPO-hidden" />"#,
+        )),
+        "{hidden}"
+    );
+    assert!(!hidden.contains("Bug 123 - Two"), "{hidden}");
+    let secret = page("/differential/?projects=PHID-PROJ-secret").await;
+    assert!(
+        secret.contains(concat!(
+            r#"<a class="jx-tokenizer-token disabled "><span class="phui-icon-view "#,
+            r#"phui-font-fa fa-lock"></span>Restricted Project<input "#,
+            r#"type="hidden" name="projectPHIDs[]" value="PHID-PROJ-secret" />"#,
+        )),
+        "{secret}"
+    );
+    assert!(!secret.contains("Secret"), "{secret}");
+    // Objects which don't exist stay PHP's.
+    let response = get(
+        &test_db,
+        "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-nosuchrepository",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "tokens of repositories the viewer can't see"
+    );
+    // A viewer who can't use Projects or Diffusion: PHP's handle query
+    // loads nothing (`canViewerUseQueryApplication()`), "Unknown Object"
+    // whether the object exists or not. PHP's, so existence isn't told.
+    for (application, paths) in [
+        (
+            "PHID-APPS-PhabricatorProjectApplication",
+            [
+                "/differential/?projects=PHID-PROJ-secret",
+                "/differential/?projects=PHID-PROJ-nosuchproject",
+            ],
+        ),
+        (
+            "PHID-APPS-PhabricatorDiffusionApplication",
+            [
+                "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-hidden",
+                "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-nosuchrepository",
+            ],
+        ),
+    ] {
+        let settings = [(
+            "phabricator.application-settings",
+            serde_json::json!({application: {"policy": {"view": "no-one"}}}),
+        )];
+        for path in paths {
+            let response = get_configured(&test_db, path, Some(ALICE), &settings).await;
+            assert_eq!(
+                fallback_reason(&response),
+                "handles of applications the viewer can't use",
+                "{path}"
+            );
+        }
+    }
+    test_db.drop_databases().await;
+}
+
 /// Once PHP composed bob's avatar, Rust computes the URI the cache lacks
 /// (on the people list) and caches it as PHP does (`fillUserCaches()`).
 async fn bob_avatar_is_cached(test_db: &TestDatabase) {
@@ -2299,6 +2485,10 @@ async fn insert_older_diff(test_db: &TestDatabase) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the comparison, its new changes, then the raw diffs"
+)]
 async fn the_revision_page_compares_diffs() {
     let Some(test_db) = setup().await else {
         return;
@@ -2393,6 +2583,33 @@ async fn the_revision_page_compares_diffs() {
     // The raw diff of a comparison is PHP's.
     let response = get(&test_db, "/D2?vs=19&download=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "comparisons between diffs");
+    // The raw diff of a diff without changesets: `DifferentialHunkQuery`'s
+    // exception, PHP's page of an unhandled exception, nothing stored.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_changeset WHERE diffID = 20")
+        .await;
+    let response = get(&test_db, "/D2?id=20&download=true", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception (&quot;Exception&quot;)</title>",
+        "You must load hunks via changesets, with withChangesets()!",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    let files: i64 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {}",
+        test_db.database().table("file", "file")
+    ))
+    .fetch_one(test_db.database().pool())
+    .await
+    .unwrap();
+    assert_eq!(files, 0);
     test_db.drop_databases().await;
 }
 
@@ -6765,7 +6982,7 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     .await;
     let response = get(
         &test_db,
-        "/differential/changeset/?ref=101&x=1",
+        "/differential/changeset/?ref=101&view=",
         Some(ALICE),
     )
     .await;
@@ -6786,7 +7003,7 @@ async fn changesets_alone_render_in_the_phabricator_style() {
     .await;
     let response = get(
         &test_db,
-        "/differential/changeset/?ref=101/-1&x=1",
+        "/differential/changeset/?ref=101/-1&device=1up",
         Some(ALICE),
     )
     .await;
@@ -6794,6 +7011,204 @@ async fn changesets_alone_render_in_the_phabricator_style() {
         fallback_reason(&response),
         "the standalone page of comparisons"
     );
+    test_db.drop_databases().await;
+}
+
+/// The view state stored for alice on D1 (`differential_viewstate`).
+async fn stored_view_state(test_db: &TestDatabase) -> Vec<String> {
+    let database = test_db.database();
+    phab_db::sqlx::query_scalar::<_, String>(&format!(
+        "SELECT CAST(viewState AS CHAR) FROM {} WHERE objectPHID = (SELECT phid FROM {} WHERE \
+         id = 1)",
+        database.table("differential", "differential_viewstate"),
+        database.table("differential", "differential_revision"),
+    ))
+    .fetch_all(database.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the parameters ignored, then each change saved"
+)]
+async fn changesets_alone_save_the_view_state_of_their_parameters() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_oracle_changeset(&test_db).await;
+    let page = |path: &'static str, cookie: Option<&'static str>| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, path, cookie).await;
+            let reason = response.headers().get(FALLBACK_HEADER).cloned();
+            assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+            without_csrf_tokens(&text(response).await)
+        }
+    };
+    // Parameters the controller doesn't read (`whitespace`, `large`, a
+    // link's own) draw the same page, and save nothing.
+    let plain = page("/differential/changeset/?ref=101", Some(ALICE)).await;
+    for path in [
+        "/differential/changeset/?ref=101&whitespace=ignore-all",
+        "/differential/changeset/?ref=101&large=true&x=1",
+    ] {
+        assert_eq!(page(path, Some(ALICE)).await, plain, "{path}");
+    }
+    assert_eq!(
+        page(
+            "/differential/changeset/?ref=101/-1&large=true",
+            Some(ALICE)
+        )
+        .await,
+        page("/differential/changeset/?ref=101/-1", Some(ALICE)).await
+    );
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
+
+    // The renderer, saved for alice (`newViewStateFromRequest()` on a
+    // `GET`), then drawn.
+    let unified = page("/differential/changeset/?ref=101&renderer=1up", Some(ALICE)).await;
+    assert!(unified.contains("diff-1up"), "{unified}");
+    assert!(
+        unified.contains("&quot;rendererKey&quot;:&quot;1up&quot;"),
+        "{unified}"
+    );
+    let hash = hash::digest_for_index(b"src/main.c");
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"renderer\":{{\"101\":{{\"value\":\"1up\",\
+             \"epoch\":{NOW},\"diffID\":7,\"changesetID\":101}}}}}}}}}}"
+        )]
+    );
+    // The stored renderer applies without the parameter.
+    assert!(
+        page("/differential/changeset/?ref=101", Some(ALICE))
+            .await
+            .contains("diff-1up")
+    );
+    // A language, and an encoding the viewer forces: the hunks read
+    // again in it, as the Ajax answer reads them.
+    let highlighted = page("/differential/changeset/?ref=101&highlight=c", Some(ALICE)).await;
+    assert!(
+        highlighted.contains("&quot;highlight&quot;:&quot;c&quot;"),
+        "{highlighted}"
+    );
+    let forced = page(
+        "/differential/changeset/?ref=101&encoding=ISO-8859-1",
+        Some(ALICE),
+    )
+    .await;
+    assert!(
+        forced.contains("&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;"),
+        "{forced}"
+    );
+    let stored = stored_view_state(&test_db).await;
+    assert_eq!(stored.len(), 1);
+    assert!(
+        stored[0].contains("\"highlight\":{\"101\":{\"value\":\"c\",")
+            && stored[0].contains("\"encoding\":{\"101\":{\"value\":\"ISO-8859-1\","),
+        "{stored:?}"
+    );
+    // Comparisons save the comparison's state (`*`: it has no ID).
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    let comparison = page(
+        "/differential/changeset/?ref=101/-1&renderer=1up",
+        Some(ALICE),
+    )
+    .await;
+    assert!(comparison.contains("diff-1up"), "{comparison}");
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"renderer\":{{\"*\":{{\"value\":\"1up\",\
+             \"epoch\":{NOW}}}}}}}}}}}"
+        )]
+    );
+    // An encoding forced on a comparison: saved and shown in the state,
+    // the rows as they are (PHP's synthetic hunks are already split).
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    let plain_comparison = page("/differential/changeset/?ref=101/-1", Some(ALICE)).await;
+    let latin1 = page(
+        "/differential/changeset/?ref=101/-1&encoding=ISO-8859-1",
+        Some(ALICE),
+    )
+    .await;
+    assert!(
+        latin1.contains("&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;"),
+        "{latin1}"
+    );
+    assert_eq!(
+        latin1.replace(
+            "&quot;characterEncoding&quot;:&quot;ISO-8859-1&quot;",
+            "&quot;characterEncoding&quot;:null"
+        ),
+        plain_comparison
+    );
+    assert_eq!(
+        stored_view_state(&test_db).await,
+        [format!(
+            "{{\"changesets\":{{\"{hash}\":{{\"encoding\":{{\"*\":{{\"value\":\"ISO-8859-1\",\
+             \"epoch\":{NOW}}}}}}}}}}}"
+        )]
+    );
+    // The Jupyter engine is PHP's: nothing is written first.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_viewstate")
+        .await;
+    for (path, reason) in [
+        (
+            "/differential/changeset/?ref=101&engine=jupyter",
+            "document engines the viewer picks",
+        ),
+        (
+            "/differential/changeset/?ref=101&discard=1&hidden=1",
+            "view state changes",
+        ),
+        (
+            "/differential/changeset/?ref=101&highlight%5B%5D=c",
+            "query parameters",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
+    // A post which isn't Ajax stays PHP's.
+    let response = post(
+        &test_db,
+        "/differential/changeset/?ref=101&renderer=1up",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "view state changes");
+    // A logged-out visitor's changes apply to the page only
+    // (`makeEphemeral()`).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+             WHERE id = 1; \
+             UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public' WHERE id = 7; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(
+        &test_db,
+        "/differential/changeset/?ref=101&renderer=1up&whitespace=ignore-all",
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    assert!(text(response).await.contains("diff-1up"));
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
     test_db.drop_databases().await;
 }
 
@@ -12445,6 +12860,25 @@ async fn logged_out_visitors_get_queries_from_parameters_and_manage_pages() {
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
     assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 3);
+    // The advanced search: its form, and the empty query PHP saves for
+    // visitors too; editing a saved query stays PHP's.
+    let response = get_logged_out(&test_db, "/differential/query/advanced/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>\u{2699} Query: Advanced Search</title>"),
+        "{page}"
+    );
+    assert!(!page.contains("Save Query"), "{page}");
+    assert_eq!(saved("DifferentialRevisionSearchEngine").await.len(), 4);
+    let response = get_logged_out(
+        &test_db,
+        "/differential/query/advanced/?query=aaaaaaaaaaaa",
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 
     // Bob's "Manage" page: every action disabled, flags too, and no "Edit
     // Queries..." in the navigation.
