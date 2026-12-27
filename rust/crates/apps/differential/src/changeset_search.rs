@@ -4,7 +4,9 @@
 //! Ported: the `diffPHIDs`, `ids` and `phids` constraints, the `newest`
 //! and `oldest` orders and their order vectors, paging, the fields and
 //! saved and builtin queries. Left to PHP: changesets of diffs without a
-//! revision (PHP fails on them) and of diffs with a source control path.
+//! revision (PHP fails on them) and of diffs with a source control path
+//! other than `/` (moz-phab's, which `getAbsoluteRepositoryPath()` reads
+//! as no base: `rtrim('/', '/')`).
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -192,7 +194,7 @@ async fn diff_ids(database: &Database, phids: &[String]) -> Result<Vec<i64>, Met
 
 /// Fails over to PHP for what the page can't show like PHP: diffs without
 /// a revision (`getRevision()` is not attached and PHP fails) and diffs
-/// with a source control path.
+/// with a source control path other than `/`.
 async fn check_page(database: &Database, changesets: &[ChangesetRow]) -> Result<(), MethodError> {
     let diffs: Vec<&DiffRow> = changesets
         .iter()
@@ -208,7 +210,7 @@ async fn check_page(database: &Database, changesets: &[ChangesetRow]) -> Result<
     }
     let sql = format!(
         "SELECT 1 FROM {} WHERE id IN ({}) AND sourceControlPath IS NOT NULL \
-         AND sourceControlPath != '' LIMIT 1",
+         AND sourceControlPath NOT IN ('', '/') LIMIT 1",
         database.table("differential", "differential_diff"),
         phab_db::placeholders(diffs.len())
     );

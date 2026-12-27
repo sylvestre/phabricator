@@ -188,3 +188,44 @@ async fn follows_the_diffs() {
 
     test_db.drop_databases().await;
 }
+
+#[tokio::test]
+async fn reads_mozphabs_source_control_path_as_no_base() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // moz-phab sends `/`: `getAbsoluteRepositoryPath()` trims it, so the
+    // paths are the same as without one.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET sourceControlPath = '/' \
+             WHERE id = 1",
+        )
+        .await;
+    let result = answer(
+        &context,
+        json!({"constraints": {"diffPHIDs": ["PHID-DIFF-1"]}}),
+    )
+    .await;
+    assert_eq!(
+        result["data"][1]["fields"]["path"],
+        json!({"displayPath": "src/main.rs", "absolutePath.base64": "L3NyYy9tYWluLnJz"})
+    );
+    // Another base stays PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET sourceControlPath = '/home/x' \
+             WHERE id = 1",
+        )
+        .await;
+    let response = query(
+        &context,
+        json!({"constraints": {"diffPHIDs": ["PHID-DIFF-1"]}}),
+    )
+    .await;
+    assert!(
+        matches!(response, Response::Fallback("diffs with a source control path")),
+        "{response:?}"
+    );
+    test_db.drop_databases().await;
+}
