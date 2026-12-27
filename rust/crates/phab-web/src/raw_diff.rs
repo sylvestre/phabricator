@@ -5,7 +5,9 @@
 //!
 //! The patch is `ArcanistBundle::toGitPatch()` for revisions of Git and
 //! Mercurial repositories, `toUnifiedDiff()` for the others (no
-//! repository, or one the viewer doesn't see). Left to PHP (`421`, before
+//! repository, or one the viewer doesn't see). A diff without changesets
+//! is `DifferentialHunkQuery`'s exception, PHP's page of an unhandled
+//! exception. Left to PHP (`421`, before
 //! writing): comparisons
 //! between two diffs, binary changes and multicopies, patches large
 //! enough to be stored in chunks, and the files `file.upload` leaves to
@@ -13,7 +15,7 @@
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use phab_app_differential::diff_search::VisibleDiff;
 use phab_app_differential::{Revision, repository};
 use phab_app_files::storage::{self, Engines, Properties};
@@ -85,6 +87,18 @@ async fn patch<S: WebState>(
             phab_diff::storage::StorageError::Database(error) => internal(error),
             _ => PageError::Fallback("hunks Rust can't read"),
         })?;
+    if changesets.is_empty() {
+        // `DifferentialHunkQuery` refuses an empty list of changesets:
+        // PHP's page of the unhandled exception, before any write.
+        return Err(crate::error_pages::Unhandled::raised(
+            "Exception",
+            "You must load hunks via changesets, with withChangesets()!",
+            crate::error_pages::Controller::new(
+                &crate::phui::page::DIFFERENTIAL_DIALOG,
+                "/differential/",
+            ),
+        ));
+    }
     phab_diff::sort_for_display(&mut changesets);
     let built = if git {
         phab_diff::git_patch::to_git_patch(&changesets)
@@ -121,10 +135,20 @@ pub(crate) async fn download<S: WebState>(
     path: &str,
     request_headers: &HeaderMap,
 ) -> Result<Response, PageError> {
+    let text = match patch(state, viewer, diff).await {
+        // The revision page raised it, whatever the token.
+        Err(error @ PageError::Unhandled(_)) => {
+            let mut response = error.into_response();
+            response
+                .extensions_mut()
+                .insert(crate::error_pages::RaisedOnPage);
+            return Ok(response);
+        }
+        text => text?,
+    };
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
-    let text = patch(state, viewer, diff).await?;
     if text.is_empty() {
         return Err(PageError::Fallback("empty raw diffs"));
     }

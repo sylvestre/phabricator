@@ -1700,8 +1700,8 @@ DIFFERENTIAL_TAIL_4_PAGES = [
 # `wip/differential-tail-6`: standalone changesets and comparisons with
 # the view state changes PHP saves on a `GET` (renderer, language, forced
 # encoding, hiding; comparisons in a forced encoding, non-ASCII lines
-# included) and the parameters it ignores (`whitespace`, `large`), and
-# revision lists by order aliases, unknown orders and
+# included) and the parameters it ignores (`whitespace`, `large`), raw
+# diffs of diffs without changesets (PHP's exception), and revision lists by order aliases, unknown orders and
 # `?limit=`: `--viewer-pages differential-tail-6 <phsid>`, as alice and
 # admin, last (the pages save view states and queries).
 DIFFERENTIAL_TAIL_6_PAGES = [
@@ -1718,6 +1718,7 @@ DIFFERENTIAL_TAIL_6_PAGES = [
     "/differential/?order=created", "/differential/?order=order-modified",
     "/differential/?order=nope", "/differential/?limit=10",
     "/differential/?statuses=open()&order=oldest&utm_source=x",
+    "/D50?download=true", "/D52?id=940&download=true",
 ]
 # The same for a logged-out visitor of a public install (nothing saved
 # but the queries), with the advanced search and the tokens of the

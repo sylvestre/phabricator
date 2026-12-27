@@ -2528,6 +2528,33 @@ async fn the_revision_page_compares_diffs() {
     // The raw diff of a comparison is PHP's.
     let response = get(&test_db, "/D2?vs=19&download=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "comparisons between diffs");
+    // The raw diff of a diff without changesets: `DifferentialHunkQuery`'s
+    // exception, PHP's page of an unhandled exception, nothing stored.
+    test_db
+        .execute("DELETE FROM `{ns}_differential`.differential_changeset WHERE diffID = 20")
+        .await;
+    let response = get(&test_db, "/D2?id=20&download=true", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception (&quot;Exception&quot;)</title>",
+        "You must load hunks via changesets, with withChangesets()!",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    let files: i64 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {}",
+        test_db.database().table("file", "file")
+    ))
+    .fetch_one(test_db.database().pool())
+    .await
+    .unwrap();
+    assert_eq!(files, 0);
     test_db.drop_databases().await;
 }
 

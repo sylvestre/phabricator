@@ -123,5 +123,17 @@
   "path": "/differential/?order=relevance",
   "method": "GET",
   "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the raw diff of D50, whose diff has no changesets (PHP's exception, nothing stored)",
+  "path": "/D50?download=true",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 6: the raw diff of D52's first diff, without changesets",
+  "path": "/D52?id=940&download=true",
+  "method": "GET",
+  "fields": {}
  }
 ]
