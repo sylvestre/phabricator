@@ -1,0 +1,10 @@
+[
+  {"name": "transactions tail 3 (visitor): the advanced search of edit engines", "path": "/transactions/editengine/query/advanced/", "method": "GET", "cookies": ""},
+  {"name": "transactions tail 3 (visitor): the advanced search of file forms, with an anonymous session", "path": "/transactions/editengine/files.file/query/advanced/", "method": "GET", "cookies": "phsid=A%2Fparityloginanon00000000000000000000000"},
+  {"name": "transactions tail 3 (visitor): the saved queries of file forms", "path": "/transactions/editengine/files.file/query/edit/", "method": "GET", "cookies": ""},
+  {"name": "transactions tail 3 (visitor): the builtin file form", "path": "/transactions/editengine/files.file/view/default/", "method": "GET", "cookies": ""},
+  {"name": "transactions tail 3 (visitor): the builtin project form", "path": "/transactions/editengine/projects.project/view/default/", "method": "GET", "cookies": "phsid=A%2Fparityloginanon00000000000000000000000"},
+  {"name": "transactions tail 3 (visitor): revision form 1, for users", "path": "/transactions/editengine/differential.revision/view/1/", "method": "GET", "cookies": ""},
+  {"name": "transactions tail 3 (visitor): the create refusal of file forms", "path": "/transactions/editengine/files.file/edit/nocreate/", "method": "GET", "cookies": ""},
+  {"name": "transactions tail 3 (visitor): the defaults of the builtin file form, for users", "path": "/transactions/editengine/files.file/defaults/default/", "method": "GET", "cookies": ""}
+]

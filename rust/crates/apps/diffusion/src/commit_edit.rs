@@ -256,9 +256,6 @@ fn changes(
         };
         changes.push(change);
     }
-    if changes.is_empty() {
-        return Err(unsupported("empty transaction lists"));
-    }
     // An auditor edit deletes requests the action's effect would still see
     // (`updateAudits()` keeps them attached).
     let has = |test: fn(&Change) -> bool| changes.iter().any(test);

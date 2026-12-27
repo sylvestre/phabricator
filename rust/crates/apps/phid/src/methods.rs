@@ -156,6 +156,52 @@ fn plain_slug(hashtag: &str) -> Option<String> {
     plain.then_some(slug)
 }
 
+/// Whether a PHID type may load an object of this name
+/// (`canLoadNamedObject()` of the types which have names: Herald rules
+/// `H1`, users `@alice`, events `E1`, repositories `R1` and `rXYZ`,
+/// commits (`rXYZ1`, `R1:abc`, hashes), buildables `B1`, projects
+/// `#tag`, revisions `D1`, panels `W1`, spaces `S1`, files `F1`), loosely:
+/// a name it doesn't match names nothing.
+fn may_name_an_object(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let rest = chars.as_str();
+    let digits = !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit());
+    let has_nonzero = rest.bytes().any(|byte| (b'1'..=b'9').contains(&byte));
+    // PCRE's `$` takes a final newline.
+    name.contains('\n')
+        || matches!(first, '@' | '#')
+        || (matches!(
+            first.to_ascii_lowercase(),
+            'h' | 'b' | 'w' | 'e' | 'd' | 's'
+        ) && digits
+            && has_nonzero)
+        || (first == 'F' && digits && has_nonzero)
+        || commit_like(name)
+}
+
+/// The commits' `canLoadNamedObject()`: PHP wraps its pattern as
+/// `(^A|B|C$)`, so only the first alternative is anchored at the start
+/// and only the last at the end: a name with `r<UPPER>` or `R<digit>`
+/// anywhere (a superset of the first two), or ending in a hash of
+/// `MINIMUM_UNQUALIFIED_HASH` (7) characters, may name a commit
+/// (`r12:abcdef0`, which `DiffusionCommitQuery` resolves, among them).
+fn commit_like(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let qualified = bytes.windows(2).any(|pair| {
+        (pair[0] == b'r' && pair[1].is_ascii_uppercase())
+            || (pair[0] == b'R' && pair[1].is_ascii_digit())
+    });
+    let trailing_hash = bytes
+        .iter()
+        .rev()
+        .take_while(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+        .count();
+    qualified || trailing_hash >= 7
+}
+
 /// The objects named by `names` the viewer can see, by name
 /// (`PhabricatorObjectQuery::withNames()` and `getNamedResults()`).
 async fn named_objects(
@@ -178,9 +224,11 @@ async fn named_objects(
             users.push((name, user.to_lowercase()));
         } else if let Some(slug) = name.strip_prefix('#').and_then(plain_slug) {
             slugs.push((name, slug));
-        } else {
+        } else if may_name_an_object(name) {
             return Err(MethodError::Unsupported("objects of other names"));
         }
+        // No PHID type loads the name (`canLoadNamedObject()`): it names
+        // nothing, whatever the objects.
     }
 
     // Objects named by their PHIDs are those the handles load.
@@ -308,6 +356,26 @@ mod tests {
         assert_eq!(plain_slug("a b"), None);
         assert_eq!(plain_slug("-a"), None);
         assert_eq!(plain_slug("a__b"), None);
+    }
+
+    /// The commits' pattern, `(^A|B|C$)` in PHP: `r12:abcdef0` (which
+    /// `DiffusionCommitQuery` resolves) and names ending in a hash may
+    /// name a commit, so they are PHP's; `T1` names nothing.
+    #[test]
+    fn names_which_may_name_commits() {
+        for name in [
+            "r12:abcdef0",
+            "x-abcdef0",
+            "rABC12",
+            "R1:abc12",
+            "abcdef0",
+            "zrXYZ",
+        ] {
+            assert!(may_name_an_object(name), "{name}");
+        }
+        for name in ["T1", "P12", "abcdef", "r12", "x-abcdeg0"] {
+            assert!(!may_name_an_object(name), "{name}");
+        }
     }
 
     #[test]

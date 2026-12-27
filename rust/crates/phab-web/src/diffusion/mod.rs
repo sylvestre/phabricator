@@ -49,7 +49,7 @@ mod ref_table;
 mod refs;
 mod refs_page;
 mod repository_form;
-mod search;
+pub(crate) mod search;
 mod services;
 pub(crate) mod uri;
 pub(crate) mod uris;

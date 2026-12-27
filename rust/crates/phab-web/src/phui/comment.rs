@@ -236,6 +236,10 @@ pub(crate) struct RemarkupInput<'a> {
     pub(crate) disable_full_screen: bool,
     /// The viewer's "Monospaced Textareas" setting is `enabled`.
     pub(crate) monospaced: bool,
+    /// `setDisabled(true)`: no drag and drop, no tooltips, the text area
+    /// disabled.
+    /// `false` when set (`setDisabled(false)`), `None` when not.
+    pub(crate) disabled: Option<bool>,
 }
 
 /// `PhabricatorRemarkupControl::renderInput()`.
@@ -258,17 +262,19 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
         None,
     );
     resources.require("phui-lightbox-css");
-    resources.init_behavior_with(
-        "aphront-drag-and-drop-textarea",
-        json!({
-            "target": input.id,
-            "remarkupMetadataID": metadata_id,
-            "remarkupMetadataValue": {},
-            "activatedClass": "aphront-textarea-drag-and-drop",
-            "uri": "/file/dropupload/",
-            "chunkThreshold": input.chunk_threshold,
-        }),
-    );
+    if input.disabled != Some(true) {
+        resources.init_behavior_with(
+            "aphront-drag-and-drop-textarea",
+            json!({
+                "target": input.id,
+                "remarkupMetadataID": metadata_id,
+                "remarkupMetadataValue": {},
+                "activatedClass": "aphront-textarea-drag-and-drop",
+                "uri": "/file/dropupload/",
+                "chunkThreshold": input.chunk_threshold,
+            }),
+        );
+    }
     let root_id = resources.unique_id();
     resources.init_behavior_with(
         "phabricator-remarkup-assist",
@@ -285,7 +291,7 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
                 "key-help": "Pin or unpin the comment form.",
             },
             "canPin": if input.can_pin { json!(true) } else { Value::Null },
-            "disabled": null,
+            "disabled": input.disabled,
             "sendOnEnter": false,
             "rootID": root_id,
             "autocompleteMap": {
@@ -376,7 +382,14 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
             Attrs::new()
                 .with("class", classes.join(" "))
                 .with("href", href)
-                .with("sigil", "remarkup-assist has-tooltip")
+                .with(
+                    "sigil",
+                    if input.disabled == Some(true) {
+                        "remarkup-assist"
+                    } else {
+                        "remarkup-assist has-tooltip"
+                    },
+                )
                 .with("meta", meta)
                 .with("mustcapture", mustcapture)
                 .with("target", target)
@@ -390,6 +403,10 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
         "textarea",
         Attrs::new()
             .with("name", input.name)
+            .with(
+                "disabled",
+                (input.disabled == Some(true)).then_some("disabled"),
+            )
             .with(
                 "class",
                 if input.monospaced {
@@ -409,7 +426,10 @@ pub(crate) fn remarkup_input(resources: &mut Resources, input: &RemarkupInput<'_
         "div",
         Attrs::new()
             .with("sigil", "remarkup-assist-control")
-            .with("class", A::Null)
+            .with(
+                "class",
+                (input.disabled == Some(true)).then_some("disabled-control"),
+            )
             .with("id", root_id),
         Some(&format!("{bar}{textarea}{metadata_input}")),
     )
@@ -659,6 +679,7 @@ pub(crate) fn render(resources: &mut Resources, form: &CommentForm<'_>) -> Strin
                     sigil: None,
                     disable_full_screen: false,
                     monospaced: false,
+                    disabled: None,
                 },
             ),
         );
@@ -739,6 +760,46 @@ pub(crate) fn login_to_comment(resources: &mut Resources, uri: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_remarkup_controls_have_no_drag_and_drop_nor_tooltips() {
+        let mut input = RemarkupInput {
+            name: Some("summary"),
+            id: "UQ0_0",
+            value: "",
+            chunk_threshold: None,
+            can_pin: false,
+            sigil: None,
+            disable_full_screen: false,
+            monospaced: false,
+            disabled: Some(true),
+        };
+        let mut resources = Resources::new(0);
+        let html = remarkup_input(&mut resources, &input);
+        assert!(
+            html.starts_with("<div class=\"disabled-control\" id=\"UQ0_1\" data-sigil=\"remarkup-assist-control\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<textarea name=\"summary\" disabled=\"disabled\" class="),
+            "{html}"
+        );
+        assert!(!html.contains("has-tooltip"), "{html}");
+        let behaviors = format!("{resources:?}");
+        assert!(
+            !behaviors.contains("aphront-drag-and-drop-textarea"),
+            "{behaviors}"
+        );
+        assert!(
+            behaviors.contains("\"disabled\": Bool(true)"),
+            "{behaviors}"
+        );
+        input.disabled = None;
+        let mut resources = Resources::new(0);
+        let html = remarkup_input(&mut resources, &input);
+        assert!(!html.contains("disabled"), "{html}");
+        assert!(html.contains("has-tooltip"), "{html}");
+    }
 
     #[test]
     fn actions_without_a_group_come_last() {

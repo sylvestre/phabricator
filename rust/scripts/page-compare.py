@@ -1977,6 +1977,31 @@ SEARCH_TAIL_2_PAGES = [
     "/flag/edit/PHID-FILE-fpussfnnrzknyahikh2r/",
     "/F54", "/H1", "/H19",
 ]
+
+# `wip/transactions-tail-3`: the edit engines' pages nginx sent to PHP
+# (form previews, field defaults, "No Create Permission", the form of
+# forms) and the advanced searches and "Saved Queries" pages of their
+# lists: `--viewer-pages transactions-tail-3 <phsid>`, as alice and admin.
+EDIT_ENGINE_KEYS = ("calendar.event", "differential.revision", "files.file",
+                    "projects.project", "transactions.editengine.config")
+TRANSACTIONS_TAIL_3_PAGES = [
+    "/transactions/editengine/query/advanced/",
+    "/transactions/editengine/query/edit/",
+] + [f"/transactions/editengine/{engine}/{page}"
+     for engine in EDIT_ENGINE_KEYS
+     for page in ("query/advanced/", "query/edit/", "edit/nocreate/")] + [
+    "/transactions/editengine/transactions.editengine.config/edit/form/default/",
+    "/transactions/editengine/differential.revision/view/1/",
+    "/transactions/editengine/differential.revision/view/2/",
+    "/transactions/editengine/differential.revision/defaults/1/",
+    "/transactions/editengine/differential.revision/defaults/2/",
+] + [f"/transactions/editengine/{engine}/{page}/default/"
+     for engine in ("files.file", "projects.project", "transactions.editengine.config")
+     for page in ("view", "defaults")]
+# The same pages for a logged-out visitor of a public install
+# (`--viewer-pages transactions-tail-3-anonymous none`): the previews of
+# builtin forms, the login page of the others.
+TRANSACTIONS_TAIL_3_VISITOR_PAGES = TRANSACTIONS_TAIL_3_PAGES
 HARBORMASTER_TAIL_PAGES = [
     "/B1", "/B2", "/harbormaster/build/1/", "/harbormaster/build/1/0/",
     "/harbormaster/build/1/1/", "/harbormaster/build/2/", "/harbormaster/build/2/0/",
@@ -2362,6 +2387,11 @@ VIEWER_PAGES = {
     # Not a viewer: edit engines' form lists and dialogs, the Conduit
     # console's documentation pages, as alice and admin.
     "transactions-tail-2": TRANSACTIONS_TAIL_2_PAGES,
+    # Not a viewer: the edit engines' previews, defaults, dialogs and
+    # searches of `wip/transactions-tail-3`, as alice and admin.
+    "transactions-tail-3": TRANSACTIONS_TAIL_3_PAGES,
+    # The same pages for a logged-out visitor.
+    "transactions-tail-3-anonymous": TRANSACTIONS_TAIL_3_VISITOR_PAGES,
 }
 
 # The brand of the main menu: Phabricator's eye and wordmark on PHP's pages,

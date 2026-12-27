@@ -641,6 +641,35 @@ async fn saves_edits_without_effect() {
 }
 
 #[tokio::test]
+async fn saves_empty_edits() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    // No transactions: as with edits without effect, the editor saves the
+    // commit and queues the publish task.
+    let response = call(&context, json!("PHID-CMIT-two"), json!([])).await;
+    let Response::Envelope(Envelope {
+        error_code: None,
+        result,
+        ..
+    }) = response
+    else {
+        panic!("{response:?}");
+    };
+    assert_eq!(
+        result,
+        json!({"object": {"id": 2, "phid": "PHID-CMIT-two"}, "transactions": []})
+    );
+    assert_eq!(
+        transactions(&test_db, "PHID-CMIT-two").await,
+        Vec::<String>::new()
+    );
+    let task = last_task(&test_db).await;
+    assert_eq!(task["objectPHID"], json!("PHID-CMIT-two"));
+    assert_eq!(task["xactionPHIDs"], json!([]));
+}
+
+#[tokio::test]
 async fn subscribes_mentioned_users() {
     let Some((test_db, context)) = setup().await else {
         return;

@@ -9664,3 +9664,28 @@ rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 6").
   `differential-tail-6` and `differential-tail-6-anonymous`; tests in `styles.rs`, `hovercard.rs`,
   `changeset_search.rs`, `revision_queries.rs`.
 - **Checks** (release build of the branch, `rust-port` 13c09ae1b0 unchanged): full `parity-all.sh` on two fresh copies (fab65, fab66): writes 1770 / 55 / 0 (1825, as at the tag), web-writes 2881 / 130 / 0 (3011; the 21 new scenarios 20 / 1 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab65, in the tag run's seed order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 517 / 32 / 4 (alice), differential-tail-3 17 / 1 / 0, differential-tail-4 23 / 0 / 0 and, last, differential-tail-6 17 / 0 / 0, as alice and admin; on a fresh public fab66 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0, differential-tail-6-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus without DIFFERENT (differential-tail-6 12 / 0, differential-tail-5 20 / 1, csrf-tail 4 / 1, the others as at the tag). Workspace tests with MySQL 2283 passed / 0 failed (2277 at the tag), nginx routing 507 ok / 0 non-ok (no new route), fmt and clippy clean.
+
+## 2026-12-27 (Transactions, edit engines and Conduit core, third pass)
+
+Branch `wip/transactions-tail-3`, from `rust-port` 13c09ae1b0 (`fabrique-20261226.11`);
+rust/FALLBACK_AUDIT.md has the table ("Transactions, edit engines and Conduit core, third pass").
+
+- **Ported**: the edit engines' form previews (`view/<key>/`, `edit_engines/forms/view.rs`: every
+  field of the form drawn disabled as `setIsPreview()` does, "Hidden" and "Locked" marks, the
+  form's timeline) and field defaults forms (`defaults/<key>/`), for users and visitors;
+  `edit/nocreate/` and the form of forms by its key; the advanced search and saved queries of the
+  engine and form lists; logged-out visitors' policy controls; `diffusion.repository.edit` by
+  monogram, with the engine's type check and the editor's policy exception;
+  `diffusion.commit.edit` with an empty list; `phid.lookup` of names no PHID type loads. nginx
+  routes `view`, `defaults`, `nocreate` and `edit/form/<key>/` of the form engine to Rust.
+- **Census** (`fallback-sweep.py --transactions`, fresh copies): users 192 → 53 of 2,467
+  requests left to PHP; a visitor 20 → 1 of 502.
+- **Left to PHP**: Conduit's console output and `output=human` (security), unknown methods and
+  methods of removed applications (not routed), the calendar event engine's forms (fields not in
+  the catalog), previews of forms with a preamble or defaults, `differential.revision.edit` list
+  values (Differential's); MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/writes/transactions-tail-3.json` (8) and `-alice.json` (7), `parity/web-writes/
+  transactions-tail-3.json` (9) and `-alice.json` (9), `parity/web-writes-public/
+  transactions-tail-3-anonymous.json` (8), all same; page-compare's `transactions-tail-3` and
+  `transactions-tail-3-anonymous` (28 pages each), all same.
+- **Checks**: release build of the branch (`b017f0b85d`), `rust-port` 13c09ae1b0 unchanged: full `parity-all.sh` on two fresh copies (fab70, fab71): writes 1785 / 55 / 0 (1840; the 15 new scenarios all same, the others as at the tag), web-writes 2879 / 129 / 0 (3008; the 18 new all same), verdicts == scenarios. Page-compare on a fresh fab72: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 (alice and admin), `transactions-tail-3` 28 / 0 / 0 (alice and admin); on a fresh public fab73 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, `transactions-tail-2` 48 / 19 / 0, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), `transactions-tail-3-anonymous` 28 / 0 / 0; every DIFFERENT is D9115's. `web-writes-public/transactions-tail-3-anonymous` on a public copy 8 / 0 / 0. Workspace tests with MySQL 2286 passed / 0 failed (2277 at the tag, 9 new), nginx routing 512 ok / 0 non-ok (507 at the tag, 5 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.

@@ -1,0 +1,10 @@
+[
+  {"name": "transactions tail 3: rename R2 by its monogram", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R2", "transactions": [{"type": "name", "value": "Parity Git, renamed"}]}},
+  {"name": "transactions tail 3: an empty edit of rFAB, by its callsign", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "rFAB", "transactions": []}},
+  {"name": "transactions tail 3: an unknown transaction type for R1", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R1", "transactions": [{"type": "nope", "value": "x"}]}},
+  {"name": "transactions tail 3: subscribers not a list for R1", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R1", "transactions": [{"type": "subscribers.add", "value": "PHID-USER-nope"}]}},
+  {"name": "transactions tail 3: a monogram naming no repository", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "R99", "transactions": [{"type": "name", "value": "X"}]}},
+  {"name": "transactions tail 3: a callsign naming no repository", "method": "diffusion.repository.edit", "params": {"objectIdentifier": "rNOPE", "transactions": []}},
+  {"name": "transactions tail 3: an empty edit of a commit", "method": "diffusion.commit.edit", "params": {"objectIdentifier": "PHID-CMIT-3eggks6trcbkxwbswzns", "transactions": []}},
+  {"name": "transactions tail 3: phid.lookup of names no type loads", "method": "phid.lookup", "params": {"names": ["D1", "T1", "P1", "Q2", "Zork"]}}
+]

@@ -1,0 +1,11 @@
+[
+  {"name": "transactions tail 3: admin's advanced search of edit engines", "path": "/transactions/editengine/query/advanced/", "method": "GET"},
+  {"name": "transactions tail 3: admin's advanced search of project forms", "path": "/transactions/editengine/projects.project/query/advanced/", "method": "GET"},
+  {"name": "transactions tail 3: admin opens the form of forms by its key", "path": "/transactions/editengine/transactions.editengine.config/edit/form/default/", "method": "GET"},
+  {"name": "transactions tail 3: admin creates a form of forms by its key", "path": "/transactions/editengine/transactions.editengine.config/edit/form/default/", "fields": {"name": "Parity form", "preamble": "", "preamble_metadata": "{}", "policy.view": "users", "editEngine": "true"}},
+  {"name": "transactions tail 3: admin opens a form of forms of no such key", "path": "/transactions/editengine/transactions.editengine.config/edit/form/nope/", "method": "GET"},
+  {"name": "transactions tail 3: admin opens the defaults of the builtin file form", "path": "/transactions/editengine/files.file/defaults/default/", "method": "GET"},
+  {"name": "transactions tail 3: admin opens the defaults of revision form 2", "path": "/transactions/editengine/differential.revision/defaults/2/", "method": "GET"},
+  {"name": "transactions tail 3: admin previews revision form 2", "path": "/transactions/editengine/differential.revision/view/2/", "method": "GET"},
+  {"name": "transactions tail 3: admin previews the builtin config form", "path": "/transactions/editengine/transactions.editengine.config/view/default/", "method": "GET"}
+]
