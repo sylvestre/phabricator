@@ -179,6 +179,11 @@ pub struct MentionedUser {
     /// Whether the user can see the object the text belongs to; a user who
     /// can't is shown as such.
     pub can_view_context: bool,
+    /// The icon of the user's handle (`getIcon()`: the profile's icon, or a
+    /// mailing list's), which links to the profile show in their tag
+    /// (`renderTag()`); `None` where the caller doesn't know it, and links
+    /// render as handles.
+    pub tag_icon: Option<Vec<u8>>,
 }
 
 /// The objects and users the caller found for the references of a text.

@@ -52,7 +52,12 @@ impl LinkHandler for SelfObjects {
                     uri: [b"/p/", &user.user_name[..], b"/"].concat(),
                     closed: user.is_disabled,
                     reference_text: None,
-                    tag: None,
+                    // `renderTag()` of a user's handle: blue, whatever
+                    // the account's availability.
+                    tag: user.tag_icon.as_ref().map(|icon| objects::HandleTag {
+                        icon: icon.clone(),
+                        color: b"blue".to_vec(),
+                    }),
                 }
             }
             (prefix, id) => cx.resolved.objects.get(&(prefix, id))?.clone(),

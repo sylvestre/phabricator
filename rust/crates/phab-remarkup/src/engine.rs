@@ -379,6 +379,18 @@ impl Prepared<'_> {
     /// to profiles (`https://phab/@alice`).
     pub fn mentioned_usernames(&self) -> Vec<Vec<u8>> {
         let mut usernames: Vec<Vec<u8>> = self.context.metadata.mentions.keys().cloned().collect();
+        for username in self.linked_usernames() {
+            if !usernames.contains(&username) {
+                usernames.push(username);
+            }
+        }
+        usernames
+    }
+
+    /// The usernames of links to profiles (`https://phab/@alice`),
+    /// lowercased: the users whose handle tag the text shows.
+    pub fn linked_usernames(&self) -> Vec<Vec<u8>> {
+        let mut usernames: Vec<Vec<u8>> = Vec::new();
         for link in self.self_links() {
             if let Some(("@", username)) = crate::rules::self_link::object_name(link)
                 .and_then(|name| crate::objects::parse_object_name(&name))

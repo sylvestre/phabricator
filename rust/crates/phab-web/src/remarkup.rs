@@ -548,12 +548,15 @@ async fn render_phui_in<S: WebState>(
         .iter()
         .map(|text| engine.prepare(text.as_bytes(), Mode::Html))
         .collect();
-    // `#hashtag`s Rust finds as PHP normalizes them
-    // (`PhabricatorSlug::normalizeProjectSlug()`): others are PHP's.
+    // `#hashtag`s: `loadNamedObjects()` keeps the projects one of whose
+    // slugs is the hashtag as written, lowercased
+    // (`phutil_utf8_strtolower()`), which is Rust's lookup; the query's
+    // normalized slug (`normalizeProjectSlug()`) only finds candidates.
+    // Rust's lowercase is PHP's for ASCII: other hashtags are PHP's.
     if prepared.iter().any(|text| {
         text.object_references()
             .iter()
-            .any(|(prefix, id)| *prefix == "#" && !is_plain_hashtag(id))
+            .any(|(prefix, id)| *prefix == "#" && !id.is_ascii())
     }) {
         return Err(unsupported());
     }
@@ -677,21 +680,6 @@ pub(crate) fn without_exile(output: &str) -> String {
         }
     }
     output.replace(":^PHID-", ":PHID-")
-}
-
-/// Whether `PhabricatorSlug::normalizeProjectSlug()` of the hashtag `id`
-/// is its lowercase (ASCII letters, digits, `-`, `.` and single inner
-/// `_`), so that Rust's lookup by lowercase slug finds what PHP finds.
-fn is_plain_hashtag(id: &[u8]) -> bool {
-    !id.is_empty()
-        && id
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
-        && !id.starts_with(b"_")
-        && !id.ends_with(b"_")
-        && !id.windows(2).any(|pair| pair == b"__")
-        && id != b"."
-        && id != b".."
 }
 
 /// An output of [`render_phui_with()`], or why PHP's would differ: views
@@ -1203,6 +1191,9 @@ struct Wanted {
     handles: HashMap<PhidType, Vec<Phid>>,
     /// Lowercased usernames.
     usernames: Vec<String>,
+    /// The lowercased usernames of links to profiles, whose tags show the
+    /// handle's icon.
+    linked_usernames: Vec<String>,
     /// Repositories of source links, by identifier as written.
     repositories: Vec<Vec<u8>>,
 }
@@ -1229,6 +1220,13 @@ impl Wanted {
                     && !wanted.usernames.contains(&name)
                 {
                     wanted.usernames.push(name);
+                }
+            }
+            for name in text.linked_usernames() {
+                if let Ok(name) = String::from_utf8(name)
+                    && !wanted.linked_usernames.contains(&name)
+                {
+                    wanted.linked_usernames.push(name);
                 }
             }
             for identifier in text.repository_identifiers() {
@@ -1434,7 +1432,31 @@ async fn resolve_users<S: WebState>(
     resolved: &mut Resolved,
 ) -> Result<(), PageError> {
     let names: Vec<&str> = wanted.usernames.iter().map(String::as_str).collect();
-    for user in phab_auth::user::load_users_by_username(state.database(), &names).await? {
+    let users = phab_auth::user::load_users_by_username(state.database(), &names).await?;
+    // The icons of the users links name (`loadHandles()`): a mailing
+    // list's, or the profile's (`PhabricatorPeopleIconSet::getIconIcon()`;
+    // an unknown key falls back to the type's icon, which stays PHP's).
+    let linked: Vec<Phid> = users
+        .iter()
+        .filter(|user| {
+            wanted
+                .linked_usernames
+                .contains(&user.user_name.to_lowercase())
+        })
+        .map(|user| Phid::new(user.phid.as_str()))
+        .collect();
+    let icon_keys = phab_app_people::profile::load_icon_keys(state.database(), &linked).await?;
+    for user in users {
+        let tag_icon = if user.is_mailing_list {
+            Some("fa-envelope-o")
+        } else {
+            icon_keys
+                .get(user.phid.as_str())
+                .and_then(|key| phab_app_people::profile::icon_icon(key))
+        };
+        let tag_icon = tag_icon
+            .filter(|_| linked.iter().any(|phid| phid.as_str() == user.phid.as_str()))
+            .map(|icon| icon.as_bytes().to_vec());
         resolved.users.insert(
             user.user_name.to_lowercase().into_bytes(),
             MentionedUser {
@@ -1445,6 +1467,7 @@ async fn resolve_users<S: WebState>(
                 // `auth.require-email-verification` says.
                 is_unresponsive: !user.is_approved || !user.is_email_verified,
                 can_view_context: true,
+                tag_icon,
             },
         );
     }

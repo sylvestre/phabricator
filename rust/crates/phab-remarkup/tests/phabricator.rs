@@ -52,6 +52,7 @@ fn resolved() -> Resolved {
             is_disabled: false,
             is_unresponsive: false,
             can_view_context: false,
+            tag_icon: None,
         },
     );
     resolved
@@ -557,6 +558,7 @@ fn phui_tag_mentions_number_their_hovercards_in_storage_order() {
                 is_disabled,
                 is_unresponsive,
                 can_view_context: true,
+                tag_icon: None,
             },
         );
     }
