@@ -757,6 +757,16 @@ async fn login_required_dialogs_of_users_only_pages() {
         "/settings/user/alice/page/display/",
         "/settings/adjust/",
         "/settings/timezone/60/",
+        // `wip/people-tail-4`: every panel key (those Rust leaves to PHP
+        // and PHP's 404s), the settings list's queries and the global
+        // defaults.
+        "/settings/user/alice/page/password/",
+        "/settings/user/alice/page/bogus/",
+        "/settings/user/alice/page/search/",
+        "/settings/query/all/",
+        "/settings/query/advanced/",
+        "/settings/builtin/global/",
+        "/settings/builtin/global/page/display/",
         // `wip/logged-out-8`: Files' users-only controllers, flags and the
         // custom policy dialog.
         "/file/delete/1/",

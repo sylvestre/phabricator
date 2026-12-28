@@ -631,6 +631,63 @@ async fn typeahead() {
         ),
         ["anyone()"]
     );
+    // The owners' functions on their own, as PHP's runtime composite
+    // gives them: every query matches nothing typed, a prefix in the
+    // prefix phase.
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=&raw=&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["Any Owner anyone",null,"anyone()",null,"Any Owner",null,null,null,"fa-certificate",null,null,null,"function",1,null,"content"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=an&raw=an&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["Any Owner anyone",null,"anyone()",null,"Any Owner",null,null,null,"fa-certificate",null,null,null,"function",1,null,"prefix"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=no&raw=no&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        "[]"
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=&raw=&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["No Owner none",null,"none()",null,"No Owner",null,null,null,"fa-ban",null,null,null,"function",1,null,"content"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=no&raw=no&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["No Owner none",null,"none()",null,"No Owner",null,null,null,"fa-ban",null,null,null,"function",1,null,"prefix"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=a&raw=a&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        "[]"
+    );
     assert_eq!(
         phids(
             &payload(
@@ -817,6 +874,103 @@ async fn browse() {
         browse_fallback(&test_db, BROWSE, "q=al").await,
         "a typeahead browse page"
     );
+
+    // The people datasources with functions: their results' attributes
+    // ("Function" and the function's own), the owners' functions first
+    // (unique), then users.
+    let owners = "/typeahead/browse/PhabricatorPeopleOwnerDatasource/";
+    let response = post_to(
+        &test_db,
+        owners,
+        "q=an&format=html&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&bytes).unwrap().strip_prefix("for (;;);").unwrap())
+            .unwrap();
+    let markup = answer["payload"]["markup"].as_str().unwrap();
+    assert_eq!(
+        markup,
+        "<div class=\"typeahead-browse-item grouped\"><div \
+         class=\"phabricator-main-search-typeahead-result\" style=\"\"><button class=\"small \
+         grey\" name=\"select\" value=\"{&quot;offset&quot;:null,&quot;q&quot;:&quot;an&quot;,\
+         &quot;phid&quot;:&quot;anyone()&quot;}\">Select</button><div class=\"result-name\">Any \
+         Owner</div><div class=\"result-type\"><span class=\"visual-only phui-icon-view \
+         phui-font-fa fa-certificate\" data-meta=\"1_0\" aria-hidden=\"true\"></span> Function \
+         \u{b7} Select results with any owner.</div></div></div>"
+    );
+    // The viewer's dialog: its title, placeholder and the reference of its
+    // functions in the footer, between the "Close" button and the resize
+    // handle.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorViewerDatasource/",
+        "__wflow__=true&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&bytes).unwrap().strip_prefix("for (;;);").unwrap())
+            .unwrap();
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    for expected in [
+        "<span class=\"phui-header-header\">Browse Viewer</span>",
+        "placeholder=\"Type viewer()...\"",
+        "<div class=\"result-name\">Current Viewer</div><div class=\"result-type\"><span \
+         class=\"visual-only phui-icon-view phui-font-fa fa-user\" data-meta=\"1_0\" \
+         aria-hidden=\"true\"></span> Function \u{b7} Select current viewer.</div>",
+        "data-meta=\"1_1\">Close</a></form><div class=\"aphront-dialog-foot\"><span \
+         class=\"visual-only phui-icon-view phui-font-fa fa-book\" data-meta=\"1_2\" \
+         aria-hidden=\"true\"></span> <a href=\"/typeahead/help/PhabricatorViewerDatasource/\" \
+         target=\"_blank\">Reference: Advanced Functions</a></div><div \
+         class=\"aphront-dialog-resize\" data-sigil=\"jx-dialog-resize\" data-meta=\"1_3\">",
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+    // `none()` and `anyone()` on their own, and their selection.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+        "select=%7B%22offset%22%3Anull%2C%22q%22%3Anull%2C%22phid%22%3A%22none()%22%7D\
+         &__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&bytes).unwrap().contains(
+            "{\"key\":\"none()\",\"token\":[\"No Owner none\",null,\"none()\",null,\"No Owner\""
+        ),
+        "{bytes:?}"
+    );
+    // Users with their functions: `members()` of projects.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+        "q=beta&format=html&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        text.contains(
+            "<div class=\"result-name\">Members: Beta Alpha</div><div class=\"result-type\">"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Function \u{b7} Select project members."), "{text}");
     test_db.drop_databases().await;
 }
 

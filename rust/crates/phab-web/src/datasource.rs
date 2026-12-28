@@ -17,7 +17,9 @@
 //! and symbols of Diffusion (`DiffusionRepositoryDatasource`,
 //! `DiffusionSymbolDatasource`), its auditors (`DiffusionAuditorDatasource`,
 //! `DiffusionAuditorFunctionDatasource`) and identities' assignees
-//! (`DiffusionIdentityAssigneeDatasource`, with `unassigned()`). The composite datasources'
+//! (`DiffusionIdentityAssigneeDatasource`, with `unassigned()`), and the
+//! owners' functions on their own (`PhabricatorPeopleAnyOwnerDatasource`,
+//! `PhabricatorPeopleNoOwnerDatasource`). The composite datasources'
 //! phases (names starting with what was typed first, then the others),
 //! sorting and limits are reproduced as `PhabricatorTypeaheadCompositeDatasource`
 //! runs them. The browse dialog of users is [`browse`]'s. PHP keeps
@@ -77,6 +79,8 @@ const AUDITORS: &str = "DiffusionAuditorDatasource";
 const IDENTITY_ASSIGNEES: &str = "DiffusionIdentityAssigneeDatasource";
 const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 const OWNERS: &str = "PhabricatorPeopleOwnerDatasource";
+const ANY_OWNER: &str = "PhabricatorPeopleAnyOwnerDatasource";
+const NO_OWNER: &str = "PhabricatorPeopleNoOwnerDatasource";
 const STATUS_FUNCTIONS: &str = "DifferentialRevisionStatusFunctionDatasource";
 const REPOSITORY_FUNCTIONS: &str = "DiffusionRepositoryFunctionDatasource";
 
@@ -226,6 +230,12 @@ impl Function {
                 "fa-ban",
             ),
         };
+        // `addAttribute()`: the owners' functions, which users browse.
+        let attributes = match self {
+            Self::NoOwner => Some(vec!["Function", "Select results with no owner."]),
+            Self::AnyOwner => Some(vec!["Function", "Select results with any owner."]),
+            _ => None,
+        };
         Item {
             name: name.to_owned(),
             display_name: display_name.map(str::to_owned),
@@ -233,6 +243,7 @@ impl Function {
             icon: Some(json!(icon)),
             token_type: Some("function"),
             unique: true,
+            attributes,
             ..Item::default()
         }
     }
@@ -512,6 +523,9 @@ impl Source {
                 children: vec![Self::people(), Self::projects()],
             },
             OWNERS => Self::owners(),
+            // The owners' functions on their own (`anyone()`, `none()`).
+            ANY_OWNER => Self::Function(Function::AnyOwner),
+            NO_OWNER => Self::Function(Function::NoOwner),
             STATUS_FUNCTIONS => Self::status_functions(),
             REPOSITORY_FUNCTIONS => Self::repository_functions(),
             // No application of its own.
@@ -579,6 +593,10 @@ struct Item {
     subtitle: Option<String>,
     /// Browsing: an administrator's attribute.
     admin: bool,
+    /// Browsing: the attributes of a function's result (`addAttribute()`
+    /// of `newFunctionResult()` and of the source), text; `None` for the
+    /// results whose attributes Rust doesn't keep.
+    attributes: Option<Vec<&'static str>>,
 }
 
 impl Item {
@@ -782,6 +800,7 @@ impl<S: WebState> Run<'_, S> {
             icon: Some(json!("fa-user")),
             token_type: Some("function"),
             unique: true,
+            attributes: Some(vec!["Function", "Select current viewer."]),
             ..Item::default()
         };
         let names = tokenize(&item.name);
@@ -1807,6 +1826,8 @@ fn did_load(source: &Source, items: Vec<Item>) -> Vec<Item> {
                     phid: format!("members({})", item.phid),
                     display_name: Some(format!("Members: {display}")),
                     name: format!("{} members", item.name),
+                    // `resetAttributes()`, then the function's.
+                    attributes: Some(vec!["Function", "Select project members."]),
                     ..item
                 },
                 // `any(...)` then `not(...)`, clones of the project's

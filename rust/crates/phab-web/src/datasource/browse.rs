@@ -1,13 +1,14 @@
-//! `/typeahead/browse/<class>/` of `PhabricatorPeopleDatasource`
+//! `/typeahead/browse/<class>/` of the people datasources
 //! (`PhabricatorTypeaheadModularDatasourceController` in browse mode): the
 //! "Browse Users" dialog of the user tokenizers (a revision's author,
-//! project members, Herald's user fields, custom policies' users), the
-//! results its search box loads (`format=html`) and the token of a user
-//! the dialog selects (`select`), byte for byte as PHP's
-//! `AphrontAjaxResponse` sends them.
+//! project members, Herald's user fields, custom policies' users), and
+//! the dialogs of the search forms' user and owner fields with their
+//! functions (`viewer()`, `members()`, `anyone()`, `none()`), the results
+//! their search box loads (`format=html`) and the token the dialog
+//! selects (`select`), byte for byte as PHP's `AphrontAjaxResponse` sends
+//! them.
 //!
-//! PHP keeps (421): other datasources (their functions and composites
-//! browse their own way), pages past the first (`offset`) and more
+//! PHP keeps (421): other datasources, pages past the first (`offset`) and more
 //! results than a page (the "More Results" link), requests which
 //! aren't Ajax (the dialog as a page), Quicksand, datasource parameters,
 //! typed functions, and what the class endpoint leaves to PHP (users who
@@ -22,7 +23,10 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::{APPLICATIONS, Item, LIMIT, PEOPLE, Phase, Run, Source, Transform, check_case};
+use super::{
+    ANY_OWNER, APPLICATIONS, Item, LIMIT, NO_OWNER, OWNERS, PEOPLE, PEOPLE_FUNCTIONS, Phase, Run,
+    Source, Transform, VIEWER, check_case,
+};
 use crate::diff_html::escape;
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
@@ -30,10 +34,75 @@ use crate::phui::views::Icon;
 use crate::phui::{A, Attrs, Resources, div, javelin_tag, phutil_tag};
 use crate::state::WebState;
 
-/// `PhabricatorPeopleDatasource::getBrowseTitle()`.
-const TITLE: &str = "Browse Users";
-/// `PhabricatorPeopleDatasource::getPlaceholderText()`.
-const PLACEHOLDER: &str = "Type a username...";
+/// A datasource Rust browses: its class, `getBrowseTitle()`,
+/// `getPlaceholderText()`, and whether `getAllDatasourceFunctions()` has
+/// any (the dialog's footer links to their reference).
+struct Browsed {
+    class: &'static str,
+    title: &'static str,
+    placeholder: &'static str,
+    functions: bool,
+}
+
+/// The people datasources: users, and the functions of the search forms'
+/// user and owner fields (each has `viewer()` or its own function, which
+/// the People application the dialog requires gives).
+const BROWSED: [Browsed; 6] = [
+    Browsed {
+        class: PEOPLE,
+        title: "Browse Users",
+        placeholder: "Type a username...",
+        functions: false,
+    },
+    Browsed {
+        class: PEOPLE_FUNCTIONS,
+        title: "Browse Users",
+        placeholder: "Type a username or function...",
+        functions: true,
+    },
+    Browsed {
+        class: OWNERS,
+        title: "Browse Owners",
+        placeholder: "Type a username or function...",
+        functions: true,
+    },
+    Browsed {
+        class: VIEWER,
+        title: "Browse Viewer",
+        placeholder: "Type viewer()...",
+        functions: true,
+    },
+    Browsed {
+        class: ANY_OWNER,
+        title: "Browse Any Owner",
+        placeholder: "Type \"anyone()\"...",
+        functions: true,
+    },
+    Browsed {
+        class: NO_OWNER,
+        title: "Browse No Owner",
+        placeholder: "Type \"none\"...",
+        functions: true,
+    },
+];
+
+/// `setIsBrowse(true)`, which composites hand to their children: users
+/// with their handles.
+fn browsing(source: Source) -> Source {
+    match source {
+        Source::People { .. } => Source::People { browse: true },
+        Source::Composite {
+            transform,
+            application,
+            children,
+        } => Source::Composite {
+            transform,
+            application,
+            children: children.into_iter().map(browsing).collect(),
+        },
+        other => other,
+    }
+}
 
 /// What the request asks: the query, its offset (`null` without one, as
 /// `getInt()` gives it), and the user a selection names.
@@ -125,9 +194,13 @@ pub(crate) async fn browse<S: WebState>(
     request: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    if class != PEOPLE {
-        return Err(PageError::Fallback("a datasource Rust doesn't browse"));
-    }
+    let browsed = BROWSED
+        .iter()
+        .find(|browsed| browsed.class == class)
+        .ok_or(PageError::Fallback("a datasource Rust doesn't browse"))?;
+    let source = Source::for_class(browsed.class, &serde_json::Map::new())
+        .map(browsing)
+        .ok_or(PageError::Fallback("a datasource Rust doesn't browse"))?;
     let parameters = super::parameters(query.as_deref(), &body);
     let present = |name: &str| parameters.contains_key(name);
     if !present("__ajax__") || present("__quicksand__") {
@@ -164,7 +237,7 @@ pub(crate) async fn browse<S: WebState>(
         applications,
     };
 
-    let results = load(&run).await?;
+    let results = load(&run, source).await?;
 
     let login_request = LoginRequest::new(method, uri.clone(), request.clone(), &body);
     if let Some(phid) = &asked.select {
@@ -212,11 +285,11 @@ pub(crate) async fn browse<S: WebState>(
         );
     }
 
-    let (browser, frame_id) = browser(&mut resources, &uri, &markup);
+    let (browser, frame_id) = browser(&mut resources, &uri, &markup, browsed.placeholder);
     let html = dialog(
         &mut resources,
-        &viewer.csrf_token,
-        uri.path(),
+        (&viewer.csrf_token, uri.path()),
+        browsed,
         &browser,
         &frame_id,
     );
@@ -225,7 +298,12 @@ pub(crate) async fn browse<S: WebState>(
 
 /// The search box and the frame of results, with the behaviors which tie
 /// them; and the frame's ID.
-fn browser(resources: &mut Resources, uri: &Uri, markup: &str) -> (String, String) {
+fn browser(
+    resources: &mut Resources,
+    uri: &Uri,
+    markup: &str,
+    placeholder: &str,
+) -> (String, String) {
     resources.require("typeahead-browse-css");
     resources.init_behavior("typeahead-browse");
     let input_id = resources.unique_id();
@@ -245,7 +323,7 @@ fn browser(resources: &mut Resources, uri: &Uri, markup: &str) -> (String, Strin
             .with("id", &input_id)
             .with("class", "typeahead-browse-input")
             .with("autocomplete", "off")
-            .with("placeholder", PLACEHOLDER),
+            .with("placeholder", placeholder),
         None,
     );
     let frame = phutil_tag(
@@ -261,11 +339,11 @@ fn browser(resources: &mut Resources, uri: &Uri, markup: &str) -> (String, Strin
 
 /// The results of the runtime composite of the source, browsing, with the
 /// controller's limit (one more than a page) and no offset.
-async fn load<S: WebState>(run: &Run<'_, S>) -> Result<Vec<Item>, PageError> {
+async fn load<S: WebState>(run: &Run<'_, S>, source: Source) -> Result<Vec<Item>, PageError> {
     let runtime = Source::Composite {
         transform: Transform::None,
         application: None,
-        children: vec![Source::People { browse: true }],
+        children: vec![source],
     };
     let limit = LIMIT + 1;
     let mut phases = Vec::new();
@@ -339,11 +417,18 @@ fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<S
         &escape(item.display_name.as_deref().unwrap_or(&item.name)),
     );
     // `phutil_implode_html()` renders the attributes before the icon.
-    let mut attributes = vec![escape(item.subtitle.as_deref().unwrap_or(""))];
-    if item.admin {
-        let star = Icon::new("fa-star").render(resources);
-        attributes.push(format!("{star} Administrator"));
-    }
+    let attributes = if let Some(attributes) = &item.attributes {
+        attributes.iter().map(|attribute| escape(attribute)).collect()
+    } else if let Some(subtitle) = &item.subtitle {
+        let mut attributes = vec![escape(subtitle)];
+        if item.admin {
+            let star = Icon::new("fa-star").render(resources);
+            attributes.push(format!("{star} Administrator"));
+        }
+        attributes
+    } else {
+        return Err(PageError::Fallback("browse results Rust has no attributes of"));
+    };
     let icon_name = match &item.icon {
         Some(Value::String(icon)) if !icon.is_empty() => icon.clone(),
         _ => return Err(PageError::Fallback("browse results without an icon")),
@@ -371,13 +456,13 @@ fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<S
 
 /// The dialog (`newDialog()`, `WIDTH_FORM`, rendered as a `div`, standalone
 /// for a workflow request, resizable): the browser in its body, the
-/// "Close" button in a form posting to the request's path, an empty
-/// footer (`addFooter()` of the source's function help, which users
-/// don't have) and the resize handle.
+/// "Close" button in a form posting to the request's path, the footer
+/// (`addFooter()` of the source's function help: the link to the
+/// reference of its functions, empty for users) and the resize handle.
 fn dialog(
     resources: &mut Resources,
-    csrf_token: &str,
-    path: &str,
+    (csrf_token, path): (&str, &str),
+    browsed: &Browsed,
     browser: &str,
     frame_id: &str,
 ) -> String {
@@ -407,7 +492,20 @@ fn dialog(
         Attrs::new().with("action", path).with("method", "POST"),
         &format!("{dialog_input}{cancel}"),
     );
-    let header = crate::phui::views::Header::new(TITLE).render(resources);
+    let help = if browsed.functions {
+        let book = Icon::new("fa-book").render(resources);
+        let link = phutil_tag(
+            "a",
+            &Attrs::new()
+                .with("href", format!("/typeahead/help/{}/", browsed.class))
+                .with("target", "_blank"),
+            Some("Reference: Advanced Functions"),
+        );
+        format!("{book} {link}")
+    } else {
+        String::new()
+    };
+    let header = crate::phui::views::Header::new(browsed.title).render(resources);
     let resize = javelin_tag(
         resources,
         "div",
@@ -426,7 +524,7 @@ fn dialog(
         div("aphront-dialog-body grouped", browser),
         div(
             "aphront-dialog-tail grouped",
-            &format!("{buttons}{}{resize}", div("aphront-dialog-foot", ""))
+            &format!("{buttons}{}{resize}", div("aphront-dialog-foot", &help))
         )
     );
     javelin_tag(

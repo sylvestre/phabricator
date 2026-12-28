@@ -3998,6 +3998,165 @@ async fn file_herald_and_repository_lists_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// Workflow requests of settings panels (a click `JX.Workflow` posts):
+/// the edit engine's dialog of a form panel, the page of the others in
+/// the request's metadata block; unknown panel keys PHP's 404; the
+/// settings list and the global defaults of users.
+#[tokio::test]
+async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/diff/",
+        &workflow,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = without_csrf_tokens(&ajax_dialog(response).await);
+    assert!(
+        dialog.starts_with(
+            "<form action=\"/settings/user/alice/page/diff/\" method=\"POST\" \
+             class=\"aphront-dialog-view  aphront-dialog-view-width-full \
+             aphront-dialog-view-standalone\" role=\"dialog\" data-sigil=\"jx-dialog\"><input \
+             type=\"hidden\" name=\"__csrf__\" value=\"B@\" /><input type=\"hidden\" \
+             name=\"__form__\" value=\"1\" /><input type=\"hidden\" name=\"__dialog__\" \
+             value=\"1\" /><div class=\"aphront-dialog-head\"><div class=\"phui-header-shell \
+             \"><h1 class=\"phui-header-view\"><div class=\"phui-header-row\"><div \
+             class=\"phui-header-col2\"><span class=\"phui-header-header\">Diff \
+             Preferences</span></div><div class=\"phui-header-col3\"></div></div></h1></div></div>\
+             <div class=\"aphront-dialog-body grouped\"><div class=\"phui-form-view\"><input \
+             type=\"hidden\" name=\"editEngine\" value=\"true\" /><div \
+             class=\"aphront-form-instructions\">"
+        ),
+        "{dialog}"
+    );
+    assert!(
+        dialog.contains("<select name=\"diff-unified\" id=\"UQ1_0\">"),
+        "{dialog}"
+    );
+    assert!(
+        dialog.ends_with(
+            "</div></div><div class=\"aphront-dialog-tail grouped\"><button name=\"__submit__\" \
+             type=\"submit\" data-sigil=\"__default__\" data-meta=\"1_0\">Save \
+             Changes</button></div></form>"
+        ),
+        "{dialog}"
+    );
+    // A list panel: its page, in the metadata block of the request.
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/email/",
+        &workflow,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.starts_with(
+            "<!DOCTYPE html><html><head><meta charset=\"UTF-8\" /><title>Email Addresses</title>"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("data-meta=\"1_0\""), "{page}");
+    assert!(!page.contains("data-meta=\"0_"), "{page}");
+    // Anything else posted with it (a dialog's save, a panel's action) is
+    // PHP's.
+    let mut save = workflow.to_vec();
+    save.push(("__form__", "1"));
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/diff/",
+        &save,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a workflow request");
+    // Keys of no panel: the edit engine's 404; the pages of the edit
+    // engine outside the menu are PHP's.
+    for key in ["bogus", "notifications", "conpherence", "vcspassword", "password"] {
+        let response = get(
+            &test_db,
+            &format!("/settings/user/alice/page/{key}/"),
+            Some(ALICE),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key}");
+        assert!(text(response).await.contains("<title>404 Not Found</title>"));
+    }
+    let response = get(&test_db, "/settings/user/alice/page/search/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a settings edit page outside the menu"
+    );
+    let response = get(&test_db, "/settings/user/alice/page/external/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "this settings panel");
+    // Users' settings list: their own settings, whatever the query.
+    for path in ["/settings/query/all/", "/settings/query/advanced/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{path}");
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            format!("{BASE}settings/user/alice/")
+        );
+    }
+    // The global defaults: the policy exception of a preferences object
+    // without a PHID, which only administrators edit.
+    for path in [
+        "/settings/builtin/global/",
+        "/settings/builtin/global/page/display/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>You Shall Not Pass: Unknown Object (VOID)</title>"),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                "<div class=\"aphront-policy-rejection\">You do not have permission to edit this \
+                 object.</div><div class=\"aphront-capability-details\">Users with the &quot;Can \
+                 Edit&quot; capability:</div><ul class=\"remarkup-list\"><li \
+                 class=\"remarkup-list-item\">Administrators can take this action.</li><li \
+                 class=\"remarkup-list-item\"></li><li class=\"remarkup-list-item\"></li></ul>"
+            ),
+            "{page}"
+        );
+    }
+    // The invites' list is for administrators: users get PHP's 403.
+    for path in ["/people/invite/", "/people/invite/query/all/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert!(text(response).await.contains("<title>403 Forbidden</title>"));
+    }
+    // Administrators: their list, the global defaults' form and the
+    // settings list's other queries are PHP's.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    for (path, reason) in [
+        ("/people/invite/", "the invites of an install"),
+        ("/settings/builtin/global/", "global default settings"),
+        ("/settings/query/advanced/", "a saved search query"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn settings_pages_php_draws_differently_go_to_php() {
     let Some(test_db) = setup().await else {

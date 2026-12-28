@@ -25,7 +25,8 @@ fn require_list<S: WebState>(
     panel: &PanelRequest<'_, S>,
     actions: &[&'static str],
 ) -> Result<(), PageError> {
-    if panel.request.is_post() {
+    // A workflow request posts only its own parameters: the list.
+    if panel.request.is_post() && !super::is_bare_workflow(&panel.request) {
         return Err(PageError::Fallback("an action of a settings panel"));
     }
     if actions.iter().any(|action| panel.request.exists(action)) {

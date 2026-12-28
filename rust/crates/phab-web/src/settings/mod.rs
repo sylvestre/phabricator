@@ -12,6 +12,10 @@
 //! ([`sessions`]) write what PHP writes, through the high security prompt
 //! where PHP requires it ([`dialog`]).
 //!
+//! Workflow requests (`__wflow__`, nothing else posted) get the edit
+//! engine's dialog of a form panel and the page of the other panels;
+//! unknown panel keys PHP's 404.
+//!
 //! Left to PHP (`421`): the other panels, MFA enrolment, workflow dialogs,
 //! administrators editing the settings of bots and mailing lists (but
 //! bots' API tokens), the global defaults and the administrators' list of
@@ -336,6 +340,18 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
         .route("/settings/", routing::get(list::<S>))
         .route(
+            "/settings/query/{key}/",
+            routing::get(list_query::<S>).post(list_query::<S>),
+        )
+        .route(
+            "/settings/builtin/{builtin}/",
+            routing::get(builtin::<S>).post(builtin::<S>),
+        )
+        .route(
+            "/settings/builtin/{builtin}/page/{key}/",
+            routing::get(builtin_panel::<S>).post(builtin_panel::<S>),
+        )
+        .route(
             "/settings/panel/{panel}/",
             routing::get(panel_redirect::<S>),
         )
@@ -406,16 +422,99 @@ pub(crate) async fn list<S: WebState>(
 ) -> Result<Response, PageError> {
     // `PhabricatorSettingsMainController` requires a login.
     viewer.require_login()?;
-    viewer.require_application(&*state, APPLICATION).await?;
+    list_of(state.as_ref(), &viewer, style, None, (method, uri, headers, &body)).await
+}
+
+/// `/settings/query/{key}/` (`PhabricatorSettingsListController` too):
+/// users go to their own settings, whatever the key and the method; an
+/// administrator's builtin query is the list, other keys and posts (the
+/// advanced search form) are PHP's.
+pub(crate) async fn list_query<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    style: Style,
+    Path(key): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    if viewer.user.is_admin && method != Method::GET {
+        return Err(PageError::Fallback("a search of every user's settings"));
+    }
+    list_of(
+        state.as_ref(),
+        &viewer,
+        style,
+        Some(&key),
+        (method, uri, headers, &body),
+    )
+    .await
+}
+
+async fn list_of<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    key: Option<&str>,
+    (method, uri, headers, body): (Method, Uri, HeaderMap, &Bytes),
+) -> Result<Response, PageError> {
+    viewer.require_application(state, APPLICATION).await?;
     if viewer.user.is_admin {
         if style == Style::Phabricator {
-            return phabricator::admin_list(state.as_ref(), &viewer, &headers, uri.query()).await;
+            return phabricator::admin_list(state, viewer, &headers, key, uri.query()).await;
         }
         return Err(PageError::Fallback("the settings of every user"));
     }
-    let request = LoginRequest::new(method, uri, headers, &body);
+    let request = LoginRequest::new(method, uri, headers, body);
     let path = format!("/settings/user/{}/", viewer.user.user_name);
     Ok(request.redirect(state.config(), &path))
+}
+
+/// `/settings/builtin/global/`: the global default settings, which only
+/// administrators edit (`CAN_EDIT` of a builtin is `POLICY_ADMIN`). Others
+/// get the policy exception of the preferences, which the query (requiring
+/// `CAN_VIEW` and `CAN_EDIT`) didn't load: the new object PHP makes has no
+/// PHID, "Unknown Object (VOID)". The administrators' form is PHP's.
+pub(crate) async fn builtin<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    Path(builtin): Path<String>,
+) -> Result<Response, PageError> {
+    refuse_global_defaults(state.as_ref(), &viewer, &builtin).await
+}
+
+/// `/settings/builtin/global/page/{key}/`: as [`builtin()`], whatever the
+/// panel.
+pub(crate) async fn builtin_panel<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    Path((builtin, _key)): Path<(String, String)>,
+) -> Result<Response, PageError> {
+    refuse_global_defaults(state.as_ref(), &viewer, &builtin).await
+}
+
+async fn refuse_global_defaults<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    builtin: &str,
+) -> Result<Response, PageError> {
+    // The route's only builtin key.
+    if builtin != "global" {
+        return Err(PageError::NotFound);
+    }
+    viewer.require_application(state, APPLICATION).await?;
+    if viewer.user.is_admin {
+        return Err(PageError::Fallback("global default settings"));
+    }
+    Err(crate::error_pages::edit_rejection(
+        state,
+        viewer,
+        ("Unknown Object (VOID)", phab_policy::POLICY_ADMIN),
+        &[],
+        crate::error_pages::Controller::new(&phabricator::SETTINGS_DIALOG, "/settings/"),
+    )
+    .await)
 }
 
 /// `GET /settings/panel/{panel}/`: a panel of the viewer's settings.
@@ -480,6 +579,32 @@ pub(crate) async fn user_panel<S: WebState>(
     .await
 }
 
+/// The keys of the pages of `PhabricatorSettingsEditEngine`: the panels
+/// of `PhabricatorEditEngineSettingsPanel` (`newPages()`), whatever the
+/// menu shows.
+const EDIT_ENGINE_PAGES: [&str; 8] = [
+    "datetime",
+    "language",
+    "diff",
+    "display",
+    "editor",
+    "emaildelivery",
+    "emailformat",
+    "search",
+];
+
+/// The parameters `JX.Workflow` and `JX.Request` send with a click on a
+/// workflow link.
+const WORKFLOW_PARAMETERS: [&str; 4] = ["__wflow__", "__ajax__", "__metablock__", "__csrf__"];
+
+/// A workflow request without anything else: no form post, no dialog
+/// button, no Quicksand, no parameter a panel reads.
+fn is_bare_workflow(request: &LoginRequest) -> bool {
+    request
+        .parameter_names()
+        .all(|name| WORKFLOW_PARAMETERS.contains(&name))
+}
+
 /// The user whose settings these are: PHP requires `CAN_VIEW` and
 /// `CAN_EDIT` on them, which only the user has, and administrators for
 /// bots and mailing lists (`PhabricatorUser::getPolicy()`; their
@@ -531,7 +656,8 @@ async fn show<S: WebState>(
 ) -> Result<Response, PageError> {
     viewer.require_application(state, APPLICATION).await?;
     let user = load_target(state, viewer, username).await?;
-    if request.exists("__ajax__") || request.exists("__wflow__") {
+    let workflow = crate::workflow::is_workflow(&request);
+    if workflow && (style != Style::Phabricator || !is_bare_workflow(&request)) {
         return Err(PageError::Fallback("a workflow request"));
     }
     let facts = PanelFacts {
@@ -559,16 +685,31 @@ async fn show<S: WebState>(
         }
         groups.retain(|(_, panels)| !panels.is_empty());
     }
-    // `selectFilter()` shows the first panel for an unknown key, but PHP
-    // answers some of those otherwise (`search`, a template panel, is
-    // drawn; others are a 404): they are PHP's.
+    // `selectFilter()` shows the first panel for an unknown key, Date and
+    // Time, whose edit engine reads the key as its page: the page of
+    // another panel of the edit engine (`search`, a template panel, or
+    // one the user's menu lacks) is drawn, which is PHP's; any other key
+    // is the engine's 404 (panels Mozilla's install doesn't have, such as
+    // `notifications`, `conpherence` and `vcspassword`, a password panel
+    // without a password provider, a panel of another user's menu).
     let panels = || groups.iter().flat_map(|(_, panels)| panels);
     let selected = match key {
-        Some(key) => panels()
-            .find(|panel| panel.key == key)
-            .ok_or(PageError::Fallback(
-                "a settings panel key Rust doesn't know",
-            ))?,
+        Some(key) => match panels().find(|panel| panel.key == key) {
+            Some(panel) => panel,
+            None if EDIT_ENGINE_PAGES.contains(&key) => {
+                return Err(PageError::Fallback(
+                    "a settings edit page outside the menu",
+                ));
+            }
+            None if panels().next().is_some_and(|first| first.kind == Kind::Form) => {
+                return Err(PageError::NotFound);
+            }
+            None => {
+                return Err(PageError::Fallback(
+                    "a settings panel key Rust doesn't know",
+                ));
+            }
+        },
         None => panels().next().ok_or(PageError::NotFound)?,
     };
     let selected = *selected;
@@ -585,6 +726,13 @@ async fn show<S: WebState>(
         return Err(PageError::Fallback(
             "administrators editing the settings of a bot or mailing list",
         ));
+    }
+    // A workflow request (a click on a link with the `workflow` sigil,
+    // which no settings page has): the edit engine answers its dialog
+    // (`isAjax()`), the other panels their page. The settings of bots and
+    // mailing lists, and forms asked without Ajax, are PHP's.
+    if workflow && (managed || (selected.kind == Kind::Form && !request.exists("__ajax__"))) {
+        return Err(PageError::Fallback("a workflow request"));
     }
     let nav = groups
         .iter()
