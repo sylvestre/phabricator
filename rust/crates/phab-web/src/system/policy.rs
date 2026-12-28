@@ -11,7 +11,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, Uri};
-use phab_core::Phid;
+use phab_core::{Phid, PhidType};
 use phab_db::rows;
 use phab_policy::loader::{self, NoExtendedObjects};
 use phab_policy::{ApplicationPolicies, Capability};
@@ -1188,8 +1188,8 @@ async fn explain_build_plan<S: WebState>(
 /// `PhabricatorPolicyExplainController` for a buildable
 /// (`/policy/explain/PHID-HMBB-.../{view|edit}/`): the policies of the
 /// object built, with the rule of `describeAutomaticCapability()`. A
-/// buildable whose object the viewer can't see is dropped by
-/// `willFilterPage()` (PHP's 404).
+/// buildable whose object the viewer can't see is PHP's refusal or 404,
+/// as `hidden_buildable()` tells.
 async fn explain_buildable<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1200,12 +1200,14 @@ async fn explain_buildable<S: WebState>(
         return Err(PageError::NotFound);
     }
     let scope = Scope::new(state, viewer);
-    let buildable =
+    let Some(buildable) =
         phab_app_harbormaster::web::buildables_by_phid(&scope.request(), &[Phid::new(phid)])
             .await
             .map_err(crate::harbormaster::method_error)?
             .pop()
-            .ok_or(PageError::NotFound)?;
+    else {
+        return Err(hidden_buildable(state, viewer, phid).await?);
+    };
     let policies = buildable.policies.ok_or(PageError::Fallback(
         "the policies of objects the viewer can't see",
     ))?;
@@ -1225,6 +1227,74 @@ async fn explain_buildable<S: WebState>(
         &["A buildable inherits policies from the underlying object."],
     )
     .await
+}
+
+/// Why a buildable the buildable query didn't return isn't shown:
+/// `PhabricatorObjectQuery::executeOne()` raises the policy exceptions of
+/// the child query loading its object. A commit of a repository the
+/// viewer can't see (`DiffusionCommitQuery::willFilterPage()`) and a diff
+/// without revision whose policy excludes the viewer raise it (the
+/// refusal); a diff of a hidden revision is dropped quietly, as are
+/// objects of applications the viewer can't use
+/// (`PhabricatorPHIDType::loadObjects()`) and missing ones: PHP's 404.
+async fn hidden_buildable<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &str,
+) -> Result<PageError, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT buildablePHID FROM {} WHERE phid = ?",
+        database.table("harbormaster", "harbormaster_buildable")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(phid)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    let Some(row) = row else {
+        return Ok(PageError::NotFound);
+    };
+    let object = Phid::new(rows::text(&row, "buildablePHID")?);
+    let refused = match object.phid_type() {
+        PhidType::COMMIT => {
+            harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? && {
+                let sql = format!(
+                    "SELECT 1 FROM {} WHERE phid = ?",
+                    database.table("repository", "repository_commit")
+                );
+                phab_db::sqlx::query(&sql)
+                    .bind(object.as_str())
+                    .fetch_optional(database.pool())
+                    .await
+                    .map_err(phab_db::DbError::from)?
+                    .is_some()
+            }
+        }
+        PhidType::DIFF => {
+            harbormaster::can_use(state, viewer, "PhabricatorDifferentialApplication").await? && {
+                let sql = format!(
+                    "SELECT revisionID FROM {} WHERE phid = ?",
+                    database.table("differential", "differential_diff")
+                );
+                let row = phab_db::sqlx::query(&sql)
+                    .bind(object.as_str())
+                    .fetch_optional(database.pool())
+                    .await
+                    .map_err(phab_db::DbError::from)?;
+                match row {
+                    Some(row) => rows::opt_int(&row, "revisionID")?.unwrap_or(0) == 0,
+                    None => false,
+                }
+            }
+        }
+        _ => return Ok(PageError::Fallback("buildables of other objects")),
+    };
+    if refused {
+        hidden_object_refusal(state, viewer).await
+    } else {
+        Ok(PageError::NotFound)
+    }
 }
 
 /// `PhabricatorPolicies::getMostOpenPolicy()`.

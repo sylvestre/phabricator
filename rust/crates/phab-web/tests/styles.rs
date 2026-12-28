@@ -14581,6 +14581,138 @@ async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
     test_db.drop_databases().await;
 }
 
+/// The policy dialog of a buildable whose object the viewer can't see:
+/// `executeOne()` raises the child query's policy exception for a commit
+/// of a hidden repository and for a diff without revision (PHP's refusal:
+/// the login page of a visitor), and drops a diff of a hidden revision
+/// quietly (PHP's 404). Objects of applications the viewer can't use are
+/// dropped too (`loadObjects()`): the dialog and the buildable's page are
+/// PHP's 404.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "three hidden objects, users and visitors"
+)]
+async fn buildables_of_hidden_objects_are_refused_or_missing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (3, 'PHID-REPO-hidden', 'Hidden', NULL, 'hidden', 'git', '{{}}', 1, 1, 'no-one', \
+               'no-one', 'no-one', '/nowhere/3/'); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (2, 3, 'PHID-CMIT-hidden', 'aaaa2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c', 1, 'none', \
+               'Hidden', 1035, NULL); \
+             INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (4, 'Hidden', 'PHID-DREV-hidden', 'accepted', '', '', '{BOB_PHID}', 1, 1, '{{}}', \
+               'k', 'no-one', 'no-one', '{{}}', 'PHID-DIFF-hiddenrev'); \
+             INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (30, 'PHID-DIFF-alone', NULL, '{BOB_PHID}', 4, 4, 3, 1, 1, 'no-one'), \
+             (40, 'PHID-DIFF-hiddenrev', 4, '{BOB_PHID}', 4, 4, 3, 1, 1, 'users'); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) \
+             VALUES \
+             (2, 'PHID-HMBB-commit', 'PHID-CMIT-hidden', 'PHID-REPO-hidden', 'passed', 1, 1, 0), \
+             (3, 'PHID-HMBB-alone', 'PHID-DIFF-alone', NULL, 'passed', 1, 1, 0), \
+             (4, 'PHID-HMBB-hiddenrev', 'PHID-DIFF-hiddenrev', 'PHID-DREV-hidden', 'passed', 1, \
+               1, 0), \
+             (5, 'PHID-HMBB-visible', 'PHID-CMIT-one', 'PHID-REPO-parity', 'passed', 1, 1, 0); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}}', \
+               1, 1, 0)"
+        ))
+        .await;
+    // Users: the refusal is PHP's; a diff of a hidden revision is a 404.
+    for phid in ["PHID-HMBB-commit", "PHID-HMBB-alone"] {
+        let path = format!("/policy/explain/{phid}/view/");
+        let response = get(&test_db, &path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "the policies of objects the viewer can't see",
+            "{path}"
+        );
+    }
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-HMBB-hiddenrev/view/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Visitors: the login page, and the 404.
+    for phid in ["PHID-HMBB-commit", "PHID-HMBB-alone"] {
+        let path = format!("/policy/explain/{phid}/view/");
+        let response = get_logged_out_with(&test_db, &path, None, true).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+    }
+    let response =
+        get_logged_out(&test_db, "/policy/explain/PHID-HMBB-hiddenrev/view/", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Applications the viewer can't use: the buildables of their objects
+    // aren't found.
+    for (application, buildable) in [
+        ("PhabricatorDifferentialApplication", 1),
+        ("PhabricatorDiffusionApplication", 5),
+    ] {
+        let phid = if buildable == 1 {
+            "PHID-HMBB-one"
+        } else {
+            "PHID-HMBB-visible"
+        };
+        let explain = format!("/policy/explain/{phid}/view/");
+        let page = format!("/B{buildable}");
+        for path in [&explain, &page] {
+            let response = get(&test_db, path, Some(ALICE)).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{path}: {:?}",
+                response.headers().get(FALLBACK_HEADER)
+            );
+        }
+        let hidden = [(
+            "phabricator.application-settings",
+            serde_json::json!({format!("PHID-APPS-{application}"): {"policy": {"view": "no-one"}}}),
+        )];
+        for path in [&explain, &page] {
+            let response = get_configured(&test_db, path, Some(ALICE), &hidden).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{path}: {:?}",
+                response.headers().get(FALLBACK_HEADER)
+            );
+        }
+    }
+    test_db.drop_databases().await;
+}
+
 /// The policy dialogs of users, build plans and buildables
 /// (`wip/search-tail-4`): a user is public to view, and edited by no one
 /// but themselves (administrators for bots); a plan's policies with its
