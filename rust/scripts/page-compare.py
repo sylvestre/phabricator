@@ -2174,7 +2174,9 @@ DASHBOARDS_TAIL_2_VISITOR_PAGES = [f"/dashboard/view/{id}/" for id in range(1, 1
     # Then `seed-dashboards-tail-2.php`: the portal, its items (two
     # dashboards, a label, a link) and its lists.
     "/portal/view/1/", "/portal/view/1/view/26/", "/portal/view/1/view/27/",
-    "/portal/view/1/view/28/", "/portal/view/1/view/29/", "/portal/", "/portal/query/all/"]
+    "/portal/view/1/view/28/", "/portal/view/1/view/29/", "/portal/", "/portal/query/all/",
+    # The install dialogs, for users only: PHP's login page.
+    "/dashboard/install/1/", "/dashboard/install/16/"]
 
 # The dump's home menu items left to PHP before `wip/dashboards-tail-2`
 # (as admin): the builtin home page item and the forms of the Diviner and

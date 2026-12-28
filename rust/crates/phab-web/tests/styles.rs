@@ -13109,7 +13109,12 @@ async fn logged_out_visitors_get_the_login_page() {
             "/portal/edit/1/",
             Some("1700000000%2C%2Fportal%2Fedit%2F1%2F"),
         ),
-        // The portal create forms (`wip/dashboards-tail-2`).
+        // The dashboard install dialogs and the portal create forms
+        // (`wip/dashboards-tail-2`).
+        (
+            "/dashboard/install/1/",
+            Some("1700000000%2C%2Fdashboard%2Finstall%2F1%2F"),
+        ),
         ("/portal/edit/", Some("1700000000%2C%2Fportal%2Fedit%2F")),
         (
             "/portal/edit/form/default/",
