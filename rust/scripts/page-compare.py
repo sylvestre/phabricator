@@ -1909,19 +1909,12 @@ DIFFUSION_TAIL_4_VISITOR_PAGES = DIFFUSION_TAIL_4_OBJECT_PAGES + [
     "/diffusion/edit/1/page/policies/", "/diffusion/edit/2/page/symbols/",
     "/diffusion/edit/3/page/extensions/",
 ]
-# `wip/diffusion-tail-5`: the typeaheads of branches and tags, of
-# tagged() alone and of DiffusionCommitDatasource (a class the fork
-# doesn't have), as the census asks them; the advanced searches of the
-# builtin repository queries; the URI disable dialogs of R2 (admin edits
-# R2, alice gets its policy exception): `--viewer-pages diffusion-tail-5
-# <phsid>`, as alice and admin.
-DIFFUSION_TAIL_5_TYPEAHEADS = [
-    f"/typeahead/class/{source}/?q={prefix}&raw={prefix}&__ajax__=true&__metablock__=1"
-    for source in ("DiffusionRefDatasource", "DiffusionTaggedRepositoriesFunctionDatasource",
-                   "DiffusionCommitDatasource")
-    for prefix in ("", "p", "de", "ma", "R2", "fab", "Fabrique")
-]
-DIFFUSION_TAIL_5_PAGES = DIFFUSION_TAIL_5_TYPEAHEADS + [
+# `wip/diffusion-tail-5`: the advanced searches of the builtin repository
+# queries; the URI disable dialogs of R2 (admin edits R2, alice gets its
+# policy exception): `--viewer-pages diffusion-tail-5 <phsid>`, as alice
+# and admin. The typeaheads it ports are Ajax answers, which
+# `ajax-compare.py` compares (`parity/ajax/diffusion-tail-5-typeaheads.json`).
+DIFFUSION_TAIL_5_PAGES = [
     "/diffusion/query/advanced/?query=active", "/diffusion/query/advanced/?query=all",
     "/diffusion/2/uri/disable/101/", "/diffusion/2/uri/disable/102/",
 ]
@@ -1931,7 +1924,7 @@ DIFFUSION_TAIL_5_PAGES = DIFFUSION_TAIL_5_TYPEAHEADS + [
 # login page of the users-only pages nginx now routes (repository creation,
 # nocreate, its forms, the sync log, symbols, identity forms).
 # `--viewer-pages diffusion-tail-5-anonymous`.
-DIFFUSION_TAIL_5_VISITOR_PAGES = DIFFUSION_TAIL_5_TYPEAHEADS + [
+DIFFUSION_TAIL_5_VISITOR_PAGES = [
     "/diffusion/query/advanced/", "/diffusion/query/advanced/?query=active",
     "/diffusion/query/advanced/?query=all", "/diffusion/commit/query/advanced/",
     "/diffusion/external/?id=53c316589a07e2f2bc74c7f3937b525582e294db",

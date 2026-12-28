@@ -1,0 +1,239 @@
+[
+ {
+  "name": "DiffusionRefDatasource results for ''",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'p'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'de'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "de",
+   "raw": "de"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'ma'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "ma",
+   "raw": "ma"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'R2'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "R2",
+   "raw": "R2"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'fab'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fab",
+   "raw": "fab"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'Fabrique'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Fabrique",
+   "raw": "Fabrique"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource results for 'andr'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "andr",
+   "raw": "andr"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for ''",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'p'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'de'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "de",
+   "raw": "de"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'ma'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "ma",
+   "raw": "ma"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'R2'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "R2",
+   "raw": "R2"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'fab'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fab",
+   "raw": "fab"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'Fabrique'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Fabrique",
+   "raw": "Fabrique"
+  }
+ },
+ {
+  "name": "DiffusionTaggedRepositoriesFunctionDatasource results for 'andr'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "andr",
+   "raw": "andr"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for ''",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'p'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'de'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "de",
+   "raw": "de"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'ma'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "ma",
+   "raw": "ma"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'R2'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "R2",
+   "raw": "R2"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'fab'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fab",
+   "raw": "fab"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'Fabrique'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Fabrique",
+   "raw": "Fabrique"
+  }
+ },
+ {
+  "name": "DiffusionCommitDatasource results for 'andr'",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "andr",
+   "raw": "andr"
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource: R2's branches",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "parameters": {
+    "refTypes": [
+     "branch"
+    ],
+    "repositoryPHIDs": [
+     "PHID-REPO-paritygit000000"
+    ]
+   }
+  }
+ },
+ {
+  "name": "DiffusionRefDatasource: tags only",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "parameters": {
+    "refTypes": [
+     "tag"
+    ]
+   }
+  }
+ }
+]
