@@ -449,5 +449,59 @@
    "__csrf__"
   ],
   "cookies": ""
+ },
+ {
+  "name": "visitor without a session: last modified columns of a public directory",
+  "path": "/diffusion/2/lastmodified/master/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4",
+  "fields": {
+   "__wflow__": "true",
+   "paths": "[\"README\",\"dir\"]"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: last modified columns with a stale token",
+  "path": "/diffusion/2/lastmodified/master/;81bcc2f65c2b5d5a68333fc3df1f7dfe77482aa4",
+  "fields": {
+   "__wflow__": "true",
+   "paths": "[\"README\"]",
+   "__csrf__": "B@stale0000000000000000000000000000000"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "cookies": "phsid=A/paritylogged8visitor"
+ },
+ {
+  "name": "visitor without a session: Home's menu configuration (404)",
+  "path": "/home/menu/configure/",
+  "fields": {},
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor without a session: Home's new link form (PHP's exception)",
+  "path": "/home/menu/new/global/link/",
+  "fields": {},
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: a stored builtin item of Home's menu (redirect)",
+  "path": "/home/menu/builtin/home.dashboard/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged8visitor",
+  "method": "GET"
+ },
+ {
+  "name": "visitor: Home's edit form of an item (PHP's exception)",
+  "path": "/home/menu/edit/1/",
+  "fields": {},
+  "cookies": "phsid=A/paritylogged8visitor",
+  "method": "GET"
  }
 ]
