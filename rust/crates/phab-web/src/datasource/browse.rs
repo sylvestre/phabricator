@@ -237,7 +237,7 @@ pub(crate) async fn browse<S: WebState>(
         applications,
     };
 
-    let results = load(&run, source).await?;
+    let mut results = load(&run, source).await?;
 
     let login_request = LoginRequest::new(method, uri.clone(), request.clone(), &body);
     if let Some(phid) = &asked.select {
@@ -259,13 +259,13 @@ pub(crate) async fn browse<S: WebState>(
     let is_html = parameters.get("format").map(String::as_str) == Some("html");
     let mut resources =
         crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
-    // More than a page: the "More Results" link, whose URI PHP builds from
-    // the request's, is PHP's.
-    if results.len() > LIMIT {
-        return Err(PageError::Fallback(
-            "more typeahead browse results than a page",
-        ));
-    }
+    // More than a page: the first, then the "More Results" link.
+    let more = if results.len() > LIMIT {
+        results.truncate(LIMIT);
+        Some(more_link(&uri, &parameters, &asked)?)
+    } else {
+        None
+    };
     let exclude: Vec<&str> = parameters
         .get("exclude")
         .map(|list| {
@@ -275,7 +275,8 @@ pub(crate) async fn browse<S: WebState>(
                 .collect()
         })
         .unwrap_or_default();
-    let markup = results_markup(&mut resources, &results, &asked, &exclude)?;
+    let mut markup = results_markup(&mut resources, &results, &asked, &exclude)?;
+    markup.push_str(more.as_deref().unwrap_or_default());
     if is_html {
         return crate::workflow::payload_in(
             &*state,
@@ -398,6 +399,50 @@ fn results_markup(
         markup.push_str(&div("typeahead-browse-item grouped", &information));
     }
     Ok(markup)
+}
+
+/// The "More Results" link of a first page: the request's URI with the
+/// next offset, the HTML format, `q` and `raw` (`replaceQueryParam()`,
+/// appended in this order to a URI without a query string). Requests with
+/// a query string, whose parameters PHP replaces in place, and queries
+/// `PhutilURI` would encode are PHP's.
+fn more_link(
+    uri: &Uri,
+    parameters: &HashMap<String, String>,
+    asked: &Asked,
+) -> Result<String, PageError> {
+    if uri.query().is_some() {
+        return Err(PageError::Fallback(
+            "more typeahead browse results than a page",
+        ));
+    }
+    // `nonempty($request->getStr('raw'), $query)`.
+    let raw = parameters
+        .get("raw")
+        .filter(|raw| !raw.is_empty() && *raw != "0")
+        .or(asked.query.as_ref());
+    let mut href = format!("{}?offset={LIMIT}&format=html", uri.path());
+    for (name, value) in [("q", asked.query.as_ref()), ("raw", raw)] {
+        let Some(value) = value else { continue };
+        if !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        {
+            return Err(PageError::Fallback(
+                "more typeahead browse results than a page",
+            ));
+        }
+        href.push_str(&format!("&{name}={value}"));
+    }
+    Ok(phutil_tag(
+        "a",
+        &Attrs::new()
+            .with("href", href.as_str())
+            .with("class", "typeahead-browse-more")
+            .with("data-sigil", "typeahead-browse-more")
+            .with("data-mustcapture", "1"),
+        Some("More Results"),
+    ))
 }
 
 /// `getRequestURI()`: the path and the query string.

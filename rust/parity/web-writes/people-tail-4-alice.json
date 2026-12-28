@@ -1,0 +1,1204 @@
+[
+ {
+  "name": "people tail 4: a workflow click on alice's datetime panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's language panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/language/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's diff panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/diff/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's display panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's editor panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/editor/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's emaildelivery panel (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/emaildelivery/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's email panel (its page)",
+  "path": "/settings/user/alice/page/email/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's emailpreferences panel (its page)",
+  "path": "/settings/user/alice/page/emailpreferences/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's multifactor panel (its page)",
+  "path": "/settings/user/alice/page/multifactor/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's ssh panel (its page)",
+  "path": "/settings/user/alice/page/ssh/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's activity panel (its page)",
+  "path": "/settings/user/alice/page/activity/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's apitokens panel (its page)",
+  "path": "/settings/user/alice/page/apitokens/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's sessions panel (its page)",
+  "path": "/settings/user/alice/page/sessions/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on alice's tokens panel (its page)",
+  "path": "/settings/user/alice/page/tokens/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on the first panel",
+  "path": "/settings/user/alice/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click without the CSRF token (PHP checks none)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on a panel with a parameter (left to PHP)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "x": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on the password panel (left to PHP)",
+  "path": "/settings/user/alice/page/password/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: a workflow click on the search page (left to PHP)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the bogus panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/bogus/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a workflow click on the bogus panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/bogus/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the notifications panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/notifications/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a workflow click on the notifications panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/notifications/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the conpherence panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/conpherence/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a workflow click on the conpherence panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/conpherence/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the vcspassword panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/vcspassword/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a workflow click on the vcspassword panel key (PHP's 404)",
+  "path": "/settings/user/alice/page/vcspassword/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: another user's unknown panel key (PHP's 403 first)",
+  "path": "/settings/user/admin/page/bogus/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: the external accounts panel (left to PHP)",
+  "path": "/settings/user/alice/page/external/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: the settings list's query (her own settings)",
+  "path": "/settings/query/all/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: the settings list's advanced search (her own settings)",
+  "path": "/settings/query/advanced/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a search posted to the settings list (her own settings)",
+  "path": "/settings/query/advanced/",
+  "fields": {
+   "order": "newest"
+  }
+ },
+ {
+  "name": "people tail 4: the global defaults (the policy exception)",
+  "path": "/settings/builtin/global/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a panel of the global defaults (the policy exception)",
+  "path": "/settings/builtin/global/page/datetime/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: a workflow click on the global defaults (the policy exception's dialog)",
+  "path": "/settings/builtin/global/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the invites' list (PHP's 403)",
+  "path": "/people/invite/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: the invites' query (PHP's 403)",
+  "path": "/people/invite/query/all/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 4: the browse dialog of PeopleUserFunction (more than a page: left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'android'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "android",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleUserFunction for 'zy'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse dialog of PeopleOwner (more than a page: left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'android'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "android",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleOwner for 'zy'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse dialog of Viewer",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'a'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'an'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'no'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'vi'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'android'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "android",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Viewer for 'zy'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse dialog of PeopleAnyOwner",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'android'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "android",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleAnyOwner for 'zy'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse dialog of PeopleNoOwner",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'android'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "android",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of PeopleNoOwner for 'zy'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "zy",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse dialog of Owner with an excluded owner",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html",
+   "exclude": "anyone()"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: selecting anyone() in the Owner dialog",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":\"an\",\"phid\":\"anyone()\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: selecting viewer() in the Viewer dialog",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":null,\"phid\":\"viewer()\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: selecting none() in the NoOwner dialog",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":null,\"phid\":\"none()\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: selecting members() of android-reviewers in the users' dialog",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":\"android\",\"phid\":\"members(PHID-PROJ-67txcc5w3pupns63vcc6)\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Owner for a function (left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "members(",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the browse results of Owner past the first page (left to PHP)",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "",
+   "offset": "100",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for ''",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'a'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'an'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "an",
+   "raw": "an",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'no'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "no",
+   "raw": "no",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'none'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "none",
+   "raw": "none",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'x'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "x",
+   "raw": "x",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleAnyOwner typeahead for 'Any Owner'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "Any Owner",
+   "raw": "Any Owner",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for ''",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'a'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'an'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "an",
+   "raw": "an",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'no'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "no",
+   "raw": "no",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'none'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "none",
+   "raw": "none",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'x'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "x",
+   "raw": "x",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "people tail 4: the PeopleNoOwner typeahead for 'Any Owner'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "method": "GET",
+  "fields": {
+   "q": "Any Owner",
+   "raw": "Any Owner",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ }
+]

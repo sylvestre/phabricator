@@ -964,6 +964,9 @@ async fn browse() {
         .await
         .unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    let text = answer["payload"]["markup"].as_str().unwrap();
     assert!(
         text.contains(
             "<div class=\"result-name\">Members: Beta Alpha</div><div class=\"result-type\">"
@@ -991,4 +994,81 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+/// More than a page of browse results: the first hundred, then PHP's
+/// "More Results" link to the next offset with the query and the raw query
+/// appended; queries `PhutilURI` would encode, and requests with a query
+/// string, are PHP's.
+#[tokio::test]
+async fn browse_more_results() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let users: Vec<String> = (100..205)
+        .map(|id| {
+            format!("({id}, 'PHID-USER-zz{id}', 'zz{id}', '', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)")
+        })
+        .collect();
+    let tokens: Vec<String> = (100..205).map(|id| format!("('zz{id}', {id})")).collect();
+    let version = hash::digest_for_index(br#"a:3:{i:0;s:17:"http://phab.test/";i:1;N;i:2;N;}"#);
+    let caches: Vec<String> = (100..205)
+        .map(|id| format!("zz{id}"))
+        .chain(["alice", "albert", "alfred", "bob"].map(str::to_owned))
+        .map(|name| {
+            format!(
+                "('PHID-USER-{name}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+                 '{version},http://phab.test/file/data/zz/profile.png', 'user.profile')"
+            )
+        })
+        .collect();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_nametoken (token, userID) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES {}",
+            users.join(", "),
+            tokens.join(", "),
+            caches.join(", ")
+        ))
+        .await;
+    let payload = browse_payload(&test_db, "q=zz&format=html&__ajax__=true&__metablock__=1").await;
+    let markup = payload["markup"].as_str().unwrap();
+    assert_eq!(markup.matches("typeahead-browse-item grouped").count(), 100);
+    assert!(
+        markup.ends_with(
+            "</div><a href=\"/typeahead/browse/PhabricatorPeopleDatasource/?offset=100&amp;\
+             format=html&amp;q=zz&amp;raw=zz\" class=\"typeahead-browse-more\" \
+             data-sigil=\"typeahead-browse-more\" data-mustcapture=\"1\">More Results</a>"
+        ),
+        "{markup}"
+    );
+    // The dialog: no query, no raw query.
+    let payload = browse_payload(&test_db, "__ajax__=true&__metablock__=1&__wflow__=true").await;
+    let dialog = payload["dialog"].as_str().unwrap();
+    assert!(
+        dialog.contains(
+            "<a href=\"/typeahead/browse/PhabricatorPeopleDatasource/?offset=100&amp;\
+             format=html\" class=\"typeahead-browse-more\""
+        ),
+        "{dialog}"
+    );
+    assert_eq!(
+        browse_fallback(
+            &test_db,
+            &format!("{BROWSE}?format=html"),
+            "q=zz&__ajax__=true"
+        )
+        .await,
+        "more typeahead browse results than a page"
+    );
+    assert_eq!(
+        browse_fallback(&test_db, BROWSE, "q=zz%20&format=html&__ajax__=true").await,
+        "more typeahead browse results than a page"
+    );
+    test_db.drop_databases().await;
 }
