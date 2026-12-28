@@ -1208,9 +1208,10 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
     // Unsubscribing again has no effect: PHP's.
     let response = post(&test_db, "/subscriptions/delete/PHID-FILE-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "edits without effect");
-    // Muting a file is PHP's: its editor throws.
+    // Muting a file: PHP's file editor throws, which the modern style
+    // leaves to PHP (`tests/styles.rs` draws it in PHP's).
     let response = post(&test_db, "/subscriptions/mute/PHID-FILE-1/", DAVE, &form).await;
-    assert_eq!(fallback_reason(&response), "muting files, which PHP fails");
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
     // F2 is visible to no one but Alice.
     let response = post(&test_db, "/subscriptions/add/PHID-FILE-2/", DAVE, &form).await;
     assert_eq!(

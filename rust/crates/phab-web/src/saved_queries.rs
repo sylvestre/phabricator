@@ -839,6 +839,29 @@ fn str_list(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// `GET /search/order/<engine>/`, which the saved query pages only name
+/// for their sortable list's posts: `validateCSRF()` raises PHP's exception
+/// (`AphrontMalformedRequestException`) on a load without a token, before
+/// the engine is checked; logged-out visitors get the login page first
+/// (`shouldRequireLogin()`). A load with a valid token, which would save
+/// the order, is PHP's.
+pub(crate) async fn order_page<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer
+        .require_application(state, crate::system::search::APPLICATION)
+        .await?;
+    let request = LoginRequest::new(Method::GET, uri, headers, &Bytes::new());
+    if crate::workflow::has_valid_csrf(state, &viewer, &request)? {
+        return Err(PageError::Fallback("orders which aren't posts"));
+    }
+    Err(PageError::InvalidCsrf(Some(Box::new(pages::controller()))))
+}
+
 /// `POST /search/order/<engine>/`: saves the order of every query of the
 /// engine, the posted keys first, then the others as they were; each row
 /// saved again (with every column and a new `dateModified`), the builtin
@@ -966,7 +989,10 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/search/delete/key/{key}/{engine}/",
             routing::get(delete_builtin::<S>).post(delete_builtin::<S>),
         )
-        .route("/search/order/{engine}/", routing::post(order::<S>))
+        .route(
+            "/search/order/{engine}/",
+            routing::get(order_page::<S>).post(order::<S>),
+        )
 }
 
 #[cfg(test)]

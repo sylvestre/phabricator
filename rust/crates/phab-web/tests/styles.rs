@@ -11677,6 +11677,115 @@ async fn invalid_csrf_tokens_get_php_exception_and_write_nothing() {
     test_db.drop_databases().await;
 }
 
+/// What a file's edit could write: edges, transactions, its row.
+async fn file_writes(test_db: &TestDatabase) -> (i64, i64, Vec<String>) {
+    (
+        row_count(test_db, "file.edge").await,
+        row_count(test_db, "file.file_transaction").await,
+        rows(
+            test_db,
+            "SELECT CONCAT(dateModified) AS line FROM `{ns}_file`.file",
+        )
+        .await,
+    )
+}
+
+/// Muting a file: `PhabricatorFileEditor` refuses the edge transaction
+/// (`validateEditParameters()`, before it writes), and PHP shows the
+/// structure exception; and the order page of a search engine, loaded
+/// rather than posted: the missing token's exception, in Search's crumbs.
+#[tokio::test]
+async fn file_mutes_and_order_page_loads_get_php_exceptions() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) VALUES \
+             (1, 'PHID-FILE-mute', 'one.txt', 'text/plain', 1, 'blob', 'raw', '1', 1, 1, \
+               NULL, 'keymutexxxxxxxxxxxxx', '{}', 'k', 'users', 0, 0, NULL, 1)",
+        )
+        .await;
+    let before = file_writes(&test_db).await;
+    let token = alice_csrf_token(&test_db).await;
+    let path = "/subscriptions/mute/PHID-FILE-mute/";
+    let message = "Attempting to apply a transaction (of class \
+                   &quot;PhabricatorFileTransaction&quot;, with type &quot;core:edge&quot;) \
+                   which has not been constructed correctly: Transaction has type \
+                   &quot;core:edge&quot;, but that transaction type is not supported by this \
+                   editor (PhabricatorFileEditor).";
+
+    // The dialog's form, posted as a page.
+    let form = [("__form__", "1"), ("__csrf__", token.as_str())];
+    let response = post(&test_db, path, &form, None).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception \
+         (&quot;PhabricatorApplicationTransactionStructureException&quot;)</title>",
+        &format!("<div class=\"exception-message\">{message}</div>"),
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+
+    // From the file's page: the exception's dialog, with "Close".
+    let workflow = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let response = post(&test_db, path, &workflow, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = ajax_dialog(response).await;
+    for expected in [
+        "aphront-dialog-view aphront-exception-dialog aphront-dialog-view-standalone",
+        "Unhandled Exception (&quot;PhabricatorApplicationTransactionStructureException&quot;)",
+        message,
+        r#"data-sigil="jx-workflow-button" data-meta="1_0">Close</a>"#,
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+
+    // A forged token: never the editor's exception (the token's, which
+    // PHP draws).
+    let forged = [("__form__", "1"), ("__csrf__", "B@forged")];
+    let response = post(&test_db, path, &forged, None).await;
+    assert_ne!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!text(response).await.contains("StructureException"));
+    assert_eq!(file_writes(&test_db).await, before);
+
+    // The order page, loaded.
+    let response = get(
+        &test_db,
+        "/search/order/DifferentialRevisionSearchEngine/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception (&quot;AphrontMalformedRequestException&quot;)</title>",
+        r#"<a href="/search/" class="phui-crumb-view phui-crumb-has-icon">"#,
+        "You may need to clear your cookies.\nThis was a Web request.\nThis request had no \
+         CSRF token.</div>",
+    ] {
+        assert!(page.contains(expected), "{expected}\n{page}");
+    }
+    assert!(
+        rows(
+            &test_db,
+            "SELECT CONCAT(id) AS line FROM `{ns}_search`.search_namedquery"
+        )
+        .await
+        .is_empty()
+    );
+    test_db.drop_databases().await;
+}
+
 /// The form of forms (`PhabricatorEditEngineConfigurationEditEngine`),
 /// with the error PHP shows on it.
 #[tokio::test]
