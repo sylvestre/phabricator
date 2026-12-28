@@ -433,6 +433,42 @@ async fn builtin_queries_are_disabled_by_key() {
 }
 
 #[tokio::test]
+async fn loading_the_order_page_is_phps_csrf_exception() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let before = rows(
+        &test_db,
+        "SELECT CONCAT(id, ' ', queryKey) FROM `{ns}_search`.search_namedquery",
+    )
+    .await;
+    // Not a post, so no token: `AphrontMalformedRequestException`, which
+    // the error pages draw with the service's state (`tests/styles.rs`).
+    for engine in [ENGINE, "NoSuchSearchEngine"] {
+        let request = Request::get(format!("/search/order/{engine}/"))
+            .header(header::COOKIE, "phsid=alice-token; phab_ui=rust")
+            .body(Body::empty())
+            .unwrap();
+        let response = send_phabricator_style(&test_db, request).await;
+        assert_eq!(fallback(&response), Some("invalid CSRF tokens"));
+    }
+    // A visitor, the login page.
+    let request = Request::get(format!("/search/order/{ENGINE}/"))
+        .body(Body::empty())
+        .unwrap();
+    let response = send_phabricator_style(&test_db, request).await;
+    assert_ne!(fallback(&response), Some("invalid CSRF tokens"));
+    // Nothing is saved.
+    let after = rows(
+        &test_db,
+        "SELECT CONCAT(id, ' ', queryKey) FROM `{ns}_search`.search_namedquery",
+    )
+    .await;
+    assert_eq!(after, before);
+    test_db.drop_databases().await;
+}
+
+#[tokio::test]
 async fn queries_are_ordered() {
     let Some(test_db) = setup().await else {
         return;

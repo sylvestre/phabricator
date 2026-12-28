@@ -1208,9 +1208,10 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
     // Unsubscribing again has no effect: PHP's.
     let response = post(&test_db, "/subscriptions/delete/PHID-FILE-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "edits without effect");
-    // Muting a file is PHP's: its editor throws.
+    // Muting a file: PHP's file editor throws, which the modern style
+    // leaves to PHP (`tests/styles.rs` draws it in PHP's).
     let response = post(&test_db, "/subscriptions/mute/PHID-FILE-1/", DAVE, &form).await;
-    assert_eq!(fallback_reason(&response), "muting files, which PHP fails");
+    assert_eq!(fallback_reason(&response), "PHP's unhandled exceptions");
     // F2 is visible to no one but Alice.
     let response = post(&test_db, "/subscriptions/add/PHID-FILE-2/", DAVE, &form).await;
     assert_eq!(
@@ -1332,6 +1333,61 @@ async fn the_custom_policy_dialog_saves_a_policy() {
     // Starting from that policy, for the type.
     let dialog = get(&test_db, &format!("/policy/edit/type/DREV/{phid}/"), DAVE).await;
     assert!(dialog.contains("PHID-USER-bob"));
+}
+
+/// The custom policy dialog of an existing user (users are public: the
+/// object query finds them all): the dialog of the type, the users'
+/// rules; PHP's 404 for a user who doesn't exist.
+#[tokio::test]
+async fn users_have_the_custom_policy_dialog_of_their_type() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let of_object = get(
+        &test_db,
+        "/policy/edit/object/PHID-USER-bob/?capability=edit",
+        DAVE,
+    )
+    .await;
+    let of_type = get(&test_db, "/policy/edit/type/USER/?capability=edit", DAVE).await;
+    assert!(
+        of_object.contains("Custom &#34;Can Edit&#34; Policy")
+            || of_object.contains("Custom &quot;Can Edit&quot; Policy"),
+        "{of_object}"
+    );
+    assert!(!of_object.contains("PhabricatorDifferentialReviewersPolicyRule"));
+    // The rules of the users' type.
+    let rules = |page: &str| {
+        let mut found: Vec<String> = page
+            .split(['<', '>'])
+            .filter(|word| word.starts_with("Phabricator") && word.ends_with("PolicyRule"))
+            .map(str::to_owned)
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    assert!(!rules(&of_object).is_empty(), "{of_object}");
+    assert_eq!(rules(&of_object), rules(&of_type));
+    let config = config();
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let response = phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
+        .with_state(state)
+        .oneshot(
+            Request::get("/policy/edit/object/PHID-USER-nobody/")
+                .header(header::COOKIE, DAVE)
+                .header(header::HOST, "phabricator.test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

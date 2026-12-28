@@ -71,9 +71,18 @@ fn visible_logs<'a>(
 /// Whether the request's viewer can see Harbormaster
 /// (`isClassInstalledForViewer()`).
 async fn can_see_harbormaster(request: &ApiRequest<'_>) -> Result<bool, MethodError> {
+    can_see_application(request, APPLICATION.class).await
+}
+
+/// Whether the request's viewer can see the application `class`
+/// (`isClassInstalledForViewer()`).
+pub(crate) async fn can_see_application(
+    request: &ApiRequest<'_>,
+    class: &str,
+) -> Result<bool, MethodError> {
     let context = request.context;
     let subject = phab_policy::ApplicationPolicies::from_config(&context.config)
-        .subject(APPLICATION.class, context.config.allow_public());
+        .subject(class, context.config.allow_public());
     let facts = phab_policy::loader::load_facts(
         &context.database,
         &context.config,
@@ -85,7 +94,7 @@ async fn can_see_harbormaster(request: &ApiRequest<'_>) -> Result<bool, MethodEr
     .await?;
     Ok(phab_policy::filter::can_see_application(
         &request.viewer,
-        APPLICATION.class,
+        class,
         &facts,
     )?)
 }

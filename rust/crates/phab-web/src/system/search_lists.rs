@@ -137,6 +137,28 @@ fn big_info(
     )
 }
 
+/// `PhabricatorSpacesController::buildApplicationCrumbs()`: "Create
+/// Space", a workflow (the capability's dialog) for those who can't.
+async fn space_create_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<CrumbAction, PageError> {
+    let can_create = crate::favorites::has_application_capability(
+        state,
+        &viewer.user.viewer(),
+        super::spaces::APPLICATION,
+        ("spaces.create", "admin"),
+    )
+    .await?;
+    Ok(CrumbAction {
+        name: "Create Space".to_owned(),
+        href: "/spaces/create/".to_owned(),
+        icon: Some("fa-plus-square".to_owned()),
+        workflow: !can_create,
+        disabled: !can_create,
+    })
+}
+
 /// `/spaces/` (`key` is `None`) or `/spaces/query/<key>/` in the
 /// Phabricator style, when the viewer sees no space: the new user view on
 /// the default page, an empty list otherwise.
@@ -152,6 +174,16 @@ pub(crate) async fn spaces<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &SPACE_ENGINE,
+            (query, vec![space_create_action(state, viewer).await?]),
+        )
+        .await;
+    }
     let default_page = key.is_none();
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
@@ -204,13 +236,6 @@ pub(crate) async fn spaces<S: WebState>(
             ..ObjectItem::default()
         })
         .collect();
-    let can_create = crate::favorites::has_application_capability(
-        state,
-        &viewer.user.viewer(),
-        super::spaces::APPLICATION,
-        ("spaces.create", "admin"),
-    )
-    .await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
     let active = if key == "active" { "true" } else { "" };
@@ -231,14 +256,7 @@ pub(crate) async fn spaces<S: WebState>(
             order(),
             submit(),
         ],
-        // `PhabricatorSpacesController::buildApplicationCrumbs()`.
-        crumb_actions: vec![CrumbAction {
-            name: "Create Space".to_owned(),
-            href: "/spaces/create/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: !can_create,
-            disabled: !can_create,
-        }],
+        crumb_actions: vec![space_create_action(state, viewer).await?],
         result_actions: Vec::new(),
         table: false,
         new_user,
@@ -289,6 +307,10 @@ pub(crate) async fn bulk_jobs<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(state, viewer, headers, &BULK_ENGINE, (query, Vec::new()))
+            .await;
+    }
     let (key, title) = BULK_ENGINE.check(state, viewer, key, query).await?;
     let database = state.database();
     let author = if key == "authored" {

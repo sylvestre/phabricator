@@ -22,8 +22,8 @@ use phab_policy::{Capability, ObjectKind, POLICY_USER, PolicySubject};
 use crate::storage::{self, Build, Buildable, Object, Plan, Policies, Step, Target};
 
 /// `PhabricatorObjectQuery` on the objects buildables build: the diffs
-/// and commits of `phids` the viewer can see, with their policies. Other
-/// objects are left to PHP.
+/// and commits of `phids` the viewer can see, in applications the viewer
+/// can use, with their policies. Other objects are left to PHP.
 pub(crate) async fn buildable_objects(
     request: &ApiRequest<'_>,
     phids: &[Phid],
@@ -41,6 +41,18 @@ pub(crate) async fn buildable_objects(
     diffs.dedup();
     commits.sort();
     commits.dedup();
+    // `PhabricatorPHIDType::loadObjects()` finds nothing in an application
+    // the viewer can't use (`canViewerUseQueryApplication()`).
+    if !diffs.is_empty()
+        && !crate::can_see_application(request, phab_policy::application::DIFFERENTIAL).await?
+    {
+        diffs.clear();
+    }
+    if !commits.is_empty()
+        && !crate::can_see_application(request, "PhabricatorDiffusionApplication").await?
+    {
+        commits.clear();
+    }
     let context = request.context;
     let database = &context.database;
     let mut objects = HashMap::new();

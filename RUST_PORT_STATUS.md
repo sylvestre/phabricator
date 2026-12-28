@@ -9784,3 +9784,27 @@ rust/FALLBACK_AUDIT.md has the table ("Dashboards, panels, portals and menus, se
   `rust/scripts/seed-dashboards-tail-2.php`; `fallback-sweep.py --dashboards` follows the pages'
   links and marks what nginx sends to PHP.
 - **Checks**: (branch release build 0fe9cafe7d; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab65 and fab66: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2914 / 132 / 0 (3046: the tag's 3037 as at the tag, and `dashboards-tail-2.json`'s 9: 7 same, 2 left to PHP), verdicts == scenarios. Page-compare on a fresh private copy (one copy alive at a time): alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, dashboards-tail-2 9 / 0 / 0 as alice and as admin, then after `seed-wide-dashboards.php` dashboards 202 / 6 / 0 as alice and 206 / 2 / 0 as admin (as at the tag); on a fresh public copy (session `none`, after `seed-public-install.sh` and a restart of PHP): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), logged-out-8-anonymous 34 / 4 / 0, then after `seed-wide-dashboards.php` and `seed-dashboards-tail-2.php` dashboards-tail-2-anonymous 195 / 0 / 0 (the first pass right after the seeds had `/W1` DIFFERENT by a Javelin metadata counter, `0_16` against `0_18`, which a rerun of the page and of the whole list did not reproduce) and `web-writes-public/dashboards-tail-2-anonymous.json` 91 same / 1 left to PHP / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2306 passed / 0 failed (2299 at the tag), nginx routing 521 ok / 0 non-ok (517 at the tag, and the 4 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean. Two earlier parity runs lost their copies' databases under memory pressure (MySQL's clean shutdown, exit 0, not OOM-killed: the host's earlyoom) and were thrown away.
+
+## 2026-12-28 (search, flags, subscriptions and policies, fourth pass)
+
+Branch `wip/search-tail-4`, from `rust-port` 285c59e4ec (`fabrique-20261228.1`);
+rust/FALLBACK_AUDIT.md has the tables ("Search, flags, subscriptions and policies, fourth pass").
+
+- **Ported**: policy dialogs of users, build plans and buildables (pages and workflow dialogs, users
+  and visitors; nginx routes them), the custom policy dialog of an existing user; the Saved Queries
+  pages (`query/edit/`) of fourteen list engines; commit hash jumps of the search box (the one
+  visible commit a hash names); PHP's structure exception for muting files and its CSRF exception
+  on loads of `/search/order/`; visitors' "Login Required" for subscriptions and mutes of commits
+  and build plans. `fallback-sweep.py --search-forms` (advanced, builtin and Saved Queries pages of
+  37 engines and their datasources).
+- **Census** (fresh copies, same steps): `--search-actions` users 12,550 → 428 of 73,935, visitors
+  240 → 0 of 31,374; `--search-forms` users 467 → 259 of 1,447, visitors 234 → 160 of 688;
+  `--system` users 233 → 217, visitors 148 → 140; default and `--search` unchanged.
+- **Left to PHP**: Harbormaster's, search document types' and user log types' datasources; the
+  advanced searches of the other engines; the Saved Queries pages of the Conduit log and webhooks;
+  users' subscriptions, mutes and custom policies of commits and build plans; edits without effect;
+  `r <name>` jumps; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/web-writes/search-tail-4-alice.json` (13) and
+  `parity/web-writes-public/search-tail-4-anonymous.json` (5), all same; page-compare lists
+  `search-tail-4` and `search-tail-4-anonymous`; nginx routing checks (524 ok).
+- **Checks**: (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.

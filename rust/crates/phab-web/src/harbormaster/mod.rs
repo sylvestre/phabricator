@@ -22,7 +22,7 @@ mod lists;
 mod log;
 mod log_render;
 pub(crate) mod phabricator;
-mod plan;
+pub(crate) mod plan;
 mod results;
 pub(crate) mod revision;
 pub(crate) mod status;

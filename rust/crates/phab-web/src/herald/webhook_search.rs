@@ -92,6 +92,22 @@ fn controls(key: &str) -> Vec<Control> {
 
 /// `/herald/webhook/` (`key` is `None`) or `/herald/webhook/query/<key>/`
 /// in the Phabricator style.
+/// The webhooks' crumb action ("Create Webhook").
+async fn create_webhook_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<crate::phui::views::CrumbAction, PageError> {
+    search_page::CreateForm {
+        engine: "herald.webhook",
+        application: super::APPLICATION,
+        capability: ("herald.webhooks", "admin"),
+        name: "Create Webhook",
+        edit_uri: "/herald/webhook/edit/",
+    }
+    .crumb_action(state, viewer)
+    .await
+}
+
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -101,15 +117,7 @@ pub(crate) async fn render<S: WebState>(
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
-    let create = search_page::CreateForm {
-        engine: "herald.webhook",
-        application: super::APPLICATION,
-        capability: ("herald.webhooks", "admin"),
-        name: "Create Webhook",
-        edit_uri: "/herald/webhook/edit/",
-    }
-    .crumb_action(state, viewer)
-    .await?;
+    let create = create_webhook_action(state, viewer).await?;
     let (items, has_more) = items(state, viewer, key, PAGE_SIZE).await?;
     if has_more {
         return Err(PageError::Fallback("more than a page of webhooks"));

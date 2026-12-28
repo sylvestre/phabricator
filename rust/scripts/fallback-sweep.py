@@ -156,6 +156,15 @@ each repository, every project and a few rules (both steps: the object,
 then its event; the dry runs write transcripts) and, as admin, every
 global rule's edit form posted unchanged (writes: a copy only).
 
+`--search-forms` asks instead what the search engines' own pages ask
+(`ask_search_forms()`): the advanced search form, every builtin query and
+the "Saved Queries" page of each engine an installed application has
+(`SEARCH_ENGINES`, as PHP's engines list them on the dump), and the order
+page of each, then the typeahead sources of the tokenizers those pages
+draw (each source with a few prefixes, weighted by the pages drawing it)
+and the hovercards, policy and subscriber links of their results. Only
+GET requests.
+
 `--cold-caches` first deletes, on the copy, the caches PHP fills as it
 draws pages and which Rust reads: the line maps of inline comments
 (`diffadjust.v1`), the contexts of inline comments (`phabricator:inline`)
@@ -2312,9 +2321,10 @@ def nginx_locations():
     for name in ("rust-web.conf", "rust-routes.conf"):
         with open(os.path.join(folder, name)) as conf:
             for line in conf:
-                found = re.match(r"\s*location\s+(=|~\*?)\s+(\S+)\s*\{", line)
+                # Regexes with a repetition count are quoted (`"^/x{3}$"`).
+                found = re.match(r'\s*location\s+(=|~\*?)\s+("[^"]+"|\S+)\s*\{', line)
                 if found:
-                    patterns.append((found.group(1), found.group(2)))
+                    patterns.append((found.group(1), found.group(2).strip('"')))
     return patterns
 
 
@@ -4221,6 +4231,100 @@ def action_requests(path):
     return [("dialog", {"__wflow__": "true"}), ("page", None)]
 
 
+# The search engines of the applications installed on the dump, with their
+# base URI and builtin query keys as PHP lists them for the omnipotent
+# viewer (`getQueryBaseURI()`, `getBuiltinQueryNames()`; viewers' own
+# builtins, like "authored", are the lists' of the default census).
+SEARCH_ENGINES = [
+    ("DifferentialRevisionSearchEngine", "/differential/", ["all"]),
+    ("DifferentialDiffSearchEngine", "/differential/diff/", ["all"]),
+    ("DiffusionRepositoryIdentitySearchEngine", "/diffusion/identity/", ["all"]),
+    ("DiffusionSyncLogSearchEngine", "/diffusion/synclog/", ["all"]),
+    ("HarbormasterArtifactSearchEngine", "/harbormaster/artifact/", ["all"]),
+    ("HarbormasterBuildLogSearchEngine", "/harbormaster/log/", ["all"]),
+    ("HarbormasterBuildPlanSearchEngine", "/harbormaster/plan/", ["active", "all"]),
+    ("HarbormasterBuildSearchEngine", "/harbormaster/build/",
+     ["initiated", "all", "waiting", "active", "completed"]),
+    ("HarbormasterBuildStepSearchEngine", "/harbormaster/step/", ["all"]),
+    ("HarbormasterBuildTargetSearchEngine", "/harbormaster/target/", ["all"]),
+    ("HarbormasterBuildableSearchEngine", "/harbormaster/", ["all"]),
+    ("HeraldRuleSearchEngine", "/herald/", ["active", "all"]),
+    ("HeraldTranscriptSearchEngine", "/herald/transcript/", ["all"]),
+    ("HeraldWebhookSearchEngine", "/herald/webhook/", ["active", "all"]),
+    ("PhabricatorAppSearchEngine", "/applications/", ["launcher", "all"]),
+    ("PhabricatorCommitSearchEngine", "/diffusion/commit/", ["all"]),
+    ("PhabricatorConduitLogSearchEngine", "/conduit/log/", ["all", "deprecated"]),
+    ("PhabricatorConduitSearchEngine", "/conduit/", ["modern", "all"]),
+    ("PhabricatorDashboardPanelSearchEngine", "/dashboard/panel/", ["active", "all"]),
+    ("PhabricatorDashboardPortalSearchEngine", "/portal/", ["all"]),
+    ("PhabricatorDashboardSearchEngine", "/dashboard/", ["open", "all"]),
+    ("PhabricatorEditEngineConfigurationSearchEngine",
+     "/transactions/editengine/differential.revision/", ["all", "create", "modify"]),
+    ("PhabricatorEditEngineSearchEngine", "/transactions/editengine/", ["all"]),
+    ("PhabricatorFeedSearchEngine", "/feed/", ["all"]),
+    ("PhabricatorFeedTransactionSearchEngine", "/feed/transactions/", ["all"]),
+    ("PhabricatorFileSearchEngine", "/file/", ["all"]),
+    ("PhabricatorFlagSearchEngine", "/flag/", ["all"]),
+    ("PhabricatorMetaMTAMailSearchEngine", "/mail/", ["inbox", "outbox"]),
+    ("PhabricatorNotificationSearchEngine", "/notification/", ["all", "unread"]),
+    ("PhabricatorPeopleLogSearchEngine", "/people/logs/", ["all"]),
+    ("PhabricatorPeopleSearchEngine", "/people/", ["active", "all"]),
+    ("PhabricatorProjectSearchEngine", "/project/", ["active", "all"]),
+    ("PhabricatorRepositorySearchEngine", "/diffusion/", ["active", "all"]),
+    ("PhabricatorSearchApplicationSearchEngine", "/search/", ["all", "open"]),
+    ("PhabricatorSpacesNamespaceSearchEngine", "/spaces/", ["active", "all"]),
+    ("PhabricatorUserPreferencesSearchEngine", "/settings/", ["all"]),
+    ("PhabricatorWorkerBulkJobSearchEngine", "/daemon/bulk/", ["all"]),
+]
+
+
+def ask_search_forms(viewers, minted, jobs):
+    """Asks `SEARCH_ENGINES`' pages of every viewer (the advanced search,
+    the builtin queries, the Saved Queries page, the order page), then
+    what those pages reference as that viewer (`referenced_requests()`:
+    tokenizers' sources, hovercards, policy and subscriber links); returns
+    `(viewer, kind, url, status, reason, pages)` rows, `pages` 1 for the
+    engines' pages and the number of pages referencing the others."""
+    listed = []
+    for engine, base, builtins in SEARCH_ENGINES:
+        listed.append(("search form", f"{base}query/advanced/"))
+        listed += [("search builtin query", f"{base}query/{key}/") for key in builtins]
+        listed.append(("saved queries page", f"{base}query/edit/"))
+        listed.append(("search order page", f"/search/order/{engine}/"))
+    urls = [url for _, url in listed]
+    tokens = {viewer: csrf_token(minted[viewer]) if viewer not in ("anonymous", "nobody")
+              else "" for viewer in viewers}
+    asks, shown = [], []
+    for viewer in viewers:
+        found = page_references(urls, minted[viewer], jobs)
+        referenced = referenced_requests(found)
+        print(f"{viewer}: {len(urls)} pages, {len(found)} references", file=sys.stderr)
+        for kind, url in listed:
+            asks.append((url, minted[viewer]))
+            shown.append((viewer, kind, url, 1))
+        for kind, path, data, weight in referenced:
+            if data is None:
+                asks.append((path, minted[viewer]))
+                shown.append((viewer, kind, path, weight))
+                continue
+            fields = {"__wflow__": "true"} if data == "workflow" else dict(data)
+            body = {"__ajax__": "true", "__metablock__": "1", **fields,
+                    "__csrf__": tokens[viewer]}
+            asks.append((path, minted[viewer], urllib.parse.urlencode(body),
+                         tokens[viewer] or None))
+            shown.append((viewer, kind, f"POST {path}", weight))
+    print(f"{len(asks)} requests in all", file=sys.stderr)
+    answers = ask_rust(asks, jobs)
+    patterns = nginx_locations()
+    results = []
+    for (viewer, kind, url, weight), (status, reason) in zip(shown, answers):
+        path = url.removeprefix("POST ")
+        if not routed(path.split("?")[0], patterns):
+            reason = "(not routed) " + (reason or "Rust's")
+        results.append((viewer, kind, url, status, reason, weight))
+    return results
+
+
 def ask_search_actions(viewers, minted, jobs):
     """Asks, as each viewer, the action links real pages draw
     (`action_pages()`, weighted by the pages drawing each link), then the
@@ -4551,6 +4655,9 @@ def main():
                         "policy and saved query applications, and the same actions on every "
                         "subscribable and flaggable object, as browsers send them instead "
                         "(writes: a copy only)")
+    parser.add_argument("--search-forms", action="store_true",
+                        help="the search engines' advanced searches, builtin queries, Saved "
+                        "Queries and order pages, and the typeaheads they draw, instead")
     parser.add_argument("--search-corpus", metavar="USER",
                         help="print an ajax-compare.py corpus of the Ajax requests of "
                         "--search, with the pages' references as USER")
@@ -4704,6 +4811,13 @@ def main():
         urls = sorted({r[2] for r in results})
     elif args.search_actions:
         weighted = ask_search_actions(viewers, minted, args.jobs)
+        if args.only:
+            weighted = [r for r in weighted if re.search(args.only, r[2])]
+        print_referenced(weighted)
+        results = [r[:5] for r in weighted]
+        urls = sorted({r[2] for r in results})
+    elif args.search_forms:
+        weighted = ask_search_forms(viewers, minted, args.jobs)
         if args.only:
             weighted = [r for r in weighted if re.search(args.only, r[2])]
         print_referenced(weighted)

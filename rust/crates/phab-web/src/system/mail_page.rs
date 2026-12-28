@@ -287,6 +287,10 @@ pub(crate) async fn render_list<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
+            .await;
+    }
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }

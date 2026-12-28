@@ -7,8 +7,8 @@
 //! through theirs ([`crate::web_edit::subscription`], [`crate::mute`]).
 //!
 //! The object is the one `PhabricatorObjectQuery` loads for the viewer.
-//! Muting a file posts what PHP's file editor refuses (an exception): its
-//! dialog is Rust's, its post PHP's. Left to PHP (`421`, before writing):
+//! Muting a file posts what PHP's file editor refuses: its post gets PHP's
+//! exception, before anything is written. Left to PHP (`421`, before writing):
 //! objects the viewer can't see or
 //! whose application they can't use (PHP's policy exception or its "Bad
 //! Object" dialog), deleted files, object rules, subscriptions and mutes
@@ -142,6 +142,22 @@ pub(crate) async fn is_muted<S: WebState>(
     Ok(!found.is_empty())
 }
 
+/// The exception `PhabricatorFileEditor` raises for the `core:edge`
+/// transaction of the mute dialog's post
+/// (`PhabricatorApplicationTransactionStructureException`, from
+/// `validateEditParameters()`, in the transaction it then kills: nothing
+/// is written), as the mute controller lets it through.
+fn file_mute_exception() -> PageError {
+    crate::error_pages::Unhandled::raised(
+        "PhabricatorApplicationTransactionStructureException",
+        "Attempting to apply a transaction (of class \"PhabricatorFileTransaction\", with \
+         type \"core:edge\") which has not been constructed correctly: Transaction has type \
+         \"core:edge\", but that transaction type is not supported by this editor \
+         (PhabricatorFileEditor).",
+        crate::subscriptions::controller(),
+    )
+}
+
 /// Writes `edit` of `followed` as the viewer, through the object's editor.
 pub(crate) async fn apply<S: WebState>(
     state: &S,
@@ -162,8 +178,9 @@ pub(crate) async fn apply<S: WebState>(
     }
     let change = match edit {
         Edit::Subscribe(subscribe) => FileChange::Subscribe(subscribe),
-        // `PhabricatorFileEditor` has no `core:edge`: PHP throws.
-        Edit::Mute(_) => return Err(PageError::Fallback("muting files, which PHP fails")),
+        // `PhabricatorFileEditor` has no `core:edge`: PHP throws in
+        // `validateEditParameters()`, before anything is written.
+        Edit::Mute(_) => return Err(file_mute_exception()),
     };
     let database = state.database();
     let plan = file_editor::plan(

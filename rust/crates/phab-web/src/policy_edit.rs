@@ -13,7 +13,7 @@
 //! JSON.
 //!
 //! Ported: policies for revisions and projects (an existing object the
-//! viewer sees, or the type), users (the type), with the rules Mozilla
+//! viewer sees, or the type), users (an existing one, or the type), with the rules Mozilla
 //! uses ([`create::rule_classes()`]), and repositories (the type). The
 //! project selection (`select:project`) saves the project as the viewer's
 //! favorite and answers its entry. Left to PHP (`421`, before writing):
@@ -80,24 +80,42 @@ async fn object_type<S: WebState>(
             if phid.phid_type() == PhidType::PROJECT {
                 return project_type(state, viewer, &phid).await;
             }
-            if phid.phid_type() != PhidType::REVISION {
-                return Err(PageError::Fallback("policies of other objects"));
+            if phid.phid_type() == PhidType::USER {
+                // Users are public: the object query finds every user,
+                // when the viewer can use People (PHP's 404 otherwise, as
+                // for users which don't exist).
+                let found = phab_auth::user::load_users_by_phid(
+                    state.database(),
+                    std::slice::from_ref(&phid),
+                )
+                .await?;
+                if found.is_empty()
+                    || !crate::harbormaster::can_use(state, viewer, "PhabricatorPeopleApplication")
+                        .await?
+                {
+                    return Err(PageError::NotFound);
+                }
+                "USER"
+            } else {
+                if phid.phid_type() != PhidType::REVISION {
+                    return Err(PageError::Fallback("policies of other objects"));
+                }
+                let found = storage::load_revisions(state.database(), std::slice::from_ref(&phid))
+                    .await?
+                    .pop();
+                // PHP answers 404 for objects which don't exist.
+                let found = found.ok_or(PageError::NotFound)?;
+                // `executeOne()`'s policy exception for a revision the viewer
+                // can't see, raised by the revision query.
+                crate::revision::visible_or_rejected(
+                    state,
+                    viewer,
+                    found,
+                    crate::system::policy::controller,
+                )
+                .await?;
+                "DREV"
             }
-            let found = storage::load_revisions(state.database(), std::slice::from_ref(&phid))
-                .await?
-                .pop();
-            // PHP answers 404 for objects which don't exist.
-            let found = found.ok_or(PageError::NotFound)?;
-            // `executeOne()`'s policy exception for a revision the viewer
-            // can't see, raised by the revision query.
-            crate::revision::visible_or_rejected(
-                state,
-                viewer,
-                found,
-                crate::system::policy::controller,
-            )
-            .await?;
-            "DREV"
         }
         "type" | "template" => target,
         _ => return Err(PageError::NotFound),

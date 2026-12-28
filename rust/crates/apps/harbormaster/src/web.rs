@@ -186,6 +186,27 @@ pub async fn plan(request: &ApiRequest<'_>, id: i64) -> Result<Lookup<Plan>, Met
         .map_or(Lookup::Denied, Lookup::Visible))
 }
 
+/// The build plan with this PHID (`PhabricatorObjectQuery` of
+/// `HarbormasterBuildPlanQuery`), as [`plan()`].
+pub async fn plan_by_phid(
+    request: &ApiRequest<'_>,
+    phid: &Phid,
+) -> Result<Lookup<Plan>, MethodError> {
+    let rows: Vec<Plan> = storage::load_where(
+        &request.context.database,
+        "phid",
+        &[phid.as_str().to_owned()],
+    )
+    .await?;
+    if rows.is_empty() {
+        return Ok(Lookup::Missing);
+    }
+    Ok(Plan::visible(request, rows)
+        .await?
+        .pop()
+        .map_or(Lookup::Denied, Lookup::Visible))
+}
+
 /// The view policy of the plan `id`, as stored, if there is such a row:
 /// what explains a [`Lookup::Denied`] of [`plan()`] (an autoplan, which
 /// has the most open policy, is never denied).

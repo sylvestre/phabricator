@@ -745,6 +745,12 @@ async fn login_required_dialogs_of_users_only_pages() {
         "/differential/diff/create/",
         "/subscriptions/add/PHID-DREV-1/",
         "/subscriptions/mute/PHID-DREV-1/",
+        // `wip/search-tail-4`: commits and build plans, which nginx now
+        // sends to Rust for this answer (users' go back to PHP).
+        "/subscriptions/add/PHID-CMIT-1/",
+        "/subscriptions/delete/PHID-HMCP-1/",
+        "/subscriptions/mute/PHID-CMIT-1/",
+        "/subscriptions/mute/PHID-HMCP-1/",
         "/notification/panel/",
         "/notification/clear/",
         "/settings/user/alice/",
