@@ -850,6 +850,15 @@ async fn browse() {
     assert_eq!(selected["key"], "PHID-USER-bob");
     assert_eq!(selected["token"][0], "bob (Bob Alvarez)");
     assert_eq!(selected["token"][2], "PHID-USER-bob");
+    // A selection the query doesn't load: PHP's 404.
+    let response = post_to(
+        &test_db,
+        BROWSE,
+        "select=%7B%22offset%22%3Anull%2C%22q%22%3A%22zy%22%2C%22phid%22%3A%22PHID-USER-bob%22%7D\
+         &__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     // PHP's: other datasources, later pages, functions, the dialog as a
     // page.

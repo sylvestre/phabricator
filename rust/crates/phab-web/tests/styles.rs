@@ -4155,6 +4155,14 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
                 .contains("<title>403 Forbidden</title>")
         );
     }
+    let response = post(
+        &test_db,
+        "/people/invite/",
+        &[("__wflow__", "true"), ("__ajax__", "true")],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     // Administrators: their list, the global defaults' form and the
     // settings list's other queries are PHP's.
     test_db

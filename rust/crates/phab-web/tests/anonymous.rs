@@ -419,6 +419,8 @@ async fn login_required_dialogs_of_visitors() {
         "/project/watch/1/",
         "/project/members/1/add/",
         "/project/lock/1/",
+        "/people/invite/",
+        "/people/invite/query/all/",
     ] {
         let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");

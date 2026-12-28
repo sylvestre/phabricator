@@ -245,7 +245,10 @@ pub(crate) async fn browse<S: WebState>(
         let token = results
             .iter()
             .find(|item| item.phid == *phid)
-            .ok_or(PageError::Fallback("a selection outside the results"))?;
+            // Outside the page of results the selection's query loads
+            // (`viewer()` for a visitor, a user the query doesn't find):
+            // PHP's 404.
+            .ok_or(PageError::NotFound)?;
         let resources =
             crate::workflow::payload_resources(&*state, &viewer, &login_request).await?;
         return crate::workflow::payload_in(
