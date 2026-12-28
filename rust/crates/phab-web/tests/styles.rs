@@ -12646,6 +12646,44 @@ async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
         .await;
     let response = get_logged_out(&test_db, "/", None).await;
     assert_eq!(fallback_reason(&response), "configured quick-create forms");
+    // `wip/dashboards-tail-2` (second pass): a logged-in user sees a form
+    // restricted to users as the builtin form, on the home page and on the
+    // favorites a form item of theirs lists, which every page's main menu
+    // draws.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (31, 'PHID-PANL-31', 'PHID-APPS-PhabricatorFavoritesApplication', 'editengine', \
+               NULL, NULL, 'visible', '{{\"formKey\":\"differential.revision/default\"}}', 1, \
+               1, '{ALICE_PHID}')"
+        ))
+        .await;
+    for path in ["/", "/favorites/"] {
+        let response = get_logged_out_configured(&test_db, path, (Some(ALICE), false), &[]).await;
+        assert_ne!(
+            response.headers().get(FALLBACK_HEADER).cloned(),
+            Some(axum::http::HeaderValue::from_static(
+                "configured quick-create forms"
+            )),
+            "{path}"
+        );
+    }
+    let page =
+        text(get_logged_out_configured(&test_db, "/favorites/", (Some(ALICE), false), &[]).await)
+            .await;
+    assert!(page.contains("/differential/diff/create/"), "{page}");
+    // A form restricted further is PHP's for users too.
+    test_db
+        .execute(
+            "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'admin' \
+             WHERE id = 1",
+        )
+        .await;
+    let response =
+        get_logged_out_configured(&test_db, "/favorites/", (Some(ALICE), false), &[]).await;
+    assert_eq!(fallback_reason(&response), "configured quick-create forms");
     test_db
         .execute(
             "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'public' \

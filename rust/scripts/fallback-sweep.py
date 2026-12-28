@@ -489,6 +489,62 @@ def async_panels(urls, minted, viewers):
     return found
 
 
+# The links of the dashboard, panel, portal and menu applications a page
+# draws (`href="..."`, and the `"href":"..."` of dropdown menus' and
+# behaviors' data), as `--dashboards` follows them.
+DASHBOARD_LINK = re.compile(
+    r'(?:href="|"href":")((?:/dashboard/|/portal/|/home/menu/|/favorites/menu/'
+    r'|/project/[0-9]+/item/|/W[0-9]+)[^"#]*)"')
+
+
+def dashboard_links(urls, minted, viewers, jobs):
+    """The links of the dashboard applications PHP's pages of `urls` draw
+    for each viewer (`DASHBOARD_LINK`), not already in `urls`: `{viewer:
+    {(link, workflow): pages}}`, `workflow` when the link is a workflow
+    link (its tag's `data-sigil`, or its menu item's `"workflow":true`).
+    Read from PHP's pages, which are what Rust's must be."""
+    def links(job):
+        viewer, url = job
+        cookie = [] if minted[viewer] is None else ["-b", f"phsid={minted[viewer]}"]
+        done = subprocess.run(
+            ["curl", "-s", "--max-time", "120", "-x", PROXY, "-H", "X-Phab-Skip-Rust: 1",
+             *cookie, STACK + url],
+            capture_output=True, text=True, errors="replace", check=False)
+        text = done.stdout.replace("\\/", "/").replace("&quot;", '"')
+        found = set()
+        for match in DASHBOARD_LINK.finditer(text):
+            link = html.unescape(match.group(1))
+            # JSON escapes (`\u0026`) in behaviors' data.
+            link = re.sub(r"\\u([0-9a-f]{4})", lambda m: chr(int(m.group(1), 16)), link)
+            if match.group(0).startswith("href="):
+                start = text.rfind("<", 0, match.start())
+                around = text[start:text.find(">", match.end()) + 1]
+            else:
+                start = text.rfind("{", 0, match.start())
+                around = text[start:text.find("}", match.end()) + 1]
+            workflow = "workflow" in around
+            found.add((link, workflow))
+        return viewer, url, found
+    import concurrent.futures
+    known = set(urls)
+    result = {viewer: collections.defaultdict(set) for viewer in viewers}
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for viewer, url, found in pool.map(links, [(v, u) for v in viewers for u in urls]):
+            for link, workflow in found:
+                if link not in known:
+                    result[viewer][(link, workflow)].add(url)
+    return result
+
+
+def dashboard_link_kind(link):
+    """A short kind for a dashboard link: its route, without IDs."""
+    path = link.split("?")[0]
+    path = re.sub(r"/[0-9]+(?=/|$)", "/N", path)
+    path = re.sub(r"^/WN?[0-9]*$", "/W", path)
+    path = re.sub(r"/(view|edit|hide|default|builtin)/[^/]+/", r"/\1/X/", path)
+    return "link " + path + ("?" if "?" in link else "")
+
+
 def git(path, *args):
     """The lines `git` prints in the working copy `path` of PHP's
     container, none when it fails (no working copy)."""
@@ -1322,6 +1378,9 @@ def nginx_routes():
                 if not found:
                     continue
                 kind, target = found.groups()
+                # Regexes with `{}` are quoted (nginx reads `{` as a block).
+                if len(target) > 1 and target[0] == target[-1] == '"':
+                    target = target[1:-1]
                 if kind == "=":
                     tests.append(lambda path, target=target: path == target)
                 elif kind == "^~":
@@ -4589,7 +4648,11 @@ def main():
               file=sys.stderr)
         answers = ask_rust([(url, minted[viewer], None) for viewer, kind, url in jobs],
                            args.jobs)
-        results = [(viewer, kind, url, status, reason)
+        # Pages nginx doesn't send to the service are PHP's, whatever Rust
+        # would answer.
+        routed = nginx_routes()
+        results = [(viewer, kind, url, status,
+                    reason if routed(url.split("?")[0]) else "(nginx sends it to PHP)")
                    for (viewer, kind, url), (status, reason) in zip(jobs, answers)]
         tokens = {viewer: csrf_token(minted[viewer]) for viewer in users}
         posted = ask_rust(
@@ -4600,6 +4663,34 @@ def main():
         for (viewer, kind, path, fields), (status, reason) in zip(posts, posted):
             shown_fields = "&".join(f"{k}={v}" for k, v in fields.items() if k != "__wflow__")
             results.append((viewer, kind, f"POST {path} {shown_fields}", status, reason))
+        # The links of those pages (dialogs, forms, item and panel actions,
+        # since `wip/dashboards-tail-2`'s second pass), each as a click
+        # sends it: a page, or a workflow link's request (no `__form__`:
+        # nothing is written).
+        links = dashboard_links([url for kind, url in urls], minted, viewers, args.jobs)
+        asks, shown = [], []
+        for viewer in viewers:
+            for link, workflow in sorted(links[viewer]):
+                if args.only and not re.search(args.only, link):
+                    continue
+                for suffix, fields in (("dialog", {"__wflow__": "true"}),) if workflow \
+                        else (("page", None),):
+                    kind = f"{dashboard_link_kind(link)} {suffix}"
+                    if not routed(link.split("?")[0]):
+                        results.append((viewer, kind, f"{link} ({suffix})", "-",
+                                        "(nginx sends it to PHP)"))
+                        continue
+                    if fields is None:
+                        asks.append((link, minted[viewer]))
+                    else:
+                        body = {"__ajax__": "true", "__metablock__": "1", **fields,
+                                "__csrf__": tokens.get(viewer, "")}
+                        asks.append((link, minted[viewer], urllib.parse.urlencode(body),
+                                     tokens.get(viewer) or None))
+                    shown.append((viewer, kind, f"{link} ({suffix})"))
+        print(f"{len(shown)} link requests", file=sys.stderr)
+        for (viewer, kind, url), (status, reason) in zip(shown, ask_rust(asks, args.jobs)):
+            results.append((viewer, kind, url, status, reason))
         urls = sorted({r[2] for r in results})
     elif args.people:
         results = ask_people(viewers, minted, args.jobs)
