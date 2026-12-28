@@ -274,6 +274,8 @@ def run(side, task_id, rust_worker):
         done = subprocess.run(rust_worker.format(id=task_id), shell=True,
                               capture_output=True, text=True)
         if done.returncode == DECLINED:
+            # The worker's JSON outcome names the reason.
+            print(f"  rust: {done.stdout.strip()[-300:]}", file=sys.stderr)
             return None
         if done.returncode not in (0,):
             sys.stderr.write(done.stdout + done.stderr)

@@ -902,3 +902,74 @@ async fn sends_requests_through_the_client() {
     );
     fixture.finish().await;
 }
+
+/// Targets of "Abort Older Builds" and of "Wait for Previous Builds" (of a
+/// diff) pass at once, as their `execute()` returns, without logs, and
+/// continue the build; "Wait for Previous Builds" of a commit is PHP's.
+#[tokio::test]
+async fn passes_targets_whose_step_returns_at_once() {
+    for class in [
+        "HarbormasterAbortOlderBuildsBuildStepImplementation",
+        "HarbormasterWaitForPreviousBuildStepImplementation",
+    ] {
+        let Some(fixture) = fixture().await else {
+            return;
+        };
+        fixture
+            .execute(&format!(
+                "UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET className = '{class}', \
+                   details = '[]' WHERE id = 1; \
+                 UPDATE `{{ns}}_harbormaster`.harbormaster_buildtarget SET className = '{class}', \
+                   details = '[]', variables = '[]', targetStatus = 'target/pending', \
+                   dateStarted = NULL WHERE id = 1"
+            ))
+            .await;
+        let id = fixture
+            .schedule("HarbormasterTargetWorker", &json!({"targetID": 1}))
+            .await;
+        succeeded(fixture.run(id).await);
+        let target = fixture
+            .rows(
+                "SELECT targetStatus, CAST(dateStarted AS CHAR) started, \
+                 CAST(dateCompleted AS CHAR) completed FROM \
+                 `{ns}_harbormaster`.harbormaster_buildtarget WHERE id = 1",
+            )
+            .await;
+        assert_eq!(target[0]["targetStatus"], json!("target/passed"), "{class}");
+        assert!(target[0]["started"].is_string(), "{class}");
+        assert!(target[0]["completed"].is_string(), "{class}");
+        assert_eq!(
+            fixture
+                .value(
+                    "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_harbormaster`.harbormaster_buildlog"
+                )
+                .await,
+            json!("0"),
+            "{class}"
+        );
+        // The build continues: the "Report" step, which depends on it,
+        // gets its target.
+        let queued = fixture.queued(id).await;
+        assert_eq!(queued.len(), 1, "{class}: {queued:?}");
+        assert_eq!(queued[0].0, "HarbormasterTargetWorker", "{class}");
+        assert_eq!(queued[0].2, "{\"targetID\":2}", "{class}");
+        fixture.finish().await;
+    }
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildtarget SET className = \
+               'HarbormasterWaitForPreviousBuildStepImplementation', details = '[]', \
+               variables = '[]', targetStatus = 'target/pending', dateStarted = NULL; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildable SET buildablePHID = \
+               'PHID-CMIT-1', containerPHID = NULL",
+        )
+        .await;
+    let id = fixture
+        .schedule("HarbormasterTargetWorker", &json!({"targetID": 1}))
+        .await;
+    assert!(fixture.run(id).await.is_none());
+    fixture.finish().await;
+}
