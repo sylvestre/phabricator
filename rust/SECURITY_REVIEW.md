@@ -1961,3 +1961,21 @@ Relecture de `git diff d8686bcb52...d8f163f0d3` : rien de grave ni de moyen. Vé
 
 - **Point faible (parité), corrigé sur la branche (`305a913d6c`)** : un curseur `?after=` des listes de builds nommant un build d'un plan caché affichait la page, où PHP lève l'exception du plan ; rien de caché n'était montré.
 - **Point faible (parité, plus ancien), corrigé sur la branche (`305a913d6c`)** : `/transactions/showolder/PHID-HMBD-…/` servait les transactions d'un build au plan caché (utilisateurs seulement, les visiteurs allant déjà à PHP).
+
+## Ajouts du 28 décembre, recherche, abonnements et politiques, quatrième passe (`wip/search-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/system/policy.rs` (dialogues de politique des utilisateurs, plans de build et buildables), `rust/crates/phab-web/src/policy_edit.rs` (politique personnalisée d'un utilisateur), `rust/crates/phab-web/src/system/search.rs` (sauts vers un commit), `rust/crates/phab-web/src/object_subscriptions.rs` (sourdine des fichiers), `rust/crates/phab-web/src/saved_queries.rs` (`GET /search/order/`), `rust/crates/phab-web/src/search_page.rs` et les listes (pages « Saved Queries »), `rust/crates/apps/harbormaster/src/web.rs` (`plan_by_phid`) ; `rust/nginx/rust-web.conf` ; corpus `parity/web-writes/search-tail-4-alice.json`, `parity/web-writes-public/search-tail-4-anonymous.json`.
+
+- **Dialogues de politique des utilisateurs (`USER`)** : un utilisateur est visible de tous dans PHP (politique de vue « public ») ; le dialogue ne nomme que le nom d'utilisateur, déjà public. L'édition est « admin » pour les robots et listes de diffusion, sinon « personne » avec la règle spéciale de PHP. Utilisateur absent, ou People inutilisable par le lecteur : la 404 de PHP, identique qu'il existe ou non (pas d'oracle nouveau).
+- **Dialogues des plans de build (`HMCP`)** : le plan est chargé sous politique (`plan_by_phid`, `Lookup::Missing`/`Denied`). Un plan caché donne la page de connexion à un visiteur (l'exception de politique de PHP) et repart chez PHP pour un utilisateur (son exception nomme la politique) : rien du plan n'est dessiné. Absent : 404, comme PHP.
+- **Dialogues des buildables (`HMBB`)** : le buildable est chargé avec le filtre de politique de son objet ; invisible ou absent, c'est la 404 de PHP dans les deux cas (`executeOne()` de `PhabricatorObjectQuery` ne lève pas d'exception pour cet objet : vérifié sur PHP, pour un visiteur comme pour un utilisateur).
+- **Politique personnalisée d'un utilisateur existant** (`/policy/edit/object/PHID-USER-…/`) : seul le type de l'objet est lu ; même 404 pour un utilisateur absent ou si People est inutilisable.
+- **Sauts vers un commit** (`/search/?query=<hash>`) : seulement un hash nu de 7 à 40 caractères hexadécimaux ; les commits candidats sont filtrés par `load_visible_by_phids` (politique du dépôt) avant le compte. Un seul commit visible : la redirection ; aucun ou plusieurs (même si certains sont cachés) : la recherche ordinaire. Un visiteur ne saute donc jamais vers un commit d'un dépôt réservé aux utilisateurs, comme chez PHP (corpus public : la recherche, une ligne `search_savedquery` des deux côtés).
+- **Sourdine d'un fichier** : l'exception de structure de PHP est levée avant toute écriture (aucune ligne d'arête, comme PHP dont l'éditeur échoue avant d'écrire), pour la page et pour le dialogue.
+- **`GET /search/order/<moteur>/`** : l'exception CSRF de PHP pour un jeton absent ou invalide ; rien n'est écrit sur un `GET`, un jeton valide repart chez PHP.
+- **Pages « Saved Queries » de quatorze moteurs** : réservées aux utilisateurs (`require_logged_in`, les visiteurs restent chez PHP), application requise ; elles listent les requêtes du lecteur et les requêtes globales, comme les sept moteurs déjà portés.
+- **nginx** : les abonnements et sourdines des commits et plans de build arrivent à Rust, qui ne répond qu'aux visiteurs (le dialogue « Login Required », les contrôleurs de PHP n'ayant pas `shouldAllowPublic()`) ; les utilisateurs repartent chez PHP (421) sans écriture.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création de jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` et Mercurial hors champ.
+
+Pas de question ouverte.

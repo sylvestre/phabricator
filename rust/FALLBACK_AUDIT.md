@@ -2213,6 +2213,56 @@ Evidence: page-compare's `harbormaster-tail-4` list (43 pages after `seed-harbor
 
 Checks (branch release build; `rust-port` d8686bcb52 unchanged): full `parity-all.sh` on fresh fab65 and fab66: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2907 / 130 / 0 (3037; the 8 new scenarios all same, the others as at the tag), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, harbormaster-tail 33 / 0 / 0 as alice and as admin (32 / 1 / 0 at the tag: the autoplan's page), harbormaster-tail-2 29 / 0 / 0, harbormaster-tail-4 41 / 2 / 0 as alice and as admin (the 2: downloads of logs without a file, which PHP writes); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), harbormaster-tail-3 13 / 0 / 0 (visitor, alice, admin), harbormaster-tail-4-anonymous 43 / 0 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2297 passed / 0 failed (2293 at the tag), nginx routing 512 ok / 0 non-ok (no new route), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean. On a public copy, `seed-public-install.sh` can record PHP's setup issues a second before its config change; Rust then leaves admin's pages to PHP ("setup issues PHP hasn't recorded") until PHP records them again: a seed race, not a regression.
 
+## Search, flags, subscriptions and policies, fourth pass (`wip/search-tail-4`)
+
+From `rust-port` 285c59e4ec (`fabrique-20261228.1`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps in the same order before and after: a private copy, `fallback-sweep.py --viewers alice,admin,emilio,valentin` default, `--system`, `--search`, `--search-actions`; a public copy after `seed-public-install.sh`, the same four with `--viewers anonymous,nobody`; then on a third fresh copy the new `--search-forms` mode (the advanced, builtin and Saved Queries pages of 37 engines and their search forms' datasources), for users, then for visitors after `seed-public-install.sh`.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| default, users | 92 of 24,788 | 92 of 24,788 (none in this area) |
+| `--system`, users | 233 of 20,467 | 217 of 20,375 |
+| `--search`, users | 12 of 21,855 | 12 of 21,769 |
+| `--search-actions`, users | 12,550 of 73,935 | 428 of 73,593 |
+| `--search-forms`, users | 467 of 1,447 | 259 of 1,447 |
+| default, visitors | 24 of 12,382 | 24 of 12,382 |
+| `--system`, visitors | 148 of 9,306 | 140 of 9,352 |
+| `--search`, visitors | 0 of 9,870 | 0 of 9,912 |
+| `--search-actions`, visitors | 240 of 31,374 | 0 of 31,626 |
+| `--search-forms`, visitors | 234 of 688 | 160 of 688 |
+
+| Reason | before | after |
+|---|---|---|
+| muting files, which PHP fails (users, `--search-actions`) | 11,366 | 0 |
+| nginx sends it to PHP (policy dialogs of users, build plans and buildables; subscriptions and mutes of commits and build plans), users / visitors | 500 / 240 | 0 / 0 |
+| policies of other objects (custom policy dialog of users, commits, build plans) | 405 | 37 (commits 32, build plans 5) |
+| muting and subscriptions of commits and build plans, users (now routed: 421 from Rust) | (in nginx's) | 80 + 40 |
+| a request method not ported (`GET /search/order/`), users / visitors | 8 + 148 / 74 | 0 / 0 |
+| a saved search query (`query/edit/` of list engines), users / visitors | 126 / 44 | 66 / 22 |
+| searches which might be jumps (`--system`, users) | 56 | 40 (`r <name>`, `PHID-USER-none`) |
+| logged out (visitors' Saved Queries pages, `--search-forms`) | 28 | 50 (the pages of the fourteen engines, users-only in Rust as in PHP's `requireLogin`, now answered "logged out" instead of "a saved search query") |
+| edits without effect (users) | 266 | 266 |
+
+Ported:
+
+1. **Policy dialogs** (`system/policy.rs`; nginx routes `USER`, `HMCP`, `HMBB` to Rust): users ("public" to view, "admin" or "no-one" to edit with "Only you can edit your information."), build plans (their policies and the two rules on running without edit, inactive when the plan allows it) and buildables (the object's policies, "A buildable inherits policies from the underlying object."), as pages and workflow dialogs, for users and visitors. A build plan the viewer can't see: the login page for visitors, PHP's exception for users (421). Missing objects and applications the viewer can't use: PHP's 404, drawn for visitors too.
+2. **The custom policy dialog of an existing user** (`/policy/edit/object/PHID-USER-…/`, `policy_edit.rs`): the dialog of the type `USER`.
+3. **Saved Queries pages** (`query/edit/`) of fourteen engines (`search_page::manage_page`): flags, feed, notifications, mail, bulk jobs, Spaces, applications, Conduit methods, dashboards, panels, portals (their own crumb), Herald, files, people (administrators' actions), projects; with each list's crumb actions.
+4. **Commit hash jumps** (`system/search.rs`): a bare hash of 7 to 40 hexadecimal characters jumps to the one commit the viewer may see whose identifier starts with it; none or several visible: the query, as before.
+5. **PHP's exceptions**: muting a file (`PhabricatorApplicationTransactionStructureException`, page and dialog, nothing written); a load of `/search/order/<engine>/` (PHP's CSRF exception; a valid token on a `GET` 421).
+6. **Visitors' "Login Required"** for subscriptions and mutes of commits and build plans (nginx routes them; users' 421).
+
+Sites in `fallback-sites.py`: 3,858 → 3,859; Search area 287 → 287 ("muting files, which PHP fails" went; "the policies of objects the viewer can't see" of build plans came; "orders which aren't posts" in the shared routing area).
+
+What stays PHP's, and why:
+
+- Datasources of Harbormaster (build status, plan, initiator), of search document types and of user log types (not routed: 85 requests); the advanced searches of the other engines and their saved queries (66); the Saved Queries pages of the Conduit log (its application menu) and of webhooks (node IDs differ).
+- Users' subscriptions, mutes and custom policy dialogs of commits and build plans (their editors aren't ported); edits without effect (PHP's no-effect dialog); `r <name>` repository jumps (PHP's ferret search of repository names) and `PHID-USER-none`.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` and Mercurial out of scope.
+
+Evidence: page-compare's `search-tail-4` (policy dialogs, the user's custom policy dialog, order pages, 17 Saved Queries pages) as alice and admin, and `search-tail-4-anonymous`; `parity/web-writes/search-tail-4-alice.json` (13, all same) and `parity/web-writes-public/search-tail-4-anonymous.json` (5, all same); tests `styles.rs` `users_build_plans_and_buildables_have_policy_dialogs`, `list_pages_have_their_saved_queries_pages`, `commit_hashes_jump_to_the_one_commit_they_name`, `file_mutes_and_order_page_loads_get_php_exceptions`, `web_edit.rs` `users_have_the_custom_policy_dialog_of_their_type`, `saved_queries.rs` `loading_the_order_page_is_phps_csrf_exception`, `anonymous.rs` (the new subscription routes), nginx routing checks.
+
+Checks (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
