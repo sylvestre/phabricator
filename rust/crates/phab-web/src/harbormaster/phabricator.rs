@@ -2468,10 +2468,8 @@ pub(crate) async fn plan_page<S: WebState>(
             return Err(super::plan::view_rejection(state, &request, (id, false)).await);
         }
     };
-    if plan.auto_key.is_some() {
-        return Err(PageError::Fallback("autoplans"));
-    }
-    let view_policy = policy_name(&plan.view_policy)?;
+    // An autoplan's policies: the most open one to view, no one to edit.
+    let view_policy = policy_name(&harbormaster::effective_plan_view_policy(&request, &plan))?;
     let can_edit = harbormaster::can_edit_plans(&request, std::slice::from_ref(&plan))
         .await
         .map_err(method_error)?

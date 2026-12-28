@@ -55,6 +55,13 @@ pub fn plan_name(plan: &Plan) -> String {
     }
 }
 
+/// The plan's view policy (`getPolicy(CAN_VIEW)`): an autoplan's is the
+/// most open policy.
+pub fn effective_plan_view_policy(request: &ApiRequest<'_>, plan: &Plan) -> String {
+    plan.policies(crate::most_open(&request.context.config))
+        .view
+}
+
 /// An object the viewer looked up by ID.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup<T> {

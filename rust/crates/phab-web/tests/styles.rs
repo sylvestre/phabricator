@@ -14289,3 +14289,70 @@ async fn visitors_see_public_builds() {
     assert!(!page.contains("Try &lt;b&gt;"), "{page}");
     test_db.drop_databases().await;
 }
+
+/// An autoplan's page (`HarbormasterBuildArcanistAutoplan`): its name, the
+/// most open policy to view it, and no one to edit or run it. A query key which is neither a builtin nor a saved
+/// query is PHP's 404, for logged-out visitors too.
+#[tokio::test]
+async fn autoplans_and_unknown_queries_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (2, 'PHID-HMCP-auto', 'arcanist', 'active', 100, 101, 'arcanist', 'users', \
+               'users', '[]'); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildstep (id, phid, buildPlanPHID, \
+               className, details, dateCreated, dateModified, sequence, name, description, \
+               stepAutoKey) VALUES \
+             (1, 'PHID-HMCS-lint', 'PHID-HMCP-auto', \
+               'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', \
+               '', 'arcanist.lint')",
+        )
+        .await;
+    let response = get(&test_db, "/harbormaster/plan/2/", Some(ALICE)).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in [
+        "<title>\u{267b} arc lint + arc unit</title>",
+        "Automatic `arc lint` step.",
+        // The view policy shown: all users.
+        "All Users",
+        r#"<li id="UQ0_"#,
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    // Edit, disable and run: disabled.
+    for action in ["Edit Plan", "Disable Plan", "Run Plan Manually"] {
+        let start = page.find(&format!("</span>{action}</a>")).expect(action);
+        let item = &page[page[..start].rfind("<li ").unwrap()..start];
+        assert!(
+            item.contains("phabricator-action-view-disabled"),
+            "{action}: {item}"
+        );
+    }
+    let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/harbormaster/build/query/failed/",
+        "/harbormaster/plan/query/failed/",
+        "/harbormaster/query/failed/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    test_db.drop_databases().await;
+}

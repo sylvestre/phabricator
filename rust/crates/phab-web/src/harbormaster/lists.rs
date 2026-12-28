@@ -147,8 +147,10 @@ pub(crate) async fn buildables<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (None, query.as_deref());
-        return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
-            .await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;
@@ -193,8 +195,10 @@ pub(crate) async fn buildable_query<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (Some(key.as_str()), query.as_deref());
-        return super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context)
-            .await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::buildables(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;
@@ -298,7 +302,10 @@ pub(crate) async fn plans<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (None, query.as_deref());
-        return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;
@@ -322,7 +329,10 @@ pub(crate) async fn plan_query<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (Some(key.as_str()), query.as_deref());
-        return super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::plans(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;
@@ -408,7 +418,10 @@ pub(crate) async fn builds<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (None, query.as_deref());
-        return super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;
@@ -432,7 +445,10 @@ pub(crate) async fn build_query<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let context = (Some(key.as_str()), query.as_deref());
-        return super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await;
+        // PHP's 404 of a query key no saved query has is the visitors' too.
+        return crate::error_pages::shown_to_visitors(
+            super::list_pages::builds(&*state, &viewer, &headers, uri.path(), context).await,
+        );
     }
     // A logged-out visitor: the Phabricator style only.
     viewer.require_logged_in()?;

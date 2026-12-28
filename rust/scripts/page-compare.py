@@ -2069,7 +2069,8 @@ HARBORMASTER_TAIL_4_PAGES = [
     "/harbormaster/log/download/3/", "/harbormaster/log/download/1/",
     "/harbormaster/", "/harbormaster/build/", "/harbormaster/build/query/all/",
     "/harbormaster/build/query/active/", "/harbormaster/build/query/completed/",
-    "/harbormaster/build/query/waiting/",
+    "/harbormaster/build/query/waiting/", "/harbormaster/build/query/failed/",
+    "/harbormaster/plan/2/", "/harbormaster/plan/query/all/",
     "/D9150", "/D9151", "/D9152",
 ]
 

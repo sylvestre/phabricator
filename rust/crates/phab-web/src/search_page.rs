@@ -429,8 +429,16 @@ impl Engine<'_> {
             }
         } else {
             self.builtin(key)
-        }
-        .ok_or(PageError::Fallback("a saved search query"))?;
+        };
+        let Some(builtin) = builtin else {
+            // `processSearchRequest()` loads a key which isn't a builtin
+            // among the saved queries: PHP's 404 when none has it ("advanced"
+            // is the advanced search form).
+            if let Some(key) = key.filter(|key| *key != "advanced") {
+                crate::search_form::SavedQuery::load_any(state, self.class, key).await?;
+            }
+            return Err(PageError::Fallback("a saved search query"));
+        };
         let named = load_named_queries(state, viewer).await?;
         let builtin = if viewer.is_anonymous() {
             // A pinned query is the default one; named queries only change
