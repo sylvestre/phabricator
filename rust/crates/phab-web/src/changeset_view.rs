@@ -1793,13 +1793,16 @@ async fn inline_comments<S: WebState>(
 /// without a valid one to PHP, as it may save the view state. The token
 /// is `validateCSRF()`'s: the `__csrf__` parameter, or else the header
 /// `JX.Workflow` sends it in (browsers' changeset loads have no
-/// parameter).
+/// parameter). A logged-out visitor's post is answered whatever its token
+/// (none, a stale one, or one of no session, as a crawler's): PHP checks
+/// none, and their view state is ephemeral, so nothing is written for
+/// them.
 fn ajax_block<S: WebState>(
     state: &S,
     viewer: &WebUser,
     request: &LoginRequest,
 ) -> Result<i64, PageError> {
-    if request.is_post() {
+    if request.is_post() && !viewer.is_anonymous() {
         let token = crate::workflow::csrf_token(request);
         if !viewer.is_valid_csrf_token(token, state.now())? {
             return Err(PageError::Fallback("invalid CSRF tokens"));

@@ -19,7 +19,6 @@ use crate::harbormaster::{self, Scope};
 use crate::state::WebState;
 use crate::style::Style;
 use crate::system::{Body, PageBuilder, Section, Table};
-use crate::viewer::WebUser;
 
 /// `PhabricatorFileTransform::getAllTransforms()`: the transforms of
 /// `PhabricatorFileThumbnailTransform::generateTransforms()`, the only
@@ -119,7 +118,7 @@ fn handle_view(handle: &harbormaster::Handle) -> Result<String, PageError> {
 /// tables (blue, collapsed), in the footer of a two column view.
 fn phabricator_page<S: WebState>(
     state: &S,
-    chrome: &crate::phui::page::Chrome,
+    (chrome, viewer): (&crate::phui::page::Chrome, &crate::viewer::WebUser),
     headers: &HeaderMap,
     (file, title): (&File, &str),
     source_rows: Vec<Vec<String>>,
@@ -199,7 +198,8 @@ fn phabricator_page<S: WebState>(
         ],
         crumbs_border: true,
         nav: None,
-        application_menu: super::search::ENGINE.navigation(None),
+        // A logged-out visitor's builtin queries, without "Edit Queries...".
+        application_menu: super::search::ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -214,7 +214,7 @@ fn phabricator_page<S: WebState>(
 /// `GET /file/transforms/{id}/`.
 pub(crate) async fn transforms<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<i64>,
@@ -222,6 +222,10 @@ pub(crate) async fn transforms<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let phabricator = style == Style::Phabricator;
+    // A logged-out visitor (`shouldAllowPublic()`): the Phabricator style.
+    if viewer.is_anonymous() && !phabricator {
+        viewer.require_logged_in()?;
+    }
     viewer.require_application(state, APPLICATION).await?;
     crate::system::no_query(&uri)?;
     let database = state.database();
@@ -285,7 +289,7 @@ pub(crate) async fn transforms<S: WebState>(
         let chrome = crate::phui::page::Chrome::load(state, &viewer, &headers).await?;
         return phabricator_page(
             state,
-            &chrome,
+            (&chrome, &viewer),
             &headers,
             (&file, &title),
             source_rows,

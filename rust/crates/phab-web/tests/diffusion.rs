@@ -828,6 +828,7 @@ async fn scripts(fixture: &Fixture) {
             ));
         }
     }
+    visitors_last_modified(fixture).await;
 
     // The branches and tags of a commit.
     let branches = payload(fixture, &format!("/diffusion/GIT/commit/{C2}/branches/")).await;
@@ -909,6 +910,81 @@ async fn scripts(fixture: &Fixture) {
     );
     let history = page(fixture, "/diffusion/GIT/history/master/README", ALICE).await;
     check!(!history.contains("data-graph=\""), history);
+}
+
+/// `wip/logged-out-8`: a logged-out visitor of a public install posts the
+/// paths of a public repository's directory page; PHP's controller checks
+/// no token, so a post without a session (a crawler's; the answer sets
+/// PHP's anonymous session) or with a token which isn't the session's
+/// gets the same columns. Nothing is written.
+async fn visitors_last_modified(fixture: &Fixture) {
+    fixture
+        .test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 1; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) = json!({
+        "phabricator.base-uri": "http://phab.test/",
+        "policy.allow-public": true,
+    }) {
+        config.push_layer("test", map);
+    }
+    let state = Arc::new(State {
+        database: fixture.test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    for (cookie, body) in [
+        (None, "paths=%5B%22README%22%5D&__wflow__=true"),
+        (
+            Some("phsid=A%2Fvisitor"),
+            "paths=%5B%22README%22%5D&__wflow__=true&__csrf__=B@stale",
+        ),
+        (Some("phsid=A%2Fvisitor"), "paths=%5B%22README%22%5D"),
+    ] {
+        let mut request = Request::post("/diffusion/GIT/lastmodified/master/")
+            .header(header::HOST, "phab.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let response = phab_web::router::<State>()
+            .layer(axum::Extension(Arc::clone(&state)))
+            .with_state(Arc::clone(&state))
+            .oneshot(request.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        if response.status() != StatusCode::OK {
+            fail(format!(
+                "visitor {cookie:?} {body}: {} {:?}",
+                response.status(),
+                response.headers().get(FALLBACK_HEADER)
+            ));
+            continue;
+        }
+        let sets_session = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|line| line.to_str().unwrap_or_default().starts_with("phsid=A%2F"));
+        check_eq!(sets_session, cookie.is_none());
+        let text = body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&text);
+        check!(text.contains("Add a.txt and a link"), text);
+    }
+    fixture
+        .test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1; \
+             DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
+        )
+        .await;
 }
 
 async fn change_and_compare(fixture: &Fixture) {

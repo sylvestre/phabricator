@@ -1213,7 +1213,15 @@ async fn dispatch<S: WebState>(
         }
         "lastmodified" => {
             let (paths, token) = lastmodified_params(&request);
-            if request.body.is_some() && !viewer.is_valid_csrf_token(&token, state.now())? {
+            // `DiffusionLastModifiedController` checks no token; a logged-out
+            // visitor's answer is the public repository's, whatever the
+            // session (`wip/logged-out-8`: without one, a crawler's post
+            // gets PHP's anonymous session cookie). Users' invalid tokens
+            // stay PHP's.
+            if request.body.is_some()
+                && !viewer.is_anonymous()
+                && !viewer.is_valid_csrf_token(&token, state.now())?
+            {
                 return Err(PageError::Fallback("a request with an invalid CSRF token"));
             }
             // PHP loads the repository before it reads `paths`: a missing or

@@ -385,12 +385,15 @@ pub(crate) async fn project_mode<S: WebState>(
 /// `GET /home/menu/configure/`.
 pub(crate) async fn home<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_configure(state.as_ref(), &viewer, style).await;
+    }
     configure(
         state.as_ref(),
         &viewer,
@@ -403,13 +406,17 @@ pub(crate) async fn home<S: WebState>(
 /// `GET /home/menu/configure/{mode}/`.
 pub(crate) async fn home_mode<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(mode): Path<String>,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        custom_or_global(&mode)?;
+        return visitor_configure(state.as_ref(), &viewer, style).await;
+    }
     configure(
         state.as_ref(),
         &viewer,
@@ -417,6 +424,22 @@ pub(crate) async fn home_mode<S: WebState>(
         (&uri, query.as_deref(), style, &headers),
     )
     .await
+}
+
+/// Home's "Configure Menu" for a logged-out visitor of a public install
+/// (`wip/logged-out-8`), who has no edit mode (`getViewerEditModes()`):
+/// `buildMenuEditModeContent()`'s 404, whatever the route's mode, which
+/// PHP shows visitors as users. The modern style's is the login page.
+async fn visitor_configure<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
+    Engine::load(state, viewer, MenuRef::Home).await?;
+    crate::error_pages::shown_to_visitors(Err(PageError::NotFound))
 }
 
 /// `GET /favorites/menu/configure/`.

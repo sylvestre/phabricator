@@ -1783,6 +1783,55 @@ LOGGED_OUT_7_VISITOR_PAGES = [
     '/favorites/',
 ]
 
+# `wip/logged-out-8`: for a logged-out visitor of a public install, the
+# login page of Files' users-only controllers (delete, edit, upload, the
+# upload dialog, icon sets, detach), the custom policy dialog and flags,
+# the transforms and referenced files of files and objects, and the
+# handles of revisions and projects the visitor can't see ("Restricted").
+# After `seed-public-install.sh`: `--viewer-pages logged-out-8-anonymous`.
+LOGGED_OUT_8_VISITOR_PAGES = [
+    "/file/delete/1/",
+    "/file/edit/5/",
+    "/file/upload/",
+    "/file/uploaddialog/",
+    "/file/iconset/project/select/",
+    "/file/ui/detach/PHID-REPO-tk2tekowvewl4wfqh24m/PHID-FILE-x2zoiu3b33apdqm4srcl/",
+    "/file/ui/curtain/attach/PHID-DREV-47vmqwaqznndbhoczzhu/PHID-FILE-x2zoiu3b33apdqm4srcl/",
+    "/flag/edit/PHID-DREV-47vmqwaqznndbhoczzhu/",
+    "/flag/edit/PHID-FILE-226wh3pu2bfrjki64xw3/",
+    "/flag/delete/1/",
+    "/policy/edit/object/PHID-USER-p2ejxxxls4jnndhjs4qb/",
+    "/policy/edit/type/DIFF/",
+    "/file/transforms/1/",
+    "/file/transforms/5/",
+    "/file/transforms/53/",
+    "/file/transforms/999999/",
+    "/file/ui/curtain/list/PHID-DIFF-24l22bu33yx5lepjwaea/",
+    "/file/ui/curtain/list/PHID-DIFF-2dcka5khimnpgrgovtjo/",
+    "/search/handle/PHID-DREV-edjtusnk22iepdwjfktk/",
+    "/search/handle/PHID-DREV-paritysecure00/",
+    "/search/handle/PHID-PROJ-cvurjiwfvh756mv2vhvi/",
+    "/search/handle/PHID-PROJ-gxytkijj7axglgf4awfp/",
+    "/search/handle/PHID-DREV-nothing00000000000000/",
+    # Home's menu, where a visitor has no edit mode: 404s, PHP 8's
+    # exception of `$custom_phid`, a stored builtin item's redirect.
+    "/home/menu/configure/",
+    "/home/menu/configure/global/",
+    "/home/menu/configure/custom/",
+    "/home/menu/new/global/link/",
+    "/home/menu/new/custom/motivator/",
+    "/home/menu/new/global/portal/",
+    "/home/menu/new/global/nothing/",
+    "/home/menu/edit/1/",
+    "/home/menu/edit/01/",
+    "/home/menu/edit/0/",
+    "/home/menu/edit/999999/",
+    "/home/menu/builtin/home.dashboard/",
+    "/home/menu/builtin/item.configure/",
+    "/home/menu/builtin/nothing/",
+    "/home/menu/builtin/PHID-APPS-PhabricatorAuthApplication/",
+]
+
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to
 # users (`shouldAllowPublic()` false), which a logged-out visitor of a
 # public install asks: the login page; the lock dialog allows them but
@@ -2373,6 +2422,8 @@ VIEWER_PAGES = {
     "logged-out-6-anonymous": LOGGED_OUT_6_VISITOR_PAGES,
     # The pages of `wip/logged-out-7` for a logged-out visitor.
     "logged-out-7-anonymous": LOGGED_OUT_7_VISITOR_PAGES,
+    # The pages of `wip/logged-out-8` for a logged-out visitor.
+    "logged-out-8-anonymous": LOGGED_OUT_8_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
     "herald-tail-3": HERALD_TAIL_3_PAGES,
@@ -2557,6 +2608,7 @@ def listed_pages(args):
                                                       ["system-tail-3-anonymous"],
                                                       ["logged-out-6-anonymous"],
                                                       ["logged-out-7-anonymous"],
+                                                      ["logged-out-8-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],

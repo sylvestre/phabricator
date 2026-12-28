@@ -402,8 +402,10 @@ async fn post_form(
 /// project dialogs), or whose controller raises a policy exception (the
 /// lock dialog's capability): the login controller's "Login Required"
 /// dialog, the `X-Phabricator-Via` page becoming the `next_uri` cookie.
-/// PHP answers form posts without Ajax, visitors without a session,
-/// invalid tokens of the dialog's posts and private installs.
+/// PHP answers form posts without Ajax, restricted parameters and private
+/// installs ([`visitors_without_a_session_and_stale_tokens`] has visitors
+/// without a session and the dialog's posts with a token which isn't
+/// theirs).
 #[tokio::test]
 async fn login_required_dialogs_of_visitors() {
     const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
@@ -450,14 +452,7 @@ async fn login_required_dialogs_of_visitors() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(set_cookies(&response), Vec::<String>::new());
     for (allow_public, cookie, body, reason) in [
-        (true, None, WORKFLOW, "a visitor without a session"),
         (true, Some(SESSION), "__form__=1&__dialog__=1", "logged out"),
-        (
-            true,
-            Some(SESSION),
-            "__wflow__=true&__ajax__=true&__form__=1&__dialog__=1&__csrf__=B@x",
-            "invalid CSRF tokens",
-        ),
         (
             true,
             Some(SESSION),
@@ -476,6 +471,161 @@ async fn login_required_dialogs_of_visitors() {
         .await;
         assert_eq!(fallback_reason(&response), Some(reason), "{body}");
     }
+    test_db.drop_databases().await;
+}
+
+/// The rows of `phabricator_session`.
+async fn session_count(test_db: &TestDatabase) -> i64 {
+    let sql = format!(
+        "SELECT COUNT(*) FROM `{}_user`.phabricator_session",
+        test_db.database().namespace()
+    );
+    phab_db::sqlx::query_scalar(&sql)
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap()
+}
+
+/// `wip/logged-out-8`: a visitor without a session cookie (a crawler, or
+/// a browser's first request) gets the "Login Required" dialog with the
+/// anonymous session `willBeginExecution()` makes first (an `A/` token of
+/// 40 characters, as `establishSession()` without a user: no row), its
+/// cookie before the `next_uri` one, the dialog's CSRF token its own; the
+/// dialog's post with a token which isn't the visitor's session's (none,
+/// a stale one, a visitor without a session) gets `validateCSRF()`'s
+/// exception, in a dialog or as an Ajax error. Nothing is written.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the dialog's answers, then its posts' exceptions"
+)]
+async fn visitors_without_a_session_and_stale_tokens() {
+    const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
+    const SESSION: &str = "phsid=A/visitortoken";
+    const VIA: (&str, &str) = ("X-Phabricator-Via", "/project/view/1/");
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let before = session_count(&test_db).await;
+    for path in [
+        "/project/update/1/join/",
+        "/subscriptions/add/PHID-DREV-1/",
+        "/flag/edit/PHID-DREV-1/",
+        "/file/delete/1/",
+    ] {
+        let response = post_form(&test_db, true, path, (None, WORKFLOW), &[VIA]).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        let cookies = set_cookies(&response);
+        assert_eq!(cookies.len(), 2, "{path}: {cookies:?}");
+        let token = cookies[0]
+            .strip_prefix("phsid=A%2F")
+            .and_then(|rest| rest.split(';').next())
+            .unwrap_or_else(|| panic!("{path}: {cookies:?}"));
+        assert_eq!(token.len(), 40, "{path}: {cookies:?}");
+        assert!(
+            cookies[0].ends_with("; path=/; domain=phab.test; HttpOnly"),
+            "{path}: {cookies:?}"
+        );
+        assert_eq!(
+            cookies[1],
+            "next_uri=1700000000%2C%2Fproject%2Fview%2F1%2F; path=/; domain=phab.test; HttpOnly",
+            "{path}"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("Login Required"), "{path}: {body}");
+        assert!(body.contains("__csrf__"), "{path}: {body}");
+    }
+    for (cookie, body, workflow) in [
+        (
+            Some(SESSION),
+            format!("{WORKFLOW}&__form__=1&__dialog__=1"),
+            true,
+        ),
+        (
+            Some(SESSION),
+            format!("{WORKFLOW}&__form__=1&__dialog__=1&__csrf__=B@stale"),
+            true,
+        ),
+        (None, format!("{WORKFLOW}&__form__=1&__dialog__=1"), true),
+        (
+            Some(SESSION),
+            "__ajax__=true&__metablock__=1&__form__=1".to_owned(),
+            false,
+        ),
+    ] {
+        let response = post_form(
+            &test_db,
+            true,
+            "/subscriptions/add/PHID-DREV-1/",
+            (cookie, &body),
+            &[VIA],
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{body}: {:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        // No `next_uri`: the exception comes first.
+        let cookies = set_cookies(&response);
+        assert_eq!(
+            cookies.len(),
+            usize::from(cookie.is_none()),
+            "{body}: {cookies:?}"
+        );
+        let page = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.starts_with("for (;;);{"), "{body}: {page}");
+        assert!(
+            page.contains("save some data to permanent storage"),
+            "{page}"
+        );
+        assert!(page.contains("This was an Ajax request."), "{body}: {page}");
+        let had = if body.contains("__csrf__") {
+            "This request had an invalid CSRF token."
+        } else {
+            "This request had no CSRF token."
+        };
+        assert!(page.contains(had), "{body}: {page}");
+        assert_eq!(page.contains("\"dialog\""), workflow, "{body}: {page}");
+    }
+    // A capability the visitor lacks on a public controller (the lock
+    // dialog's policy exception): PHP's login controller throws its CSRF
+    // exception inside `handleThrowable()`, an aggregate exception (500)
+    // PHP answers.
+    for cookie in [None, Some(SESSION)] {
+        let response = post_form(
+            &test_db,
+            true,
+            "/project/lock/1/",
+            (
+                cookie,
+                &format!("{WORKFLOW}&__form__=1&__dialog__=1&__csrf__=B@stale"),
+            ),
+            &[VIA],
+        )
+        .await;
+        assert_eq!(
+            fallback_reason(&response),
+            Some("invalid CSRF tokens"),
+            "{cookie:?}"
+        );
+    }
+    assert_eq!(session_count(&test_db).await, before);
     test_db.drop_databases().await;
 }
 
@@ -601,6 +751,22 @@ async fn login_required_dialogs_of_users_only_pages() {
         "/settings/user/alice/page/display/",
         "/settings/adjust/",
         "/settings/timezone/60/",
+        // `wip/logged-out-8`: Files' users-only controllers, flags and the
+        // custom policy dialog.
+        "/file/delete/1/",
+        "/file/edit/1/",
+        "/file/upload/",
+        "/file/uploaddialog/",
+        "/file/uploaddialog/single/",
+        "/file/dropupload/",
+        "/file/iconset/project/select/",
+        "/file/ui/detach/PHID-DREV-1/PHID-FILE-1/",
+        "/file/ui/curtain/attach/PHID-DREV-1/PHID-FILE-1/",
+        "/flag/edit/PHID-DREV-1/",
+        "/flag/delete/1/",
+        "/policy/edit/object/PHID-DREV-1/",
+        "/policy/edit/type/DIFF/",
+        "/policy/edit/object/PHID-DREV-1/PHID-PLCY-1/",
     ] {
         let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
         assert_eq!(

@@ -175,16 +175,27 @@ fn request_uri(uri: &Uri) -> Option<String> {
 /// checked): a redirect to the request's URI, whose page is the login
 /// page.
 ///
-/// No session is made or read and nothing is written. Left to PHP:
-/// restricted parameters (`code`, PHP's exception before the login
-/// controller), visitors without a session cookie (PHP makes the
-/// anonymous session first), invalid CSRF tokens of form posts (PHP's
-/// exception), redirects to request URIs Rust doesn't write as PHP does
-/// ([`request_uri()`]), and pages from which the cookie can't be set.
+/// A form post with a token which isn't the visitor's (every dialog post
+/// of a visitor without a session) gets PHP's CSRF exception
+/// ([`crate::error_pages::visitor_invalid_csrf()`]) when `willBeginExecution()`
+/// delegated to the login controller (`delegated`: a page PHP shows only
+/// to users). After a policy exception, `isDialogFormPost()` throws inside
+/// `handleThrowable()`, whose aggregate exception is PHP's 500: PHP's.
+///
+/// No session is read and nothing is written. A visitor without a session
+/// cookie gets the anonymous session `willBeginExecution()` makes first
+/// (`establishSession()` without a user: an `A/` token, no row), which
+/// `viewer` holds ([`crate::viewer::anonymous_session()`] sets its cookie
+/// before the others), and the dialog's CSRF token comes from it. Left to
+/// PHP: restricted parameters (`code`, PHP's exception before the login
+/// controller), redirects to
+/// request URIs Rust doesn't write as PHP does ([`request_uri()`]), and
+/// pages from which the cookie can't be set.
 pub(crate) async fn ajax_login_required<S: WebState>(
     state: &S,
     viewer: &crate::viewer::WebUser,
     request: &LoginRequest,
+    delegated: bool,
 ) -> Result<Response, PageError> {
     if !viewer.is_anonymous() || !crate::workflow::is_ajax(request) {
         return Err(PageError::Fallback("logged out"));
@@ -195,13 +206,13 @@ pub(crate) async fn ajax_login_required<S: WebState>(
     if request.exists("code") {
         return Err(PageError::Fallback("a restricted parameter"));
     }
-    if request.nonempty_cookie(SESSION_COOKIE).is_none() {
-        return Err(PageError::Fallback("a visitor without a session"));
-    }
     // `isDialogFormPost()`: `isFormPost()` checks the token first.
     if crate::workflow::is_form_post(request) {
         if !crate::workflow::has_valid_csrf(state, viewer, request)? {
-            return Err(PageError::Fallback("invalid CSRF tokens"));
+            if !delegated {
+                return Err(PageError::Fallback("invalid CSRF tokens"));
+            }
+            return crate::error_pages::visitor_invalid_csrf(state, viewer, request).await;
         }
         if request.str("__dialog__").is_some_and(php::is_truthy_str) {
             let target = request_uri(&request.uri)

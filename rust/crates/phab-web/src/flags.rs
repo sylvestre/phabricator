@@ -283,7 +283,7 @@ fn posted_color(value: Option<&str>) -> Result<i64, PageError> {
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
 pub(crate) async fn edit<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     Path(phid): Path<String>,
     method: Method,
@@ -585,7 +585,7 @@ fn edit_dialog(
 /// 400) and workflow requests which aren't posts go to PHP.
 pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,

@@ -110,7 +110,7 @@ pub(super) async fn visible_object<S: WebState>(
 )]
 pub(crate) async fn list<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: Style,
     Path(phid): Path<String>,
     method: Method,
@@ -121,6 +121,12 @@ pub(crate) async fn list<S: WebState>(
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
     let workflow = crate::workflow::is_workflow(&request);
+    // A logged-out visitor (`shouldAllowPublic()`): the dialog, as a page
+    // in the Phabricator style or as a workflow's answer; PHP's controller
+    // reads no token and writes nothing.
+    if viewer.is_anonymous() && !workflow && style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     if !workflow && transactions::is_ajax(uri.query()) {
         return Err(PageError::Fallback("a workflow request"));
     }
@@ -381,7 +387,7 @@ pub(super) fn dialog_request<S: WebState>(
 )]
 pub(crate) async fn detach<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     Path((object_phid, file_phid)): Path<(String, String)>,
     method: Method,
@@ -508,7 +514,7 @@ fn phabricator_link(handle: &Handle, phid: &Phid) -> Result<String, PageError> {
 )]
 pub(crate) async fn attach<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     Path((object_phid, file_phid)): Path<(String, String)>,
     method: Method,

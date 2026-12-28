@@ -666,6 +666,22 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
     let as_viewer = viewer.user.viewer();
     let phids = std::slice::from_ref(phid);
     let internal = |error| PageError::Internal(Box::new(error));
+    // A type whose application the viewer can't use loads nothing in PHP
+    // (`canViewerUseQueryApplication()`: "Unknown Object" whether it
+    // exists or not): PHP's, as in [`other_names()`]. People, which can't
+    // be uninstalled, has no editable view policy: everyone uses it.
+    let application = match phid.phid_type() {
+        PhidType::PROJECT => Some("PhabricatorProjectApplication"),
+        PhidType::REVISION => Some("PhabricatorDifferentialApplication"),
+        _ => None,
+    };
+    if let Some(application) = application
+        && !harbormaster::can_use(state, viewer, application).await?
+    {
+        return Err(PageError::Fallback(
+            "handles of applications the viewer can't use",
+        ));
+    }
     let names = match phid.phid_type() {
         PhidType::USER => phab_auth::user::load_users_by_phid(database, phids)
             .await?
@@ -1063,22 +1079,41 @@ async fn hidden_handle_phabricator<S: WebState>(
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Icon, Tag};
     no_handle_query(query)?;
-    if !harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+    let (application, type_name) = match phid.phid_type() {
+        PhidType::COMMIT => ("PhabricatorDiffusionApplication", "Diffusion Commit"),
+        PhidType::REPOSITORY => ("PhabricatorDiffusionApplication", "Repository"),
+        PhidType::REVISION => (
+            "PhabricatorDifferentialApplication",
+            "Differential Revision",
+        ),
+        _ => ("PhabricatorProjectApplication", "Project"),
+    };
+    if !harbormaster::can_use(state, viewer, application).await? {
         return Err(PageError::Fallback(
             "handles of applications the viewer can't use",
         ));
     }
-    let scope = harbormaster::Scope::new(state, viewer);
-    let handles = harbormaster::load_handles(state, &scope, std::slice::from_ref(phid)).await?;
-    let handle = harbormaster::handle(&handles, phid);
+    let handle = if matches!(phid.phid_type(), PhidType::REVISION | PhidType::PROJECT) {
+        // A revision or a project the viewer can't see: the handle
+        // `PhabricatorHandleQuery` filters ("Restricted <type>", no URI);
+        // one which doesn't exist is an "Unknown Object", PHP's.
+        if !exists(state, phid).await? {
+            return Err(PageError::Fallback("handles of objects which don't exist"));
+        }
+        harbormaster::Handle {
+            name: format!("Restricted {type_name}"),
+            full_name: format!("Restricted {type_name}"),
+            uri: None,
+            closed: false,
+        }
+    } else {
+        let scope = harbormaster::Scope::new(state, viewer);
+        let handles = harbormaster::load_handles(state, &scope, std::slice::from_ref(phid)).await?;
+        harbormaster::handle(&handles, phid).clone()
+    };
     if handle.uri.is_some() {
         return Err(PageError::Fallback("handles Rust can't render"));
     }
-    let type_name = if phid.phid_type() == PhidType::COMMIT {
-        "Diffusion Commit"
-    } else {
-        "Repository"
-    };
     let restricted = handle.name == format!("Restricted {type_name}");
     let mut resources = crate::phui::Resources::new(0);
     let escape = crate::diff_html::escape;
@@ -1130,6 +1165,23 @@ async fn hidden_handle_phabricator<S: WebState>(
     .await
 }
 
+/// Whether the revision or project `phid` exists, whoever may see it.
+async fn exists<S: WebState>(state: &S, phid: &Phid) -> Result<bool, PageError> {
+    let database = state.database();
+    let table = if phid.phid_type() == PhidType::REVISION {
+        database.table("differential", "differential_revision")
+    } else {
+        database.table("project", "project")
+    };
+    let sql = format!("SELECT 1 FROM {table} WHERE phid = ?");
+    Ok(phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some())
+}
+
 /// `GET /search/handle/{phid}/`.
 pub(crate) async fn handle<S: WebState>(
     State(state): State<Arc<S>>,
@@ -1147,7 +1199,13 @@ pub(crate) async fn handle<S: WebState>(
     let names = match names(state, &viewer, &phid).await {
         Err(PageError::Fallback(reason @ "handles of objects the viewer can't see")) => {
             if style == crate::style::Style::Phabricator
-                && matches!(phid.phid_type(), PhidType::COMMIT | PhidType::REPOSITORY)
+                && matches!(
+                    phid.phid_type(),
+                    PhidType::COMMIT
+                        | PhidType::REPOSITORY
+                        | PhidType::REVISION
+                        | PhidType::PROJECT
+                )
             {
                 return hidden_handle_phabricator(
                     state,

@@ -5886,6 +5886,36 @@ async fn referenced_files_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(fallback_reason(&response), "query parameters");
+    // `wip/logged-out-8`: a visitor of a public install gets the dialog of
+    // a public revision in PHP's workflow, posted as the curtain's link
+    // posts it (PHP checks no token there), with or without a session;
+    // as a page in the modern style, the login page.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+               WHERE id = 1; \
+             UPDATE `{ns}_file`.file SET viewPolicy = 'public' WHERE id = 5; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for cookie in [None, Some("phsid=A%2Fvisitor")] {
+        let response = post_logged_out_with(
+            &test_db,
+            "/file/ui/curtain/list/PHID-DREV-one/",
+            &[
+                ("__wflow__", "true"),
+                ("__ajax__", "true"),
+                ("__metablock__", "1"),
+            ],
+            cookie,
+        )
+        .await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{cookie:?}: {reason:?}");
+        let answer = text(response).await;
+        assert!(answer.contains("F5: attached.bin"), "{answer}");
+    }
     test_db.drop_databases().await;
 }
 
@@ -10209,6 +10239,24 @@ async fn file_transforms_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // `wip/logged-out-8`: a visitor of a public install gets the page of a
+    // public file with the Files menu PHP draws for them (no "Authored",
+    // no "Edit Queries"), and the login page in the modern style.
+    test_db
+        .execute(
+            "UPDATE `{ns}_file`.file SET viewPolicy = 'public' WHERE id IN (2, 3); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/file/transforms/2/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(page.contains("pixel &lt;1&gt;.png Transforms"), "{page}");
+    assert!(page.contains(r"\/file\/query\/all\/"), "{page}");
+    assert!(!page.contains(r"\/file\/query\/authored\/"), "{page}");
+    assert!(!page.contains("Edit Queries"), "{page}");
     test_db.drop_databases().await;
 }
 
@@ -12476,19 +12524,30 @@ async fn get_logged_out_with(
     cookie: Option<&str>,
     login: bool,
 ) -> Response {
+    get_logged_out_configured(test_db, path, (cookie, login), &[]).await
+}
+
+/// [`get_logged_out_with()`] with the settings `more`.
+async fn get_logged_out_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    (cookie, login): (Option<&str>, bool),
+    more: &[(&str, serde_json::Value)],
+) -> Response {
     let mut config = Config::default();
-    config.push_layer(
-        "test",
-        serde_json::Map::from_iter([
-            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
-            (
-                "security.alternate-file-domain".to_owned(),
-                serde_json::json!(BASE),
-            ),
-            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
-            ("policy.allow-public".to_owned(), serde_json::json!(true)),
-        ]),
-    );
+    let mut layer = serde_json::Map::from_iter([
+        ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+        (
+            "security.alternate-file-domain".to_owned(),
+            serde_json::json!(BASE),
+        ),
+        ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ("policy.allow-public".to_owned(), serde_json::json!(true)),
+    ]);
+    for (key, value) in more {
+        layer.insert((*key).to_owned(), value.clone());
+    }
+    config.push_layer("test", layer);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -13300,6 +13359,46 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         assert!(page.contains("TypeError"), "{workflow}: {page}");
         assert!(!page.contains("Gone?"), "{workflow}: {page}");
     }
+    // `wip/logged-out-8`: PHP's controller checks no token, and a
+    // visitor's view state is ephemeral: the same answer without a
+    // session cookie (a crawler's post; the answer sets PHP's anonymous
+    // session) or with a token which isn't the session's.
+    for (cookie, csrf) in [(None, None), (Some("phsid=A%2Fvisitor"), Some("B@stale"))] {
+        let mut pairs = vec![
+            ("ref", "23"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__wflow__", "true"),
+        ];
+        if let Some(csrf) = csrf {
+            pairs.push(("__csrf__", csrf));
+        }
+        let response =
+            post_logged_out_with(&test_db, "/differential/changeset/", &pairs, cookie).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_ne!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{cookie:?}: {reason:?}"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|line| line.to_str().unwrap().starts_with("phsid=A%2F")),
+            cookie.is_none(),
+            "{cookie:?}"
+        );
+        let page = String::from_utf8(
+            body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.contains("TypeError"), "{cookie:?}: {page}");
+    }
     // policy exception's "Login Required" dialog; of one which doesn't
     // exist, the 404 page. The comment form's preview is for users only.
     for (path, fields, status, expected) in [
@@ -13840,6 +13939,111 @@ async fn visitors_see_the_dashboard_lists_and_home_items() {
     test_db.drop_databases().await;
 }
 
+/// `wip/logged-out-8`: Home's menu forms and "Configure Menu" for a
+/// visitor of a public install, who has no edit mode: the 404 of
+/// "Configure Menu" and of types Home can't take, the redirect of a stored
+/// builtin item to its edit form, and PHP 8's exception of the undefined
+/// `$custom_phid` on the forms, in the logged-out chrome; a builtin item
+/// not stored yet (`CAN_EDIT`), posts and the modern style are PHP's.
+#[tokio::test]
+async fn visitors_get_phps_answers_on_home_menu_forms() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (3, 'PHID-PANL-3', 'PHID-APPS-PhabricatorHomeApplication', 'home.dashboard', \
+               'home.dashboard', NULL, 'visible', '{}', 1, 1, NULL)",
+        )
+        .await;
+    for path in [
+        "/home/menu/configure/",
+        "/home/menu/configure/global/",
+        "/home/menu/configure/custom/",
+        "/home/menu/new/global/portal/",
+        "/home/menu/new/custom/nothing/",
+        "/home/menu/edit/0/",
+        "/home/menu/builtin/nothing/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains("phabricator-core-login-button"),
+            "{path}: {page}"
+        );
+    }
+    for path in [
+        "/home/menu/new/global/link/",
+        "/home/menu/new/custom/motivator/",
+        "/home/menu/new/global/application/",
+        "/home/menu/edit/3/",
+        "/home/menu/edit/99/",
+        "/home/menu/edit/01/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>Unhandled Exception (&quot;RuntimeException&quot;)</title>"),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(
+                r#"<div class="exception-message">Undefined variable $custom_phid</div>"#
+            ),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(r#"<a href="/home/" class="phui-crumb-view phui-crumb-has-icon">"#),
+            "{path}: {page}"
+        );
+    }
+    let response = get_logged_out(&test_db, "/home/menu/builtin/home.dashboard/", None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}home/menu/edit/3/")
+    );
+    for (path, cookie, reason) in [
+        (
+            "/home/menu/builtin/home.launcher/",
+            None,
+            "builtin items visitors can't edit",
+        ),
+        (
+            "/home/menu/edit/3/",
+            Some("phab_style=modern"),
+            "logged out",
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = post_logged_out(&test_db, "/home/menu/edit/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    test_db.drop_databases().await;
+}
+
 /// `/policy/explain/PHID-DIFF-.../view/` (`wip/system-tail-3`): a diff of
 /// a revision inherits its policies (the revision's tag, the most open
 /// policy), a diff without one has its own and its author's rule.
@@ -13915,6 +14119,10 @@ async fn policies_of_diffs_are_explained() {
 /// disabled tag, a `span` rendered first) and a missing commit's "Unknown
 /// Object" handle, as PHP's handle query loads them.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each hidden and visible handle type"
+)]
 async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -13996,8 +14204,104 @@ async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
         ],
     )
     .await;
+    // `wip/logged-out-8`: a revision and a project the viewer can't see
+    // are "Restricted" too; one which doesn't exist is PHP's "Unknown
+    // Object".
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, properties, activeDiffPHID) VALUES \
+             (8, 'Secret', 'PHID-DREV-bobs', 'accepted', '', '', '{BOB_PHID}', 1, 1, '{{}}', \
+               'k', '{BOB_PHID}', '{BOB_PHID}', '{{}}', 'PHID-DIFF-none'); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, \
+               mailKey, isMembershipLocked, profileImagePHID, projectPath, projectDepth, \
+               projectPathKey, hasWorkboard, hasMilestones, hasSubprojects, spacePHID, \
+               properties, subtype) VALUES \
+             (80, 'bobs', 'PHID-PROJ-bobs', '{BOB_PHID}', 1, 1, 0, '{BOB_PHID}', \
+               '{BOB_PHID}', '{BOB_PHID}', 'project', 'blue', 'k', 0, NULL, 'bobs', 0, \
+               'bbbb', 0, 0, 0, NULL, '{{}}', 'default')"
+        ))
+        .await;
+    for (path, name) in [
+        (
+            "/search/handle/PHID-DREV-bobs/",
+            "Restricted Differential Revision",
+        ),
+        ("/search/handle/PHID-PROJ-bobs/", "Restricted Project"),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                r#"<td class="header">URI</td><td class="wide"></td>"#,
+                &format!(r#"<td class="header">Full Name</td><td class="wide">{name}</td>"#),
+                &format!(
+                    r#"<td class="header">Link</td><td class="wide"><span class="phui-handle"><span class="visual-only phui-icon-view phui-font-fa fa-lock lightgreytext" data-meta="0_0" aria-hidden="true"></span>{name}</span></td>"#
+                ),
+            ],
+        )
+        .await;
+    }
+    // A viewer who can't use Projects or Differential: PHP's handle
+    // query loads nothing of their types (`canViewerUseQueryApplication()`),
+    // "Unknown Object" even for an object they would see: a visitor of a
+    // public install, on a public revision and a public project, when the
+    // applications are for users. PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+               WHERE id = 1; \
+             UPDATE `{ns}_project`.project SET viewPolicy = 'public' WHERE id = 80; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/search/handle/PHID-DREV-one/",
+        "/search/handle/PHID-PROJ-bobs/",
+    ] {
+        let response = get_logged_out_configured(&test_db, path, (None, false), &[]).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(!page.contains("Restricted"), "{path}: {page}");
+    }
+    for (application, path) in [
+        (
+            "PHID-APPS-PhabricatorDifferentialApplication",
+            "/search/handle/PHID-DREV-one/",
+        ),
+        (
+            "PHID-APPS-PhabricatorProjectApplication",
+            "/search/handle/PHID-PROJ-bobs/",
+        ),
+    ] {
+        let settings = [(
+            "phabricator.application-settings",
+            serde_json::json!({application: {"policy": {"view": "users"}}}),
+        )];
+        let response = get_logged_out_configured(&test_db, path, (None, false), &settings).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{path}: {}",
+            text(response).await
+        );
+        assert_eq!(
+            fallback_reason(&response),
+            "handles of applications the viewer can't use",
+            "{path}"
+        );
+    }
     // The modern style of a hidden object and query strings stay PHP's.
     for (path, cookie, reason) in [
+        (
+            "/search/handle/PHID-DREV-missing/",
+            ALICE,
+            "handles of objects which don't exist",
+        ),
         (
             "/search/handle/PHID-CMIT-bobs/",
             ALICE_MODERN,

@@ -102,6 +102,9 @@ pub(crate) struct Engine {
     base: String,
     /// `getCustomPHID()`: the viewer, on personalizable menus.
     custom: Option<Phid>,
+    /// `$viewer->isLoggedIn()`: logged-out visitors of public installs
+    /// have no personal edit mode.
+    logged_in: bool,
     /// `CAN_EDIT` on the profile object.
     pub(crate) can_edit: bool,
     builtins: Vec<Builtin>,
@@ -162,6 +165,7 @@ impl Engine {
                     profile: portal.phid.clone(),
                     base: portal.uri(),
                     custom: None,
+                    logged_in: !viewer.is_anonymous(),
                     can_edit,
                     builtins: menu::portal_builtins(),
                     disabled: &[],
@@ -205,6 +209,7 @@ impl Engine {
                     profile: project.phid.clone(),
                     base: format!("/project/{}/item/", project.id),
                     custom: None,
+                    logged_in: !viewer.is_anonymous(),
                     can_edit,
                     builtins,
                     disabled: if milestone {
@@ -244,6 +249,7 @@ impl Engine {
                     profile: Phid::new(format!("PHID-APPS-{HOME}")),
                     base: "/home/menu/".to_owned(),
                     custom: Some(viewer.user.phid.clone()),
+                    logged_in: !viewer.is_anonymous(),
                     can_edit,
                     builtins,
                     disabled: &[],
@@ -263,6 +269,7 @@ impl Engine {
                     profile: Phid::new(format!("PHID-APPS-{FAVORITES}")),
                     base: "/favorites/menu/".to_owned(),
                     custom: Some(viewer.user.phid.clone()),
+                    logged_in: !viewer.is_anonymous(),
                     can_edit,
                     builtins: favorites::builtins(),
                     disabled: &[],
@@ -286,11 +293,11 @@ impl Engine {
         format!("{}{path}", self.base)
     }
 
-    /// `getViewerEditModes()`: personal items for everyone (the viewer is
-    /// logged in), global items for editors of the object.
+    /// `getViewerEditModes()`: personal items for logged-in viewers, global
+    /// items for editors of the object.
     pub(crate) fn modes(&self) -> Vec<Mode> {
         let mut modes = Vec::new();
-        if self.is_personalizable() {
+        if self.logged_in && self.is_personalizable() {
             modes.push(Mode::Custom);
         }
         if self.can_edit {
