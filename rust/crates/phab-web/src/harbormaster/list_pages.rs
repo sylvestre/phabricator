@@ -573,6 +573,26 @@ pub(crate) async fn builds<S: WebState>(
         "HarbormasterBuildQuery",
     )
     .await?;
+    if let (Some(cursor), true) = (cursor, errors.is_empty()) {
+        // `newInternalCursorFromExternalCursor()` loads the cursor's build
+        // with `executeOne()`, whose `didFilterPage()` raises the policy
+        // exception of a plan the viewer can't see.
+        let scope = Scope::new(state, viewer);
+        let request = scope.request();
+        let id =
+            i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an invalid cursor"))?;
+        if let harbormaster::Lookup::Visible(build) = harbormaster::build(&request, id)
+            .await
+            .map_err(method_error)?
+        {
+            super::plan::hidden_plans_check(
+                state,
+                &request,
+                std::slice::from_ref(&build.plan_phid),
+            )
+            .await?;
+        }
+    }
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let (items, page) = if errors.is_empty() {

@@ -14281,9 +14281,25 @@ async fn visitors_see_public_builds() {
         "/harbormaster/build/1/",
         "/harbormaster/lint/1/",
         "/harbormaster/unit/1/",
+        // The list's cursor (`executeOne()` of the cursor's build).
+        "/harbormaster/build/query/all/?after=1",
     ] {
         let response = get_logged_out(&test_db, path, None).await;
         assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    // Plan 1 for administrators: alice gets the plan's policy exception
+    // from the list's cursor and from the build's older events
+    // (`PhabricatorObjectQuery::executeOne()`), not their content.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'")
+        .await;
+    for path in [
+        "/harbormaster/build/query/all/?after=1",
+        "/transactions/showolder/PHID-HMBD-one/?__ajax__=1&__metablock__=1&viewData=%5B%5D",
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains("Restricted Build Plan"), "{path}: {page}");
+        assert!(!page.contains(r#""timeline":"#), "{path}: {page}");
     }
     let response = get_logged_out(&test_db, "/B1", None).await;
     assert_eq!(response.status(), StatusCode::OK);

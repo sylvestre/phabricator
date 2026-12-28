@@ -1941,11 +1941,16 @@ pub(crate) async fn build_older_events<S: WebState>(
             .ok_or_else(missing)?;
         (TransactionTable::Buildable, buildable_title)
     } else {
-        harbormaster::builds_by_phid(&request, std::slice::from_ref(phid))
+        let build = harbormaster::builds_by_phid(&request, std::slice::from_ref(phid))
             .await
             .map_err(method_error)?
             .pop()
             .ok_or_else(missing)?;
+        // `PhabricatorObjectQuery::executeOne()`: the build query's
+        // `didFilterPage()` raises the policy exception of a plan the
+        // viewer can't see.
+        super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+            .await?;
         (TransactionTable::Build, build_title)
     };
     let transactions = harbormaster::transactions(state.database(), table, phid).await?;
