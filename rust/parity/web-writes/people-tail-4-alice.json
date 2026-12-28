@@ -393,7 +393,7 @@
   "fields": {}
  },
  {
-  "name": "people tail 4: the browse dialog of PeopleUserFunction (more than a page: left to PHP)",
+  "name": "people tail 4: the browse dialog of PeopleUserFunction",
   "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
   "fields": {
    "__wflow__": "true",
@@ -502,7 +502,7 @@
   "csrf_header": true
  },
  {
-  "name": "people tail 4: the browse dialog of PeopleOwner (more than a page: left to PHP)",
+  "name": "people tail 4: the browse dialog of PeopleOwner",
   "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
   "fields": {
    "__wflow__": "true",
