@@ -224,35 +224,11 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
     ),
 ];
 
-/// The builtin queries of [`ENGINES`] which `getBuiltinQueryNames()` lists
-/// only for logged-in viewers (`isLoggedIn()`): a logged-out visitor has
-/// none of them.
-const LOGGED_IN_BUILTINS: &[(&str, &[&str])] = &[
-    (
-        "DifferentialRevisionSearchEngine",
-        &[
-            "active",
-            "action-with-needs-changes",
-            "action-not-accepted",
-            "authored",
-        ],
-    ),
-    ("PhabricatorFeedSearchEngine", &["projects"]),
-    ("PhabricatorProjectSearchEngine", &["joined", "watching"]),
-    ("HeraldRuleSearchEngine", &["authored"]),
-    (
-        "PhabricatorCommitSearchEngine",
-        &["active", "authored", "audited"],
-    ),
-    ("PhabricatorDashboardSearchEngine", &["authored"]),
-    ("PhabricatorDashboardPanelSearchEngine", &["authored"]),
-    ("PhabricatorFileSearchEngine", &["authored"]),
-];
-
 /// Whether the builtin query `key` of the engine `class` is one only
-/// logged-in viewers have.
+/// logged-in viewers have (`getBuiltinQueryNames()` lists it only when
+/// `isLoggedIn()`).
 pub(crate) fn logged_in_only(class: &str, key: &str) -> bool {
-    LOGGED_IN_BUILTINS
+    crate::search_page::LOGGED_OUT_ENGINES
         .iter()
         .any(|(engine, keys)| *engine == class && keys.contains(&key))
 }
@@ -279,18 +255,14 @@ mod tests {
     }
 
     #[test]
-    fn logged_in_builtins_are_builtins() {
-        for (class, keys) in LOGGED_IN_BUILTINS {
-            let engine = find(class).expect("engine");
-            for key in *keys {
-                assert!(
-                    engine.builtins.iter().any(|(k, _)| k == key),
-                    "{class} {key}"
-                );
-            }
-        }
+    fn logged_in_builtins() {
         assert!(logged_in_only("PhabricatorFeedSearchEngine", "projects"));
+        assert!(logged_in_only("DifferentialRevisionSearchEngine", "active"));
         assert!(!logged_in_only("PhabricatorFeedSearchEngine", "all"));
+        assert!(!logged_in_only(
+            "HarbormasterBuildSearchEngine",
+            "initiated"
+        ));
     }
 
     #[test]

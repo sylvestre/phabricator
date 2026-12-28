@@ -2152,6 +2152,17 @@ DASHBOARD_PAGES = [
     f"/W{id}" for id in range(1, 86)
 ] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)]
 
+# `wip/dashboards-tail-2` (second pass), as alice or admin, on the dump
+# (`seed-wide-dashboards.php` changes none of them): the advanced search
+# and "Saved Queries" pages of dashboards, panels and portals, the create
+# forms of portals and the builtin create forms of dashboards and portals.
+DASHBOARDS_TAIL_2_PAGES = [
+    "/dashboard/query/advanced/", "/dashboard/query/edit/",
+    "/dashboard/panel/query/advanced/", "/dashboard/panel/query/edit/",
+    "/portal/query/advanced/", "/portal/query/edit/",
+    "/portal/edit/", "/portal/edit/form/default/", "/dashboard/edit/form/default/",
+]
+
 # `wip/dashboards-tail-2` (second pass), for a logged-out visitor of a
 # public install after `seed-public-install.sh`, a restart of the copy's
 # PHP, then `seed-wide-dashboards.php` (whose dashboards and panels get the
@@ -2469,6 +2480,9 @@ VIEWER_PAGES = {
     "logged-out-7-anonymous": LOGGED_OUT_7_VISITOR_PAGES,
     # The pages of `wip/logged-out-8` for a logged-out visitor.
     "logged-out-8-anonymous": LOGGED_OUT_8_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/dashboards-tail-2`'s second pass, as
+    # alice or admin.
+    "dashboards-tail-2": DASHBOARDS_TAIL_2_PAGES,
     # The dashboards, panels and portals of `wip/dashboards-tail-2`'s
     # second pass for a logged-out visitor.
     "dashboards-tail-2-anonymous": DASHBOARDS_TAIL_2_VISITOR_PAGES,

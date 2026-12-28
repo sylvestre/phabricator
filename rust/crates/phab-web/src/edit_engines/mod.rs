@@ -55,6 +55,8 @@ pub(crate) struct Engine {
     pub(crate) application: &'static str,
     /// `getObjectCreateShortText()`, the name of the builtin form.
     create_text: &'static str,
+    /// `getIcon()`: the application's.
+    pub(crate) icon: &'static str,
 }
 
 /// The configurable engines, in the order of their class names
@@ -68,6 +70,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
         text: "Configure creation and editing revision forms in Differential.",
         application: "PhabricatorDifferentialApplication",
         create_text: "Create Revision",
+        icon: "fa-cog",
     },
     // PhabricatorCalendarEventEditEngine
     Engine {
@@ -77,6 +80,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
         text: "Configure how users create and edit events.",
         application: "PhabricatorCalendarApplication",
         create_text: "Create Event",
+        icon: "fa-calendar",
     },
     // PhabricatorEditEngineConfigurationEditEngine
     Engine {
@@ -86,6 +90,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
         text: "Change how forms in other applications are created and edited. Advanced!",
         application: APPLICATION,
         create_text: "Create Form",
+        icon: "fa-puzzle-piece",
     },
     // PhabricatorFileEditEngine
     Engine {
@@ -95,6 +100,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
         text: "Configure creation and editing forms in Files.",
         application: "PhabricatorFilesApplication",
         create_text: "Create File",
+        icon: "fa-file",
     },
     // PhabricatorProjectEditEngine
     Engine {
@@ -104,6 +110,7 @@ pub(crate) const ENGINES: [Engine; 5] = [
         text: "Configure forms for creating projects.",
         application: "PhabricatorProjectApplication",
         create_text: "Create Project",
+        icon: "fa-briefcase",
     },
 ];
 
@@ -796,31 +803,38 @@ pub(crate) async fn viewer_sees_form<S: WebState>(
     })))
 }
 
-/// Whether a form the viewer sees of the engine `engine_key` is a result
+/// The form the viewer sees of the engine `engine_key` which is the result
 /// of `PhabricatorEditEngineDatasource` under the key `identifier`: its ID
 /// when the form is stored, its builtin key otherwise (`buildResults()`).
 /// `None` for engines which aren't configurable here. A builtin form which
 /// was saved is listed under its ID, so its builtin key names no result.
-pub(crate) async fn viewer_sees_form_result<S: WebState>(
+/// `Some(None)` when no form the viewer sees is that result; the form
+/// comes with its engine.
+pub(crate) async fn form_result<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engine_key: &str,
     identifier: &str,
-) -> Result<Option<bool>, PageError> {
+) -> Result<Option<Option<(&'static Engine, Form)>>, PageError> {
     let Some(engine) = ENGINES.iter().find(|engine| engine.key == engine_key) else {
         return Ok(None);
     };
     if !harbormaster::can_use(state, viewer, APPLICATION).await?
         || !harbormaster::can_use(state, viewer, engine.application).await?
     {
-        return Ok(Some(false));
+        return Ok(Some(None));
     }
     let can_edit = forms::can_edit(state, viewer, engine).await?;
     let forms = load_forms(state, viewer, engine, can_edit).await?;
-    Ok(Some(forms.iter().any(|form| match form.id {
-        Some(id) => id.to_string() == identifier,
-        None => form.builtin_key.as_deref() == Some(identifier),
-    })))
+    Ok(Some(
+        forms
+            .into_iter()
+            .find(|form| match form.id {
+                Some(id) => id.to_string() == identifier,
+                None => form.builtin_key.as_deref() == Some(identifier),
+            })
+            .map(|form| (engine, form)),
+    ))
 }
 
 /// `loadDefaultCreateConfiguration()` of the engine `engine_key`: the

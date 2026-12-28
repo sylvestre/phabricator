@@ -13985,6 +13985,121 @@ async fn visitors_see_the_dashboard_lists_and_home_items() {
     test_db.drop_databases().await;
 }
 
+/// `wip/dashboards-tail-2`: the advanced search of dashboards, panels and
+/// portals (the form of the empty query, saved with PHP's key) and their
+/// "Saved Queries" pages, for users; a visitor's are PHP's.
+#[tokio::test]
+async fn advanced_search_and_saved_queries_of_dashboards_render() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for (path, expected) in [
+        (
+            "/dashboard/query/advanced/",
+            r#"<input id="UQ0_6" type="checkbox" name="editable[]" value="editable" />"#,
+        ),
+        (
+            "/dashboard/panel/query/advanced/",
+            r#"<option selected="selected" value="">(All Types)</option>"#,
+        ),
+        (
+            "/portal/query/advanced/",
+            r#"<label class="aphront-form-label" for="UQ0_1">Tags</label>"#,
+        ),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Query: Advanced Search</title>",
+                expected,
+                r#"<button type="submit" name="__submit__">Search</button>"#,
+            ],
+        )
+        .await;
+    }
+    let saved = rows(
+        &test_db,
+        "SELECT CONCAT(engineClassName, ' ', queryKey) AS line \
+         FROM `{ns}_search`.search_savedquery ORDER BY id",
+    )
+    .await;
+    assert_eq!(
+        saved,
+        [
+            "PhabricatorDashboardSearchEngine PuGOVh.zQ4Xd",
+            "PhabricatorDashboardPanelSearchEngine F1UhsYz_C8Pm",
+            "PhabricatorDashboardPortalSearchEngine POYv51FkrkMe",
+        ]
+    );
+    for (path, crumb) in [
+        ("/dashboard/query/edit/", "/dashboard/edit/form/default/"),
+        ("/dashboard/panel/query/edit/", "/dashboard/panel/edit/"),
+        ("/portal/query/edit/", "/portal/edit/form/default/"),
+    ] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>Saved Queries</title>",
+                &format!(r#"<a href="{crumb}" class="phui-crumbs-action""#),
+            ],
+        )
+        .await;
+    }
+    // The portals' own application crumb.
+    assert_page_contains(
+        &test_db,
+        "/portal/query/edit/",
+        &[r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon">"#],
+    )
+    .await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in ["/dashboard/query/advanced/", "/portal/query/edit/"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-2`: the form of a form item shows its form's
+/// token as `PhabricatorEditEngineDatasource`'s result (the form's name,
+/// the engine's icon), as on the favorites' builtin form items.
+#[tokio::test]
+async fn form_items_show_their_form_token() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (40, 'PHID-PANL-40', 'PHID-PRTL-team', 'editengine', NULL, NULL, 'visible', \
+               '{\"formKey\":\"differential.revision/default\"}', 1, 1, NULL)",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/portal/view/1/edit/40/",
+        &[
+            concat!(
+                r#"<a class="jx-tokenizer-token  "><span class="phui-icon-view phui-font-fa fa-cog"></span>"#,
+                r#"Create Revision<input type="hidden" name="formKey[]" value="differential.revision/default" />"#,
+            ),
+            r"&quot;value&quot;:{&quot;differential.revision\/default&quot;:&quot;Create Revision&quot;},&quot;icons&quot;:{&quot;differential.revision\/default&quot;:&quot;fa-cog&quot;},&quot;types&quot;:{&quot;differential.revision\/default&quot;:null},&quot;colors&quot;:{&quot;differential.revision\/default&quot;:null}",
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 /// `wip/dashboards-tail-2`: the create forms of portals (`/portal/edit/`)
 /// and the builtin forms of dashboards and portals (`/edit/form/default/`,
 /// whose forms post to their own URI) in the Phabricator style.
