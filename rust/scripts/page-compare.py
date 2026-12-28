@@ -1813,6 +1813,23 @@ LOGGED_OUT_8_VISITOR_PAGES = [
     "/search/handle/PHID-PROJ-cvurjiwfvh756mv2vhvi/",
     "/search/handle/PHID-PROJ-gxytkijj7axglgf4awfp/",
     "/search/handle/PHID-DREV-nothing00000000000000/",
+    # Home's menu, where a visitor has no edit mode: 404s, PHP 8's
+    # exception of `$custom_phid`, a stored builtin item's redirect.
+    "/home/menu/configure/",
+    "/home/menu/configure/global/",
+    "/home/menu/configure/custom/",
+    "/home/menu/new/global/link/",
+    "/home/menu/new/custom/motivator/",
+    "/home/menu/new/global/portal/",
+    "/home/menu/new/global/nothing/",
+    "/home/menu/edit/1/",
+    "/home/menu/edit/01/",
+    "/home/menu/edit/0/",
+    "/home/menu/edit/999999/",
+    "/home/menu/builtin/home.dashboard/",
+    "/home/menu/builtin/item.configure/",
+    "/home/menu/builtin/nothing/",
+    "/home/menu/builtin/PHID-APPS-PhabricatorAuthApplication/",
 ]
 
 # `wip/projects-tail-2`: the project forms and dialogs PHP shows only to

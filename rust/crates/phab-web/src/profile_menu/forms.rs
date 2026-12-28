@@ -1208,15 +1208,135 @@ pub(crate) async fn new_project<S: WebState>(
 /// `/home/menu/new/{mode}/{type}/`.
 pub(crate) async fn new_home<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path((mode, key)): Path<(String, String)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    style: Style,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_new(state.as_ref(), &viewer, style, (&mode, &key)).await;
+    }
     let parts = (method, uri, headers, body);
     new_item(state.as_ref(), &viewer, (MenuRef::Home, &mode, &key), parts).await
+}
+
+/// The controller of Home's menu, as PHP's unhandled exceptions name it:
+/// Home's crumb.
+fn home_controller() -> crate::error_pages::Controller {
+    crate::error_pages::Controller {
+        application: &super::writes::HOME_DIALOG,
+        crumbs: vec![crate::phui::views::Crumb {
+            name: crate::home_page::HOME.name.to_owned(),
+            href: Some("/home/".to_owned()),
+            icon: Some(crate::home_page::HOME.icon.to_owned()),
+        }],
+        required: &[],
+        crumb_actions: Vec::new(),
+    }
+}
+
+/// What PHP answers a logged-out visitor of a public install
+/// (`wip/logged-out-8`) on the forms of Home's menu: without an edit mode
+/// (`getViewerEditModes()` is empty for them), `getEditModeCustomPHID()`
+/// reads an undefined variable, which PHP 8 raises as a `RuntimeException`
+/// PHP shows visitors as users. The modern style's is the login page.
+fn visitor_exception(viewer: &WebUser, style: Style) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
+    // Raised by the page, whatever the token
+    // ([`crate::error_pages::RaisedOnPage`]).
+    let mut response = crate::error_pages::Unhandled::raised(
+        "RuntimeException",
+        "Undefined variable $custom_phid",
+        home_controller(),
+    )
+    .into_response();
+    response
+        .extensions_mut()
+        .insert(crate::error_pages::RaisedOnPage);
+    crate::error_pages::shown_to_visitors(Ok(response))
+}
+
+/// `new/{mode}/{type}/` of Home's menu for a visitor: the 404 of types
+/// `getAllMenuItems()` doesn't have or Home can't take
+/// (`canAddToObject()`), otherwise the exception.
+async fn visitor_new<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    (mode, menu_item_key): (&str, &str),
+) -> Result<Response, PageError> {
+    custom_or_global(mode)?;
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
+    Engine::load(state, viewer, MenuRef::Home).await?;
+    match menu_item_key {
+        menu::LINK
+        | menu::DIVIDER
+        | menu::LABEL
+        | menu::DASHBOARD
+        | "project"
+        | "application"
+        | "editengine"
+        | "motivator" => visitor_exception(viewer, style),
+        _ => crate::error_pages::shown_to_visitors(Err(PageError::NotFound)),
+    }
+}
+
+/// `builtin/<item>/` of Home's menu for a visitor: the 404 of items the
+/// menu doesn't have, the redirect to the edit form of a stored one
+/// (whose exception is the edit form's). A builtin item not stored yet
+/// needs `CAN_EDIT` (a policy exception, PHP's login page): PHP's.
+async fn visitor_builtin<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    identifier: &str,
+) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
+    let (engine, items, index, _) = match select(state, viewer, (MenuRef::Home, identifier)).await {
+        Ok(selected) => selected,
+        Err(PageError::NotFound) => {
+            return crate::error_pages::shown_to_visitors(Err(PageError::NotFound));
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(id) = items[index].id else {
+        return Err(PageError::Fallback("builtin items visitors can't edit"));
+    };
+    Ok(redirect(
+        state.config(),
+        &engine.item_uri(&format!("edit/{id}/")),
+    ))
+}
+
+/// `edit/<id>/` of Home's menu for a visitor: the 404 of `0`
+/// (`if (!$request->getURIData('id'))`), otherwise the exception, whether
+/// an item has the ID or not.
+async fn visitor_edit<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    style: Style,
+    id: &str,
+) -> Result<Response, PageError> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(PageError::NotFound);
+    }
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
+    Engine::load(state, viewer, MenuRef::Home).await?;
+    if id == "0" {
+        return crate::error_pages::shown_to_visitors(Err(PageError::NotFound));
+    }
+    visitor_exception(viewer, style)
 }
 
 /// `/favorites/menu/new/{mode}/{type}/`.
@@ -1282,13 +1402,17 @@ pub(crate) async fn builtin_project<S: WebState>(
 /// `/home/menu/builtin/{item}/`.
 pub(crate) async fn builtin_home<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(item): Path<String>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    style: Style,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_builtin(state.as_ref(), &viewer, style, &item).await;
+    }
     let parts = (method, uri, headers, body);
     builtin_item(state.as_ref(), &viewer, (MenuRef::Home, &item), parts).await
 }
@@ -1350,13 +1474,17 @@ pub(crate) async fn edit_project<S: WebState>(
 /// `/home/menu/edit/{item}/`.
 pub(crate) async fn edit_home<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(item): Path<String>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    style: Style,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_edit(state.as_ref(), &viewer, style, &item).await;
+    }
     let parts = (method, uri, headers, body);
     edit_item(state.as_ref(), &viewer, (MenuRef::Home, &item), parts).await
 }

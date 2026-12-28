@@ -39,7 +39,7 @@ use crate::{project_edit, workflow};
 
 /// Home as the chrome of its controller's dialog pages, whose titles
 /// name no application.
-const HOME_DIALOG: Application = Application {
+pub(super) const HOME_DIALOG: Application = Application {
     name: "",
     glyph: "",
     ..crate::home_page::HOME

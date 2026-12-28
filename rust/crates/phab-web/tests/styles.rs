@@ -13928,6 +13928,111 @@ async fn visitors_see_the_dashboard_lists_and_home_items() {
     test_db.drop_databases().await;
 }
 
+/// `wip/logged-out-8`: Home's menu forms and "Configure Menu" for a
+/// visitor of a public install, who has no edit mode: the 404 of
+/// "Configure Menu" and of types Home can't take, the redirect of a stored
+/// builtin item to its edit form, and PHP 8's exception of the undefined
+/// `$custom_phid` on the forms, in the logged-out chrome; a builtin item
+/// not stored yet (`CAN_EDIT`), posts and the modern style are PHP's.
+#[tokio::test]
+async fn visitors_get_phps_answers_on_home_menu_forms() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (3, 'PHID-PANL-3', 'PHID-APPS-PhabricatorHomeApplication', 'home.dashboard', \
+               'home.dashboard', NULL, 'visible', '{}', 1, 1, NULL)",
+        )
+        .await;
+    for path in [
+        "/home/menu/configure/",
+        "/home/menu/configure/global/",
+        "/home/menu/configure/custom/",
+        "/home/menu/new/global/portal/",
+        "/home/menu/new/custom/nothing/",
+        "/home/menu/edit/0/",
+        "/home/menu/builtin/nothing/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains("phabricator-core-login-button"),
+            "{path}: {page}"
+        );
+    }
+    for path in [
+        "/home/menu/new/global/link/",
+        "/home/menu/new/custom/motivator/",
+        "/home/menu/new/global/application/",
+        "/home/menu/edit/3/",
+        "/home/menu/edit/99/",
+        "/home/menu/edit/01/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>Unhandled Exception (&quot;RuntimeException&quot;)</title>"),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(
+                r#"<div class="exception-message">Undefined variable $custom_phid</div>"#
+            ),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(r#"<a href="/home/" class="phui-crumb-view phui-crumb-has-icon">"#),
+            "{path}: {page}"
+        );
+    }
+    let response = get_logged_out(&test_db, "/home/menu/builtin/home.dashboard/", None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}home/menu/edit/3/")
+    );
+    for (path, cookie, reason) in [
+        (
+            "/home/menu/builtin/home.launcher/",
+            None,
+            "builtin items visitors can't edit",
+        ),
+        (
+            "/home/menu/edit/3/",
+            Some("phab_style=modern"),
+            "logged out",
+        ),
+    ] {
+        let response = get_logged_out(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = post_logged_out(&test_db, "/home/menu/edit/3/", &[]).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    test_db.drop_databases().await;
+}
+
 /// `/policy/explain/PHID-DIFF-.../view/` (`wip/system-tail-3`): a diff of
 /// a revision inherits its policies (the revision's tag, the most open
 /// policy), a diff without one has its own and its author's rule.
