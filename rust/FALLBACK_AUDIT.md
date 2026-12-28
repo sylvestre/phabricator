@@ -2112,6 +2112,47 @@ Evidence: `parity/writes/transactions-tail-3.json` (8 calls as admin) and `-alic
 
 **Checks**: release build of the branch (`b017f0b85d`), `rust-port` 13c09ae1b0 unchanged: full `parity-all.sh` on two fresh copies (fab70, fab71): writes 1785 / 55 / 0 (1840; the 15 new scenarios all same, the others as at the tag), web-writes 2879 / 129 / 0 (3008; the 18 new all same), verdicts == scenarios. Page-compare on a fresh fab72: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 (alice and admin), `transactions-tail-3` 28 / 0 / 0 (alice and admin); on a fresh public fab73 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, `transactions-tail-2` 48 / 19 / 0, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), `transactions-tail-3-anonymous` 28 / 0 / 0; every DIFFERENT is D9115's. `web-writes-public/transactions-tail-3-anonymous` on a public copy 8 / 0 / 0. Workspace tests with MySQL 2286 passed / 0 failed (2277 at the tag, 9 new), nginx routing 512 ok / 0 non-ok (507 at the tag, 5 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
 
+## Harbormaster's tail 4: visitors' builds, autoplans, behavior dialogs, the worker's inert steps (`wip/harbormaster-tail-4`)
+
+From `rust-port` d8686bcb52 (`fabrique-20261226.12`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps in the same order before and after: a private copy, `fallback-sweep.py --harbormaster --viewers alice,admin,emilio` (the pages, the bots' reads in JSON and form encoding, their writes on 40 diffs, everything again), then the default sweep on the same copy; a public copy after `seed-public-install.sh`, `--harbormaster --viewers alice,anonymous`, then the default sweep with `--viewers anonymous`. The dump's worker archive still has no Harbormaster task: what the worker leaves comes from the code (`engine/target.rs`).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--harbormaster`, users (private copy) | 112 of 7,938 | 93 of 7,900 |
+| default sweep, users (same copy, after the writes) | 105 of 27,284 (Harbormaster 28) | 96 of 27,280 (Harbormaster 19) |
+| `--harbormaster`, visitor (public copy) | 282 of 900 | 30 of 899 |
+| default sweep, visitor (public copy) | 256 of 6,813 (Harbormaster 248) | 13 of 6,812 (Harbormaster 5) |
+
+| Reason, `--harbormaster` | before | after |
+|---|---|---|
+| logged out (visitors: buildables, builds and their runs, lint and unit lists, unit messages, log downloads, build lists) | 252 | 0 |
+| behavior dialogs asked as pages (admin) | 10 | 0 |
+| a saved search query (`/harbormaster/build/query/failed/`, no such query) | 6 (+2 on the public copy) | 0 |
+| autoplans (the `arcanist` plan's page) | 3 (+2) | 0, then "more than a page of recent builds" once the writes give it more than ten builds (3 + 2), ported last (below) |
+| `queryautotargets` racing another for the new autoplan (census artefact, once per install) | 6 | 3 |
+| not routed: log renderings asked as pages, step pages without an ID, plan edit pages (the sweep's reading of nginx's quoted regex; they are routed), the plan creation form for non-creators and `form/default/` | 85 | 85 |
+
+Ported:
+
+1. **Logged-out visitors of public installs** (`harbormaster/{phabricator,build,results,log,lists}.rs`): PHP's Harbormaster controllers are public, and so are Rust's pages now: `/B<id>`, builds and their runs, lint and unit lists, unit messages, logs, log downloads (PHP's 404 included) and the build lists, in the logged-out chrome; their navigation has no "Edit Queries..."; a visitor is no diff's author (the edit capability of a diff without revision is the policy's). "My Builds" lists the builds of the visitor's null PHID (`initiatorPHID IN ('')`: none), with the token PHP draws ("Unknown Object (????)").
+2. **The plan's policy exception** (`plan::hidden_plans_check`): `HarbormasterBuildQuery::didFilterPage()` loads plans with the parent query, so a build page, the lint and unit lists, a unit message, a log page and its download raise the plan's exception when the viewer can't see the plan: PHP's rejection page (the login page for visitors). The buildable page loads its builds with `execute()` and leaves them out. Builds of several hidden plans of different policies stay PHP's.
+3. **Autoplans' pages** (`/harbormaster/plan/2/`): "arc lint + arc unit", the most open policy to view, no one to edit or run; with more than ten builds, the list's "View All Results" tail button (any plan).
+4. **Plan behavior dialogs** (`forms::plan_behavior`): PHP's dialog (instructions, radio buttons with their icons and descriptions) as a workflow answer and as a page in the Phabricator style, and its workflow submit (`isFormPost()`, the redirect's JSON). Radio buttons take labels with icons (`CheckboxLabel`).
+5. **Unknown query keys** of Harbormaster's three lists: PHP's 404 when no saved query has the key, for visitors too (other engines keep the fallback; their controllers weren't checked).
+6. **Worker**: `HarbormasterTargetWorker` passes the targets of "Abort Older Builds" and of "Wait for Previous Builds" of diffs at once, as their `execute()` returns, and continues the build.
+
+Sites in `fallback-sites.py`: Harbormaster 204 → 205 (3,853 → 3,854 in all): "logged out", "autoplans" and "more than a page of recent builds" went; the behavior dialog's modern style ("a page without its Phabricator style"), the log download's lookups and "builds of several plans the viewer can't see" came.
+
+What stays PHP's, and why:
+
+- **HTTP steps in the worker** ("Make HTTP Request", Mozilla's CI trigger): sending needs a client that answers as cURL does for `HTTPSFuture` (headers as received, in order; gzip; 100 Continue dropped; cURL's error numbers; PHP's CA bundle and proxies). A request can't be taken back, so a guess is worse than PHP's. `willStartBuild()` of "Abort Older Builds" (it aborts other builds when one starts) and "Wait for Previous Builds" of commits (it waits on the repository's previous builds) stay PHP's too.
+- Census artefacts: log renderings, standalone fragment pages and step pages without an ID asked as pages, the plan creation form for non-creators and its `form/default/` spelling, `queryautotargets` losing the race for the new autoplan (once per install), the plan edit pages the sweep misreads as not routed. Log downloads of logs without a file write the file (PHP's).
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` and Mercurial out of scope.
+
+Evidence: page-compare's `harbormaster-tail-4` list (45 pages after `seed-harbormaster-tail-4.py`: the buildables, builds, runs, lint and unit lists, unit messages, logs and downloads of a public autobuild, of one in progress and of a manual build of a users-only plan, the lists and queries, the autoplan with twelve builds, the behavior dialogs, D9150 to D9152) as alice and admin, and `harbormaster-tail-4-anonymous` for visitors of a public copy; `parity/web-writes/harbormaster-tail-4.json` (6: workflow open and submits, a page post, an unknown behavior, a bad token) and `-alice.json` (2, refused); `parity/workers/harbormaster-steps.json` (4 targets: the build finishing, or another target building or waiting): all same. Tests: `styles.rs` (`visitors_see_public_builds`, `autoplans_and_unknown_queries_render_in_the_phabricator_style`, `plan_behavior_dialogs_render_in_the_phabricator_style`), `phab-worker/tests/harbormaster.rs` (`passes_targets_whose_step_returns_at_once`); each fails without its fix.
+
+CHECKS_PLACEHOLDER
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
@@ -2248,6 +2289,8 @@ The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pa
 | csrf | 1 | invalid CSRF tokens (1) |
 | saved queries | 1 | saved search queries (1) |
 | order | 1 | order vectors (1) |
+
+Since `wip/harbormaster-tail-4` (205 sites at its end): "logged out" (visitors), "autoplans" and "more than a page of recent builds" are gone; "builds of several plans the viewer can't see" (visibility), the log download's lookups and the behavior dialog's modern style came. What visitors still leave to PHP: log renderings asked as pages and the edit pages (they need logging in in PHP too).
 
 ### Shared (rendering, remarkup, routing) (182 sites)
 
