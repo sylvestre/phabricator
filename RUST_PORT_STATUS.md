@@ -9808,3 +9808,29 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags, subscriptions and policie
   `parity/web-writes-public/search-tail-4-anonymous.json` (5), all same; page-compare lists
   `search-tail-4` and `search-tail-4-anonymous`; nginx routing checks (524 ok).
 - **Checks**: (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-29 (Diffusion, fifth pass)
+
+Branch `wip/diffusion-tail-5`, from `rust-port` df52d02950 (`fabrique-20261228.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 5").
+
+- **Ported**: the typeaheads `DiffusionRefDatasource` (ref cursors of visible repositories by raw
+  name prefix, newest first, with `refTypes` and `repositoryPHIDs`) and
+  `DiffusionTaggedRepositoriesFunctionDatasource`, and PHP's empty payload for datasource classes
+  PHP doesn't have (`DiffusionCommitDatasource`), routed by nginx; `/diffusion/external/` of a
+  commit of a hidden repository (PHP's `RuntimeException` page, users and visitors); the advanced
+  search of the builtin repository queries; visitors' advanced repository and commit searches; the
+  URI disable dialog as a page; visitors' login page for repository creation, `nocreate/`, its
+  forms, the sync log, symbols and identity forms (routed; users' replayed to PHP).
+- **Census** (fresh copies, same steps): `--diffusion --file-ajax` users 500 → 446 of 2,645,
+  visitors 118 → 44 of 1,296; `--search` unchanged (users 10 of 5,589, none Diffusion's; visitor
+  0 of 2,670).
+- **Left to PHP**: Mercurial (by rule), missing working copies, Git failures and commits Git can't
+  read, unpublished and unimported commits; users' repository creation, sync log, symbols, identity
+  forms and `nocreate/`; the repository form pages whose fields Rust doesn't write, the picture
+  form, identity edit actions, commit edits of other repositories; MFA, passwords, OAuth, tokens,
+  `conduit.connect` by rule.
+- New: `parity/ajax/diffusion-tail-5-typeaheads.json` (26),
+  `parity/web-writes/diffusion-tail-5-alice.json` (13),
+  `parity/web-writes-public/diffusion-tail-5-anonymous.json` (15), page-compare's
+  `diffusion-tail-5` and `diffusion-tail-5-anonymous`; nginx routing checks.

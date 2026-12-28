@@ -2307,6 +2307,45 @@ Evidence: page-compare's `search-tail-4` (policy dialogs, the user's custom poli
 
 Checks (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.
 
+## Diffusion's tail 5: ref and tagged typeaheads, externals of hidden commits, builtin and visitors' advanced searches, users-only pages (`wip/diffusion-tail-5`)
+
+From `rust-port` df52d02950 (`fabrique-20261228.2`). Census on fresh copies of `cebu-20261216.sql`, release builds, in this order: on a private copy `fallback-sweep.py --search` then `--diffusion --file-ajax` as alice and admin; on a copy made public by `seed-public-install.sh`, `--search` as `nobody` then `--diffusion --file-ajax` as `anonymous` and `nobody`.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--search`, users (alice, admin) | 10 of 5,589 | 10 of 5,589 (none Diffusion's) |
+| `--search`, visitor (`nobody`) | 0 of 2,670 | 0 of 2,670 |
+| `--diffusion --file-ajax`, users | 500 of 2,645 | 446 of 2,645 |
+| `--diffusion --file-ajax`, visitors (`anonymous`, `nobody`) | 118 of 1,296 | 44 of 1,296 |
+
+| Reason (`--diffusion --file-ajax`) | before users / visitors | after users / visitors |
+|---|---|---|
+| a datasource not ported (not routed: `DiffusionRefDatasource`, `DiffusionTaggedRepositoriesFunctionDatasource`, `DiffusionCommitDatasource`) | 48 / 48 | 0 / 0 |
+| commits of other repositories (visitors': `/diffusion/external/`, now PHP's exception; users': commit edit pages) | 10 / 10 | 10 / 0 |
+| the advanced search of a builtin query; a saved search query; logged out (advanced commit search) | 4 / 8 | 0 / 0 |
+| a Diffusion page not ported, logged out, not routed (creation and its `?vcs=` links, `nocreate/`, the sync log, symbols) | 18 + 2 / 8 | 20 / 0 (users': 12 replayed to PHP, "Diffusion pages Rust doesn't draw", and the sync log's 8 query pages, not routed) |
+| a page without its Phabricator style (admin's URI disable dialogs) | 2 / 0 | 0 / 0 |
+| identity edit actions, `nocreate/` of users | 3 / 0 | 3 / 0 |
+| Mercurial, working copies, Git failures, commits Git can't read, unpublished and unimported commits, lint | as before | as before |
+
+Ported:
+
+1. **`DiffusionRefDatasource`** (`datasource.rs`, `Source::Refs`): the ref cursors whose raw name starts with the query (binary comparison, so case-sensitive, as `refNameRaw LIKE`), newest first, of the repositories the viewer sees (each repository's visibility loaded once); `refTypes` and `repositoryPHIDs` parameters; the `fa-code-fork` icon of `RREF`; names not stored as UTF-8 go to PHP.
+2. **`DiffusionTaggedRepositoriesFunctionDatasource`** alone (its `tagged(...)` results, as the repository function datasource already gave them).
+3. **Classes PHP doesn't have** (`DiffusionCommitDatasource` and any other unknown class): PHP's empty payload (`{"error":null,"payload":[]}`); `typeahead_help::is_php_datasource()` names PHP's 75 classes, read from the fork. nginx routes the three classes; other unknown classes stay PHP's.
+4. **`/diffusion/external/` of a commit of a repository the viewer can't see** (`global.rs`): PHP's unhandled `RuntimeException` page ("Undefined array key <repository ID>", 500), for visitors too, as PHP; commits of several hidden repositories go to PHP.
+5. **Advanced searches**: the builtin repository queries' (`?query=active`, `all`: titled with the query's name, the form hidden behind "Edit Query", the builtin selected in the navigation), visitors' advanced repository and commit searches (the empty query saved as PHP saves it, the builtins of logged-out viewers).
+6. **The URI disable dialog** as its controller's page in the Phabricator style (non-workflow `GET`).
+7. **Users-only pages**: visitors get PHP's login page for `/diffusion/edit/`, `edit/nocreate/`, `edit/form/<key>/`, `synclog/`, `symbol/<name>/` and `identity/edit/form/<key>/` (PHP's `shouldRequireLogin()` before any load); nginx routes them; users' are replayed to PHP.
+
+What stays PHP's, and why:
+
+- Mercurial (by rule), R3's missing working copy, Git failures PHP rethrows with its command line, Git commands which fail, commits Git can't read, unpublished and unimported commits (PHP's own error pages, which name commands and stderr).
+- Repository creation, its forms, the sync log (and its queries), symbol pages and identity forms for users; users' `nocreate/` (the application capability exception); the repository form pages whose fields Rust doesn't write; the picture form; identity edit actions.
+- Commit edit pages of commits of other repositories; externals of commits of several hidden repositories.
+
+Evidence: `parity/ajax/diffusion-tail-5-typeaheads.json` (26 requests, same as alice, admin and a visitor), page-compare lists `diffusion-tail-5` (the builtin advanced searches, URI disable dialogs: same as alice and admin) and `diffusion-tail-5-anonymous` (14 pages on a public copy, same), `parity/web-writes/diffusion-tail-5-alice.json` (13: 12 same, `nocreate/` left to PHP) and `parity/web-writes-public/diffusion-tail-5-anonymous.json` (15, all same); tests `typeahead.rs` `typeahead`, `diffusion.rs` `diffusion_pages`, `styles.rs` `the_repository_advanced_search_renders_in_the_phabricator_style`, `uri_forms_render_in_the_phabricator_style`, `visitors_get_the_policies_and_handles_of_commits_and_repositories`, `anonymous.rs` `diffusion_login_routes_of_visitors`, each failing on the tag's code.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
