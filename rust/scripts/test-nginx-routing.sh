@@ -473,7 +473,7 @@ check "new dashboards go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/das
 check "the edit actions of dashboards go to PHP" "php /dashboard/edit/1/x/ x=1" -X POST -d 'x=1' -b "$optin" "$site/dashboard/edit/1/x/"
 check "renaming portals goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/portal/edit/1/"
 check "new portals go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/portal/edit/"
-check "the builtin portal form goes to Rust" "rust" -b "$optin" "$site/portal/edit/form/default/"
+check "the builtin portal form goes to Rust" "rust /portal/edit/form/default/" -b "$optin" "$site/portal/edit/form/default/"
 check "the builtin dashboard form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/dashboard/edit/form/default/"
 check "other portal forms go to PHP" "php /portal/edit/form/x/ " -b "$optin" "$site/portal/edit/form/x/"
 check "build commands go to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/harbormaster/build/abort/1/"
