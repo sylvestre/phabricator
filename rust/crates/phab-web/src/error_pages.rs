@@ -908,7 +908,8 @@ async fn visitor_ajax_login<S: WebState>(
         return Err(PageError::Fallback("logged out"));
     }
     let visitor = WebUser::public_posting_from(state, (method, uri, headers), pending).await?;
-    crate::login::ajax_login_required(state, &visitor, request).await
+    let delegated = matches!(error_page, ErrorPage::LoginRequired);
+    crate::login::ajax_login_required(state, &visitor, request, delegated).await
 }
 
 /// The error page of a request in the modern style: the pages PHP's

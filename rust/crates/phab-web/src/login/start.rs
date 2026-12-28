@@ -177,7 +177,10 @@ fn request_uri(uri: &Uri) -> Option<String> {
 ///
 /// A form post with a token which isn't the visitor's (every dialog post
 /// of a visitor without a session) gets PHP's CSRF exception
-/// ([`crate::error_pages::visitor_invalid_csrf()`]).
+/// ([`crate::error_pages::visitor_invalid_csrf()`]) when `willBeginExecution()`
+/// delegated to the login controller (`delegated`: a page PHP shows only
+/// to users). After a policy exception, `isDialogFormPost()` throws inside
+/// `handleThrowable()`, whose aggregate exception is PHP's 500: PHP's.
 ///
 /// No session is read and nothing is written. A visitor without a session
 /// cookie gets the anonymous session `willBeginExecution()` makes first
@@ -192,6 +195,7 @@ pub(crate) async fn ajax_login_required<S: WebState>(
     state: &S,
     viewer: &crate::viewer::WebUser,
     request: &LoginRequest,
+    delegated: bool,
 ) -> Result<Response, PageError> {
     if !viewer.is_anonymous() || !crate::workflow::is_ajax(request) {
         return Err(PageError::Fallback("logged out"));
@@ -205,6 +209,9 @@ pub(crate) async fn ajax_login_required<S: WebState>(
     // `isDialogFormPost()`: `isFormPost()` checks the token first.
     if crate::workflow::is_form_post(request) {
         if !crate::workflow::has_valid_csrf(state, viewer, request)? {
+            if !delegated {
+                return Err(PageError::Fallback("invalid CSRF tokens"));
+            }
             return crate::error_pages::visitor_invalid_csrf(state, viewer, request).await;
         }
         if request.str("__dialog__").is_some_and(php::is_truthy_str) {

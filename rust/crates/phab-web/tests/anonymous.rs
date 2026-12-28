@@ -603,6 +603,28 @@ async fn visitors_without_a_session_and_stale_tokens() {
         assert!(page.contains(had), "{body}: {page}");
         assert_eq!(page.contains("\"dialog\""), workflow, "{body}: {page}");
     }
+    // A capability the visitor lacks on a public controller (the lock
+    // dialog's policy exception): PHP's login controller throws its CSRF
+    // exception inside `handleThrowable()`, an aggregate exception (500)
+    // PHP answers.
+    for cookie in [None, Some(SESSION)] {
+        let response = post_form(
+            &test_db,
+            true,
+            "/project/lock/1/",
+            (
+                cookie,
+                &format!("{WORKFLOW}&__form__=1&__dialog__=1&__csrf__=B@stale"),
+            ),
+            &[VIA],
+        )
+        .await;
+        assert_eq!(
+            fallback_reason(&response),
+            Some("invalid CSRF tokens"),
+            "{cookie:?}"
+        );
+    }
     assert_eq!(session_count(&test_db).await, before);
     test_db.drop_databases().await;
 }
