@@ -1312,7 +1312,20 @@ pub(crate) async fn plan_behavior<S: WebState>(
         .ok_or(PageError::NotFound)?;
     let done = format!("/harbormaster/plan/{id}/");
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
-    if form.is_post() {
+    let phabricator = crate::workflow::is_workflow(&form)
+        || crate::style::Style::from_headers(form.headers()) == crate::style::Style::Phabricator;
+    if phabricator && dialogs::is_form_post(state, &viewer, &form).await? {
+        let option = form.str("option").map(str::to_owned);
+        edit_plan(
+            state,
+            &viewer,
+            id,
+            PlanChange::Behavior(key.to_owned(), option),
+        )
+        .await?;
+        return dialogs::redirect(state, &viewer, form, &done).await;
+    }
+    if form.is_post() && !phabricator {
         web_edit::check_form_post(state, &viewer, &form)?;
         // `getStr('option')`: a missing option is null, which PHP's
         // validation accepts while the behavior's property is unset.
@@ -1328,6 +1341,18 @@ pub(crate) async fn plan_behavior<S: WebState>(
     }
     let selected = plan_option(&plan, key).0;
     let title = format!("Edit Behavior: {name}");
+    if phabricator {
+        let response = behavior_dialog(
+            state,
+            &viewer,
+            &form,
+            (key, name, options),
+            (selected, done),
+        )
+        .await?;
+        // Nothing is written.
+        return Ok(crate::style::unwritten(response));
+    }
     Ok(Page(BehaviorPage {
         shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
         name,
@@ -1348,6 +1373,137 @@ pub(crate) async fn plan_behavior<S: WebState>(
         cancel: done,
     })
     .into_response())
+}
+
+/// `HarbormasterBuildPlanBehavior::getEditInstructions()`.
+fn behavior_instructions(key: &str) -> &'static str {
+    match key {
+        "hold-drafts" => {
+            "When users create revisions in Differential, the default behavior is to hold them \
+             in the \"Draft\" state until all builds pass. Once builds pass, the revisions \
+             promote and are sent for review, which notifies reviewers.\n\nThe general intent \
+             of this workflow is to make sure reviewers are only spending time on review once \
+             changes survive automated tests. If a change does not pass tests, it usually is \
+             not really ready for review.\n\nIf you want to promote revisions out of \"Draft\" \
+             before builds pass, or promote revisions even when builds fail, you can change \
+             the promotion behavior. This may be useful if you have very long-running builds, \
+             or some builds which are not very important.\n\nUsers may always use \"Request \
+             Review\" to promote a \"Draft\" revision, even if builds have failed or are still \
+             in progress."
+        }
+        "arc-land" => {
+            "When a user attempts to `arc land` a revision and that revision has ongoing or \
+             failed builds, the default behavior of `arc` is to warn them about those builds \
+             and give them a chance to reconsider: they may want to wait for ongoing builds to \
+             complete, or fix failed builds before landing the change.\n\nIf you do not want \
+             to warn users about this build, you can change the warning behavior. This may be \
+             useful if the build takes a long time to run (so you do not expect users to wait \
+             for it) or the outcome is not important.\n\nThis warning is only advisory. Users \
+             may always elect to ignore this warning and continue, even if builds have \
+             failed.\n\nThis setting also affects the warning that is published to revisions \
+             when commits land with ongoing or failed builds."
+        }
+        "buildable" => {
+            "The overall state of a buildable (like a commit or revision) is normally the \
+             aggregation of the individual states of all builds that have run against \
+             it.\n\nBuildables are \"building\" until all builds pass (which changes them to \
+             \"pass\"), or any build fails (which changes them to \"fail\").\n\nYou can change \
+             this behavior if you do not want to wait for this build, or do not care if it \
+             fails."
+        }
+        "restartable" => {
+            "Usually, builds may be restarted by users who have permission to edit the related \
+             build plan. (You can change who is allowed to restart a build by adjusting the \
+             \"Runnable\" behavior.)\n\nRestarting a build may be useful if you suspect it has \
+             failed for environmental or circumstantial reasons unrelated to the actual code, \
+             and want to give it another chance at glory.\n\nIf you want to prevent a build \
+             from being restarted, you can change when it may be restarted by adjusting this \
+             behavior. This may be useful to prevent accidents where a build with a dangerous \
+             side effect (like deployment) is restarted improperly."
+        }
+        _ => {
+            "To run a build manually, you normally must have permission to edit the related \
+             build plan. If you would prefer that anyone who can see the build plan be able to \
+             run and restart the build, you can change the behavior here.\n\nNote that this \
+             controls access to all build management actions: \"Run Plan Manually\", \
+             \"Restart\", \"Abort\", \"Pause\", and \"Resume\".\n\nWARNING: This may be unsafe, \
+             particularly if the build has side effects like deployment.\n\nIf you weaken this \
+             policy, an attacker with control of an account that has \"Can View\" permission \
+             but not \"Can Edit\" permission can manually run this build against any old \
+             version of the code, including versions with known security issues.\n\nIf running \
+             the build has a side effect like deploying code, they can force deployment of a \
+             vulnerable version and then escalate into an attack against the deployed service."
+        }
+    }
+}
+
+/// The dialog of `/harbormaster/plan/behavior/{id}/{key}/` PHP draws
+/// (`HarbormasterPlanBehaviorController`), a workflow answer or a page in
+/// the Phabricator style: the instructions, then a radio button per
+/// option, the plan's checked.
+async fn behavior_dialog<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    (key, name, options): (&str, &str, &[super::plan::BehaviorOption]),
+    (selected, cancel): (&str, String),
+) -> Result<Response, PageError> {
+    use crate::phui::form::CheckboxLabel;
+    let mut resources = dialogs::resources(state, viewer, form).await?;
+    let instructions = crate::remarkup::render_phui_instructions(
+        state,
+        &viewer.user.viewer(),
+        &mut resources,
+        behavior_instructions(key),
+    )
+    .await?;
+    // `pht()` with an HTML argument escapes the arguments, not the
+    // format's own quotes.
+    let choose = format!(
+        "Choose a build plan behavior for \"<strong>{}</strong>\".",
+        escape(name)
+    );
+    let controls = vec![
+        Control::Html(div("aphront-form-instructions", &choose)),
+        Control::Html(div("aphront-form-instructions", &instructions)),
+        Control::Radio {
+            label: "Option".to_owned(),
+            name: "option".to_owned(),
+            value: selected.to_owned(),
+            buttons: options
+                .iter()
+                .map(|(option, label, icon, description)| {
+                    (
+                        (*option).to_owned(),
+                        CheckboxLabel::Icon {
+                            icon: (*icon).to_owned(),
+                            text: (*label).to_owned(),
+                        },
+                        String::new(),
+                        Some((*description).to_owned()),
+                    )
+                })
+                .collect(),
+        },
+    ];
+    let user_name = viewer.user.user_name.clone();
+    let dialog = Dialog {
+        width_form: true,
+        children: Some(LazyHtml(Arc::new(move |resources| {
+            crate::phui::form::layout_view(resources, &user_name, &controls)
+        }))),
+        submit: Some("Save Changes".to_owned()),
+        ..dialogs::new_dialog(form, &format!("Edit Behavior: {name}"), cancel)
+    };
+    dialogs::answer_in(
+        state,
+        viewer,
+        form,
+        resources,
+        (dialogs::Controller::Plan, &dialog),
+        || PageError::Fallback("a page without its Phabricator style").into_response(),
+    )
+    .await
 }
 
 #[derive(Template)]

@@ -286,7 +286,7 @@ pub(crate) async fn create<S: WebState>(
             .map(|(value, name, help)| {
                 (
                     value.to_owned(),
-                    name.to_owned(),
+                    crate::phui::form::CheckboxLabel::Text(name.to_owned()),
                     String::new(),
                     Some(help.to_owned()),
                 )

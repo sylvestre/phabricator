@@ -247,14 +247,13 @@ pub(crate) enum Control {
         name: String,
         colors: Vec<(String, String)>,
     },
-    /// `AphrontFormRadioButtonControl`: each button's value, label (text),
-    /// class (none when empty) and caption (text), the one of `value`
-    /// checked.
+    /// `AphrontFormRadioButtonControl`: each button's value, label, class
+    /// (none when empty) and caption (text), the one of `value` checked.
     Radio {
         label: String,
         name: String,
         value: String,
-        buttons: Vec<(String, String, String, Option<String>)>,
+        buttons: Vec<(String, CheckboxLabel, String, Option<String>)>,
     },
     /// `AphrontFormTextAreaControl`, with its name (none for a text only
     /// shown), height (`very-short`...), whether it is read only and its
@@ -572,12 +571,13 @@ impl Control {
                             .with("checked", (button == value).then_some("checked")),
                         None,
                     );
+                    let label = label.render(resources);
                     let label = phutil_tag(
                         "label",
                         &Attrs::new()
                             .with("for", &button_id)
                             .with("class", (!class.is_empty()).then_some(class.as_str())),
-                        Some(&escape(label)),
+                        Some(&label),
                     );
                     let label = match caption {
                         Some(caption) => {

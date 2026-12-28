@@ -549,7 +549,7 @@ fn edit_dialog(
             .map(|(value, name)| {
                 (
                     value.to_string(),
-                    (*name).to_owned(),
+                    crate::phui::form::CheckboxLabel::Text((*name).to_owned()),
                     format!("phabricator-flag-radio phabricator-flag-color-{value}"),
                     None,
                 )

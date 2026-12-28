@@ -2071,6 +2071,9 @@ HARBORMASTER_TAIL_4_PAGES = [
     "/harbormaster/build/query/active/", "/harbormaster/build/query/completed/",
     "/harbormaster/build/query/waiting/", "/harbormaster/build/query/failed/",
     "/harbormaster/plan/2/", "/harbormaster/plan/query/all/",
+    "/harbormaster/plan/behavior/1/hold-drafts/", "/harbormaster/plan/behavior/1/arc-land/",
+    "/harbormaster/plan/behavior/1/buildable/", "/harbormaster/plan/behavior/1/restartable/",
+    "/harbormaster/plan/behavior/1/runnable/", "/harbormaster/plan/behavior/1/nope/",
     "/D9150", "/D9151", "/D9152",
 ]
 

@@ -1,0 +1,4 @@
+[
+ {"name": "web: harbormaster tail 4 (alice): open plan 1's hold-drafts behavior dialog she can't edit (workflow)", "path": "/harbormaster/plan/behavior/1/hold-drafts/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true, "headers": ["X-Phabricator-Via: /harbormaster/plan/1/"]},
+ {"name": "web: harbormaster tail 4 (alice): submit plan 1's hold-drafts behavior dialog she can't edit (workflow)", "path": "/harbormaster/plan/behavior/1/hold-drafts/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1", "__dialog__": "1", "option": "never"}, "csrf_header": true, "headers": ["X-Phabricator-Via: /harbormaster/plan/1/"]}
+]

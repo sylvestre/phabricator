@@ -189,7 +189,7 @@ async fn phabricator_console<S: WebState>(
                         value: key.to_owned(),
                         buttons: vec![(
                             key.to_owned(),
-                            label.to_owned(),
+                            crate::phui::form::CheckboxLabel::Text(label.to_owned()),
                             String::new(),
                             Some(description.to_owned()),
                         )],

@@ -101,6 +101,15 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorWorkerBulkJobSearchEngine", &["authored"]),
 ];
 
+/// The search engines whose list controllers only call
+/// `processSearchRequest()`, which answers 404 for a query key that is
+/// neither a builtin nor a saved query: Rust answers it too.
+const UNKNOWN_KEYS_NOT_FOUND: &[&str] = &[
+    "HarbormasterBuildableSearchEngine",
+    "HarbormasterBuildSearchEngine",
+    "HarbormasterBuildPlanSearchEngine",
+];
+
 impl Engine<'_> {
     /// The builtin queries PHP hides from logged-out visitors, or `None`
     /// when Rust doesn't draw the engine's pages for them.
@@ -433,8 +442,10 @@ impl Engine<'_> {
         let Some(builtin) = builtin else {
             // `processSearchRequest()` loads a key which isn't a builtin
             // among the saved queries: PHP's 404 when none has it ("advanced"
-            // is the advanced search form).
-            if let Some(key) = key.filter(|key| *key != "advanced") {
+            // is the advanced search form), for the engines checked.
+            if let Some(key) =
+                key.filter(|key| *key != "advanced" && UNKNOWN_KEYS_NOT_FOUND.contains(&self.class))
+            {
                 crate::search_form::SavedQuery::load_any(state, self.class, key).await?;
             }
             return Err(PageError::Fallback("a saved search query"));

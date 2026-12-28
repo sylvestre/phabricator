@@ -14356,3 +14356,52 @@ async fn autoplans_and_unknown_queries_render_in_the_phabricator_style() {
     }
     test_db.drop_databases().await;
 }
+
+/// A plan behavior's dialog asked as a page (`HarbormasterPlanBehaviorController`
+/// without a workflow): the instructions, a radio button per option with
+/// its icon and description, the plan's option checked.
+#[tokio::test]
+async fn plan_behavior_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET editPolicy = 'users', \
+               properties = '{\"behavior.arc-land\":\"building\"}'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/behavior/1/hold-drafts/",
+        &[
+            "<title>Edit Behavior: Hold Drafts</title>",
+            r#"<div class="aphront-form-instructions">Choose a build plan behavior for "<strong>Hold Drafts</strong>".</div>"#,
+            "Users may always use &quot;Request Review&quot; to promote",
+            r#"type="radio" name="option" value="always" checked="checked" />"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-pause-circle-o yellow" data-meta="0_"#,
+            r#" If Building</label><div class="aphront-form-radio-caption">Revisions are not sent for review until the build completes, but they will be sent for review even if it fails.</div>"#,
+            r#"<button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_"#,
+            r#"<a href="/harbormaster/plan/1/" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let page = text(
+        get(
+            &test_db,
+            "/harbormaster/plan/behavior/1/arc-land/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        page.contains(r#"value="building" checked="checked" />"#),
+        "{page}"
+    );
+    let response = get(&test_db, "/harbormaster/plan/behavior/1/nope/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db.drop_databases().await;
+}
