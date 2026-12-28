@@ -176,7 +176,11 @@ pub(crate) async fn search<S: WebState>(
             }
         } else if let Some(uri) = extension_jump(state.as_ref(), &viewer, &query).await? {
             return Ok(request.redirect(config, &uri));
-        } else if might_jump(&query) && !is_unknown_hash(state.as_ref(), &query).await? {
+        } else if let Some(jump) = commit_jump(state.as_ref(), &viewer, &query).await? {
+            if let Some(uri) = jump {
+                return Ok(request.redirect(config, &uri));
+            }
+        } else if might_jump(&query) {
             return Err(PageError::Fallback("searches which might be jumps"));
         }
     }
@@ -317,30 +321,57 @@ async fn extension_jump<S: WebState>(
     Ok(None)
 }
 
-/// Whether `query` is an unqualified commit hash
-/// (`getCommitObjectNamePattern()`) which no commit's identifier starts
-/// with (`DiffusionCommitQuery::withIdentifiers()`, whatever the viewer
-/// may see): no object, so no jump.
-async fn is_unknown_hash<S: WebState>(state: &S, query: &str) -> Result<bool, PageError> {
+/// The jump of an unqualified commit hash (`[a-f0-9]{7,40}`,
+/// `PhabricatorMonogramDatasourceEngineExtension` through
+/// `PhabricatorObjectQuery::withNames()`): `None` for other queries;
+/// otherwise the URI of the one commit whose identifier starts with it
+/// among those of repositories the viewer sees (`DiffusionCommitQuery`'s
+/// identifier map, which drops the ambiguous names), or no jump when
+/// there are none or several, or when the viewer can't use Diffusion.
+async fn commit_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<Option<String>>, PageError> {
     let bytes = query.as_bytes();
     if !(7..=40).contains(&bytes.len())
         || !bytes
             .iter()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
     {
-        return Ok(false);
+        return Ok(None);
+    }
+    if !harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+        return Ok(Some(None));
     }
     let database = state.database();
     let sql = format!(
-        "SELECT 1 FROM {} WHERE commitIdentifier LIKE ? AND LENGTH(commitIdentifier) = 40 LIMIT 1",
+        "SELECT phid FROM {} WHERE commitIdentifier LIKE ? AND LENGTH(commitIdentifier) = 40",
         database.table("repository", "repository_commit")
     );
-    let found = phab_db::sqlx::query(&sql)
+    let phids: Vec<Phid> = phab_db::sqlx::query(&sql)
         .bind(format!("{query}%"))
-        .fetch_optional(database.pool())
+        .fetch_all(database.pool())
         .await
-        .map_err(DbError::from)?;
-    Ok(found.is_none())
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| rows::text(row, "phid").map(Phid::new))
+        .collect::<Result<_, _>>()?;
+    let visible = phab_app_differential::commit::load_visible_by_phids(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        &phids,
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let mut found = visible.into_values();
+    let (Some(commit), None) = (found.next(), found.next()) else {
+        return Ok(Some(None));
+    };
+    // The handle's URI (`PhabricatorRepository::getCommitURI()`).
+    Ok(Some(Some(commit.uri())))
 }
 
 /// Whether `newJumpURI()` might jump for `query` where Rust doesn't
@@ -561,7 +592,11 @@ pub(crate) async fn search_post<S: WebState>(
             }
         } else if let Some(uri) = extension_jump(state, &viewer, &query).await? {
             return Ok(form.redirect(state.config(), &uri));
-        } else if might_jump(&query) && !is_unknown_hash(state, &query).await? {
+        } else if let Some(jump) = commit_jump(state, &viewer, &query).await? {
+            if let Some(uri) = jump {
+                return Ok(form.redirect(state.config(), &uri));
+            }
+        } else if might_jump(&query) {
             return Err(PageError::Fallback("searches which might be jumps"));
         }
     }

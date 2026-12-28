@@ -14768,6 +14768,14 @@ async fn users_build_plans_and_buildables_have_policy_dialogs() {
     let page = text(response).await;
     assert!(page.contains("<title>Login</title>"), "{page}");
     assert!(!page.contains("Try"), "{page}");
+    // PHP's 404 page of an object which doesn't exist, as for users.
+    for path in [
+        "/policy/explain/PHID-USER-nobody/view/",
+        "/policy/explain/PHID-HMBB-nothing/view/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
     let response = get_logged_out(&test_db, cases[1].0, None).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(
@@ -14791,6 +14799,69 @@ async fn users_build_plans_and_buildables_have_policy_dialogs() {
         )],
     )
     .await;
+    test_db.drop_databases().await;
+}
+
+/// A search for a commit hash (`wip/search-tail-4`): the jump to the one
+/// commit of a repository the viewer sees whose identifier starts with it;
+/// none (the search) for a prefix of several commits' identifiers, or of a
+/// commit the viewer can't see.
+#[tokio::test]
+async fn commit_hashes_jump_to_the_one_commit_they_name() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy, localPath) VALUES \
+             (3, 'PHID-REPO-hidden', 'Hidden', NULL, NULL, 'git', '{}', 1, 1, 'no-one', \
+               'no-one', 'no-one', '/nowhere/3/'); \
+             INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (2, 2, 'PHID-CMIT-two', 'abcdef10000000000000000000000000000000aa', 1, 'none', \
+               'Two', 1035, NULL), \
+             (3, 1, 'PHID-CMIT-three', 'abcdef20000000000000000000000000000000bb', 1, 'none', \
+               'Three', 1035, NULL), \
+             (4, 3, 'PHID-CMIT-hidden', 'feedface000000000000000000000000000000cc', 1, \
+               'none', 'Hidden', 1035, NULL), \
+             (5, 1, 'PHID-CMIT-shadow', 'abcdef10000000000000000000000000000000dd', 1, \
+               'none', 'Shadow', 1035, NULL)",
+        )
+        .await;
+    for (query, target) in [
+        ("9f1c2e3", Some("9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c")),
+        ("abcdef2", Some("abcdef20000000000000000000000000000000bb")),
+        // Two commits: an ambiguous name, which names nothing.
+        ("abcdef1", None),
+        ("feedface", None),
+    ] {
+        let response = get(&test_db, &format!("/search/?query={query}"), Some(ALICE)).await;
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned());
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        match target {
+            Some(target) => {
+                assert_eq!(response.status(), StatusCode::FOUND, "{query}: {reason:?}");
+                assert!(
+                    location.as_deref().is_some_and(|uri| uri.contains(target)),
+                    "{query}: {location:?}"
+                );
+            }
+            None => {
+                assert_ne!(response.status(), StatusCode::FOUND, "{query}");
+                assert_ne!(
+                    reason.as_ref().map(|value| value.to_str().unwrap()),
+                    Some("searches which might be jumps"),
+                    "{query}"
+                );
+            }
+        }
+    }
     test_db.drop_databases().await;
 }
 

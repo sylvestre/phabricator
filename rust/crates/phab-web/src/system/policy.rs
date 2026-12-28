@@ -282,8 +282,12 @@ pub(crate) async fn explain<S: WebState>(
         // The controller is public: its 404 (an object which doesn't
         // exist, a capability the object doesn't have, like a
         // repository's `diffusion.push`) is the page PHP shows visitors
-        // as users, for commits and repositories (checked against PHP).
-        if matches!(phid.get(5..9), Some("CMIT" | "REPO")) {
+        // as users, for commits, repositories, users, build plans and
+        // buildables (checked against PHP).
+        if matches!(
+            phid.get(5..9),
+            Some("CMIT" | "REPO" | "USER" | "HMCP" | "HMBB")
+        ) {
             return crate::error_pages::shown_to_visitors(explained);
         }
         return explained;

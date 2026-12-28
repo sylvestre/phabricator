@@ -1,0 +1,67 @@
+[
+ {
+  "name": "visitor: opens bob's view policy dialog",
+  "path": "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: opens bob's edit policy dialog",
+  "path": "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: opens the policy dialog of a build plan of users (Login Required)",
+  "path": "/policy/explain/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: opens the policy dialog of a buildable of a hidden revision",
+  "path": "/policy/explain/PHID-HMBB-etnpebvqiiydwo6iyz7r/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": ""
+ },
+ {
+  "name": "visitor: searches for the hash of a commit of a repository of users (the search)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "152e0f678058"
+  },
+  "cookies": ""
+ }
+]

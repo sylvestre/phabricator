@@ -1,0 +1,132 @@
+[
+ {
+  "name": "web: alice mutes a file (PHP's file editor refuses the edge: its exception)",
+  "path": "/subscriptions/mute/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {}
+ },
+ {
+  "name": "web: alice mutes a file from its page's dialog (the exception's dialog)",
+  "path": "/subscriptions/mute/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice loads an engine's order page (PHP's CSRF exception)",
+  "path": "/search/order/DifferentialRevisionSearchEngine/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice loads the order page of an engine which doesn't exist",
+  "path": "/search/order/PhabricatorNoSuchSearchEngine/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens bob's view policy dialog",
+  "path": "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens bob's edit policy dialog",
+  "path": "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens a build plan's edit policy dialog",
+  "path": "/policy/explain/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/edit/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens a buildable's view policy dialog",
+  "path": "/policy/explain/PHID-HMBB-etnpebvqiiydwo6iyz7r/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens the policy dialog of a user who doesn't exist",
+  "path": "/policy/explain/PHID-USER-nonexistent00000/view/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice opens the custom policy dialog of bob",
+  "path": "/policy/edit/object/PHID-USER-gjsswwcaxvzc2p3qhkkk/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: alice searches for a commit hash (the jump to the commit)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "152e0f678058"
+  }
+ },
+ {
+  "name": "web: alice searches for another commit hash from the menu (the jump)",
+  "path": "/search/",
+  "fields": {
+   "query": "504eed9cbfad",
+   "search:primary": "true",
+   "search:scope": "all"
+  }
+ },
+ {
+  "name": "web: alice searches for a hash no commit has (the search)",
+  "path": "/search/",
+  "method": "GET",
+  "fields": {
+   "query": "abcdef0123456"
+  }
+ }
+]
