@@ -1388,7 +1388,10 @@ pub(crate) fn render_saved<S: WebState>(
             ShowHide {
                 show: "Edit Query".to_owned(),
                 hide: "Hide Query".to_owned(),
-                href: format!("{}query/advanced/?query={query_key}", engine.application_uri),
+                href: format!(
+                    "{}query/advanced/?query={query_key}",
+                    engine.application_uri
+                ),
                 open: false,
             },
             form,

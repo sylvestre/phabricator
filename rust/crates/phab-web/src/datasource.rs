@@ -443,10 +443,7 @@ impl Source {
         Self::Composite {
             transform: Transform::None,
             application: Some("PhabricatorDifferentialApplication"),
-            children: vec![
-                Self::tagged_repositories(),
-                Self::Repositories,
-            ],
+            children: vec![Self::tagged_repositories(), Self::Repositories],
         }
     }
 
@@ -1089,6 +1086,10 @@ impl<S: WebState> Run<'_, S> {
     /// of the given types and repositories, newest first, of repositories
     /// the viewer can see (`willFilterPage()`), `limit` of them. Names not
     /// stored as UTF-8 are PHP's.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paged query, the visibility of each repository and the items in one loop"
+    )]
     async fn refs(
         &self,
         limit: usize,
@@ -1108,7 +1109,10 @@ impl<S: WebState> Run<'_, S> {
             values.extend(repositories.iter().cloned());
         }
         if !types.is_empty() {
-            conditions.push(format!("refType IN ({})", phab_db::placeholders(types.len())));
+            conditions.push(format!(
+                "refType IN ({})",
+                phab_db::placeholders(types.len())
+            ));
             values.extend(types.iter().cloned());
         }
         if !raw.is_empty() {

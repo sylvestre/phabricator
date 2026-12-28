@@ -15349,8 +15349,12 @@ async fn commit_hashes_jump_to_the_one_commit_they_name() {
 /// (`wip/diffusion-tail-4`): the form
 /// alone, saving the empty query PHP builds from the request (its key is
 /// PHP's), again from its key; a key no query has is PHP's 404 page;
-/// builtin queries stay PHP's.
+/// the builtin queries' pages (their form hidden); visitors' too.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "users' and visitors' advanced searches share their fixtures"
+)]
 async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -15427,7 +15431,10 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
         )
         .await;
     for (path, expected) in [
-        ("/diffusion/query/advanced/", "<title>Query: Advanced Search</title>"),
+        (
+            "/diffusion/query/advanced/",
+            "<title>Query: Advanced Search</title>",
+        ),
         (
             "/diffusion/query/advanced/?query=all",
             "<title>Query: All Repositories</title>",
@@ -15450,13 +15457,11 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
             "{path}: {page}"
         );
     }
-    for (path, cookie, reason) in [
-        (
-            "/diffusion/query/advanced/?callsigns=X",
-            Some(ALICE),
-            "a search query",
-        ),
-    ] {
+    for (path, cookie, reason) in [(
+        "/diffusion/query/advanced/?callsigns=X",
+        Some(ALICE),
+        "a search query",
+    )] {
         let response = get(&test_db, path, cookie).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }

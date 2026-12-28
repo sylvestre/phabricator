@@ -529,6 +529,10 @@ async fn phabricator_unknown_external<S: WebState>(
 
 /// `GET /diffusion/external/`: the commit with the hash `id`, as a
 /// redirect to its browse page, or the commits sharing it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller reads the request, loads the commits and answers in one method"
+)]
 pub(crate) async fn external<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -604,11 +608,12 @@ pub(crate) async fn external<S: WebState>(
     }
     let mut found = Vec::new();
     for row in &commits {
-        let repository = repositories
-            .get(&rows::int(row, "repositoryID")?)
-            .ok_or(PageError::Fallback(
-                "a commit of a repository the viewer can't see",
-            ))?;
+        let repository =
+            repositories
+                .get(&rows::int(row, "repositoryID")?)
+                .ok_or(PageError::Fallback(
+                    "a commit of a repository the viewer can't see",
+                ))?;
         let identifier = rows::text(row, "commitIdentifier")?;
         let branch = repository.default_branch().unwrap_or_default();
         let browse = uri::generate(

@@ -283,7 +283,9 @@ pub(crate) async fn render_advanced<S: WebState>(
     // A logged-out visitor's: PHP's form for them as for users (the engine
     // lists builtin queries for visitors).
     if viewer.is_anonymous() {
-        viewer.require_application(state, ENGINE.application.class).await?;
+        viewer
+            .require_application(state, ENGINE.application.class)
+            .await?;
         if ENGINE.logged_in_builtins().is_none() {
             return Err(PageError::Fallback("logged out"));
         }
@@ -321,6 +323,9 @@ pub(crate) async fn render_advanced<S: WebState>(
     .await
 }
 
+/// The controls of a builtin query's form, by key.
+pub(crate) type BuiltinControls = dyn Fn(&str) -> Vec<Control> + Sync;
+
 /// What [`empty_advanced()`] shows of an engine.
 pub(crate) struct Advanced<'a> {
     /// The parameters `buildSavedQueryFromRequest()` reads from a request
@@ -331,7 +336,7 @@ pub(crate) struct Advanced<'a> {
     /// The form of a builtin query (`?query=<builtin>`), when Rust draws
     /// the engine's: the page of the named query, its form hidden. `None`
     /// leaves those to PHP.
-    pub(crate) builtin_controls: Option<&'a (dyn Fn(&str) -> Vec<Control> + Sync)>,
+    pub(crate) builtin_controls: Option<&'a BuiltinControls>,
     pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
     /// The controller's navigation items (`setNavigationItems()`).
     pub(crate) navigation: Vec<crate::phui::views::ListItem>,
@@ -355,19 +360,8 @@ pub(crate) async fn empty_advanced<S: WebState>(
         return Err(PageError::Fallback(reason));
     }
     let key = crate::search_form::edited_key(query)?;
-    if let Some(builtin) = key
-        .as_deref()
-        .and_then(|key| engine.builtin(Some(key)))
-    {
-        return builtin_advanced(
-            state,
-            viewer,
-            (headers, path),
-            engine,
-            builtin.0,
-            advanced,
-        )
-        .await;
+    if let Some(builtin) = key.as_deref().and_then(|key| engine.builtin(Some(key))) {
+        return builtin_advanced(state, viewer, (headers, path), engine, builtin.0, advanced).await;
     }
     if engine
         .check_saved(state, viewer, key.as_deref())

@@ -907,7 +907,7 @@ pub(crate) const EDIT_ACTIONS: [&str; 5] =
 /// pages (`DiffusionSymbolController`). A logged-out visitor gets the
 /// login page `willBeginExecution()` delegates to before anything else;
 /// users get PHP's page.
-async fn users_only<S: WebState>(
+async fn users_only(
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
 ) -> Result<axum::response::Response, PageError> {
     viewer.require_login()?;
@@ -918,7 +918,7 @@ async fn users_only<S: WebState>(
 /// `getEditRoutePattern()` (`form/<key>/`) give a logged-out visitor the
 /// login page (`DiffusionIdentityEditController` is for users); the rest
 /// is PHP's.
-async fn identity_edit_actions<S: WebState>(
+async fn identity_edit_actions(
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     axum::extract::Path((id, action)): axum::extract::Path<(String, String)>,
 ) -> Result<axum::response::Response, PageError> {
@@ -1397,16 +1397,16 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         )
         .route(
             "/diffusion/identity/edit/{id}/{*action}",
-            routing::any(identity_edit_actions::<S>),
+            routing::any(identity_edit_actions),
         )
         .route(
             "/diffusion/identity/edit/",
             routing::get(identity_edit::create::<S>).post(identity_edit::create::<S>),
         )
-        .route("/diffusion/edit/", routing::any(users_only::<S>))
-        .route("/diffusion/edit/form/{key}/", routing::any(users_only::<S>))
-        .route("/diffusion/synclog/", routing::any(users_only::<S>))
-        .route("/diffusion/symbol/{name}/", routing::any(users_only::<S>))
+        .route("/diffusion/edit/", routing::any(users_only))
+        .route("/diffusion/edit/form/{key}/", routing::any(users_only))
+        .route("/diffusion/synclog/", routing::any(users_only))
+        .route("/diffusion/symbol/{name}/", routing::any(users_only))
         .route(
             "/diffusion/edit/{id}/",
             routing::get(repository_form::edit_default::<S>)

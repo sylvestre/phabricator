@@ -588,7 +588,7 @@ check "edit/ alone, which no route takes, goes to Rust's catch-all" "rust /diffu
 check "editing commits goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/diffusion/commit/edit/1/"
 check "the repository edit form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/diffusion/edit/2/"
 check "the Basics page of the repository edit form goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/diffusion/edit/2/page/basics/"
-check "creating repositories goes to PHP" "php /diffusion/edit/ " -b "$optin" "$site/diffusion/edit/"
+check "creating repositories goes to Rust (visitors' login page; users' replayed to PHP)" "rust /diffusion/edit/" -b "$optin" "$site/diffusion/edit/"
 check "repository form actions go to PHP" "php /diffusion/edit/2/nodefault/ " -b "$optin" "$site/diffusion/edit/2/nodefault/"
 check "editing identities goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/diffusion/identity/edit/1/"
 check "creating identities goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/diffusion/identity/edit/"
