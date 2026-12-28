@@ -15442,7 +15442,13 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
         assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
         let page = text(response).await;
         assert!(page.contains(expected), "{path}: {page}");
-        assert!(!page.contains("Create Repository"), "{path}: {page}");
+        // The crumb PHP gives visitors too: its link is the form's
+        // "nocreate" (the login page).
+        assert!(
+            page.contains(r#"<a href="/diffusion/edit/nocreate/" class="phui-crumbs-action" data-sigil="workflow">"#)
+                || path.contains("/commit/"),
+            "{path}: {page}"
+        );
     }
     for (path, cookie, reason) in [
         (
