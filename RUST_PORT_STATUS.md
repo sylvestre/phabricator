@@ -9689,3 +9689,51 @@ rust/FALLBACK_AUDIT.md has the table ("Transactions, edit engines and Conduit co
   transactions-tail-3-anonymous.json` (8), all same; page-compare's `transactions-tail-3` and
   `transactions-tail-3-anonymous` (28 pages each), all same.
 - **Checks**: release build of the branch (`b017f0b85d`), `rust-port` 13c09ae1b0 unchanged: full `parity-all.sh` on two fresh copies (fab70, fab71): writes 1785 / 55 / 0 (1840; the 15 new scenarios all same, the others as at the tag), web-writes 2879 / 129 / 0 (3008; the 18 new all same), verdicts == scenarios. Page-compare on a fresh fab72: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, `transactions-tail-2` 67 / 0 / 0 (alice and admin), `transactions-tail-3` 28 / 0 / 0 (alice and admin); on a fresh public fab73 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, `transactions-tail-2` 48 / 19 / 0, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), `transactions-tail-3-anonymous` 28 / 0 / 0; every DIFFERENT is D9115's. `web-writes-public/transactions-tail-3-anonymous` on a public copy 8 / 0 / 0. Workspace tests with MySQL 2286 passed / 0 failed (2277 at the tag, 9 new), nginx routing 512 ok / 0 non-ok (507 at the tag, 5 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+
+## 2026-12-28 (Logged-out visitors of public installs, eighth pass)
+
+Branch `wip/logged-out-8`, from `rust-port` d8686bcb52 (`fabrique-20261226.12`, unmoved at the
+checks). Details in `rust/FALLBACK_AUDIT.md` ("Logged-out visitors of public installs, eighth
+pass").
+
+- **Visitors without a session cookie** get the "Login Required" dialog of users-only
+  controllers, with the anonymous session PHP's `willBeginExecution()` makes (`A/` and 40
+  characters, no `phabricator_session` row, the cookie before `next_uri`).
+- **The dialog's posts with a token which isn't the session's** get PHP's CSRF exception
+  (dialog or Ajax error), for visitors' Ajax and workflow requests.
+- **Changeset loads and Diffusion's last modified columns** of visitors without the session's
+  token (PHP checks none; a visitor's view state is ephemeral); users' invalid tokens stay PHP's.
+- **`UsersOnly`** on Files' delete, edit, upload, upload dialog, drop upload, icon set, detach and
+  attach controllers, flag edit and delete, the custom policy dialog; nginx routes only PHP's IDs
+  and policy kinds there.
+- **Public Files pages for visitors**: referenced files (posted by the curtain's link) and
+  transforms (the Files menu PHP draws for visitors).
+- **Hidden handles** of revisions and projects: "Restricted Differential Revision", "Restricted
+  Project" (users and visitors).
+- **Home's menu for visitors** (no edit mode, `isLoggedIn()`): Configure Menu's 404, PHP 8's
+  exception of the undefined `$custom_phid` on the new and edit forms, a stored builtin item's
+  redirect.
+- **What stays PHP's**: transforms not made yet (PHP writes them), Harbormaster's visitor pages
+  (the Harbormaster agent's), datasources not ported, Diffusion's Git failures, the system mode's
+  documentation pages and one-off markup, a few visitor lists (`/project/query/advanced/`,
+  `/herald/webhook/`, `/S1`), builtin menu items not stored yet, form posts without Ajax, the
+  modern style; authentication, MFA, OAuth, tokens, `/config/` and Mercurial by rule.
+- **Census** (every mode, visitors with and without a session cookie, fresh public copies, same
+  seeds and order): 52,442 → 1,090 requests to PHP (files 19,614 → 674, search-actions
+  28,542 → 0, ajax 2,602 → 0, people 742 → 68, projects 348 → 2, search 121 → 0, dashboards
+  110 → 0, diffusion 133 → 118).
+- New: `parity/web-writes-public/logged-out-8-anonymous.json` (37 / 1 / 0), page-compare list
+  `logged-out-8-anonymous` (34 / 4 / 0); tests `anonymous.rs`
+  `visitors_without_a_session_and_stale_tokens`, `login_required_dialogs_of_users_only_pages`,
+  `styles.rs` `visitors_get_phps_answers_on_home_menu_forms` and the transforms, referenced files,
+  handles and changeset tests, `diffusion.rs` `visitors_last_modified`; nginx routing checks.
+- **Checks** (release build of the branch): `parity-all.sh` on two fresh copies (fab70, fab71):
+  writes 1785 / 55 / 0 (1840), web-writes 2899 / 130 / 0 (3029), verdicts == scenarios.
+  page-compare on a fresh fab70: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0; on a
+  fresh public fab71 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  logged-out-6-anonymous 346 / 9 / 0, logged-out-7-anonymous 29 / 0 / 0, transactions-tail-2
+  48 / 19 / 0, logged-out-8-anonymous 34 / 4 / 0; every DIFFERENT is D9115's. Every
+  `web-writes-public` corpus without DIFFERENT (logged-out-8 37 / 1; the no-session scenarios of
+  differential-tail-5, diffusion-tail-2, diffusion-tail-3, logged-out-7, projects-tail-3 and
+  search-tail-3 now Rust's). Workspace tests with MySQL 2295 passed / 0 failed, nginx routing
+  517 ok / 0 non-ok, fmt and clippy clean.
