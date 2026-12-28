@@ -652,10 +652,6 @@ fn panel_type_name(panel: &Panel) -> String {
 
 /// `/dashboard/panel/` (`key` is `None`) or
 /// `/dashboard/panel/query/<key>/` in the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one page, as PHP's controller draws it"
-)]
 pub(crate) async fn panels<S: WebState>(
     state: &S,
     viewer: &WebUser,
