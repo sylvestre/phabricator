@@ -9760,3 +9760,27 @@ rust/FALLBACK_AUDIT.md has the table ("Harbormaster's tail 4").
   `parity/workers/harbormaster-steps.json` (4), all same; page-compare's `harbormaster-tail-4` and
   `harbormaster-tail-4-anonymous` (43 pages, after `seed-harbormaster-tail-4.py`).
 - **Checks**: (branch release build; `rust-port` d8686bcb52 unchanged): full `parity-all.sh` on fresh fab65 and fab66: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2907 / 130 / 0 (3037; the 8 new scenarios all same, the others as at the tag), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, harbormaster-tail 33 / 0 / 0 as alice and as admin (32 / 1 / 0 at the tag: the autoplan's page), harbormaster-tail-2 29 / 0 / 0, harbormaster-tail-4 41 / 2 / 0 as alice and as admin (the 2: downloads of logs without a file, which PHP writes); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), harbormaster-tail-3 13 / 0 / 0 (visitor, alice, admin), harbormaster-tail-4-anonymous 43 / 0 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2297 passed / 0 failed (2293 at the tag), nginx routing 512 ok / 0 non-ok (no new route), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean. On a public copy, `seed-public-install.sh` can record PHP's setup issues a second before its config change; Rust then leaves admin's pages to PHP ("setup issues PHP hasn't recorded") until PHP records them again: a seed race, not a regression.
+
+## 2026-12-28 (Dashboards, panels, portals and menus, second pass)
+
+Branch `wip/dashboards-tail-2`, from `rust-port` 285c59e4ec (`fabrique-20261228.1`);
+rust/FALLBACK_AUDIT.md has the table ("Dashboards, panels, portals and menus, second pass").
+
+- **Ported**: dashboards, panels (`/W<id>`, standalone and asynchronous renderings) and portals for
+  logged-out visitors of public installs, in the Phabricator style (PHP's exception on query panels
+  of builtin queries only users have, no flags, "Flag For Later" disabled, no "Manage Portal"
+  item); builtin quick-create forms stored with "users" stay builtin for logged-in users of public
+  installs; portal creation (`/portal/edit/`, `/portal/edit/form/default/`) and
+  `/dashboard/edit/form/default/`; the advanced search and "Saved Queries" pages of dashboards,
+  panels and portals; the tokens of form items; the install dialogs' login page for visitors.
+- **Census** (fresh copies, same seeds and steps): `--dashboards` users on the dump 46 → 13 of
+  3,561, seeded 50 → 17 of 5,916; visitors and alice on the seeded public copy 1,697 → 30 of 2,905;
+  the default sweeps unchanged (54 of 12,398 and 12 of 6,191, none of them dashboards').
+- **Left to PHP**: the advanced search of builtin keys, visitors' advanced search, portal item forms
+  and configuration, `nocreate/` dialogs, the "Manage Portal" page, the repository form item, the
+  modern portal form; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/web-writes/dashboards-tail-2.json` (9), `parity/web-writes-public/dashboards-tail-2-anonymous.json`
+  (92), page-compare's `dashboards-tail-2` and `dashboards-tail-2-anonymous`,
+  `rust/scripts/seed-dashboards-tail-2.php`; `fallback-sweep.py --dashboards` follows the pages'
+  links and marks what nginx sends to PHP.
+- **Checks**: (branch release build 0fe9cafe7d; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab65 and fab66: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2914 / 132 / 0 (3046: the tag's 3037 as at the tag, and `dashboards-tail-2.json`'s 9: 7 same, 2 left to PHP), verdicts == scenarios. Page-compare on a fresh private copy (one copy alive at a time): alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, dashboards-tail-2 9 / 0 / 0 as alice and as admin, then after `seed-wide-dashboards.php` dashboards 202 / 6 / 0 as alice and 206 / 2 / 0 as admin (as at the tag); on a fresh public copy (session `none`, after `seed-public-install.sh` and a restart of PHP): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), logged-out-8-anonymous 34 / 4 / 0, then after `seed-wide-dashboards.php` and `seed-dashboards-tail-2.php` dashboards-tail-2-anonymous 195 / 0 / 0 (the first pass right after the seeds had `/W1` DIFFERENT by a Javelin metadata counter, `0_16` against `0_18`, which a rerun of the page and of the whole list did not reproduce) and `web-writes-public/dashboards-tail-2-anonymous.json` 91 same / 1 left to PHP / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2306 passed / 0 failed (2299 at the tag), nginx routing 521 ok / 0 non-ok (517 at the tag, and the 4 new checks), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean. Two earlier parity runs lost their copies' databases under memory pressure (MySQL's clean shutdown, exit 0, not OOM-killed: the host's earlyoom) and were thrown away.
