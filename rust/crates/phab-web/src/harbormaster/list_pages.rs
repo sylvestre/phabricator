@@ -319,6 +319,8 @@ pub(crate) async fn build_items<S: WebState>(
         .iter()
         .map(|status| (*status).to_owned())
         .collect();
+    // A logged-out visitor's "My Builds": `initiatorPHID IN ('')`, which
+    // no build matches.
     let initiators = [viewer.user.phid.as_str().to_owned()];
     let page = harbormaster::builds_page(
         &request,
@@ -635,7 +637,18 @@ fn build_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
             }
         })
         .collect();
-    let initiator_tokens = if key == "initiated" {
+    let initiator_tokens = if key == "initiated" && viewer.is_anonymous() {
+        // `buildSavedQueryFromBuiltin()` constrains the initiators to the
+        // visitor's null PHID, which no build has: its token is the
+        // handle of no object.
+        vec![Token {
+            key: String::new(),
+            value: "Unknown Object (????)".to_owned(),
+            icon: None,
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    } else if key == "initiated" {
         vec![Token {
             key: viewer.user.phid.as_str().to_owned(),
             value: format!("{} ({})", viewer.user.user_name, viewer.user.real_name),

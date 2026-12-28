@@ -62,8 +62,7 @@ pub(crate) async fn show<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(super::visitor_page(
-            &viewer,
+        return crate::error_pages::shown_to_visitors(
             super::phabricator::log_page(
                 state.as_ref(),
                 &viewer,
@@ -72,7 +71,7 @@ pub(crate) async fn show<S: WebState>(
                 query.as_deref(),
             )
             .await,
-        ));
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)
@@ -150,8 +149,7 @@ pub(crate) async fn show_lines<S: WebState>(
             "log views with a line range in the modern style",
         ));
     }
-    crate::error_pages::shown_to_visitors(super::visitor_page(
-        &viewer,
+    crate::error_pages::shown_to_visitors(
         super::phabricator::log_page(
             state.as_ref(),
             &viewer,
@@ -160,7 +158,7 @@ pub(crate) async fn show_lines<S: WebState>(
             query.as_deref(),
         )
         .await,
-    ))
+    )
 }
 
 /// The file of `log`, if the viewer sees it (`PhabricatorFileQuery`): the
@@ -206,13 +204,26 @@ async fn log_file<S: WebState>(
 /// `GET|POST /harbormaster/log/download/<id>/`.
 pub(crate) async fn download<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<i64>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    // PHP's 404 of a log a logged-out visitor can't see is theirs too.
+    crate::error_pages::shown_to_visitors(
+        download_log(state.as_ref(), viewer, id, method, (uri, headers), &body).await,
+    )
+}
+
+async fn download_log<S: WebState>(
+    state: &S,
+    viewer: WebUser,
+    id: i64,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: &Bytes,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
@@ -224,7 +235,22 @@ pub(crate) async fn download<S: WebState>(
         Lookup::Visible(log) => log,
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
-    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    // `executeOne()` raises the policy exception of the plan of the log's
+    // build, which the visitor's login page answers.
+    let request = scope.request();
+    let target = harbormaster::targets_by_phid(&request, std::slice::from_ref(&log.target_phid))
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible log without its target"))?;
+    let build = harbormaster::builds_by_phid(&request, &[target.build_phid])
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible target without its build"))?;
+    super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+        .await?;
+    let request = LoginRequest::new(method, uri.clone(), headers, body);
     if request.exists("__ajax__") || request.exists("__wflow__") {
         return Err(PageError::Fallback("a workflow request"));
     }

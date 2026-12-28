@@ -399,8 +399,6 @@ pub(crate) async fn buildable_page<S: WebState>(
         // can't see: PHP's 404, for a logged-out visitor too.
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
-    // A logged-out visitor's buildable page is PHP's.
-    viewer.require_logged_in()?;
     let policies = buildable
         .policies
         .clone()
@@ -560,7 +558,7 @@ pub(crate) async fn buildable_page<S: WebState>(
         crumbs: crumbs(&[(&format!("B{id}"), None)]),
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -589,7 +587,13 @@ pub(super) async fn check_request<S: WebState>(
 
 /// The buildable `B<id>` the viewer sees, and the targets of its builds'
 /// current runs (`needBuilds()`, `needTargets()`).
-async fn buildable_targets(scope: &Scope, id: i64) -> Result<Vec<Phid>, PageError> {
+/// A build whose plan the viewer can't see raises its policy exception
+/// (`needBuilds()` loads the builds with the raising of `executeOne()`).
+async fn buildable_targets<S: WebState>(
+    state: &S,
+    scope: &Scope,
+    id: i64,
+) -> Result<Vec<Phid>, PageError> {
     let request = scope.request();
     let buildable = match harbormaster::buildable(&request, id)
         .await
@@ -598,7 +602,9 @@ async fn buildable_targets(scope: &Scope, id: i64) -> Result<Vec<Phid>, PageErro
         Lookup::Visible(buildable) => buildable,
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
-    let (_, targets) = super::buildable::builds_and_targets(&request, &buildable).await?;
+    let (builds, targets) = super::buildable::builds_and_targets(&request, &buildable).await?;
+    let plans: Vec<Phid> = builds.iter().map(|build| build.plan_phid.clone()).collect();
+    super::plan::hidden_plans_check(state, &request, &plans).await?;
     Ok(targets.into_iter().map(|target| target.phid).collect())
 }
 
@@ -623,7 +629,7 @@ async fn results_page<S: WebState>(
         crumbs: crumbs(&[(&format!("B{id}"), Some(format!("/B{id}"))), (name, None)]),
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -646,7 +652,7 @@ pub(crate) async fn lint_page<S: WebState>(
 ) -> Result<Response, PageError> {
     check_request(state, viewer, query).await?;
     let scope = Scope::new(state, viewer);
-    let targets = buildable_targets(&scope, id).await?;
+    let targets = buildable_targets(state, &scope, id).await?;
     let lint = if targets.is_empty() {
         Vec::new()
     } else {
@@ -679,7 +685,7 @@ pub(crate) async fn unit_page<S: WebState>(
 ) -> Result<Response, PageError> {
     check_request(state, viewer, query).await?;
     let scope = Scope::new(state, viewer);
-    let targets = buildable_targets(&scope, id).await?;
+    let targets = buildable_targets(state, &scope, id).await?;
     let messages = if targets.is_empty() {
         Vec::new()
     } else {
@@ -728,6 +734,8 @@ pub(crate) async fn unit_view_page<S: WebState>(
         .map_err(method_error)?
         .pop()
         .ok_or(PageError::Fallback("a visible target without its build"))?;
+    super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+        .await?;
     let buildable =
         harbormaster::buildables_by_phid(&request, std::slice::from_ref(&build.buildable_phid))
             .await
@@ -814,7 +822,7 @@ pub(crate) async fn unit_view_page<S: WebState>(
         ]),
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -1166,6 +1174,8 @@ pub(crate) async fn build_page<S: WebState>(
         Lookup::Visible(build) => build,
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
+    super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+        .await?;
     let view_policy = policy_name(
         &build
             .policies
@@ -1476,7 +1486,7 @@ pub(crate) async fn build_page<S: WebState>(
         ]),
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -1905,8 +1915,7 @@ pub(crate) async fn plan_older_events<S: WebState>(
 /// The events of a build's or a buildable's timeline as
 /// `/transactions/showolder/` answers them: the page the cursor names,
 /// with the link to the next one. Objects which don't load or the viewer
-/// can't see (PHP's 404) are PHP's, and so are buildables for logged-out
-/// visitors, whose page is PHP's.
+/// can't see (PHP's 404) are PHP's.
 pub(crate) async fn build_older_events<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1925,7 +1934,6 @@ pub(crate) async fn build_older_events<S: WebState>(
     let request = scope.request();
     let missing = || PageError::Fallback("objects which don't load");
     let (table, title): (_, TitleOf) = if phid.as_str().starts_with("PHID-HMBB-") {
-        viewer.require_logged_in()?;
         harbormaster::buildables_by_phid(&request, std::slice::from_ref(phid))
             .await
             .map_err(method_error)?
@@ -2158,7 +2166,7 @@ pub(crate) async fn step_page<S: WebState>(
         ]),
         crumbs_border: true,
         nav: None,
-        application_menu: PLAN_ENGINE.navigation(None),
+        application_menu: PLAN_ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -2781,7 +2789,7 @@ pub(crate) async fn plan_page<S: WebState>(
         ]),
         crumbs_border: true,
         nav: None,
-        application_menu: PLAN_ENGINE.navigation(None),
+        application_menu: PLAN_ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
@@ -2826,12 +2834,14 @@ pub(crate) async fn log_page<S: WebState>(
         .map_err(method_error)?
         .pop()
         .ok_or(PageError::Fallback("a visible log without its target"))?;
-    let build_id = harbormaster::builds_by_phid(&request, &[target.build_phid])
+    let build = harbormaster::builds_by_phid(&request, &[target.build_phid])
         .await
         .map_err(method_error)?
         .pop()
-        .ok_or(PageError::Fallback("a visible target without its build"))?
-        .id;
+        .ok_or(PageError::Fallback("a visible target without its build"))?;
+    super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+        .await?;
+    let build_id = build.id;
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     let mut resources = Resources::new(0);
@@ -2891,7 +2901,7 @@ pub(crate) async fn log_page<S: WebState>(
         ]),
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;

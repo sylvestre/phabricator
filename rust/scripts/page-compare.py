@@ -2050,6 +2050,29 @@ HARBORMASTER_TAIL_3_PAGES = [
     "/harbormaster/log/view/99/$3", "/harbormaster/build/1/", "/B1",
 ]
 
+# The pages of `wip/harbormaster-tail-4`, after `seed-harbormaster-tail-4.py`
+# (on a public copy for visitors): the buildables, builds, runs, lint and
+# unit results, logs and build lists of public revisions (B3, B4: the
+# autoplan's, visible to everyone; B5: a manual run of "Try Build", visible
+# to users only, whose build, logs and results raise the plan's policy
+# exception: the login page for visitors), as alice, admin and visitors.
+HARBORMASTER_TAIL_4_PAGES = [
+    "/B3", "/B4", "/B5", "/B1",
+    "/harbormaster/build/3/", "/harbormaster/build/3/1/", "/harbormaster/build/4/",
+    "/harbormaster/build/5/", "/harbormaster/build/5/1/", "/harbormaster/build/5/2/",
+    "/harbormaster/build/1/",
+    "/harbormaster/lint/3/", "/harbormaster/unit/3/", "/harbormaster/lint/4/",
+    "/harbormaster/unit/4/", "/harbormaster/lint/5/", "/harbormaster/unit/5/",
+    "/harbormaster/unit/view/13/", "/harbormaster/unit/view/14/",
+    "/harbormaster/unit/view/15/", "/harbormaster/unit/view/1/",
+    "/harbormaster/log/view/3/", "/harbormaster/log/view/4/$1-2",
+    "/harbormaster/log/download/3/", "/harbormaster/log/download/1/",
+    "/harbormaster/", "/harbormaster/build/", "/harbormaster/build/query/all/",
+    "/harbormaster/build/query/active/", "/harbormaster/build/query/completed/",
+    "/harbormaster/build/query/waiting/",
+    "/D9150", "/D9151", "/D9152",
+]
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -2319,6 +2342,11 @@ VIEWER_PAGES = {
     # and "Follow Log" rows, after `seed-harbormaster-tail-3.py`, as alice
     # and admin.
     "harbormaster-tail-3": HARBORMASTER_TAIL_3_PAGES,
+    # Not a viewer: builds of public revisions, after
+    # `seed-harbormaster-tail-4.py`, as alice and admin.
+    "harbormaster-tail-4": HARBORMASTER_TAIL_4_PAGES,
+    # The same pages for a logged-out visitor of a public install.
+    "harbormaster-tail-4-anonymous": HARBORMASTER_TAIL_4_PAGES,
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,

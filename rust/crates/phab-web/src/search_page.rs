@@ -85,6 +85,8 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
         ],
     ),
     ("HarbormasterBuildableSearchEngine", &[]),
+    // "My Builds" is listed for visitors too, with a null initiator.
+    ("HarbormasterBuildSearchEngine", &[]),
     ("DifferentialChangesetSearchEngine", &[]),
     ("HarbormasterBuildPlanSearchEngine", &[]),
     ("PhabricatorDashboardSearchEngine", &["authored"]),

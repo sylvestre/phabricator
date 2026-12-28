@@ -14204,3 +14204,88 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
     assert!(saved.is_empty(), "{saved:?}");
     test_db.drop_databases().await;
 }
+
+/// Logged-out visitors of a public install see a buildable, its builds and
+/// their results when the revision, its diff and the plans are public;
+/// "My Builds" lists the builds of their null PHID, none. A build of a
+/// plan they can't see raises its policy exception (`didFilterPage()`
+/// loads the plans with the parent query): PHP's login page, where the
+/// buildable page, which doesn't raise, leaves the build out.
+#[tokio::test]
+async fn visitors_see_public_builds() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let mut seen = Vec::new();
+    for path in [
+        "/B1",
+        "/harbormaster/build/1/",
+        "/harbormaster/build/1/1/",
+        "/harbormaster/lint/1/",
+        "/harbormaster/unit/1/",
+        "/harbormaster/build/",
+        "/harbormaster/build/query/all/",
+        "/harbormaster/log/download/9/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let status = response.status().as_u16();
+        let reason = response
+            .headers()
+            .get(FALLBACK_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned());
+        let page = text(response).await;
+        seen.push((path, status, reason, page.contains("Edit Queries...")));
+    }
+    let none = None::<String>;
+    assert_eq!(
+        seen,
+        [
+            ("/B1", 200, none.clone(), false),
+            ("/harbormaster/build/1/", 200, none.clone(), false),
+            ("/harbormaster/build/1/1/", 200, none.clone(), false),
+            ("/harbormaster/lint/1/", 200, none.clone(), false),
+            ("/harbormaster/unit/1/", 200, none.clone(), false),
+            ("/harbormaster/build/", 200, none.clone(), false),
+            ("/harbormaster/build/query/all/", 200, none.clone(), false),
+            ("/harbormaster/log/download/9/", 404, none, false),
+        ]
+    );
+    let page = text(get_logged_out(&test_db, "/harbormaster/build/", None).await).await;
+    for needle in [
+        r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="initiators[]" value="" />"#,
+        "No builds found.",
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    let page = text(get_logged_out(&test_db, "/harbormaster/build/query/all/", None).await).await;
+    assert!(page.contains("Try &lt;b&gt;"), "{page}");
+
+    // Plan 1 hidden from visitors: the build pages raise, the buildable's
+    // doesn't.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'users'")
+        .await;
+    for path in [
+        "/harbormaster/build/1/",
+        "/harbormaster/lint/1/",
+        "/harbormaster/unit/1/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    let response = get_logged_out(&test_db, "/B1", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(!page.contains("Try &lt;b&gt;"), "{page}");
+    test_db.drop_databases().await;
+}
