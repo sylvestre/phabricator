@@ -14108,6 +14108,10 @@ async fn policies_of_diffs_are_explained() {
 /// disabled tag, a `span` rendered first) and a missing commit's "Unknown
 /// Object" handle, as PHP's handle query loads them.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture, each hidden and visible handle type"
+)]
 async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;

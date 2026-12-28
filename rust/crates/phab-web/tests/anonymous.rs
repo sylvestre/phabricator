@@ -495,6 +495,10 @@ async fn session_count(test_db: &TestDatabase) -> i64 {
 /// a stale one, a visitor without a session) gets `validateCSRF()`'s
 /// exception, in a dialog or as an Ajax error. Nothing is written.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the dialog's answers, then its posts' exceptions"
+)]
 async fn visitors_without_a_session_and_stale_tokens() {
     const WORKFLOW: &str = "__wflow__=true&__ajax__=true&__metablock__=1";
     const SESSION: &str = "phsid=A/visitortoken";
@@ -578,14 +582,17 @@ async fn visitors_without_a_session_and_stale_tokens() {
             usize::from(cookie.is_none()),
             "{body}: {cookies:?}"
         );
-        let page = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let page = String::from_utf8(page.to_vec()).unwrap();
+        let page = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
         assert!(page.starts_with("for (;;);{"), "{body}: {page}");
         assert!(
-            page.contains("You are trying to save some data to permanent storage"),
-            "{body}: {page}"
+            page.contains("save some data to permanent storage"),
+            "{page}"
         );
         assert!(page.contains("This was an Ajax request."), "{body}: {page}");
         let had = if body.contains("__csrf__") {

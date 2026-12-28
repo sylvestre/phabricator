@@ -1206,6 +1206,10 @@ pub(crate) async fn new_project<S: WebState>(
 }
 
 /// `/home/menu/new/{mode}/{type}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn new_home<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -1400,6 +1404,10 @@ pub(crate) async fn builtin_project<S: WebState>(
 }
 
 /// `/home/menu/builtin/{item}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn builtin_home<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -1472,6 +1480,10 @@ pub(crate) async fn edit_project<S: WebState>(
 }
 
 /// `/home/menu/edit/{item}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn edit_home<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
