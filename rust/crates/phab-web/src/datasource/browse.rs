@@ -463,7 +463,10 @@ fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<S
     );
     // `phutil_implode_html()` renders the attributes before the icon.
     let attributes = if let Some(attributes) = &item.attributes {
-        attributes.iter().map(|attribute| escape(attribute)).collect()
+        attributes
+            .iter()
+            .map(|attribute| escape(attribute))
+            .collect()
     } else if let Some(subtitle) = &item.subtitle {
         let mut attributes = vec![escape(subtitle)];
         if item.admin {
@@ -472,7 +475,9 @@ fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<S
         }
         attributes
     } else {
-        return Err(PageError::Fallback("browse results Rust has no attributes of"));
+        return Err(PageError::Fallback(
+            "browse results Rust has no attributes of",
+        ));
     };
     let icon_name = match &item.icon {
         Some(Value::String(icon)) if !icon.is_empty() => icon.clone(),

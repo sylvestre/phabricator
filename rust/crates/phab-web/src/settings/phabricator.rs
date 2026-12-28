@@ -812,7 +812,11 @@ pub(super) async fn render<S: WebState>(
     // `CelerityStaticResourceResponse` reads `__metablock__` whatever the
     // request: a workflow request's page is in its block.
     let block = crate::hovercard::metadata_block(
-        panel.request.str("__metablock__").map(str::to_owned).as_ref(),
+        panel
+            .request
+            .str("__metablock__")
+            .map(str::to_owned)
+            .as_ref(),
     )?;
     let mut resources = Resources::new(block);
     let is_form = content.form.is_some();

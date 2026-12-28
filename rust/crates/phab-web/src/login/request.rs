@@ -172,7 +172,10 @@ impl LoginRequest {
     /// The names of the request data (`$_POST + $_GET`), duplicates
     /// included.
     pub fn parameter_names(&self) -> impl Iterator<Item = &str> {
-        self.post.iter().chain(&self.get).map(|(key, _)| key.as_str())
+        self.post
+            .iter()
+            .chain(&self.get)
+            .map(|(key, _)| key.as_str())
     }
 
     /// `getExists()`.

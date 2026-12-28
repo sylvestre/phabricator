@@ -889,9 +889,13 @@ async fn browse() {
     let bytes = body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    let answer: serde_json::Value =
-        serde_json::from_str(std::str::from_utf8(&bytes).unwrap().strip_prefix("for (;;);").unwrap())
-            .unwrap();
+    let answer: serde_json::Value = serde_json::from_str(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .strip_prefix("for (;;);")
+            .unwrap(),
+    )
+    .unwrap();
     let markup = answer["payload"]["markup"].as_str().unwrap();
     assert_eq!(
         markup,
@@ -916,9 +920,13 @@ async fn browse() {
     let bytes = body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    let answer: serde_json::Value =
-        serde_json::from_str(std::str::from_utf8(&bytes).unwrap().strip_prefix("for (;;);").unwrap())
-            .unwrap();
+    let answer: serde_json::Value = serde_json::from_str(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .strip_prefix("for (;;);")
+            .unwrap(),
+    )
+    .unwrap();
     let dialog = answer["payload"]["dialog"].as_str().unwrap();
     for expected in [
         "<span class=\"phui-header-header\">Browse Viewer</span>",
@@ -973,7 +981,10 @@ async fn browse() {
         ),
         "{text}"
     );
-    assert!(text.contains("Function \u{b7} Select project members."), "{text}");
+    assert!(
+        text.contains("Function \u{b7} Select project members."),
+        "{text}"
+    );
     test_db.drop_databases().await;
 }
 

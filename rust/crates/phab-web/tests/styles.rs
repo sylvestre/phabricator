@@ -4085,7 +4085,13 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
     assert_eq!(fallback_reason(&response), "a workflow request");
     // Keys of no panel: the edit engine's 404; the pages of the edit
     // engine outside the menu are PHP's.
-    for key in ["bogus", "notifications", "conpherence", "vcspassword", "password"] {
+    for key in [
+        "bogus",
+        "notifications",
+        "conpherence",
+        "vcspassword",
+        "password",
+    ] {
         let response = get(
             &test_db,
             &format!("/settings/user/alice/page/{key}/"),
@@ -4093,7 +4099,11 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{key}");
-        assert!(text(response).await.contains("<title>404 Not Found</title>"));
+        assert!(
+            text(response)
+                .await
+                .contains("<title>404 Not Found</title>")
+        );
     }
     let response = get(&test_db, "/settings/user/alice/page/search/", Some(ALICE)).await;
     assert_eq!(
@@ -4139,7 +4149,11 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
     for path in ["/people/invite/", "/people/invite/query/all/"] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
-        assert!(text(response).await.contains("<title>403 Forbidden</title>"));
+        assert!(
+            text(response)
+                .await
+                .contains("<title>403 Forbidden</title>")
+        );
     }
     // Administrators: their list, the global defaults' form and the
     // settings list's other queries are PHP's.

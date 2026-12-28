@@ -422,7 +422,14 @@ pub(crate) async fn list<S: WebState>(
 ) -> Result<Response, PageError> {
     // `PhabricatorSettingsMainController` requires a login.
     viewer.require_login()?;
-    list_of(state.as_ref(), &viewer, style, None, (method, uri, headers, &body)).await
+    list_of(
+        state.as_ref(),
+        &viewer,
+        style,
+        None,
+        (method, uri, headers, &body),
+    )
+    .await
 }
 
 /// `/settings/query/{key}/` (`PhabricatorSettingsListController` too):
@@ -697,11 +704,12 @@ async fn show<S: WebState>(
         Some(key) => match panels().find(|panel| panel.key == key) {
             Some(panel) => panel,
             None if EDIT_ENGINE_PAGES.contains(&key) => {
-                return Err(PageError::Fallback(
-                    "a settings edit page outside the menu",
-                ));
+                return Err(PageError::Fallback("a settings edit page outside the menu"));
             }
-            None if panels().next().is_some_and(|first| first.kind == Kind::Form) => {
+            None if panels()
+                .next()
+                .is_some_and(|first| first.kind == Kind::Form) =>
+            {
                 return Err(PageError::NotFound);
             }
             None => {
