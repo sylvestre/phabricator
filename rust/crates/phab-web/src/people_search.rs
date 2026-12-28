@@ -468,7 +468,7 @@ pub(crate) async fn render<S: WebState>(
             state,
             viewer,
             headers,
-            &engine(viewer.user.is_admin),
+            engine(viewer.user.is_admin),
             (query, crumb_actions(viewer.user.is_admin)),
         )
         .await;

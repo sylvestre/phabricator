@@ -243,6 +243,10 @@ async fn explain_object_policy<S: WebState>(
 
 /// `GET /policy/explain/<phid>/<capability>/`, and the workflow requests
 /// of PHP's pages (the policy links of their headers): the dialog alone.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's dispatch on the PHID type, and its refusals"
+)]
 pub(crate) async fn explain<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,

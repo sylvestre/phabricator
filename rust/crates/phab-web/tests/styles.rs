@@ -11775,13 +11775,13 @@ async fn file_mutes_and_order_page_loads_get_php_exceptions() {
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
     }
-    assert!(
+    assert_eq!(
         rows(
             &test_db,
             "SELECT CONCAT(id) AS line FROM `{ns}_search`.search_namedquery"
         )
-        .await
-        .is_empty()
+        .await,
+        Vec::<String>::new()
     );
     test_db.drop_databases().await;
 }
@@ -14589,6 +14589,10 @@ async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
 /// viewer can't see is PHP's (its policy exception), the login page of a
 /// visitor.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "three object types, users and visitors"
+)]
 async fn users_build_plans_and_buildables_have_policy_dialogs() {
     let Some(test_db) = setup().await else {
         return;
@@ -14844,22 +14848,19 @@ async fn commit_hashes_jump_to_the_one_commit_they_name() {
             .get(header::LOCATION)
             .map(|value| value.to_str().unwrap().to_owned());
         let reason = response.headers().get(FALLBACK_HEADER).cloned();
-        match target {
-            Some(target) => {
-                assert_eq!(response.status(), StatusCode::FOUND, "{query}: {reason:?}");
-                assert!(
-                    location.as_deref().is_some_and(|uri| uri.contains(target)),
-                    "{query}: {location:?}"
-                );
-            }
-            None => {
-                assert_ne!(response.status(), StatusCode::FOUND, "{query}");
-                assert_ne!(
-                    reason.as_ref().map(|value| value.to_str().unwrap()),
-                    Some("searches which might be jumps"),
-                    "{query}"
-                );
-            }
+        if let Some(target) = target {
+            assert_eq!(response.status(), StatusCode::FOUND, "{query}: {reason:?}");
+            assert!(
+                location.as_deref().is_some_and(|uri| uri.contains(target)),
+                "{query}: {location:?}"
+            );
+        } else {
+            assert_ne!(response.status(), StatusCode::FOUND, "{query}");
+            assert_ne!(
+                reason.as_ref().map(|value| value.to_str().unwrap()),
+                Some("searches which might be jumps"),
+                "{query}"
+            );
         }
     }
     test_db.drop_databases().await;

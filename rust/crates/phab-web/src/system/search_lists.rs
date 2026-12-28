@@ -137,13 +137,6 @@ fn big_info(
     )
 }
 
-/// `/spaces/` (`key` is `None`) or `/spaces/query/<key>/` in the
-/// Phabricator style, when the viewer sees no space: the new user view on
-/// the default page, an empty list otherwise.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one page, as PHP's controller draws it"
-)]
 /// `PhabricatorSpacesController::buildApplicationCrumbs()`: "Create
 /// Space", a workflow (the capability's dialog) for those who can't.
 async fn space_create_action<S: WebState>(
@@ -166,6 +159,13 @@ async fn space_create_action<S: WebState>(
     })
 }
 
+/// `/spaces/` (`key` is `None`) or `/spaces/query/<key>/` in the
+/// Phabricator style, when the viewer sees no space: the new user view on
+/// the default page, an empty list otherwise.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page, as PHP's controller draws it"
+)]
 pub(crate) async fn spaces<S: WebState>(
     state: &S,
     viewer: &WebUser,
