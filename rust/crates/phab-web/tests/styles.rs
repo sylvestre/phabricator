@@ -8799,11 +8799,13 @@ async fn harbormaster_lists_render_in_the_phabricator_style() {
     for path in [
         "/harbormaster/?after=1&x=2",
         "/harbormaster/query/advanced/",
-        "/harbormaster/build/query/failed/",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
+    // A key which is neither a builtin nor a saved query: PHP's 404.
+    let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
