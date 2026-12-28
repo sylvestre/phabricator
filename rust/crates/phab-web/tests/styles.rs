@@ -13979,6 +13979,113 @@ async fn visitors_see_the_dashboard_lists_and_home_items() {
     test_db.drop_databases().await;
 }
 
+/// `wip/dashboards-tail-2`: a logged-out visitor of a public install sees
+/// public dashboards, panels (`/W1`, the standalone and Ajax renderings)
+/// and portals in the Phabricator style, with "Flag For Later" disabled;
+/// a query panel of a builtin query only users have shows PHP's
+/// exception, flags none; the modern style is PHP's, and so is a saved
+/// query of `viewer()`.
+#[tokio::test]
+async fn visitors_see_public_dashboards_and_panels() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_dashboard`.dashboard SET viewPolicy = 'public', layoutConfig = \
+               '{{\"layoutMode\":\"layout-mode-full\",\"panelRefs\":[{{\"panelKey\":\"k1\",\
+               \"panelPHID\":\"PHID-DSHP-text\",\"columnKey\":\"main\"}}]}}' WHERE id = 1; \
+             UPDATE `{{ns}}_dashboard`.dashboard_panel SET viewPolicy = 'public' WHERE id <> 3; \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             UPDATE `{{ns}}_dashboard`.dashboard_portal SET viewPolicy = 'public'; \
+             INSERT INTO `{{ns}}_dashboard`.dashboard_panel (id, phid, name, panelType, \
+               viewPolicy, editPolicy, isArchived, properties, dateCreated, dateModified, \
+               authorPHID) VALUES \
+             (5, 'PHID-DSHP-active', 'Active', 'query', 'public', 'users', 0, \
+               '{{\"class\":\"DifferentialRevisionSearchEngine\",\"key\":\"active\"}}', 1, 1, \
+               '{ALICE_PHID}'), \
+             (6, 'PHID-DSHP-flags', 'Flags', 'query', 'public', 'users', 0, \
+               '{{\"class\":\"PhabricatorFlagSearchEngine\",\"key\":\"all\"}}', 1, 1, \
+               '{ALICE_PHID}'), \
+             (7, 'PHID-DSHP-saved', 'Saved', 'query', 'public', 'users', 0, \
+               '{{\"class\":\"DifferentialRevisionSearchEngine\",\"key\":\"abcdefgh1234\"}}', \
+               1, 1, '{ALICE_PHID}'); \
+             INSERT INTO `{{ns}}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES \
+             ('DifferentialRevisionSearchEngine', '{{\"authorPHIDs\":[\"viewer()\"]}}', 1, 1, \
+               'abcdefgh1234')"
+        ))
+        .await;
+    let disabled_flag = r#"class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/flag/edit/"#;
+    for (path, expected) in [
+        (
+            "/dashboard/view/1/",
+            vec![
+                "<title>Team &lt;b&gt;</title>",
+                disabled_flag,
+                "Dashboard Used By",
+            ],
+        ),
+        (
+            "/W1",
+            vec!["<title>W1 Notes</title>", disabled_flag, "Hello"],
+        ),
+        ("/dashboard/panel/render/1/", vec!["Hello"]),
+        (
+            "/W5",
+            vec![concat!(
+                "<strong>Exception</strong>: Query &quot;active&quot; is unknown to ",
+                "application search engine &quot;DifferentialRevisionSearchEngine&quot;!"
+            )],
+        ),
+        ("/W6", vec!["No flags found."]),
+        ("/portal/view/1/", vec!["Team Portal"]),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        for expected in expected {
+            assert!(page.contains(expected), "{path}: {expected}: {page}");
+        }
+        // The "Manage Portal" item has no view for a visitor.
+        assert!(!page.contains("Manage Portal"), "{path}: {page}");
+    }
+    // The Ajax answer of the dashboard's asynchronous panels.
+    let response = post_logged_out(
+        &test_db,
+        "/dashboard/panel/render/5/",
+        &[
+            ("__ajax__", "true"),
+            ("parentPanelPHIDs", ""),
+            ("headerMode", "normal"),
+        ],
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    assert!(
+        text(response)
+            .await
+            .contains("unknown to application search engine")
+    );
+    // A panel and a dashboard the visitor can't see: PHP's policy page.
+    let response = get_logged_out(&test_db, "/W3", None).await;
+    assert_ne!(response.status(), StatusCode::OK);
+    for (path, cookie) in [
+        ("/W7", None),
+        ("/dashboard/view/1/", Some("phab_style=modern")),
+        ("/W1", Some("phab_style=modern")),
+        ("/portal/view/1/", Some("phab_style=modern")),
+    ] {
+        let response = get_logged_out(&test_db, path, cookie).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// `wip/logged-out-8`: Home's menu forms and "Configure Menu" for a
 /// visitor of a public install, who has no edit mode: the 404 of
 /// "Configure Menu" and of types Home can't take, the redirect of a stored

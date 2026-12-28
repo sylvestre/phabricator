@@ -247,8 +247,10 @@ pub(crate) async fn panel_results<S: WebState>(
     chrome: &crate::phui::page::Chrome,
     limit: Option<usize>,
 ) -> Result<(Vec<ObjectItem>, bool), PageError> {
+    // `withOwnerPHIDs()` of a logged-out visitor, who has no PHID: no
+    // flags.
     if viewer.is_anonymous() {
-        return Err(PageError::Fallback("logged out"));
+        return Ok((Vec::new(), false));
     }
     let size = limit.unwrap_or(PAGE_SIZE);
     if size > PAGE_SIZE {

@@ -172,19 +172,20 @@ async fn check_curtain<S: WebState>(
 }
 
 /// `PHUICurtainView` of an object which isn't subscribable: the actions,
-/// "Flag For Later", then the panels ("Tags" for objects with projects)
-/// and "Referenced Files".
+/// "Flag For Later" (disabled for a logged-out visitor), then the panels
+/// ("Tags" for objects with projects) and "Referenced Files".
 fn curtain(
     resources: &mut Resources,
     action_list_id: &str,
     mut actions: Vec<Action>,
-    phid: &Phid,
+    (phid, logged_out): (&Phid, bool),
     tags: bool,
 ) -> String {
     resources.require("phui-curtain-view-css");
     actions.push(Action {
         icon: Some("fa-flag".to_owned()),
         workflow: true,
+        disabled: logged_out,
         ..Action::link("Flag For Later", format!("/flag/edit/{}/", phid.as_str()))
     });
     let list = crate::phui::views::action_list_with_id(resources, &actions, Some(action_list_id));
@@ -488,10 +489,12 @@ async fn dashboard_usage<S: WebState>(
 ) -> Result<Vec<UsageRow>, PageError> {
     let database = state.database();
     let as_viewer = viewer.user.viewer();
+    // `withCustomPHIDs()`: a logged-out visitor's are none, the global
+    // items only.
     let mut items = phab_app_dashboard::menu::items_affecting(
         database,
         &dashboard.phid,
-        Some(&viewer.user.phid),
+        (!viewer.is_anonymous()).then_some(&viewer.user.phid),
     )
     .await?;
     // `newUsageSortVector()`: global, then personal, by ID.
@@ -708,7 +711,13 @@ pub(crate) async fn panel_page<S: WebState>(
             ..Action::link(archive_name, format!("/dashboard/panel/archive/{id}/"))
         },
     ];
-    let side = curtain(&mut resources, &action_list_id, actions, &panel.phid, false);
+    let side = curtain(
+        &mut resources,
+        &action_list_id,
+        actions,
+        (&panel.phid, viewer.is_anonymous()),
+        false,
+    );
     let status = if panel.is_archived {
         Tag {
             name: "Archived".to_owned(),
@@ -1095,7 +1104,7 @@ pub(crate) async fn dashboard_page<S: WebState>(
         &mut resources,
         &action_list_id,
         actions,
-        &dashboard.phid,
+        (&dashboard.phid, viewer.is_anonymous()),
         true,
     );
     let status = if dashboard.is_archived() {
@@ -1375,10 +1384,13 @@ async fn render_modern<S: WebState>(
         .into_response())
 }
 
-/// `GET /dashboard/view/{id}/`, in either style.
+/// `GET /dashboard/view/{id}/`, in either style; public
+/// (`shouldAllowPublic()`): a logged-out visitor of a public install gets
+/// the Phabricator style's page (and PHP's 404 and policy exceptions), the
+/// modern style is PHP's for them.
 pub(crate) async fn dashboard_route<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -1387,8 +1399,11 @@ pub(crate) async fn dashboard_route<S: WebState>(
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
         let id = super::parse_id(&id)?;
-        return dashboard_page(state.as_ref(), &viewer, &headers, id, query.as_deref()).await;
+        return crate::error_pages::shown_to_visitors(
+            dashboard_page(state.as_ref(), &viewer, &headers, id, query.as_deref()).await,
+        );
     }
+    viewer.require_logged_in()?;
     super::dashboard::show(State(state), viewer, Path(id), uri)
         .await
         .map(axum::response::IntoResponse::into_response)
@@ -1397,9 +1412,14 @@ pub(crate) async fn dashboard_route<S: WebState>(
 /// `GET` and `POST /dashboard/panel/render/{id}/`: the Phabricator
 /// style's ([`render_page()`]), its Ajax answer in either style, and the
 /// modern standalone page ([`render_modern()`]).
+///
+/// Public (`shouldAllowPublic()`): a logged-out visitor of a public
+/// install gets the page and the Ajax answer (the asynchronous panels of
+/// a dashboard post to it, writing nothing), and PHP's 404 and policy
+/// exceptions of the page; the modern standalone page is PHP's for them.
 pub(crate) async fn render_route<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     style: Style,
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
@@ -1410,16 +1430,30 @@ pub(crate) async fn render_route<S: WebState>(
     // The Ajax answer is the dashboards' protocol, the same in both
     // styles; the standalone page has a modern rendering.
     if style != Style::Phabricator && !RenderParameters::parse(query.as_deref(), &body)?.ajax {
+        viewer.require_logged_in()?;
         return render_modern(state.as_ref(), &viewer, id, &uri).await;
     }
-    render_page(
+    let rendered = render_page(
         state.as_ref(),
         &viewer,
         &headers,
         id,
         (query.as_deref(), &body),
     )
-    .await
+    .await;
+    if RenderParameters::parse(query.as_deref(), &body)?.ajax {
+        // The Ajax handler's errors are PHP's.
+        if viewer.is_anonymous() {
+            return match rendered {
+                Err(PageError::NotFound | PageError::Rejected(_)) => {
+                    Err(PageError::Fallback("logged out"))
+                }
+                other => other,
+            };
+        }
+        return rendered;
+    }
+    crate::error_pages::shown_to_visitors(rendered)
 }
 
 #[cfg(test)]

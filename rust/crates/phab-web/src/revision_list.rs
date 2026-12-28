@@ -1321,7 +1321,10 @@ impl QueryPanel {
         key: &str,
         limit: Option<usize>,
     ) -> Result<Self, PageError> {
-        if viewer.is_anonymous() {
+        // A logged-out visitor's panels: the builtin query they have ("All
+        // Revisions") and saved queries (below, without `viewer()` or
+        // buckets).
+        if viewer.is_anonymous() && key != "all" && ENGINE.builtin(Some(key)).is_some() {
             return Err(PageError::Fallback("logged out"));
         }
         let (bucketed, revisions, has_more) = if ENGINE.builtin(Some(key)).is_some() {
@@ -1351,6 +1354,11 @@ impl QueryPanel {
                 }
                 other => other?,
             };
+            // `viewer()` of a visitor, who has no PHID, and the buckets of
+            // their responsibilities are PHP's.
+            if viewer.is_anonymous() && (saved.uses_viewer() || saved.result_bucket().is_some()) {
+                return Err(PageError::Fallback("logged out"));
+            }
             let scope = crate::harbormaster::Scope::new(state, viewer);
             let mut constraints = saved.constraints(
                 &viewer.user.phid,

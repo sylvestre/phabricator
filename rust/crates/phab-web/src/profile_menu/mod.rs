@@ -704,11 +704,9 @@ fn resolve_item(
                 "Manage Portal",
                 Some("fa-pencil"),
                 named("Manage Portal"),
-                Some(MenuView::link(
-                    named("Manage Portal"),
-                    view_uri,
-                    "fa-pencil",
-                )),
+                // `newMenuItemViewList()`: none for a logged-out visitor.
+                (!loaded.logged_out)
+                    .then(|| MenuView::link(named("Manage Portal"), view_uri, "fa-pencil")),
             )
         },
         menu::DASHBOARD => {

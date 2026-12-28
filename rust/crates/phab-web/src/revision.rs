@@ -857,15 +857,16 @@ pub(crate) async fn by_monogram<S: WebState>(
     headers: HeaderMap,
     query: RawQuery,
 ) -> Result<Response, PageError> {
-    // A logged-out visitor sees the revisions, files, Herald rules and
-    // commits Rust draws for them in the Phabricator style, and PHP's 404
-    // of a buildable they can't see; the other objects of the monogram
-    // route are PHP's for them.
+    // A logged-out visitor sees the revisions, files, Herald rules,
+    // commits and dashboard panels Rust draws for them in the Phabricator
+    // style, and PHP's 404 of a buildable they can't see; the other
+    // objects of the monogram route are PHP's for them.
     let public = match monogram.as_bytes().first() {
         Some(b'D') => monogram[1..].bytes().all(|byte| byte.is_ascii_digit()),
         Some(b'F') => crate::files::parse_monogram_with_lines(&monogram).is_some(),
         Some(b'H') => crate::herald::parse_rule_monogram(&monogram).is_some(),
         Some(b'B') => crate::harbormaster::parse_buildable_monogram(&monogram).is_some(),
+        Some(b'W') => crate::dashboards::parse_panel_monogram(&monogram).is_some(),
         _ => crate::diffusion::parse_commit_monogram(&monogram).is_some(),
     };
     if !public || (viewer.is_anonymous() && style != Style::Phabricator) {
@@ -900,14 +901,16 @@ pub(crate) async fn by_monogram<S: WebState>(
     }
     if let Some(id) = crate::dashboards::parse_panel_monogram(&monogram) {
         if style == Style::Phabricator {
-            return crate::dashboards::panel_page(
-                state.as_ref(),
-                &viewer,
-                &headers,
-                id,
-                query.0.as_deref(),
-            )
-            .await;
+            return crate::error_pages::shown_to_visitors(
+                crate::dashboards::panel_page(
+                    state.as_ref(),
+                    &viewer,
+                    &headers,
+                    id,
+                    query.0.as_deref(),
+                )
+                .await,
+            );
         }
         return Ok(crate::dashboards::panel(state, viewer, id, uri)
             .await?

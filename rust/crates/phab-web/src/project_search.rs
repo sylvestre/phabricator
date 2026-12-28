@@ -326,7 +326,9 @@ pub(crate) async fn panel_results<S: WebState>(
     key: &str,
     limit: Option<usize>,
 ) -> Result<(Vec<ObjectItem>, bool), PageError> {
-    if viewer.is_anonymous() {
+    // A logged-out visitor's panels: the builtin queries they have
+    // ("Active", "All").
+    if viewer.is_anonymous() && !matches!(key, "active" | "all") {
         return Err(PageError::Fallback("logged out"));
     }
     if ENGINE.builtin(Some(key)).is_none() {

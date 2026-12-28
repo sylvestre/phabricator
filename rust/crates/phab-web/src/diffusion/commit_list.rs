@@ -1245,7 +1245,9 @@ pub(crate) async fn panel_results<S: WebState>(
     key: &str,
     limit: Option<usize>,
 ) -> Result<(Vec<ObjectList>, bool), PageError> {
-    if viewer.is_anonymous() {
+    // A logged-out visitor's panels: the builtin query they have ("All
+    // Commits") and saved queries (without `viewer()`, `saved_filters()`).
+    if viewer.is_anonymous() && key != "all" && ENGINE.builtin(Some(key)).is_some() {
         return Err(PageError::Fallback("logged out"));
     }
     let me = viewer.user.phid.clone();
@@ -1612,7 +1614,10 @@ fn saved_filters(
             .list(key)?
             .into_iter()
             .map(|token| {
-                if token == "viewer()" {
+                if token == "viewer()" && viewer.is_anonymous() {
+                    // A visitor has no PHID for `viewer()`.
+                    Err(PageError::Fallback("logged out"))
+                } else if token == "viewer()" {
                     Ok(viewer.user.phid.as_str().to_owned())
                 } else if Phid::new(token.as_str()).phid_type() == phab_core::PhidType::USER {
                     Ok(token)

@@ -180,15 +180,19 @@ async fn page<S: WebState>(
         .map(IntoResponse::into_response)
 }
 
-/// `GET /portal/view/{id}/`.
+/// `GET /portal/view/{id}/`: public (`PhabricatorDashboardPortalViewController`),
+/// for logged-out visitors in the Phabricator style.
 pub(crate) async fn portal<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     (style, headers): (Style, HeaderMap),
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     let menu = (MenuRef::Portal(&id), None);
     page(
         state.as_ref(),
@@ -200,15 +204,18 @@ pub(crate) async fn portal<S: WebState>(
     .await
 }
 
-/// `GET /portal/view/{id}/view/{item}/`.
+/// `GET /portal/view/{id}/view/{item}/`: public, as the portal's page.
 pub(crate) async fn portal_item<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     (style, headers): (Style, HeaderMap),
     Path((id, item)): Path<(String, String)>,
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
+    if style != Style::Phabricator {
+        viewer.require_logged_in()?;
+    }
     let menu = (MenuRef::Portal(&id), Some(item.as_str()));
     page(
         state.as_ref(),
