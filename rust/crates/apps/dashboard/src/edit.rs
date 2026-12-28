@@ -1028,6 +1028,17 @@ pub enum NewObject {
         /// `core:view-policy` and `core:edit-policy`.
         policies: Policies,
     },
+    /// `PhabricatorDashboardPortal::initializeNewPortal()` (the most open
+    /// view policy, editable by all users) and the portal edit form's
+    /// fields.
+    Portal {
+        /// `name`.
+        name: String,
+        /// `core:view-policy` and `core:edit-policy`.
+        policies: Policies,
+        /// The tags (`projectPHIDs`), PHIDs of the project type.
+        tags: Vec<String>,
+    },
 }
 
 /// A creation transaction: `core.default` when the field's value is the
@@ -1051,6 +1062,7 @@ pub fn field_errors(new: &NewObject) -> Vec<String> {
     let (kind, name) = match new {
         NewObject::Dashboard { name, .. } => (&DASHBOARDS, name),
         NewObject::Panel { name, .. } => (&PANELS, name),
+        NewObject::Portal { name, .. } => (&PORTALS, name),
     };
     let mut errors = name_errors(kind, name);
     if let NewObject::Panel {
@@ -1094,6 +1106,13 @@ pub async fn create(
     let (kind, name, policies) = match &new {
         NewObject::Dashboard { name, policies, .. } => (&DASHBOARDS, name, policies),
         NewObject::Panel { name, policies, .. } => (&PANELS, name, policies),
+        NewObject::Portal { name, policies, .. } => (&PORTALS, name, policies),
+    };
+    // The edit policy the form starts with: the actor's for dashboards
+    // and panels, all users for portals.
+    let default_edit = match &new {
+        NewObject::Portal { .. } => "users".to_owned(),
+        _ => actor.clone(),
     };
     let errors = field_errors(&new);
     if !errors.is_empty() {
@@ -1120,7 +1139,7 @@ pub async fn create(
                     "core:edit-policy",
                     (Value::Null, json!(policies.edit)),
                 ),
-                policies.edit == actor,
+                policies.edit == default_edit,
             ),
         ]
     };
@@ -1151,6 +1170,10 @@ pub async fn create(
             "INSERT INTO {table} (phid, name, panelType, viewPolicy, editPolicy, \
              isArchived, properties, dateCreated, dateModified, authorPHID) \
              VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)"
+        ),
+        NewObject::Portal { .. } => format!(
+            "INSERT INTO {table} (phid, name, viewPolicy, editPolicy, status, properties, \
+             dateCreated, dateModified) VALUES (?, ?, ?, ?, 'active', '[]', ?, ?)"
         ),
     };
     let (transactions, insert) = match &new {
@@ -1243,11 +1266,23 @@ pub async fn create(
                 .bind(actor.clone());
             (transactions, insert)
         }
+        NewObject::Portal { .. } => {
+            let mut transactions = vec![create(PORTAL), named(PORTAL, "name")];
+            transactions.extend(policy_transactions(PORTAL));
+            let insert = phab_db::sqlx::query(&insert_sql)
+                .bind(phid.as_str().to_owned())
+                .bind(name.clone())
+                .bind(policies.view.clone())
+                .bind(policies.edit.clone())
+                .bind(now)
+                .bind(now);
+            (transactions, insert)
+        }
     };
 
     let mut transactions = transactions;
     let tags = match &new {
-        NewObject::Dashboard { tags, .. } => TagChange {
+        NewObject::Dashboard { tags, .. } | NewObject::Portal { tags, .. } => TagChange {
             added: tags.clone(),
             removed: Vec::new(),
         },

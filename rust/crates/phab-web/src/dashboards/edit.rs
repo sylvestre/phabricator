@@ -1013,6 +1013,99 @@ pub(crate) async fn portal_edit<S: WebState>(
     Ok(done(state, request, "portal", &manage))
 }
 
+/// `GET|POST /portal/edit/` and `/portal/edit/form/default/` (the builtin
+/// form's URI, the form's action there): the create form of portals
+/// (`PhabricatorDashboardPortalEditEngine`, not configurable), its name,
+/// policies (`initializeNewPortal()`: the most open view policy, editable
+/// by all users) and tags, and the new portal's page after the post. The
+/// form in the modern style is PHP's.
+pub(crate) async fn portal_create<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    viewer.require_application(state, APPLICATION).await?;
+    check_query(&uri, &[])?;
+    let action = create_action(&uri, "/portal/edit/");
+    let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    let form = || edit_page::Form {
+        application_crumb: ("Portals", "/portal/", "fa-compass"),
+        ..edit_page::Form::create(
+            "Create Portal",
+            // `getObjectCreateCancelURI()`: the application's URI.
+            (action, "/dashboard/".to_owned()),
+            "Create Portal",
+            "PRTL",
+        )
+    };
+    let defaults = Policies {
+        view: most_open_policy(state).to_owned(),
+        edit: phab_policy::POLICY_USER.to_owned(),
+    };
+    if !request.is_post() {
+        if !is_phabricator(&request) {
+            return Err(PageError::Fallback("the modern portal form"));
+        }
+        let values = edit_page::Values {
+            name: String::new(),
+            view_policy: defaults.view,
+            edit_policy: defaults.edit,
+            fields: edit_page::Fields::Portal { tags: Vec::new() },
+            errors: Vec::new(),
+        };
+        return edit_page::render(state, &viewer, request.headers(), form(), values).await;
+    }
+    let (name, policies) = posted_form(state, &viewer, &request)?;
+    if unresolved_tag(&request).is_some() {
+        return Err(PageError::Fallback("tags which aren't project PHIDs"));
+    }
+    let tag_change = posted_tags(&request, &[])?;
+    let new = NewObject::Portal {
+        name: name.clone(),
+        policies: policies.clone(),
+        tags: tag_change.added.clone(),
+    };
+    let id = match create_object(state, &viewer, new).await? {
+        Ok((id, _)) => id,
+        Err(errors) => {
+            // The form again shows the posted tags.
+            if !tag_change.is_empty() {
+                return Err(PageError::Fallback("tag changes PHP refuses"));
+            }
+            check_create_policies(&viewer, &policies)?;
+            let values = edit_page::Values {
+                name,
+                view_policy: policies.view,
+                edit_policy: policies.edit,
+                fields: edit_page::Fields::Portal { tags: Vec::new() },
+                errors,
+            };
+            return refused(state, &viewer, &request, form(), values).await;
+        }
+    };
+    Ok(done(
+        state,
+        request,
+        "portal",
+        &format!("/portal/view/{id}/"),
+    ))
+}
+
+/// The action of a create form: the builtin form's URI
+/// (`/<application>/edit/form/default/`) where the request is, the
+/// engine's create URI `create` otherwise.
+fn create_action<'a>(uri: &'a Uri, create: &'a str) -> &'a str {
+    if uri.path().ends_with("/edit/form/default/") {
+        uri.path()
+    } else {
+        create
+    }
+}
+
 /// The form of dashboard `dashboard` in the Phabricator style.
 fn dashboard_form(dashboard: &Dashboard) -> edit_page::Form {
     let view = dashboard.uri();
@@ -1269,11 +1362,12 @@ pub(crate) async fn dashboard_create<S: WebState>(
     if has_configured_forms(state, "dashboard").await? {
         return Err(PageError::Fallback("configured dashboard forms"));
     }
+    let action = create_action(&uri, "/dashboard/edit/");
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     let form = || {
         edit_page::Form::create(
             "Create Dashboard",
-            ("/dashboard/edit/", "/dashboard/".to_owned()),
+            (action, "/dashboard/".to_owned()),
             "Create Dashboard",
             "DSHB",
         )
@@ -1300,7 +1394,7 @@ pub(crate) async fn dashboard_create<S: WebState>(
         return Ok(Page(EditPage {
             shell: Shell::for_user(state.config(), &viewer, &title, current(&uri)),
             title,
-            action: "/dashboard/edit/".to_owned(),
+            action: action.to_owned(),
             name: String::new(),
             text: None,
             icons: choices(&ICONS, Some("fa-dashboard")),
@@ -2023,6 +2117,18 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
         .route(
             "/dashboard/edit/",
             routing::get(dashboard_create::<S>).post(dashboard_create::<S>),
+        )
+        .route(
+            "/dashboard/edit/form/default/",
+            routing::get(dashboard_create::<S>).post(dashboard_create::<S>),
+        )
+        .route(
+            "/portal/edit/",
+            routing::get(portal_create::<S>).post(portal_create::<S>),
+        )
+        .route(
+            "/portal/edit/form/default/",
+            routing::get(portal_create::<S>).post(portal_create::<S>),
         )
         .route(
             "/dashboard/panel/edit/",

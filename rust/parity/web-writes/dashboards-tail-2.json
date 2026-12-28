@@ -1,0 +1,98 @@
+[
+ {
+  "name": "web: admin creates a portal",
+  "path": "/portal/edit/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Portal",
+   "policy.view": "users",
+   "policy.edit": "users"
+  }
+ },
+ {
+  "name": "web: admin creates a portal from the builtin form, visible to administrators and editable by themselves",
+  "path": "/portal/edit/form/default/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Admin Portal",
+   "policy.view": "admin",
+   "policy.edit": "{@admin}"
+  }
+ },
+ {
+  "name": "web: admin creates a portal tagged with Build Reviewers",
+  "path": "/portal/edit/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Tagged Portal",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "projectPHIDs[0]": "PHID-PROJ-fw4ppopw3mj73juscyek"
+  }
+ },
+ {
+  "name": "web: admin creates a portal without a name (the form's error)",
+  "path": "/portal/edit/",
+  "fields": {
+   "editEngine": "true",
+   "name": "",
+   "policy.view": "users",
+   "policy.edit": "users"
+  }
+ },
+ {
+  "name": "web: admin creates a portal with a name too long (the form's error)",
+  "path": "/portal/edit/form/default/",
+  "fields": {
+   "editEngine": "true",
+   "name": "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",
+   "policy.view": "users",
+   "policy.edit": "users"
+  }
+ },
+ {
+  "name": "web: admin creates a portal tagged with a hashtag (left to PHP)",
+  "path": "/portal/edit/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Hashtag Portal",
+   "policy.view": "users",
+   "policy.edit": "users",
+   "projectPHIDs[0]": "#nope"
+  }
+ },
+ {
+  "name": "web: admin creates a portal visible to a project (left to PHP)",
+  "path": "/portal/edit/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Project Portal",
+   "policy.view": "PHID-PROJ-fw4ppopw3mj73juscyek",
+   "policy.edit": "users"
+  }
+ },
+ {
+  "name": "web: admin creates a dashboard from the builtin form",
+  "path": "/dashboard/edit/form/default/",
+  "fields": {
+   "editEngine": "true",
+   "name": "Parity Form Board",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-full",
+   "policy.view": "users",
+   "policy.edit": "{@admin}"
+  }
+ },
+ {
+  "name": "web: admin creates a dashboard without a name from the builtin form (the form's error)",
+  "path": "/dashboard/edit/form/default/",
+  "fields": {
+   "editEngine": "true",
+   "name": "",
+   "icon": "fa-dashboard",
+   "layout": "layout-mode-full",
+   "policy.view": "users",
+   "policy.edit": "{@admin}"
+  }
+ }
+]

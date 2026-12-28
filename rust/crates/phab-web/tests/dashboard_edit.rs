@@ -1506,7 +1506,12 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
         ),
     ] {
         let (status, body) = page(&test_db, path).await;
-        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{path}: {:?}",
+            fallback_reason(&get(&test_db, path).await)
+        );
         for expected in expected {
             assert!(body.contains(expected), "{path}: {expected}\n{body}");
         }
@@ -1587,6 +1592,72 @@ async fn dashboards_are_installed_on_menus_from_the_web() {
         .await,
         ["2"]
     );
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-2`: portals are created from the web, at
+/// `/portal/edit/` and at the builtin form's URI (the form's action
+/// there), with `initializeNewPortal()`'s defaults (the most open view
+/// policy, editable by all users); dashboards from their builtin form's
+/// URI too.
+#[tokio::test]
+async fn portals_are_created_from_the_web() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The modern style's form is PHP's (the Phabricator style's are in
+    // `styles.rs`); the dashboards' posts to their builtin form's URI.
+    assert_eq!(
+        fallback_reason(&get(&test_db, "/portal/edit/").await),
+        "the modern portal form"
+    );
+    let (status, body) = page(&test_db, "/dashboard/edit/form/default/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"action="/dashboard/edit/form/default/""#),
+        "{body}"
+    );
+    let form = [
+        ("editEngine", "true"),
+        ("name", "Team"),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+    ];
+    let response = post(&test_db, "/portal/edit/form/default/", &form).await;
+    let id = lines(
+        &test_db,
+        "SELECT CAST(MAX(id) AS CHAR) AS line FROM `{ns}_dashboard`.dashboard_portal",
+    )
+    .await
+    .remove(0);
+    assert_eq!(
+        location(&response),
+        format!("http://phabricator.test/portal/view/{id}/")
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', name, viewPolicy, editPolicy, status, properties) AS line \
+                 FROM `{{ns}}_dashboard`.dashboard_portal WHERE id = {id}"
+            ),
+        )
+        .await,
+        ["Team users users active []"]
+    );
+    // `core:create`, the name, then the policies, both the form's
+    // defaults.
+    let rows = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, metadata) AS line \
+         FROM `{ns}_dashboard`.dashboard_portaltransaction ORDER BY id",
+    )
+    .await;
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows[0].starts_with("core:create null null"), "{rows:?}");
+    assert!(rows[1].starts_with("name \"\" \"Team\""), "{rows:?}");
+    assert!(rows[2].contains("\"core.default\":true"), "{rows:?}");
+    assert!(rows[3].contains("\"core.default\":true"), "{rows:?}");
     test_db.drop_databases().await;
 }
 

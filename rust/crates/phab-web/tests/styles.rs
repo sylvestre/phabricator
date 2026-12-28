@@ -13109,6 +13109,12 @@ async fn logged_out_visitors_get_the_login_page() {
             "/portal/edit/1/",
             Some("1700000000%2C%2Fportal%2Fedit%2F1%2F"),
         ),
+        // The portal create forms (`wip/dashboards-tail-2`).
+        ("/portal/edit/", Some("1700000000%2C%2Fportal%2Fedit%2F")),
+        (
+            "/portal/edit/form/default/",
+            Some("1700000000%2C%2Fportal%2Fedit%2Fform%2Fdefault%2F"),
+        ),
         // The user directory needs "Browse User Directory", "users" by
         // default: a policy exception.
         ("/people/", None),
@@ -13976,6 +13982,42 @@ async fn visitors_see_the_dashboard_lists_and_home_items() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = get_logged_out(&test_db, "/dashboard/panel/", Some("phab_style=modern")).await;
     assert_eq!(fallback_reason(&response), "logged out");
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-2`: the create forms of portals (`/portal/edit/`)
+/// and the builtin forms of dashboards and portals (`/edit/form/default/`,
+/// whose forms post to their own URI) in the Phabricator style.
+#[tokio::test]
+async fn create_forms_of_dashboards_and_portals_render_at_their_builtin_uri() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for (path, expected) in [
+        (
+            "/portal/edit/",
+            [
+                "<title>Create Portal</title>",
+                r#"<form class="" action="/portal/edit/" method="POST">"#,
+            ],
+        ),
+        (
+            "/portal/edit/form/default/",
+            [
+                r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon">"#,
+                r#"<form class="" action="/portal/edit/form/default/" method="POST">"#,
+            ],
+        ),
+        (
+            "/dashboard/edit/form/default/",
+            [
+                "<title>Create Dashboard</title>",
+                r#"<form class="" action="/dashboard/edit/form/default/" method="POST">"#,
+            ],
+        ),
+    ] {
+        assert_page_contains(&test_db, path, &expected).await;
+    }
     test_db.drop_databases().await;
 }
 
