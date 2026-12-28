@@ -896,6 +896,42 @@ pub(crate) fn require_login_at(viewer: &WebUser, id: &str) -> Result<(), PageErr
     Ok(())
 }
 
+/// The editor's actions of `getEditRoutePattern()` (`editAction`).
+pub(crate) const EDIT_ACTIONS: [&str; 5] =
+    ["parameters", "nodefault", "nocreate", "nomanage", "comment"];
+
+/// Diffusion's pages PHP shows only to users (`shouldAllowPublic()`
+/// false), which Rust doesn't draw: repository creation
+/// (`DiffusionRepositoryEditController` without an ID: `edit/`, its
+/// forms), the sync log (`DiffusionSyncLogListController`) and symbol
+/// pages (`DiffusionSymbolController`). A logged-out visitor gets the
+/// login page `willBeginExecution()` delegates to before anything else;
+/// users get PHP's page.
+async fn users_only<S: WebState>(
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+) -> Result<axum::response::Response, PageError> {
+    viewer.require_login()?;
+    Err(PageError::Fallback("Diffusion pages Rust doesn't draw"))
+}
+
+/// `/diffusion/identity/edit/<id>/<action>`: the identity forms of
+/// `getEditRoutePattern()` (`form/<key>/`) give a logged-out visitor the
+/// login page (`DiffusionIdentityEditController` is for users); the rest
+/// is PHP's.
+async fn identity_edit_actions<S: WebState>(
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    axum::extract::Path((id, action)): axum::extract::Path<(String, String)>,
+) -> Result<axum::response::Response, PageError> {
+    let form = id == "form"
+        && action
+            .strip_suffix('/')
+            .is_some_and(|key| !key.is_empty() && !key.contains('/'));
+    if form {
+        viewer.require_login()?;
+    }
+    Err(PageError::Fallback("identity edit actions"))
+}
+
 /// Whether PHP's routes take `identifier` for a repository's routes:
 /// `/diffusion/` takes a callsign (`[A-Z]+`) or an ID (`[1-9]\d*`),
 /// `/source/` any short name.
@@ -1361,12 +1397,16 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         )
         .route(
             "/diffusion/identity/edit/{id}/{*action}",
-            routing::any(|| async { crate::fallback_response("identity edit actions") }),
+            routing::any(identity_edit_actions::<S>),
         )
         .route(
             "/diffusion/identity/edit/",
             routing::get(identity_edit::create::<S>).post(identity_edit::create::<S>),
         )
+        .route("/diffusion/edit/", routing::any(users_only::<S>))
+        .route("/diffusion/edit/form/{key}/", routing::any(users_only::<S>))
+        .route("/diffusion/synclog/", routing::any(users_only::<S>))
+        .route("/diffusion/symbol/{name}/", routing::any(users_only::<S>))
         .route(
             "/diffusion/edit/{id}/",
             routing::get(repository_form::edit_default::<S>)

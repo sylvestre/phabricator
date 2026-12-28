@@ -280,7 +280,14 @@ pub(crate) async fn render_advanced<S: WebState>(
     path: &str,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    viewer.require_logged_in()?;
+    // A logged-out visitor's: PHP's form for them as for users (the engine
+    // lists builtin queries for visitors).
+    if viewer.is_anonymous() {
+        viewer.require_application(state, ENGINE.application.class).await?;
+        if ENGINE.logged_in_builtins().is_none() {
+            return Err(PageError::Fallback("logged out"));
+        }
+    }
     if crate::hovercard::spaces_exist(state).await? {
         return Err(PageError::Fallback(
             "the advanced search of an install with Spaces",
@@ -306,6 +313,7 @@ pub(crate) async fn render_advanced<S: WebState>(
             // The builtin "all" query's form: every field empty, the
             // status `null` (its first option).
             controls: controls("", false),
+            builtin_controls: Some(&|key| controls(key, false)),
             crumb_actions: vec![create_action(state, viewer).await?],
             navigation: Vec::new(),
         },
@@ -314,12 +322,16 @@ pub(crate) async fn render_advanced<S: WebState>(
 }
 
 /// What [`empty_advanced()`] shows of an engine.
-pub(crate) struct Advanced {
+pub(crate) struct Advanced<'a> {
     /// The parameters `buildSavedQueryFromRequest()` reads from a request
     /// without any, in the order of the engine's fields.
     pub(crate) empty: serde_json::Map<String, serde_json::Value>,
     /// The form of that query, its button "Search" alone.
     pub(crate) controls: Vec<Control>,
+    /// The form of a builtin query (`?query=<builtin>`), when Rust draws
+    /// the engine's: the page of the named query, its form hidden. `None`
+    /// leaves those to PHP.
+    pub(crate) builtin_controls: Option<&'a (dyn Fn(&str) -> Vec<Control> + Sync)>,
     pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
     /// The controller's navigation items (`setNavigationItems()`).
     pub(crate) navigation: Vec<crate::phui::views::ListItem>,
@@ -337,19 +349,25 @@ pub(crate) async fn empty_advanced<S: WebState>(
     viewer: &WebUser,
     (headers, path, query): (&HeaderMap, &str, Option<&str>),
     engine: &Engine<'_>,
-    advanced: Advanced,
+    advanced: Advanced<'_>,
 ) -> Result<Response, PageError> {
     if let Some(reason) = crate::phui::page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
     let key = crate::search_form::edited_key(query)?;
-    if key
+    if let Some(builtin) = key
         .as_deref()
-        .is_some_and(|key| engine.builtin(Some(key)).is_some())
+        .and_then(|key| engine.builtin(Some(key)))
     {
-        return Err(PageError::Fallback(
-            "the advanced search of a builtin query",
-        ));
+        return builtin_advanced(
+            state,
+            viewer,
+            (headers, path),
+            engine,
+            builtin.0,
+            advanced,
+        )
+        .await;
     }
     if engine
         .check_saved(state, viewer, key.as_deref())
@@ -399,6 +417,72 @@ pub(crate) async fn empty_advanced<S: WebState>(
         Resources::new(0),
         query,
         search_page::Saved {
+            advanced: true,
+            navigation: advanced.navigation,
+            ..search_page::Saved::default()
+        },
+    )
+}
+
+/// `query/advanced/?query=<builtin>`: the builtin query
+/// (`buildSavedQueryFromBuiltin()`, nothing saved) as the viewer's named
+/// query (`loadEnabledNamedQueries()`: titled with its name, renamed or
+/// not, its item selected), the form hidden behind "Edit Query" and no
+/// results (`$run_query` is false). Builtins a visitor doesn't have,
+/// builtins the viewer disabled and engines whose builtin forms Rust
+/// doesn't draw are PHP's.
+async fn builtin_advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, path): (&HeaderMap, &str),
+    engine: &Engine<'_>,
+    key: &str,
+    advanced: Advanced<'_>,
+) -> Result<Response, PageError> {
+    let Some(builtin_controls) = advanced.builtin_controls else {
+        return Err(PageError::Fallback(
+            "the advanced search of a builtin query",
+        ));
+    };
+    if !engine
+        .builtins_of(viewer.is_anonymous())
+        .iter()
+        .any(|(builtin, _)| *builtin == key)
+    {
+        return Err(PageError::Fallback(
+            "the advanced search of a builtin query visitors don't have",
+        ));
+    }
+    let Some(name) = engine.check_saved(state, viewer, Some(key)).await? else {
+        return Err(PageError::Fallback(
+            "the advanced search of a disabled builtin query",
+        ));
+    };
+    let frame = search_page::Frame::load(state, viewer, headers).await?;
+    let query = search_page::Query {
+        key: "advanced",
+        title: "Advanced Search",
+        controls: builtin_controls(key),
+        crumb_actions: advanced.crumb_actions,
+        result_actions: Vec::new(),
+        table: false,
+        new_user: false,
+        application_menu: None,
+        pager: None,
+        results: Box::new(|_: &mut Resources| String::new()),
+    };
+    search_page::render_saved(
+        state,
+        viewer,
+        headers,
+        path,
+        engine,
+        &frame,
+        Resources::new(0),
+        query,
+        search_page::Saved {
+            key: Some(key.to_owned()),
+            name: Some(name),
             advanced: true,
             navigation: advanced.navigation,
             ..search_page::Saved::default()

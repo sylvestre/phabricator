@@ -1177,8 +1177,11 @@ pub(crate) async fn phabricator<S: WebState>(
 ) -> Result<Response, PageError> {
     // A logged-out visitor: the builtin query PHP gives them ("All
     // Commits") and its pages; saved queries and queries built from the
-    // parameters are PHP's.
+    // parameters are PHP's; so is the advanced search, but without a query
+    // to edit: PHP saves its empty query for them as for users.
+    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
     if viewer.is_anonymous()
+        && !plain_advanced
         && ((key.is_none() && search_page::has_query_data(query))
             || key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()))
     {

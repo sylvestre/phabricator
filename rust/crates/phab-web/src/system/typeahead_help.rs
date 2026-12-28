@@ -77,6 +77,16 @@ fn datasource(class: &str) -> Option<&'static Datasource> {
     catalog().iter().find(|source| source.class == class)
 }
 
+/// Whether PHP has a datasource named `class` (`PhutilClassMapQuery`'s
+/// map): the catalog's, and the two its script leaves out.
+pub(crate) fn is_php_datasource(class: &str) -> bool {
+    matches!(
+        class,
+        "PhabricatorCustomFieldApplicationSearchDatasource"
+            | "PhabricatorTypeaheadTestNumbersDatasource"
+    ) || datasource(class).is_some()
+}
+
 /// The applications whose view policy decides which functions `source`
 /// lists: its components', recursively.
 fn component_applications(source: &Datasource, out: &mut Vec<&'static str>) -> Option<()> {

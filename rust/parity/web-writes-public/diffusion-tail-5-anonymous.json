@@ -1,0 +1,146 @@
+[
+ {
+  "name": "visitor: branches and tags typeahead, empty",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "csrf_page": "/diffusion/"
+ },
+ {
+  "name": "visitor: branches and tags typeahead, 'R2'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "R2",
+   "raw": "R2",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "csrf_page": "/diffusion/"
+ },
+ {
+  "name": "visitor: tagged() typeahead, empty",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "csrf_page": "/diffusion/"
+ },
+ {
+  "name": "visitor: tagged() typeahead, 'fab'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "q": "fab",
+   "raw": "fab",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "csrf_page": "/diffusion/"
+ },
+ {
+  "name": "visitor: DiffusionCommitDatasource (no such class)",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "csrf_page": "/diffusion/"
+ },
+ {
+  "name": "visitor: the advanced repository search (saves the empty query)",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorRepositorySearchEngine'"
+  ]
+ },
+ {
+  "name": "visitor: the advanced search of Active Repositories",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "active"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: the advanced search of All Repositories",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "all"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: the advanced commit search (saves the empty query)",
+  "path": "/diffusion/commit/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor",
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorCommitSearchEngine'"
+  ]
+ },
+ {
+  "name": "visitor: the external of a commit of a hidden repository (PHP's exception)",
+  "path": "/diffusion/external/",
+  "method": "GET",
+  "fields": {
+   "id": "53c316589a07e2f2bc74c7f3937b525582e294db"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: repository creation (login page)",
+  "path": "/diffusion/edit/",
+  "method": "GET",
+  "fields": {
+   "vcs": "git"
+  },
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: nocreate of the repository form (login page)",
+  "path": "/diffusion/edit/nocreate/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: the sync log (login page)",
+  "path": "/diffusion/synclog/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: a symbol page (login page)",
+  "path": "/diffusion/symbol/main/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ },
+ {
+  "name": "visitor: the identity form (login page)",
+  "path": "/diffusion/identity/edit/form/default/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritydiffusiontail5visitor"
+ }
+]

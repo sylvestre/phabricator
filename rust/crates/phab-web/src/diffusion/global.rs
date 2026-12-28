@@ -566,15 +566,49 @@ pub(crate) async fn external<S: WebState>(
     ids.sort_unstable();
     ids.dedup();
     let repositories = visible_repositories(state, &viewer, &ids).await?;
+    // PHP indexes the repositories the viewer sees by ID, and fails on the
+    // first commit of another (`$repositories[$id]`: the warning its error
+    // handler throws). The order of `loadAllWhere()`'s rows is MySQL's:
+    // only when every such commit is of the same repository is the
+    // message known.
+    let mut hidden: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !repositories.contains_key(id))
+        .collect();
+    hidden.dedup();
+    match hidden.as_slice() {
+        [] => {}
+        [id] => {
+            // A page's controller raised it (a `GET`: no token to check),
+            // which PHP shows visitors as users.
+            let mut response = crate::error_pages::Unhandled::raised(
+                "RuntimeException",
+                &format!("Undefined array key {id}"),
+                crate::error_pages::Controller::new(
+                    &super::dialogs::DIFFUSION_DIALOG,
+                    "/diffusion/",
+                ),
+            )
+            .into_response();
+            response
+                .extensions_mut()
+                .insert(crate::error_pages::RaisedOnPage);
+            return crate::error_pages::shown_to_visitors(Ok(response));
+        }
+        _ => {
+            return Err(PageError::Fallback(
+                "commits of several repositories the viewer can't see",
+            ));
+        }
+    }
     let mut found = Vec::new();
     for row in &commits {
-        // PHP fails on commits of repositories the viewer can't see.
-        let repository =
-            repositories
-                .get(&rows::int(row, "repositoryID")?)
-                .ok_or(PageError::Fallback(
-                    "a commit of a repository the viewer can't see",
-                ))?;
+        let repository = repositories
+            .get(&rows::int(row, "repositoryID")?)
+            .ok_or(PageError::Fallback(
+                "a commit of a repository the viewer can't see",
+            ))?;
         let identifier = rows::text(row, "commitIdentifier")?;
         let branch = repository.default_branch().unwrap_or_default();
         let browse = uri::generate(

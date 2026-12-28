@@ -229,6 +229,7 @@ pub(crate) async fn render<S: WebState>(
             (headers, path, query),
             &ENGINE,
             super::search::Advanced {
+                builtin_controls: None,
                 empty: empty_parameters(),
                 controls: controls(),
                 crumb_actions: vec![create_action()],

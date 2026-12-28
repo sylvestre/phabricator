@@ -516,6 +516,7 @@ async fn search_forms<S: WebState>(
         (headers, path, query),
         engine,
         crate::diffusion::search::Advanced {
+            builtin_controls: None,
             empty: forms.empty_parameters(),
             controls,
             crumb_actions: vec![create],

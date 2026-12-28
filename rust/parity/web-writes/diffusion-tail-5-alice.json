@@ -1,0 +1,120 @@
+[
+ {
+  "name": "web: diffusion tail 5: branches and tags typeahead, empty",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: branches and tags typeahead, 'de'",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "de",
+   "raw": "de",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: branches and tags typeahead, 'ma' (nothing)",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "ma",
+   "raw": "ma",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: branches of R2 (parameters)",
+  "path": "/typeahead/class/DiffusionRefDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "parameters": "{\"refTypes\":[\"branch\"],\"repositoryPHIDs\":[\"PHID-REPO-paritygit000000\"]}"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: tagged() typeahead, empty",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: tagged() typeahead, 'ma'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "q": "ma",
+   "raw": "ma",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: tagged() typeahead, 'android'",
+  "path": "/typeahead/class/DiffusionTaggedRepositoriesFunctionDatasource/",
+  "fields": {
+   "q": "android",
+   "raw": "android",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: DiffusionCommitDatasource (no such class)",
+  "path": "/typeahead/class/DiffusionCommitDatasource/",
+  "fields": {
+   "q": "par",
+   "raw": "par",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: the advanced search of the empty repository query (saves it)",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorRepositorySearchEngine'"
+  ]
+ },
+ {
+  "name": "web: diffusion tail 5: the advanced search of Active Repositories",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "active"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: the advanced search of All Repositories",
+  "path": "/diffusion/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "all"
+  }
+ },
+ {
+  "name": "web: diffusion tail 5: the URI disable dialog of a repository alice can't edit",
+  "path": "/diffusion/2/uri/disable/101/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: diffusion tail 5: nocreate of the repository form (PHP's)",
+  "path": "/diffusion/edit/nocreate/",
+  "method": "GET",
+  "fields": {}
+ }
+]

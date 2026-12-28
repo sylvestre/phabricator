@@ -79,6 +79,8 @@ const RESPONSIBLE: &str = "DifferentialResponsibleDatasource";
 const OWNERS: &str = "PhabricatorPeopleOwnerDatasource";
 const STATUS_FUNCTIONS: &str = "DifferentialRevisionStatusFunctionDatasource";
 const REPOSITORY_FUNCTIONS: &str = "DiffusionRepositoryFunctionDatasource";
+const TAGGED_REPOSITORIES: &str = "DiffusionTaggedRepositoriesFunctionDatasource";
+const REFS: &str = "DiffusionRefDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
@@ -247,6 +249,12 @@ enum Source {
     Repositories,
     /// `DiffusionSymbolDatasource`.
     Symbols,
+    /// `DiffusionRefDatasource` with its `refTypes` and `repositoryPHIDs`
+    /// parameters (lists of strings).
+    Refs {
+        types: Vec<String>,
+        repositories: Vec<String>,
+    },
     /// `PhabricatorApplicationDatasource`.
     Applications,
     /// `PhabricatorTypeaheadMonogramDatasource`: the object a name names.
@@ -281,7 +289,9 @@ impl Source {
     fn application(&self) -> Option<&'static str> {
         match self {
             Self::People { .. } | Self::Viewer => Some("PhabricatorPeopleApplication"),
-            Self::Repositories | Self::Symbols => Some("PhabricatorDiffusionApplication"),
+            Self::Repositories | Self::Symbols | Self::Refs { .. } => {
+                Some("PhabricatorDiffusionApplication")
+            }
             Self::Applications => Some("PhabricatorApplicationsApplication"),
             Self::Statuses => Some("PhabricatorDifferentialApplication"),
             Self::Monogram | Self::Emoji => None,
@@ -434,14 +444,41 @@ impl Source {
             transform: Transform::None,
             application: Some("PhabricatorDifferentialApplication"),
             children: vec![
-                Self::Composite {
-                    transform: Transform::Tagged,
-                    application: Some("PhabricatorProjectApplication"),
-                    children: vec![Self::projects()],
-                },
+                Self::tagged_repositories(),
                 Self::Repositories,
             ],
         }
+    }
+
+    /// `DiffusionTaggedRepositoriesFunctionDatasource`: `tagged(...)` of
+    /// each project.
+    fn tagged_repositories() -> Self {
+        Self::Composite {
+            transform: Transform::Tagged,
+            application: Some("PhabricatorProjectApplication"),
+            children: vec![Self::projects()],
+        }
+    }
+
+    /// `DiffusionRefDatasource`: its parameters are lists of strings
+    /// (`withRefTypes()`, `withRepositoryPHIDs()`, read when truthy);
+    /// others are PHP's.
+    fn refs(parameters: &serde_json::Map<String, Value>) -> Option<Self> {
+        let list = |name: &str| -> Option<Vec<String>> {
+            match parameters.get(name) {
+                None => Some(Vec::new()),
+                Some(value) if !phab_core::php::is_truthy(value) => Some(Vec::new()),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect(),
+                Some(_) => None,
+            }
+        };
+        Some(Self::Refs {
+            types: list("refTypes")?,
+            repositories: list("repositoryPHIDs")?,
+        })
     }
 
     /// The datasource of a class, with its parameters.
@@ -514,6 +551,8 @@ impl Source {
             OWNERS => Self::owners(),
             STATUS_FUNCTIONS => Self::status_functions(),
             REPOSITORY_FUNCTIONS => Self::repository_functions(),
+            TAGGED_REPOSITORIES => Self::tagged_repositories(),
+            REFS => return Self::refs(parameters),
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {
                 transform: Transform::None,
@@ -719,6 +758,10 @@ impl<S: WebState> Run<'_, S> {
                 Source::People { browse } => self.people(phase, limit, *browse).await,
                 Source::Repositories => self.repositories(limit).await,
                 Source::Symbols => self.symbols().await,
+                Source::Refs {
+                    types,
+                    repositories,
+                } => self.refs(limit, types, repositories).await,
                 Source::Applications => self.applications_source().await,
                 Source::Monogram => self.monogram().await,
                 Source::Viewer => Ok(self.viewer_function()),
@@ -1037,6 +1080,121 @@ impl<S: WebState> Run<'_, S> {
             };
             check_case(&item.name)?;
             items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// `DiffusionRefDatasource::loadResults()`: the ref cursors whose raw
+    /// name starts with the query (`refNameRaw LIKE ...%`, bytes compared),
+    /// of the given types and repositories, newest first, of repositories
+    /// the viewer can see (`willFilterPage()`), `limit` of them. Names not
+    /// stored as UTF-8 are PHP's.
+    async fn refs(
+        &self,
+        limit: usize,
+        types: &[String],
+        repositories: &[String],
+    ) -> Result<Vec<Item>, PageError> {
+        let state = self.state;
+        let database = state.database();
+        let raw = self.raw.as_deref().unwrap_or("");
+        let mut conditions = Vec::new();
+        let mut values: Vec<String> = Vec::new();
+        if !repositories.is_empty() {
+            conditions.push(format!(
+                "repositoryPHID IN ({})",
+                phab_db::placeholders(repositories.len())
+            ));
+            values.extend(repositories.iter().cloned());
+        }
+        if !types.is_empty() {
+            conditions.push(format!("refType IN ({})", phab_db::placeholders(types.len())));
+            values.extend(types.iter().cloned());
+        }
+        if !raw.is_empty() {
+            conditions.push("refNameRaw LIKE ?".to_owned());
+            values.push(format!("{}%", phab_db::like_escape(raw)));
+        }
+        let mut visible: HashMap<String, bool> = HashMap::new();
+        let mut items = Vec::new();
+        let page = limit.max(1) + 1;
+        let mut after: Option<i64> = None;
+        while items.len() < limit {
+            let mut page_conditions = conditions.clone();
+            if after.is_some() {
+                page_conditions.push("id < ?".to_owned());
+            }
+            let sql = format!(
+                "SELECT id, phid, repositoryPHID, refNameRaw, refNameEncoding FROM {} {} \
+                 ORDER BY id DESC LIMIT {page}",
+                database.table("repository", "repository_refcursor"),
+                if page_conditions.is_empty() {
+                    String::new()
+                } else {
+                    format!("WHERE {}", page_conditions.join(" AND "))
+                },
+            );
+            let query = phab_db::bind_all(phab_db::sqlx::query(&sql), values.iter());
+            let query = match after {
+                Some(id) => query.bind(id),
+                None => query,
+            };
+            let rows = query
+                .fetch_all(database.pool())
+                .await
+                .map_err(phab_db::DbError::from)?;
+            let unknown: Vec<Phid> = rows
+                .iter()
+                .map(|row| phab_db::rows::text(row, "repositoryPHID"))
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|phid| !visible.contains_key(phid))
+                .map(Phid::new)
+                .collect();
+            if !unknown.is_empty() {
+                let loaded = repository::load(database, &unknown).await?;
+                let shown = repository::visible(
+                    database,
+                    state.config(),
+                    &self.viewer.user.viewer(),
+                    loaded,
+                    state.now(),
+                )
+                .await
+                .map_err(|error| PageError::Internal(Box::new(error)))?;
+                for phid in &unknown {
+                    let seen = shown.iter().any(|repository| repository.phid == *phid);
+                    visible.insert(phid.as_str().to_owned(), seen);
+                }
+            }
+            for row in &rows {
+                after = Some(phab_db::rows::int(row, "id")?);
+                let repository = phab_db::rows::text(row, "repositoryPHID")?;
+                if !visible.get(&repository).copied().unwrap_or(false) {
+                    continue;
+                }
+                if items.len() >= limit {
+                    break;
+                }
+                let name: Vec<u8> = phab_db::sqlx::Row::try_get(row, "refNameRaw")
+                    .map_err(phab_db::DbError::from)?;
+                let encoding = phab_db::rows::opt_text(row, "refNameEncoding")?;
+                if !name.is_empty() && encoding.as_deref() != Some("utf8") {
+                    return Err(PageError::Fallback("a ref name not stored as UTF-8"));
+                }
+                let name = String::from_utf8(name)
+                    .map_err(|_| PageError::Fallback("a ref name not stored as UTF-8"))?;
+                check_case(&name)?;
+                items.push(Item {
+                    name,
+                    phid: phab_db::rows::text(row, "phid")?,
+                    default_icon: Some("fa-code-fork"),
+                    ..Item::default()
+                });
+            }
+            if rows.len() < page {
+                break;
+            }
         }
         Ok(items)
     }
@@ -1895,6 +2053,16 @@ pub(crate) async fn class<S: WebState>(
     viewer
         .require_application(&*state, "PhabricatorTypeaheadApplication")
         .await?;
+    // A class PHP doesn't have: no source, no results (`$results =
+    // array()`), whatever the other parameters. A class of "0" makes PHP
+    // read the `class` parameter (`nonempty()`).
+    if class != "0" && !crate::system::typeahead_help::is_php_datasource(&class) {
+        let body = format!(
+            "for (;;);{}",
+            phab_conduit::json::encode(&json!({"error": null, "payload": []}))
+        );
+        return Ok(ajax_response(state.as_ref(), &request, body));
+    }
     let source_parameters = match parameters.get("parameters").filter(|text| !text.is_empty()) {
         None => serde_json::Map::new(),
         Some(text) => match serde_json::from_str::<Value>(text) {

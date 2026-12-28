@@ -252,7 +252,14 @@ pub(crate) async fn edit_default<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     // `DiffusionRepositoryEditController` is for users: PHP's login page
-    // for visitors, before anything loads.
+    // for visitors, before anything loads; so are its actions without an
+    // ID (`edit/nocreate/`...), PHP's for users.
+    if super::EDIT_ACTIONS.contains(&id.as_str()) {
+        viewer.require_login()?;
+        return Err(PageError::Fallback(
+            "repository edit routes Rust doesn't know",
+        ));
+    }
     super::require_login_at(&viewer, &id)?;
     respond(
         state.as_ref(),

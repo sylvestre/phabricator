@@ -1909,6 +1909,38 @@ DIFFUSION_TAIL_4_VISITOR_PAGES = DIFFUSION_TAIL_4_OBJECT_PAGES + [
     "/diffusion/edit/1/page/policies/", "/diffusion/edit/2/page/symbols/",
     "/diffusion/edit/3/page/extensions/",
 ]
+# `wip/diffusion-tail-5`: the typeaheads of branches and tags, of
+# tagged() alone and of DiffusionCommitDatasource (a class the fork
+# doesn't have), as the census asks them; the advanced searches of the
+# builtin repository queries; the URI disable dialogs of R2 (admin edits
+# R2, alice gets its policy exception): `--viewer-pages diffusion-tail-5
+# <phsid>`, as alice and admin.
+DIFFUSION_TAIL_5_TYPEAHEADS = [
+    f"/typeahead/class/{source}/?q={prefix}&raw={prefix}&__ajax__=true&__metablock__=1"
+    for source in ("DiffusionRefDatasource", "DiffusionTaggedRepositoriesFunctionDatasource",
+                   "DiffusionCommitDatasource")
+    for prefix in ("", "p", "de", "ma", "R2", "fab", "Fabrique")
+]
+DIFFUSION_TAIL_5_PAGES = DIFFUSION_TAIL_5_TYPEAHEADS + [
+    "/diffusion/query/advanced/?query=active", "/diffusion/query/advanced/?query=all",
+    "/diffusion/2/uri/disable/101/", "/diffusion/2/uri/disable/102/",
+]
+# The same for a logged-out visitor of a public install, with their
+# advanced searches (repositories, their builtin queries, commits), the
+# externals of commits of hidden repositories (PHP's exception), and the
+# login page of the users-only pages nginx now routes (repository creation,
+# nocreate, its forms, the sync log, symbols, identity forms).
+# `--viewer-pages diffusion-tail-5-anonymous`.
+DIFFUSION_TAIL_5_VISITOR_PAGES = DIFFUSION_TAIL_5_TYPEAHEADS + [
+    "/diffusion/query/advanced/", "/diffusion/query/advanced/?query=active",
+    "/diffusion/query/advanced/?query=all", "/diffusion/commit/query/advanced/",
+    "/diffusion/external/?id=53c316589a07e2f2bc74c7f3937b525582e294db",
+    "/diffusion/external/?id=152e0f67805823d528a774e975b081de4f64d19a",
+    "/diffusion/external/?id=504eed9cbfad617bb9f226f7116a55bb11919e3c",
+    "/diffusion/edit/", "/diffusion/edit/?vcs=git", "/diffusion/edit/nocreate/",
+    "/diffusion/edit/form/default/", "/diffusion/synclog/", "/diffusion/symbol/main/",
+    "/diffusion/identity/edit/form/default/",
+]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -2486,6 +2518,10 @@ VIEWER_PAGES = {
     "diffusion-tail-4": DIFFUSION_TAIL_4_PAGES,
     # The pages of `wip/diffusion-tail-4` for a logged-out visitor.
     "diffusion-tail-4-anonymous": DIFFUSION_TAIL_4_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-5`, as alice and admin.
+    "diffusion-tail-5": DIFFUSION_TAIL_5_PAGES,
+    # The pages of `wip/diffusion-tail-5` for a logged-out visitor.
+    "diffusion-tail-5-anonymous": DIFFUSION_TAIL_5_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -2712,7 +2748,8 @@ def listed_pages(args):
                                                       ["search-tail-4-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
-                                                      ["diffusion-tail-4-anonymous"]):
+                                                      ["diffusion-tail-4-anonymous"],
+                                                      ["diffusion-tail-5-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]
