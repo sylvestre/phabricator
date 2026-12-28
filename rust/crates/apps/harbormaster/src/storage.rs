@@ -267,7 +267,7 @@ pub struct Plan {
 impl Plan {
     /// `getPolicy()`: autoplans (builtin plans of applications) are
     /// visible to everyone and editable by no one.
-    pub(crate) fn policies(&self, most_open: &str) -> Policies {
+    pub fn policies(&self, most_open: &str) -> Policies {
         if self.auto_key.is_some() {
             Policies {
                 view: most_open.to_owned(),

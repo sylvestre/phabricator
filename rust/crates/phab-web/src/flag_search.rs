@@ -270,6 +270,10 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
+            .await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     let flags = load_flags(state, viewer).await?;
     if flags.len() > PAGE_SIZE {

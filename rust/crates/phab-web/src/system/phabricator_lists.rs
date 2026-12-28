@@ -175,6 +175,16 @@ pub(crate) async fn applications<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &APPLICATION_ENGINE,
+            (query, Vec::new()),
+        )
+        .await;
+    }
     let (key, title) = APPLICATION_ENGINE.check(state, viewer, key, query).await?;
     let groups = super::applications::listed(state, viewer, key).await?;
     let policies = ApplicationPolicies::from_config(state.config());
@@ -362,6 +372,16 @@ pub(crate) async fn methods<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &CONDUIT_ENGINE,
+            (query, Vec::new()),
+        )
+        .await;
+    }
     let (key, title) = CONDUIT_ENGINE.check(state, viewer, key, query).await?;
     let methods = super::conduit::visible_methods(state, viewer, key == "all").await?;
     // A list per run of methods of one application name.

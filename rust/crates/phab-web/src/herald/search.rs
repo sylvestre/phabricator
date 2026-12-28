@@ -249,6 +249,17 @@ async fn controls<S: WebState>(
 
 /// `/herald/` (`key` is `None`) or `/herald/query/<key>/` in the
 /// Phabricator style.
+/// Herald's crumb action (`buildApplicationCrumbs()`).
+fn create_rule_action() -> CrumbAction {
+    CrumbAction {
+        name: "Create Herald Rule".to_owned(),
+        href: "/herald/create/".to_owned(),
+        icon: Some("fa-plus-square".to_owned()),
+        workflow: false,
+        disabled: false,
+    }
+}
+
 pub(crate) async fn render<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -257,6 +268,16 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &ENGINE,
+            (query, vec![create_rule_action()]),
+        )
+        .await;
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.
@@ -355,13 +376,7 @@ async fn render_rules<S: WebState>(
         key,
         title,
         controls,
-        crumb_actions: vec![CrumbAction {
-            name: "Create Herald Rule".to_owned(),
-            href: "/herald/create/".to_owned(),
-            icon: Some("fa-plus-square".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        crumb_actions: vec![create_rule_action()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

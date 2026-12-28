@@ -2295,6 +2295,36 @@ SEARCH_TAIL_3_VISITOR_PAGES = SEARCH_TAIL_3_PAGES + [
     "/search/handle/PHID-USER-p2ejxxxls4jnndhjs4qb/",
     "/search/handle/PHID-DREV-hscfqol4k5fdjgiy6sel/",
     "/search/handle/PHID-PROJ-ny4vv46ou3q6czrebiig/"]
+# The pages of `wip/search-tail-4`, as alice and admin: the policy dialogs
+# of users, build plans and buildables, the custom policy dialog of a
+# user, the order page of an engine loaded (PHP's CSRF exception) and the
+# "Saved Queries" pages of the list pages' engines.
+SEARCH_TAIL_4_POLICY_PAGES = [
+    "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/view/",
+    "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/edit/",
+    "/policy/explain/PHID-USER-h4aqihzqsnytz7nsegsr/edit/",
+    "/policy/explain/PHID-USER-nonexistent00000/view/",
+    "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/join/",
+    "/policy/explain/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/view/",
+    "/policy/explain/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/edit/",
+    "/policy/explain/PHID-HMBB-etnpebvqiiydwo6iyz7r/view/",
+    "/policy/explain/PHID-HMBB-etnpebvqiiydwo6iyz7r/edit/",
+    "/policy/explain/PHID-HMBB-gb3hmgwxms3gclfmnwml/view/",
+    "/policy/explain/PHID-HMBB-nonexistent00000/view/"]
+SEARCH_TAIL_4_PAGES = SEARCH_TAIL_4_POLICY_PAGES + [
+    "/policy/edit/object/PHID-USER-gjsswwcaxvzc2p3qhkkk/",
+    "/policy/edit/object/PHID-USER-nonexistent00000/",
+    "/search/order/DifferentialRevisionSearchEngine/",
+    "/search/order/PhabricatorNoSuchSearchEngine/",
+    "/applications/query/edit/", "/conduit/log/query/edit/", "/conduit/query/edit/",
+    "/daemon/bulk/query/edit/", "/dashboard/panel/query/edit/", "/dashboard/query/edit/",
+    "/feed/query/edit/", "/file/query/edit/", "/flag/query/edit/", "/herald/query/edit/",
+    "/herald/webhook/query/edit/", "/mail/query/edit/", "/notification/query/edit/",
+    "/people/query/edit/", "/portal/query/edit/", "/project/query/edit/",
+    "/spaces/query/edit/"]
+# The same policy dialogs for a logged-out visitor of a public install
+# (the build plan's: the login page).
+SEARCH_TAIL_4_VISITOR_PAGES = SEARCH_TAIL_4_POLICY_PAGES
 # Pages whose remarkup PHP renders and caches on its first visit, as
 # production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
 # reads PHP's cache and goes to PHP without it): PHP draws them once
@@ -2461,6 +2491,10 @@ VIEWER_PAGES = {
     "herald-tail-3": HERALD_TAIL_3_PAGES,
     # The pages of `wip/search-tail-3` for a logged-out visitor.
     "search-tail-3-anonymous": SEARCH_TAIL_3_VISITOR_PAGES,
+    # The pages of `wip/search-tail-4`, as alice and admin, and for a
+    # logged-out visitor.
+    "search-tail-4": SEARCH_TAIL_4_PAGES,
+    "search-tail-4-anonymous": SEARCH_TAIL_4_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -2642,6 +2676,7 @@ def listed_pages(args):
                                                       ["logged-out-7-anonymous"],
                                                       ["logged-out-8-anonymous"],
                                                       ["search-tail-3-anonymous"],
+                                                      ["search-tail-4-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"]):

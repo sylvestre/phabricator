@@ -13796,6 +13796,75 @@ async fn file_search_posts_and_the_advanced_search_render_in_the_phabricator_sty
     test_db.drop_databases().await;
 }
 
+/// The "Saved Queries" pages (`processEditRequest()`) of the list pages'
+/// engines (`wip/search-tail-4`): the engine's queries under the
+/// controller's crumbs and crumb actions (Portals' own crumb); a visitor's
+/// and query strings are PHP's.
+#[tokio::test]
+async fn list_pages_have_their_saved_queries_pages() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let saved = |href: &str| {
+        format!(
+            r#"<a href="{href}" class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Saved Queries</span> </a>"#
+        )
+    };
+    for (path, expected) in [
+        (
+            "/flag/query/edit/",
+            vec![r#"href="/flag/query/all/""#.to_owned()],
+        ),
+        (
+            "/portal/query/edit/",
+            vec![
+                r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon">"#.to_owned(),
+                "Create Portal".to_owned(),
+            ],
+        ),
+        ("/herald/query/edit/", vec!["Create Herald Rule".to_owned()]),
+        ("/feed/query/edit/", Vec::new()),
+        ("/notification/query/edit/", Vec::new()),
+        ("/people/query/edit/", Vec::new()),
+        ("/project/query/edit/", Vec::new()),
+        ("/file/query/edit/", vec![">Upload File<".to_owned()]),
+        ("/mail/query/edit/", Vec::new()),
+        ("/spaces/query/edit/", vec!["Create Space".to_owned()]),
+        ("/daemon/bulk/query/edit/", Vec::new()),
+        ("/applications/query/edit/", Vec::new()),
+        ("/conduit/query/edit/", Vec::new()),
+        (
+            "/dashboard/query/edit/",
+            vec!["Create Dashboard".to_owned()],
+        ),
+        (
+            "/dashboard/panel/query/edit/",
+            vec!["Create Panel".to_owned()],
+        ),
+    ] {
+        let mut expected = expected;
+        expected.extend([
+            "Saved Queries</title>".to_owned(),
+            saved(path),
+            "Personal Saved Queries".to_owned(),
+            "Global Saved Queries".to_owned(),
+        ]);
+        let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        assert_page_contains(&test_db, path, &expected).await;
+    }
+    let response = get(&test_db, "/flag/query/edit/?x=1", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/project/query/edit/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    test_db.drop_databases().await;
+}
+
 /// The text of an answer which must be Rust's page.
 async fn ok_text(response: Response) -> String {
     let status = response.status();
@@ -14509,6 +14578,219 @@ async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
         assert!(page.contains(expected), "{path}: {page}");
         assert!(!page.contains("Parity"), "{path}: {page}");
     }
+    test_db.drop_databases().await;
+}
+
+/// The policy dialogs of users, build plans and buildables
+/// (`wip/search-tail-4`): a user is public to view, and edited by no one
+/// but themselves (administrators for bots); a plan's policies with its
+/// codex's two rules, inactive but for the edit capability of a plan
+/// which only editors run; a buildable's, its object's. A plan the
+/// viewer can't see is PHP's (its policy exception), the login page of a
+/// visitor.
+#[tokio::test]
+async fn users_build_plans_and_buildables_have_policy_dialogs() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (2, 'PHID-HMCP-viewable', 'Anyone', 'active', 1, 1, NULL, 'users', 'no-one', \
+               '{\"behavior.runnable\":\"view\"}'), \
+             (3, 'PHID-HMCP-hidden', 'Hidden', 'active', 1, 1, NULL, 'no-one', 'no-one', '[]'); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{ns}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}', \
+               1, 1, 0)",
+        )
+        .await;
+    let special = |rules: &str| {
+        format!(
+            "<span class=\"phui-policy-section-view-header-text\">Special Rules</span></div>\
+             <div class=\"phui-policy-section-view-body\"><p>This object has special rules \
+             which override normal object policy rules:</p><ul class=\"remarkup-list\">{rules}\
+             </ul></div></div>"
+        )
+    };
+    // The object section's icon follows the special rules' (`0_1`).
+    let object = |icon: &str, capability: &str, name: &str, explanation: &str| {
+        let meta = if capability == "Can View" && icon == "fa-user" {
+            1
+        } else {
+            2
+        };
+        format!(
+            "phui-font-fa {icon} bluegrey\" data-meta=\"0_{meta}\" aria-hidden=\"true\"></span>\
+             <span class=\"phui-policy-section-view-header-text\">Object Policy</span></div><div \
+             class=\"phui-policy-section-view-body\"><p><strong>{capability}:</strong> {name}\
+             </p><p>In detail, this means that these users can take this action, provided \
+             they pass all of the checks described above first:</p><ul \
+             class=\"remarkup-list\"><li class=\"remarkup-list-item\">{explanation}</li></ul>\
+             </div></div>"
+        )
+    };
+    let rule = |text: &str| format!("<li class=\"remarkup-list-item\">{text}</li>");
+    let inactive = |text: &str| {
+        rule(&format!(
+            "<span class=\"phui-policy-section-view-inactive-rule\">{text}</span>"
+        ))
+    };
+    let pause = "You must have edit permission on this build plan to pause, abort, resume, or \
+                 restart it.";
+    let run = "You must have edit permission on this build plan to run it manually.";
+    let public = "This object is public and can be viewed by anyone, even if they do not have \
+                  an account on this server.";
+    let cases: Vec<(&str, Vec<String>)> = vec![
+        (
+            "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/view/",
+            vec![
+                "<title>Policy Details: bob</title>".to_owned(),
+                object("fa-user", "Can View", "Public", public),
+                r#"<a href="/p/bob/" class="button button-grey" name="__cancel__""#.to_owned(),
+            ],
+        ),
+        (
+            "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/edit/",
+            vec![
+                special(&rule("Only you can edit your information.")),
+                object(
+                    "fa-user",
+                    "Can Edit",
+                    "No One",
+                    "By default, no one can take this action.",
+                ),
+            ],
+        ),
+        (
+            "/policy/explain/PHID-HMCP-try/view/",
+            vec![
+                "<title>Policy Details: Plan 1 Try &lt;b&gt;</title>".to_owned(),
+                special(&(inactive(pause) + &inactive(run))),
+                object(
+                    "fa-cubes",
+                    "Can View",
+                    "All Users",
+                    "Logged in users can take this action.",
+                ),
+                r#"<a href="/harbormaster/plan/1/" class="button button-grey""#.to_owned(),
+            ],
+        ),
+        (
+            "/policy/explain/PHID-HMCP-try/edit/",
+            vec![
+                special(&(rule(pause) + &rule(run))),
+                object(
+                    "fa-cubes",
+                    "Can Edit",
+                    "Administrators",
+                    "Administrators can take this action.",
+                ),
+            ],
+        ),
+        (
+            "/policy/explain/PHID-HMCP-viewable/edit/",
+            vec![
+                special(&(inactive(pause) + &inactive(run))),
+                object(
+                    "fa-cubes",
+                    "Can Edit",
+                    "No One",
+                    "By default, no one can take this action.",
+                ),
+            ],
+        ),
+        (
+            "/policy/explain/PHID-HMBB-one/edit/",
+            vec![
+                "<title>Policy Details: B1</title>".to_owned(),
+                special(&rule(
+                    "A buildable inherits policies from the underlying object.",
+                )),
+                object(
+                    "fa-ship",
+                    "Can Edit",
+                    "All Users",
+                    "Logged in users can take this action.",
+                ),
+                r#"<a href="/B1" class="button button-grey""#.to_owned(),
+            ],
+        ),
+    ];
+    for (path, expected) in &cases {
+        let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        assert_page_contains(&test_db, path, &expected).await;
+    }
+    // A user's view capability has no special rule.
+    let page = text(get(&test_db, cases[0].0, Some(ALICE)).await).await;
+    assert!(!page.contains("Special Rules"), "{page}");
+
+    // What PHP answers: objects which don't exist, capabilities objects
+    // don't have; plans the viewer can't see (the policy exception).
+    for path in [
+        "/policy/explain/PHID-USER-nobody/view/",
+        "/policy/explain/PHID-HMCP-nothing/view/",
+        "/policy/explain/PHID-HMBB-nothing/view/",
+        "/policy/explain/PHID-HMCP-try/join/",
+        "/policy/explain/PHID-USER-gjsswwcaxvzc2p3qhkkk/join/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = get(
+        &test_db,
+        "/policy/explain/PHID-HMCP-hidden/view/",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the policies of objects the viewer can't see"
+    );
+    // A visitor: the login page of the plan of all users; bob's policies.
+    let response =
+        get_logged_out_with(&test_db, "/policy/explain/PHID-HMCP-try/view/", None, true).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    assert!(page.contains("<title>Login</title>"), "{page}");
+    assert!(!page.contains("Try"), "{page}");
+    let response = get_logged_out(&test_db, cases[1].0, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains("Only you can edit your information.")
+    );
+
+    // A bot is edited by administrators.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isSystemAgent = 1 WHERE userName = 'bob'")
+        .await;
+    assert_page_contains(
+        &test_db,
+        cases[1].0,
+        &[&object(
+            "fa-user",
+            "Can Edit",
+            "Administrators",
+            "Administrators can take this action.",
+        )],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

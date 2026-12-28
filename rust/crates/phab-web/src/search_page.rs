@@ -1638,6 +1638,21 @@ pub(crate) fn check_manage_request(query: Option<&str>) -> Result<(), PageError>
     Ok(())
 }
 
+/// `/<app>/query/edit/` of a list page's controller, for users: the
+/// "Saved Queries" page ([`manage()`]) with the list's crumb actions; a
+/// logged-out visitor's, and any query string, are PHP's.
+pub(crate) async fn manage_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    engine: &Engine<'_>,
+    (query, crumb_actions): (Option<&str>, Vec<CrumbAction>),
+) -> Result<Response, PageError> {
+    viewer.require_logged_in()?;
+    check_manage_request(query)?;
+    manage(state, viewer, headers, engine, crumb_actions).await
+}
+
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
 /// page, with the viewer's personal queries and the global ones
 /// (`loadAllNamedQueries()`), the default query's pin green
@@ -1715,11 +1730,19 @@ pub(crate) async fn manage_with<S: WebState>(
     application_menu.extend(navigation);
     let application = engine.application;
     // `buildApplicationCrumbs()` of the delegating controller: the
-    // application's, then the engine's parents (Diffusion's "Commits").
-    let mut crumbs = vec![Crumb {
-        name: application.name.to_owned(),
-        href: Some(engine.application_uri.to_owned()),
-        icon: Some(application.icon.to_owned()),
+    // application's (or the controller's own first crumb, as the list
+    // pages draw it), then the engine's parents (Diffusion's "Commits").
+    let mut crumbs = vec![match engine.application_crumb {
+        Some((name, href, icon)) => Crumb {
+            name: name.to_owned(),
+            href: Some(href.to_owned()),
+            icon: Some(icon.to_owned()),
+        },
+        None => Crumb {
+            name: application.name.to_owned(),
+            href: Some(engine.application_uri.to_owned()),
+            icon: Some(application.icon.to_owned()),
+        },
     }];
     crumbs.extend(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
         name: (*name).to_owned(),

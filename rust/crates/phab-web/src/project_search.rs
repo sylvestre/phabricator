@@ -209,6 +209,16 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &ENGINE,
+            (query, crumb_actions(viewer)),
+        )
+        .await;
+    }
     // A logged-out visitor: the builtin queries PHP gives them ("Active",
     // "All") and their pages, and queries built from the parameters (which
     // PHP saves for them too); saved queries are PHP's.

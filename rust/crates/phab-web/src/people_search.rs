@@ -463,6 +463,16 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &engine(viewer.user.is_admin),
+            (query, crumb_actions(viewer.user.is_admin)),
+        )
+        .await;
+    }
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
     if key.is_none() && search_page::has_query_data(query) {

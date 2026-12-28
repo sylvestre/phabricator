@@ -288,6 +288,23 @@ pub(crate) async fn dashboards<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &DASHBOARD_ENGINE,
+            (
+                query,
+                vec![create_action(
+                    "Create Dashboard",
+                    "/dashboard/edit/form/default/",
+                    "fa-plus",
+                )],
+            ),
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, None).await?;
@@ -472,6 +489,23 @@ pub(crate) async fn panels<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &PANEL_ENGINE,
+            (
+                query,
+                vec![create_action(
+                    "Create Panel",
+                    "/dashboard/panel/edit/",
+                    "fa-plus-square",
+                )],
+            ),
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PANEL_ENGINE.check(state, viewer, key, None).await?;
@@ -599,6 +633,23 @@ pub(crate) async fn portals<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        return search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &PORTAL_ENGINE,
+            (
+                query,
+                vec![create_action(
+                    "Create Portal",
+                    "/portal/edit/form/default/",
+                    "fa-plus",
+                )],
+            ),
+        )
+        .await;
+    }
     let (key, title) = PORTAL_ENGINE.check(state, viewer, key, query).await?;
     if has_form_configurations(state, "portal").await? {
         return Err(PageError::Fallback("configured portal forms"));

@@ -234,6 +234,9 @@ async fn explain_object_policy<S: WebState>(
         "REPO" => explain_repository(state, viewer, answer, request).await,
         "CMIT" => explain_commit(state, viewer, answer, request).await,
         "DIFF" => explain_diff(state, viewer, answer, request).await,
+        "USER" => explain_user(state, viewer, answer, request).await,
+        "HMCP" => explain_build_plan(state, viewer, answer, request).await,
+        "HMBB" => explain_buildable(state, viewer, answer, request).await,
         _ => return None,
     })
 }
@@ -813,6 +816,28 @@ async fn explain_object<S: WebState>(
     (capability_name, identifier): (&str, String),
     special: &[&str],
 ) -> Result<axum::response::Response, PageError> {
+    let special: Vec<String> = special.iter().map(|rule| escape(rule)).collect();
+    explain_object_with_rules(
+        state,
+        viewer,
+        answer,
+        (name, uri, icon),
+        (capability_name, identifier),
+        &special,
+    )
+    .await
+}
+
+/// [`explain_object()`], with special rules as HTML (the inactive rules
+/// of a policy codex are in a `span`).
+async fn explain_object_with_rules<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (name, uri, icon): (String, String, &str),
+    (capability_name, identifier): (&str, String),
+    special: &[String],
+) -> Result<axum::response::Response, PageError> {
     use crate::phui::views::{Dialog, LazyHtml};
     let described = describe(state, viewer, std::slice::from_ref(&identifier)).await?;
     let policy = &described[&identifier];
@@ -821,11 +846,7 @@ async fn explain_object<S: WebState>(
     let body = object_section_body(capability_name, policy, &rules);
     let special = (!special.is_empty()).then(|| {
         let items = special.iter().fold(String::new(), |mut list, rule| {
-            let _ = write!(
-                list,
-                "<li class=\"remarkup-list-item\">{}</li>",
-                escape(rule)
-            );
+            let _ = write!(list, "<li class=\"remarkup-list-item\">{rule}</li>");
             list
         });
         format!(
@@ -1028,6 +1049,172 @@ async fn explain_file<S: WebState>(
         (monogram.clone(), format!("/{monogram}"), icon),
         (capability_name, identifier),
         &special,
+    )
+    .await
+}
+
+/// The capability of a policy explanation, and its name, for objects
+/// with view and edit policies.
+fn view_or_edit(capability: &str) -> Result<(Capability, &'static str), PageError> {
+    match capability {
+        "view" => Ok((Capability::VIEW, "Can View")),
+        "edit" => Ok((Capability::EDIT, "Can Edit")),
+        _ => Err(PageError::NotFound),
+    }
+}
+
+/// `PhabricatorPolicyExplainController` for a user
+/// (`/policy/explain/PHID-USER-.../{view|edit}/`): `PhabricatorUser`
+/// is public to view (even on an install without public access, where
+/// the policy is enforced as "All Users" but shown as is); bots and
+/// mailing lists are edited by administrators, other users by no one but
+/// themselves (`describeAutomaticCapability()`, the edit capability's
+/// special rule).
+async fn explain_user<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    // `PhabricatorObjectQuery` finds nothing in an application the viewer
+    // can't use.
+    if !harbormaster::can_use(state, viewer, "PhabricatorPeopleApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let users = phab_auth::user::load_users_by_phid(state.database(), &[Phid::new(phid)]).await?;
+    let Some(user) = users.into_iter().next() else {
+        return Err(PageError::NotFound);
+    };
+    let (capability, capability_name) = view_or_edit(capability)?;
+    let (identifier, special) = if capability == Capability::VIEW {
+        ("public", None)
+    } else if user.is_system_agent || user.is_mailing_list {
+        ("admin", Some("Only you can edit your information."))
+    } else {
+        ("no-one", Some("Only you can edit your information."))
+    };
+    explain_object(
+        state,
+        viewer,
+        answer,
+        (
+            user.user_name.clone(),
+            format!("/p/{}/", user.user_name),
+            "fa-user",
+        ),
+        (capability_name, identifier.to_owned()),
+        special.as_slice(),
+    )
+    .await
+}
+
+/// `PhabricatorPolicyExplainController` for a build plan
+/// (`/policy/explain/PHID-HMCP-.../{view|edit}/`): its policies (an
+/// autoplan's are the most open and no one), and the two rules of
+/// `HarbormasterBuildPlanPolicyCodex`, which replace the autoplan's
+/// automatic capability: active for the edit capability, unless the plan
+/// runs with the view capability. A plan the viewer can't see is
+/// `executeOne()`'s policy exception: the login page of a visitor,
+/// PHP's for users.
+async fn explain_build_plan<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    if !harbormaster::can_use(state, viewer, "PhabricatorHarbormasterApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let scope = Scope::new(state, viewer);
+    let plan = match phab_app_harbormaster::web::plan_by_phid(&scope.request(), &Phid::new(phid))
+        .await
+        .map_err(crate::harbormaster::method_error)?
+    {
+        phab_app_harbormaster::web::Lookup::Missing => return Err(PageError::NotFound),
+        phab_app_harbormaster::web::Lookup::Denied => {
+            return Err(hidden_object_refusal(state, viewer).await?);
+        }
+        phab_app_harbormaster::web::Lookup::Visible(plan) => plan,
+    };
+    let (capability, capability_name) = view_or_edit(capability)?;
+    let policies = plan.policies(most_open_policy(state));
+    let identifier = if capability == Capability::VIEW {
+        policies.view
+    } else {
+        policies.edit
+    };
+    let active = capability == Capability::EDIT
+        && !crate::harbormaster::plan::can_run_without_edit_capability(&plan);
+    let special: Vec<String> = [
+        "You must have edit permission on this build plan to pause, abort, resume, or \
+         restart it.",
+        "You must have edit permission on this build plan to run it manually.",
+    ]
+    .iter()
+    .map(|rule| {
+        if active {
+            escape(rule)
+        } else {
+            format!(
+                "<span class=\"phui-policy-section-view-inactive-rule\">{}</span>",
+                escape(rule)
+            )
+        }
+    })
+    .collect();
+    explain_object_with_rules(
+        state,
+        viewer,
+        answer,
+        (
+            format!("Plan {} {}", plan.id, plan.name),
+            format!("/harbormaster/plan/{}/", plan.id),
+            "fa-cubes",
+        ),
+        (capability_name, identifier),
+        &special,
+    )
+    .await
+}
+
+/// `PhabricatorPolicyExplainController` for a buildable
+/// (`/policy/explain/PHID-HMBB-.../{view|edit}/`): the policies of the
+/// object built, with the rule of `describeAutomaticCapability()`. A
+/// buildable whose object the viewer can't see is dropped by
+/// `willFilterPage()` (PHP's 404).
+async fn explain_buildable<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    answer: &Answer<'_>,
+    (phid, capability): (&str, &str),
+) -> Result<axum::response::Response, PageError> {
+    if !harbormaster::can_use(state, viewer, "PhabricatorHarbormasterApplication").await? {
+        return Err(PageError::NotFound);
+    }
+    let scope = Scope::new(state, viewer);
+    let buildable =
+        phab_app_harbormaster::web::buildables_by_phid(&scope.request(), &[Phid::new(phid)])
+            .await
+            .map_err(crate::harbormaster::method_error)?
+            .pop()
+            .ok_or(PageError::NotFound)?;
+    let policies = buildable.policies.ok_or(PageError::Fallback(
+        "the policies of objects the viewer can't see",
+    ))?;
+    let (capability, capability_name) = view_or_edit(capability)?;
+    let identifier = if capability == Capability::VIEW {
+        policies.view
+    } else {
+        policies.edit
+    };
+    let monogram = format!("B{}", buildable.id);
+    explain_object(
+        state,
+        viewer,
+        answer,
+        (monogram.clone(), format!("/{monogram}"), "fa-ship"),
+        (capability_name, identifier),
+        &["A buildable inherits policies from the underlying object."],
     )
     .await
 }
