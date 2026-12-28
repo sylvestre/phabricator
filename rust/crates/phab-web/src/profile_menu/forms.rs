@@ -509,10 +509,11 @@ fn split_form_key(value: &str) -> Result<Option<(&str, &str)>, PageError> {
         .then_some((engine_key, identifier)))
 }
 
-/// The tokens of form keys (`PhabricatorEditEngineDatasource`): a key no
-/// form has is rendered from its handle, "Unknown Object (????)" without
-/// an icon (`renderTokens()`, once `renderSpecialTokens()` found no form).
-/// The tokens of real forms are PHP's.
+/// The tokens of form keys (`PhabricatorEditEngineDatasource`): a form
+/// the viewer sees is its result's (`buildResults()`: the form's name, the
+/// engine's icon, disabled once archived); a key no form has is rendered
+/// from its handle, "Unknown Object (????)" without an icon
+/// (`renderTokens()`, once `renderSpecialTokens()` found no form).
 async fn form_tokens<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -526,13 +527,19 @@ async fn form_tokens<S: WebState>(
             tokens.push(unknown_form_token(value));
             continue;
         };
-        if edit_engines::viewer_sees_form_result(state, viewer, engine_key, identifier)
+        match edit_engines::form_result(state, viewer, engine_key, identifier)
             .await?
             .ok_or(PageError::Fallback("forms of edit engines"))?
         {
-            return Err(PageError::Fallback("tokens of forms"));
+            Some((engine, form)) => tokens.push(Token {
+                key: value.clone(),
+                value: form.name,
+                icon: Some(engine.icon.to_owned()),
+                color: None,
+                kind: if form.is_disabled { "disabled" } else { "" },
+            }),
+            None => tokens.push(unknown_form_token(value)),
         }
-        tokens.push(unknown_form_token(value));
     }
     Ok(tokens)
 }

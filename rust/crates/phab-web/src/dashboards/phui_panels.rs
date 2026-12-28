@@ -344,6 +344,11 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             return Self::async_panel(resources, request, panel);
         }
         // `renderNormalPanel()`: the content, then the header.
+        if panel.panel_type == "query"
+            && let Some(message) = self.query_exception(panel)?
+        {
+            return Self::error_panel(resources, request, &panel.name, &message);
+        }
         let content = match panel.panel_type.as_str() {
             "text" => Content::Text(self.text(resources, panel).await?),
             "tabs" => Content::Html(Box::pin(self.tabs(resources, request, panel)).await?),
@@ -416,6 +421,29 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                 .panel
                 .map(|_| json!({ "panelKey": request.panel_key })),
         })
+    }
+
+    /// The exception `renderPanelContent()` throws, which the panel shows
+    /// (`renderPanel()`'s catch, as HTML): a builtin query of logged-in
+    /// viewers isn't a builtin query for a logged-out visitor, nor a saved
+    /// one.
+    fn query_exception(&self, panel: &Panel) -> Result<Option<String>, PageError> {
+        if !self.viewer.is_anonymous() {
+            return Ok(None);
+        }
+        let engine = query_engine(panel)?;
+        let key = query_key(panel)?;
+        if !crate::search_engines::logged_in_only(engine.class, &key) {
+            return Ok(None);
+        }
+        let message = format!(
+            "Query \"{key}\" is unknown to application search engine \"{}\"!",
+            engine.class
+        );
+        Ok(Some(format!(
+            "<strong>Exception</strong>: {}",
+            escape(&message)
+        )))
     }
 
     /// `renderPanelHeader()`.
@@ -612,7 +640,7 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             "PhabricatorFeedSearchEngine" => {
                 return self.feed_query(resources, chrome, &key, limit).await;
             }
-            "HarbormasterBuildableSearchEngine" if key == "all" && !viewer.is_anonymous() => {
+            "HarbormasterBuildableSearchEngine" if key == "all" => {
                 let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
                 let (items, page) =
                     crate::harbormaster::list_pages::buildable_items(state, viewer, &paging)
@@ -624,8 +652,7 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                 ));
             }
             "HarbormasterBuildSearchEngine"
-                if crate::search_engines::BUILDS.iter().any(|(k, _)| *k == key)
-                    && !viewer.is_anonymous() =>
+                if crate::search_engines::BUILDS.iter().any(|(k, _)| *k == key) =>
             {
                 let paging = crate::search_page::PageCursor::paging(None, limit.unwrap_or(100));
                 let (items, page) = crate::harbormaster::list_pages::build_items(
@@ -642,9 +669,7 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                     more(page.next.is_some()),
                 ));
             }
-            "HarbormasterBuildPlanSearchEngine"
-                if matches!(key.as_str(), "active" | "all") && !viewer.is_anonymous() =>
-            {
+            "HarbormasterBuildPlanSearchEngine" if matches!(key.as_str(), "active" | "all") => {
                 let (items, ids) = crate::harbormaster::list_pages::plan_items(
                     state,
                     viewer,
@@ -657,10 +682,6 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
                     "No build plans found.",
                     more(ids.next.is_some()),
                 ));
-            }
-            // Logged-out visitors' panels of these engines are PHP's.
-            _ if viewer.is_anonymous() => {
-                return Err(PageError::Fallback("logged out"));
             }
             "HeraldRuleSearchEngine" => {
                 let (items, has_more) =
@@ -735,6 +756,22 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
             .ok_or(PageError::Fallback("the results of saved queries"))?
             .0;
         let limit = panel_limit(panel)?;
+        // A logged-out visitor who can't browse the user directory
+        // (`people.browse`, "users" unless configured): the query is
+        // restricted to their own PHID, which they don't have (none).
+        if self.viewer.is_anonymous() {
+            let can_browse = crate::favorites::has_application_capability(
+                self.state,
+                &self.viewer.user.viewer(),
+                "PhabricatorPeopleApplication",
+                ("people.browse", phab_policy::POLICY_USER),
+            )
+            .await?;
+            if !can_browse {
+                return Ok(object_list_results(Vec::new(), "No accounts found.", None));
+            }
+            return Err(PageError::Fallback("logged out"));
+        }
         let (items, has_more) =
             crate::people_search::items(self.state, self.viewer, chrome, key, limit).await?;
         Ok(object_list_results(
@@ -787,9 +824,6 @@ impl<'a, S: WebState> PanelEngine<'a, S> {
         key: &str,
         limit: Option<usize>,
     ) -> Result<Box<dyn FnOnce(&mut Resources) -> String + Send + 'a>, PageError> {
-        if self.viewer.is_anonymous() {
-            return Err(PageError::Fallback("logged out"));
-        }
         let references = match key {
             "all" => Vec::new(),
             "projects" => crate::feed::viewer_projects(self.state, self.viewer).await?,

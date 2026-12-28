@@ -2152,6 +2152,32 @@ DASHBOARD_PAGES = [
     f"/W{id}" for id in range(1, 86)
 ] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)]
 
+# `wip/dashboards-tail-2` (second pass), as alice or admin, on the dump
+# (`seed-wide-dashboards.php` changes none of them): the advanced search
+# and "Saved Queries" pages of dashboards, panels and portals, the create
+# forms of portals and the builtin create forms of dashboards and portals.
+DASHBOARDS_TAIL_2_PAGES = [
+    "/dashboard/query/advanced/", "/dashboard/query/edit/",
+    "/dashboard/panel/query/advanced/", "/dashboard/panel/query/edit/",
+    "/portal/query/advanced/", "/portal/query/edit/",
+    "/portal/edit/", "/portal/edit/form/default/", "/dashboard/edit/form/default/",
+]
+
+# `wip/dashboards-tail-2` (second pass), for a logged-out visitor of a
+# public install after `seed-public-install.sh`, a restart of the copy's
+# PHP, then `seed-wide-dashboards.php` (whose dashboards and panels get the
+# install's most open policy, "public"): every dashboard, panel and
+# standalone panel page, the query panels of builtin queries only users
+# have showing PHP's exception.
+DASHBOARDS_TAIL_2_VISITOR_PAGES = [f"/dashboard/view/{id}/" for id in range(1, 17)] + [
+    f"/W{id}" for id in range(1, 86)] + [f"/dashboard/panel/render/{id}/" for id in range(1, 86)] + [
+    # Then `seed-dashboards-tail-2.php`: the portal, its items (two
+    # dashboards, a label, a link) and its lists.
+    "/portal/view/1/", "/portal/view/1/view/26/", "/portal/view/1/view/27/",
+    "/portal/view/1/view/28/", "/portal/view/1/view/29/", "/portal/", "/portal/query/all/",
+    # The install dialogs, for users only: PHP's login page.
+    "/dashboard/install/1/", "/dashboard/install/16/"]
+
 # The dump's home menu items left to PHP before `wip/dashboards-tail-2`
 # (as admin): the builtin home page item and the forms of the Diviner and
 # Pholio items.
@@ -2456,6 +2482,12 @@ VIEWER_PAGES = {
     "logged-out-7-anonymous": LOGGED_OUT_7_VISITOR_PAGES,
     # The pages of `wip/logged-out-8` for a logged-out visitor.
     "logged-out-8-anonymous": LOGGED_OUT_8_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/dashboards-tail-2`'s second pass, as
+    # alice or admin.
+    "dashboards-tail-2": DASHBOARDS_TAIL_2_PAGES,
+    # The dashboards, panels and portals of `wip/dashboards-tail-2`'s
+    # second pass for a logged-out visitor.
+    "dashboards-tail-2-anonymous": DASHBOARDS_TAIL_2_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
     "herald-tail-3": HERALD_TAIL_3_PAGES,
@@ -2641,6 +2673,7 @@ def listed_pages(args):
                                                       ["logged-out-6-anonymous"],
                                                       ["logged-out-7-anonymous"],
                                                       ["logged-out-8-anonymous"],
+                                                      ["dashboards-tail-2-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],

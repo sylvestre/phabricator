@@ -361,6 +361,14 @@ impl RevisionQuery {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a tokenizer of the query has the `viewer()` function.
+    pub(crate) fn uses_viewer(&self) -> bool {
+        self.tokens
+            .iter()
+            .flatten()
+            .any(|token| token == "viewer()")
+    }
+
     /// The constraints of the query, once PHP's datasources evaluated its
     /// tokens (`viewer()`, `open()` and `closed()`).
     pub(crate) fn constraints(

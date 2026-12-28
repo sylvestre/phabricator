@@ -224,6 +224,15 @@ pub(crate) const ENGINES: &[SearchEngine] = &[
     ),
 ];
 
+/// Whether the builtin query `key` of the engine `class` is one only
+/// logged-in viewers have (`getBuiltinQueryNames()` lists it only when
+/// `isLoggedIn()`).
+pub(crate) fn logged_in_only(class: &str, key: &str) -> bool {
+    crate::search_page::LOGGED_OUT_ENGINES
+        .iter()
+        .any(|(engine, keys)| *engine == class && keys.contains(&key))
+}
+
 /// The engine `class`, if Rust has its pages.
 pub(crate) fn find(class: &str) -> Option<&'static SearchEngine> {
     ENGINES.iter().find(|engine| engine.class == class)
@@ -243,6 +252,17 @@ mod tests {
         );
         assert_eq!(people.management_uri(), "/people/query/edit/");
         assert!(find("ManiphestTaskSearchEngine").is_none());
+    }
+
+    #[test]
+    fn logged_in_builtins() {
+        assert!(logged_in_only("PhabricatorFeedSearchEngine", "projects"));
+        assert!(logged_in_only("DifferentialRevisionSearchEngine", "active"));
+        assert!(!logged_in_only("PhabricatorFeedSearchEngine", "all"));
+        assert!(!logged_in_only(
+            "HarbormasterBuildSearchEngine",
+            "initiated"
+        ));
     }
 
     #[test]

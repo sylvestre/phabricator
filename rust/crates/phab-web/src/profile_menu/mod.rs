@@ -584,7 +584,7 @@ impl Loaded {
                 .map(|form| form.engine)
                 .chain(favorites::QUICK_CREATE.iter().map(|form| form.engine))
                 .collect();
-            if favorites::has_configured_defaults(state, &engines).await? {
+            if favorites::has_configured_defaults(state, viewer, &engines).await? {
                 return Err(PageError::Fallback("configured quick-create forms"));
             }
             // The builtin forms are visible to everyone who can use their
@@ -704,11 +704,9 @@ fn resolve_item(
                 "Manage Portal",
                 Some("fa-pencil"),
                 named("Manage Portal"),
-                Some(MenuView::link(
-                    named("Manage Portal"),
-                    view_uri,
-                    "fa-pencil",
-                )),
+                // `newMenuItemViewList()`: none for a logged-out visitor.
+                (!loaded.logged_out)
+                    .then(|| MenuView::link(named("Manage Portal"), view_uri, "fa-pencil")),
             )
         },
         menu::DASHBOARD => {

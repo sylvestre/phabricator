@@ -357,11 +357,17 @@ pub(crate) fn builtin_form(form_key: &str) -> Option<&'static BuiltinForm> {
 }
 
 /// Whether a builtin form of `engines` is configured (stored with its
-/// builtin key) in a way the menus would show: renamed, disabled or with
-/// another view policy than the builtin's (`getMostOpenPolicy()`: "public"
-/// when `policy.allow-public` is on, "users" otherwise).
+/// builtin key) in a way the menus would show `viewer`: renamed, disabled
+/// or with a view policy which doesn't show it to them as the builtin's
+/// (`getMostOpenPolicy()`: "public" when `policy.allow-public` is on,
+/// "users" otherwise) does. A logged-in viewer sees a form visible to
+/// "users" as one visible to "public": on a public install, the copy of
+/// a builtin form saved before `policy.allow-public` was turned on (with
+/// "users", as the dump's `differential.revision` form) is the builtin
+/// form for them, not for visitors.
 pub(crate) async fn has_configured_defaults<S: WebState>(
     state: &S,
+    viewer: &WebUser,
     engines: &[&str],
 ) -> Result<bool, PageError> {
     if engines.is_empty() {
@@ -399,7 +405,8 @@ pub(crate) async fn has_configured_defaults<S: WebState>(
             .find(|form| form.engine == engine)
             .is_some_and(|form| form.name == name)
             && disabled == 0
-            && view_policy == most_open;
+            && (view_policy == most_open
+                || (view_policy == phab_policy::POLICY_USER && !viewer.is_anonymous()));
         if !same {
             return Ok(true);
         }
@@ -582,7 +589,7 @@ async fn entries<S: WebState>(
                 let Some(form) = builtin_form(form_key) else {
                     return Err(PageError::Fallback("favorites with other forms"));
                 };
-                if has_configured_defaults(state, &[form.engine]).await? {
+                if has_configured_defaults(state, viewer, &[form.engine]).await? {
                     return Err(PageError::Fallback("configured quick-create forms"));
                 }
                 // The builtin forms are visible to everyone who can use

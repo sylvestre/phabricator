@@ -65,7 +65,7 @@ pub(crate) struct Engine<'a> {
 /// of a public install, with the builtin queries PHP lists only for
 /// logged-in viewers (`getBuiltinQueryNames()` checks `isLoggedIn()`).
 /// Other engines' pages are PHP's for them.
-const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
+pub(crate) const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorFeedSearchEngine", &["projects"]),
     ("PhabricatorFileSearchEngine", &["authored"]),
     ("HeraldRuleSearchEngine", &["authored"]),
@@ -1715,11 +1715,19 @@ pub(crate) async fn manage_with<S: WebState>(
     application_menu.extend(navigation);
     let application = engine.application;
     // `buildApplicationCrumbs()` of the delegating controller: the
-    // application's, then the engine's parents (Diffusion's "Commits").
-    let mut crumbs = vec![Crumb {
-        name: application.name.to_owned(),
-        href: Some(engine.application_uri.to_owned()),
-        icon: Some(application.icon.to_owned()),
+    // application's (or the controller's own, as for portals), then the
+    // engine's parents (Diffusion's "Commits").
+    let mut crumbs = vec![match engine.application_crumb {
+        Some((name, href, icon)) => Crumb {
+            name: name.to_owned(),
+            href: Some(href.to_owned()),
+            icon: Some(icon.to_owned()),
+        },
+        None => Crumb {
+            name: application.name.to_owned(),
+            href: Some(engine.application_uri.to_owned()),
+            icon: Some(application.icon.to_owned()),
+        },
     }];
     crumbs.extend(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
         name: (*name).to_owned(),

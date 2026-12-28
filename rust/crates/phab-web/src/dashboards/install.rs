@@ -55,15 +55,17 @@ use crate::phui::{Attrs, phutil_tag};
 use crate::profile_menu::{Engine, MenuRef, Owner};
 use crate::project_edit;
 use crate::state::WebState;
-use crate::viewer::WebUser;
+use crate::viewer::{UsersOnly, WebUser};
 
 /// The request parts the routes read.
 type Parts = (Method, Uri, HeaderMap, Bytes);
 
-/// `GET|POST /dashboard/install/{id}/`: the workflow menu.
+/// `GET|POST /dashboard/install/{id}/`: the workflow menu. The install
+/// routes are for users (`shouldAllowPublic()` false): a logged-out
+/// visitor of a public install gets PHP's login page ([`UsersOnly`]).
 pub(crate) async fn menu<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -77,7 +79,7 @@ pub(crate) async fn menu<S: WebState>(
 /// `GET|POST /dashboard/install/{id}/{workflow}/`.
 pub(crate) async fn workflow<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path((id, workflow)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -91,7 +93,7 @@ pub(crate) async fn workflow<S: WebState>(
 /// `GET|POST /dashboard/install/{id}/{workflow}/{mode}/`.
 pub(crate) async fn workflow_mode<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    UsersOnly(viewer): UsersOnly,
     Path((id, workflow, mode)): Path<(String, String, String)>,
     method: Method,
     uri: Uri,

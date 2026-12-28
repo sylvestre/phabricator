@@ -288,6 +288,17 @@ pub(crate) async fn dashboards<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if let Some(response) = search_forms(
+        state,
+        viewer,
+        (headers, path, query),
+        key,
+        (&DASHBOARD_ENGINE, SearchForms::Dashboards),
+    )
+    .await?
+    {
+        return Ok(response);
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = DASHBOARD_ENGINE.check(state, viewer, key, None).await?;
@@ -369,57 +380,8 @@ pub(crate) async fn dashboards<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            fulltext(),
-            authors(viewer, key),
-            Control::Checkboxes {
-                label: "Status".to_owned(),
-                name: "statuses[]".to_owned(),
-                boxes: vec![
-                    (
-                        "active".to_owned(),
-                        CheckboxLabel::Text("Active".to_owned()),
-                        key == "open",
-                    ),
-                    (
-                        "archived".to_owned(),
-                        CheckboxLabel::Text("Archived".to_owned()),
-                        false,
-                    ),
-                ],
-            },
-            Control::Checkboxes {
-                label: "Editable".to_owned(),
-                name: "editable[]".to_owned(),
-                boxes: vec![(
-                    "editable".to_owned(),
-                    CheckboxLabel::Text(String::new()),
-                    false,
-                )],
-            },
-            tags(),
-            order(),
-            submit(),
-        ],
-        // `newCreateActionSpecifications()`: a logged-out visitor can't
-        // create (the policy is "users"), and gets the enabled `nocreate/`
-        // workflow (the login dialog).
-        crumb_actions: vec![if viewer.is_anonymous() {
-            CrumbAction {
-                workflow: true,
-                ..create_action(
-                    "Create Dashboard",
-                    "/dashboard/edit/nocreate/",
-                    "fa-plus-square",
-                )
-            }
-        } else {
-            create_action(
-                "Create Dashboard",
-                "/dashboard/edit/form/default/",
-                "fa-plus",
-            )
-        }],
+        controls: dashboard_controls(viewer, key),
+        crumb_actions: vec![dashboard_create(viewer)],
         result_actions: Vec::new(),
         table: false,
         new_user: false,
@@ -447,6 +409,236 @@ pub(crate) async fn dashboards<S: WebState>(
     )
 }
 
+/// The engines whose "Advanced Search" and "Saved Queries" pages
+/// [`search_forms()`] draws.
+#[derive(Clone, Copy)]
+enum SearchForms {
+    Dashboards,
+    Panels,
+    Portals,
+}
+
+impl SearchForms {
+    /// The parameters `buildSavedQueryFromRequest()` reads from a request
+    /// without any, in the order of the engine's fields (the custom
+    /// fields, the fulltext query, IDs and PHIDs, tags, the order).
+    fn empty_parameters(self) -> serde_json::Map<String, serde_json::Value> {
+        use serde_json::{Value, json};
+        let parameters: &[(&str, Value)] = match self {
+            Self::Dashboards => &[
+                ("authorPHIDs", json!([])),
+                ("statuses", json!([])),
+                ("editable", json!([])),
+                ("query", json!("")),
+                ("ids", json!([])),
+                ("phids", json!([])),
+                ("projectPHIDs", json!([])),
+                ("order", Value::Null),
+            ],
+            Self::Panels => &[
+                ("authorPHIDs", json!([])),
+                ("status", Value::Null),
+                ("paneltype", Value::Null),
+                ("query", json!("")),
+                ("ids", json!([])),
+                ("phids", json!([])),
+                ("order", Value::Null),
+            ],
+            Self::Portals => &[
+                ("query", json!("")),
+                ("ids", json!([])),
+                ("phids", json!([])),
+                ("projectPHIDs", json!([])),
+                ("order", Value::Null),
+            ],
+        };
+        parameters
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect()
+    }
+
+    /// Whether the engine's objects have tags (the `projectPHIDs` field
+    /// of `PhabricatorProjectsSearchEngineExtension`).
+    fn has_tags(self) -> bool {
+        !matches!(self, Self::Panels)
+    }
+}
+
+/// `query/advanced/` (the form of the empty query, which PHP saves, as
+/// [`crate::diffusion::search::empty_advanced()`] draws it) and
+/// `query/edit/` (`processEditRequest()`, the "Saved Queries" page) of the
+/// dashboard, panel and portal engines, for users; `None` for other keys.
+/// A logged-out visitor's are PHP's, and so are installs without Projects
+/// for the engines with tags (whose empty query has other parameters).
+async fn search_forms<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, path, query): (&HeaderMap, &str, Option<&str>),
+    key: Option<&str>,
+    (engine, forms): (&Engine<'_>, SearchForms),
+) -> Result<Option<Response>, PageError> {
+    if !matches!(key, Some("advanced" | "edit")) {
+        return Ok(None);
+    }
+    viewer.require_logged_in()?;
+    viewer
+        .require_application(state, engine.application.class)
+        .await?;
+    let create = match forms {
+        SearchForms::Dashboards => dashboard_create(viewer),
+        SearchForms::Panels => panel_create(),
+        SearchForms::Portals => portal_create(viewer),
+    };
+    if key == Some("edit") {
+        search_page::check_manage_request(query)?;
+        return search_page::manage(state, viewer, headers, engine, vec![create])
+            .await
+            .map(Some);
+    }
+    if forms.has_tags()
+        && !phab_policy::ApplicationPolicies::from_config(state.config())
+            .is_installed("PhabricatorProjectApplication")
+    {
+        return Err(PageError::Fallback(
+            "the advanced search of an install without Projects",
+        ));
+    }
+    // The form of the builtin "all" query: every field empty.
+    let controls = match forms {
+        SearchForms::Dashboards => dashboard_controls(viewer, "all"),
+        SearchForms::Panels => panel_controls(viewer, "all"),
+        SearchForms::Portals => portal_controls(),
+    };
+    crate::diffusion::search::empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        engine,
+        crate::diffusion::search::Advanced {
+            empty: forms.empty_parameters(),
+            controls,
+            crumb_actions: vec![create],
+            navigation: Vec::new(),
+        },
+    )
+    .await
+    .map(Some)
+}
+
+/// The search form of dashboards for the builtin query `key`.
+fn dashboard_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
+    vec![
+        fulltext(),
+        authors(viewer, key),
+        Control::Checkboxes {
+            label: "Status".to_owned(),
+            name: "statuses[]".to_owned(),
+            boxes: vec![
+                (
+                    "active".to_owned(),
+                    CheckboxLabel::Text("Active".to_owned()),
+                    key == "open",
+                ),
+                (
+                    "archived".to_owned(),
+                    CheckboxLabel::Text("Archived".to_owned()),
+                    false,
+                ),
+            ],
+        },
+        Control::Checkboxes {
+            label: "Editable".to_owned(),
+            name: "editable[]".to_owned(),
+            boxes: vec![(
+                "editable".to_owned(),
+                CheckboxLabel::Text(String::new()),
+                false,
+            )],
+        },
+        tags(),
+        order(),
+        submit(),
+    ]
+}
+
+/// The "Create Dashboard" crumb (`newCreateActionSpecifications()`): a
+/// logged-out visitor can't create (the policy is "users"), and gets the
+/// enabled `nocreate/` workflow (the login dialog).
+fn dashboard_create(viewer: &WebUser) -> CrumbAction {
+    if viewer.is_anonymous() {
+        CrumbAction {
+            workflow: true,
+            ..create_action(
+                "Create Dashboard",
+                "/dashboard/edit/nocreate/",
+                "fa-plus-square",
+            )
+        }
+    } else {
+        create_action(
+            "Create Dashboard",
+            "/dashboard/edit/form/default/",
+            "fa-plus",
+        )
+    }
+}
+
+/// The search form of panels for the builtin query `key`.
+fn panel_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
+    vec![
+        fulltext(),
+        authors(viewer, key),
+        Control::Select {
+            label: "Status".to_owned(),
+            name: "status".to_owned(),
+            value: Some(if key == "active" { "active" } else { "" }.to_owned()),
+            options: options(&[
+                ("", "(All Panels)"),
+                ("active", "Active Panels"),
+                ("archived", "Archived Panels"),
+            ]),
+        },
+        Control::Select {
+            label: "Panel Type".to_owned(),
+            name: "paneltype".to_owned(),
+            value: Some(String::new()),
+            options: options(&[
+                ("", "(All Types)"),
+                ("query", "Query Panel"),
+                ("tabs", "Tab Panel"),
+                ("text", "Text Panel"),
+            ]),
+        },
+        order(),
+        submit(),
+    ]
+}
+
+/// The "Create Panel" crumb.
+fn panel_create() -> CrumbAction {
+    create_action("Create Panel", "/dashboard/panel/edit/", "fa-plus-square")
+}
+
+/// The search form of portals.
+fn portal_controls() -> Vec<Control> {
+    vec![fulltext(), tags(), order(), submit()]
+}
+
+/// The "Create Portal" crumb: a logged-out visitor can't create (the edit
+/// engine's policy is "users"): the `nocreate/` workflow, as for
+/// dashboards.
+fn portal_create(viewer: &WebUser) -> CrumbAction {
+    if viewer.is_anonymous() {
+        CrumbAction {
+            workflow: true,
+            ..create_action("Create Portal", "/portal/edit/nocreate/", "fa-plus-square")
+        }
+    } else {
+        create_action("Create Portal", "/portal/edit/form/default/", "fa-plus")
+    }
+}
+
 /// `getPanelTypeName()`, or the type's key when it isn't known.
 fn panel_type_name(panel: &Panel) -> String {
     match panel.panel_type.as_str() {
@@ -460,10 +652,6 @@ fn panel_type_name(panel: &Panel) -> String {
 
 /// `/dashboard/panel/` (`key` is `None`) or
 /// `/dashboard/panel/query/<key>/` in the Phabricator style.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one page, as PHP's controller draws it"
-)]
 pub(crate) async fn panels<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -472,6 +660,17 @@ pub(crate) async fn panels<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if let Some(response) = search_forms(
+        state,
+        viewer,
+        (headers, path, query),
+        key,
+        (&PANEL_ENGINE, SearchForms::Panels),
+    )
+    .await?
+    {
+        return Ok(response);
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PANEL_ENGINE.check(state, viewer, key, None).await?;
@@ -530,38 +729,8 @@ pub(crate) async fn panels<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            fulltext(),
-            authors(viewer, key),
-            Control::Select {
-                label: "Status".to_owned(),
-                name: "status".to_owned(),
-                value: Some(if key == "active" { "active" } else { "" }.to_owned()),
-                options: options(&[
-                    ("", "(All Panels)"),
-                    ("active", "Active Panels"),
-                    ("archived", "Archived Panels"),
-                ]),
-            },
-            Control::Select {
-                label: "Panel Type".to_owned(),
-                name: "paneltype".to_owned(),
-                value: Some(String::new()),
-                options: options(&[
-                    ("", "(All Types)"),
-                    ("query", "Query Panel"),
-                    ("tabs", "Tab Panel"),
-                    ("text", "Text Panel"),
-                ]),
-            },
-            order(),
-            submit(),
-        ],
-        crumb_actions: vec![create_action(
-            "Create Panel",
-            "/dashboard/panel/edit/",
-            "fa-plus-square",
-        )],
+        controls: panel_controls(viewer, key),
+        crumb_actions: vec![panel_create()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,
@@ -599,6 +768,17 @@ pub(crate) async fn portals<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if let Some(response) = search_forms(
+        state,
+        viewer,
+        (headers, path, query),
+        key,
+        (&PORTAL_ENGINE, SearchForms::Portals),
+    )
+    .await?
+    {
+        return Ok(response);
+    }
     let (key, title) = PORTAL_ENGINE.check(state, viewer, key, query).await?;
     if has_form_configurations(state, "portal").await? {
         return Err(PageError::Fallback("configured portal forms"));
@@ -618,17 +798,8 @@ pub(crate) async fn portals<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![fulltext(), tags(), order(), submit()],
-        // A logged-out visitor can't create (the edit engine's policy is
-        // "users"): the `nocreate/` workflow, as for dashboards.
-        crumb_actions: vec![if viewer.is_anonymous() {
-            CrumbAction {
-                workflow: true,
-                ..create_action("Create Portal", "/portal/edit/nocreate/", "fa-plus-square")
-            }
-        } else {
-            create_action("Create Portal", "/portal/edit/form/default/", "fa-plus")
-        }],
+        controls: portal_controls(),
+        crumb_actions: vec![portal_create(viewer)],
         result_actions: Vec::new(),
         table: false,
         new_user: false,
@@ -785,4 +956,28 @@ pub(crate) async fn console<S: WebState>(
         state.now(),
         html,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keys PHP gives the empty queries of the three engines (on the
+    /// copies).
+    #[test]
+    fn the_empty_queries_have_phps_keys() {
+        for (engine, forms, key) in [
+            (&DASHBOARD_ENGINE, SearchForms::Dashboards, "PuGOVh.zQ4Xd"),
+            (&PANEL_ENGINE, SearchForms::Panels, "F1UhsYz_C8Pm"),
+            (&PORTAL_ENGINE, SearchForms::Portals, "POYv51FkrkMe"),
+        ] {
+            assert_eq!(
+                crate::saved_query_store::query_key(engine.class, &forms.empty_parameters())
+                    .as_deref(),
+                Some(key),
+                "{}",
+                engine.class
+            );
+        }
+    }
 }
