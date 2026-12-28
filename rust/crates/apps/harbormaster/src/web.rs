@@ -55,6 +55,13 @@ pub fn plan_name(plan: &Plan) -> String {
     }
 }
 
+/// The plan's view policy (`getPolicy(CAN_VIEW)`): an autoplan's is the
+/// most open policy.
+pub fn effective_plan_view_policy(request: &ApiRequest<'_>, plan: &Plan) -> String {
+    plan.policies(crate::most_open(&request.context.config))
+        .view
+}
+
 /// An object the viewer looked up by ID.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup<T> {
@@ -210,6 +217,45 @@ pub async fn step_plan_view_policy(
     )
     .await?;
     Ok(plans.into_iter().next().map(|plan| plan.view_policy))
+}
+
+/// The view policies (`getPolicy()`: an autoplan's is the most open) of
+/// the plans `phids` which exist and the viewer can't see, without
+/// repeats, in the order of `phids`: a plan whose policy exception
+/// `executeOne()` of a build, target, log or buildable with its builds
+/// raises, from the `PhabricatorObjectQuery` of
+/// `HarbormasterBuildQuery::didFilterPage()`, which inherits the raising
+/// of its parent query. A plan whose row is gone is attached as null,
+/// without exception.
+///
+/// # Errors
+///
+/// Database errors.
+pub async fn hidden_plan_view_policies(
+    request: &ApiRequest<'_>,
+    phids: &[Phid],
+) -> Result<Vec<String>, MethodError> {
+    let visible = plans_by_phid(request, phids).await?;
+    let hidden: Vec<String> = phids
+        .iter()
+        .filter(|phid| !visible.contains_key(*phid))
+        .map(|phid| phid.as_str().to_owned())
+        .collect();
+    if hidden.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<Plan> = storage::load_where(&request.context.database, "phid", &hidden).await?;
+    let most_open = crate::most_open(&request.context.config);
+    let mut policies = Vec::new();
+    for phid in &hidden {
+        if let Some(plan) = rows.iter().find(|plan| plan.phid.as_str() == phid) {
+            let policy = plan.policies(most_open).view;
+            if !policies.contains(&policy) {
+                policies.push(policy);
+            }
+        }
+    }
+    Ok(policies)
 }
 
 /// A page of a list, newest first, and the cursor of the next one.

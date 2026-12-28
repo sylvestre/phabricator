@@ -13,8 +13,10 @@
 //! request is planned, so a task is never declined once its request was
 //! sent.
 //!
-//! Left to PHP: the other steps (aborting older builds, waiting for
-//! previous builds), HTTP steps whose
+//! "Abort Older Builds" and "Wait for Previous Builds" targets of diffs
+//! pass at once, as their `execute()` returns.
+//!
+//! Left to PHP: "Wait for Previous Builds" of commits, HTTP steps whose
 //! settings or URI PHP would read differently, and requests the build was
 //! restarted during (PHP checks the build every 5 seconds while it waits).
 
@@ -161,6 +163,21 @@ async fn run_target(
             | "HarbormasterArcUnitBuildStepImplementation" => Ended::Returned { wait: true },
             "HarbormasterHTTPRequestBuildStepImplementation" => {
                 execute_http(sim, index, config, response).await?
+            }
+            // `execute()` returns at once: older builds are aborted when
+            // the build starts (`willStartBuild()`), and only builds of
+            // commits wait for previous ones; neither step supports
+            // waiting for messages, so the target passes.
+            "HarbormasterAbortOlderBuildsBuildStepImplementation" => {
+                Ended::Returned { wait: false }
+            }
+            "HarbormasterWaitForPreviousBuildStepImplementation" => {
+                if phab_core::phid::phid_type_of(&sim.buildable.object_phid) != PhidType::DIFF {
+                    return Err(unsupported(
+                        "\"Wait for Previous Builds\" steps of buildables other than diffs",
+                    ));
+                }
+                Ended::Returned { wait: false }
             }
             other => return Err(unsupported(format!("targets of the step {other}"))),
         }

@@ -215,6 +215,40 @@ pub(crate) async fn view_rejection<S: WebState>(
     }
 }
 
+/// The policy exception `executeOne()` of a build, target, log or a
+/// buildable with its builds raises when the viewer can't see the plan of
+/// one of the builds (`HarbormasterBuildQuery::didFilterPage()` loads the
+/// plans with the raising of its parent query): "Restricted Build Plan",
+/// in Harbormaster's chrome; for a logged-out visitor, the login page.
+/// Builds of several plans the viewer can't see, with different policies,
+/// go to PHP (which one raises depends on the object query's order).
+pub(crate) async fn hidden_plans_check<S: WebState>(
+    state: &S,
+    request: &phab_conduit::ApiRequest<'_>,
+    plans: &[Phid],
+) -> Result<(), PageError> {
+    let policies = harbormaster::hidden_plan_view_policies(request, plans)
+        .await
+        .map_err(super::method_error)?;
+    match policies.as_slice() {
+        [] => Ok(()),
+        [policy] => Err(crate::error_pages::view_rejection(
+            state,
+            "Build Plan",
+            policy,
+            &[],
+            crate::error_pages::Controller::new(
+                &super::phabricator::HARBORMASTER_DIALOG,
+                "/harbormaster/",
+            ),
+        )
+        .await),
+        _ => Err(PageError::Fallback(
+            "builds of several plans the viewer can't see",
+        )),
+    }
+}
+
 /// The policy exception of a plan the viewer can't edit, titled after its
 /// handle ("Plan <id> <name>"), with the rules of
 /// `HarbormasterBuildPlanPolicyCodex`, active unless the plan runs

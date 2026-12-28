@@ -9737,3 +9737,26 @@ pass").
   differential-tail-5, diffusion-tail-2, diffusion-tail-3, logged-out-7, projects-tail-3 and
   search-tail-3 now Rust's). Workspace tests with MySQL 2295 passed / 0 failed, nginx routing
   517 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-28 (Harbormaster, fourth pass)
+
+Branch `wip/harbormaster-tail-4`, from `rust-port` d8686bcb52 (`fabrique-20261226.12`);
+rust/FALLBACK_AUDIT.md has the table ("Harbormaster's tail 4").
+
+- **Ported**: Harbormaster for logged-out visitors of public installs (buildables, builds and their
+  runs, lint and unit lists, unit messages, logs and downloads, the build lists and "My Builds" of
+  the null PHID), with the plan's policy exception PHP's build query raises for builds of plans the
+  viewer can't see; autoplans' pages and plan pages with more than ten builds; plan behavior
+  dialogs in PHP's markup and their workflow submits; PHP's 404 for unknown query keys of the three
+  Harbormaster lists; in the worker, targets of "Abort Older Builds" and of "Wait for Previous
+  Builds" of diffs pass at once.
+- **Census** (fresh copies, same steps): `--harbormaster` users 112 → 93 of 7,938; a visitor
+  282 → 30 of 900; default sweep, visitor 256 → 13 of 6,813; users 105 → 96 of 27,284.
+- **Left to PHP**: HTTP build steps (a request can't be taken back), `willStartBuild()` of "Abort
+  Older Builds", "Wait for Previous Builds" of commits, log renderings asked as pages, the plan
+  creation form for non-creators, downloads of logs without a file; MFA, passwords, OAuth, tokens,
+  `conduit.connect` by rule.
+- New: `parity/web-writes/harbormaster-tail-4.json` (6) and `-alice.json` (2),
+  `parity/workers/harbormaster-steps.json` (4), all same; page-compare's `harbormaster-tail-4` and
+  `harbormaster-tail-4-anonymous` (43 pages, after `seed-harbormaster-tail-4.py`).
+- **Checks**: (branch release build; `rust-port` d8686bcb52 unchanged): full `parity-all.sh` on fresh fab65 and fab66: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2907 / 130 / 0 (3037; the 8 new scenarios all same, the others as at the tag), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, harbormaster-tail 33 / 0 / 0 as alice and as admin (32 / 1 / 0 at the tag: the autoplan's page), harbormaster-tail-2 29 / 0 / 0, harbormaster-tail-4 41 / 2 / 0 as alice and as admin (the 2: downloads of logs without a file, which PHP writes); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0 (345 / 10 / 0 at the tag), harbormaster-tail-3 13 / 0 / 0 (visitor, alice, admin), harbormaster-tail-4-anonymous 43 / 0 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL 2297 passed / 0 failed (2293 at the tag), nginx routing 512 ok / 0 non-ok (no new route), `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean. On a public copy, `seed-public-install.sh` can record PHP's setup issues a second before its config change; Rust then leaves admin's pages to PHP ("setup issues PHP hasn't recorded") until PHP records them again: a seed race, not a regression.

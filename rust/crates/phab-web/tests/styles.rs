@@ -8829,11 +8829,13 @@ async fn harbormaster_lists_render_in_the_phabricator_style() {
     for path in [
         "/harbormaster/?after=1&x=2",
         "/harbormaster/query/advanced/",
-        "/harbormaster/build/query/failed/",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
     }
+    // A key which is neither a builtin nor a saved query: PHP's 404.
+    let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }
 
@@ -14506,5 +14508,259 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
     )
     .await;
     assert!(saved.is_empty(), "{saved:?}");
+    test_db.drop_databases().await;
+}
+
+/// Logged-out visitors of a public install see a buildable, its builds and
+/// their results when the revision, its diff and the plans are public;
+/// "My Builds" lists the builds of their null PHID, none. A build of a
+/// plan they can't see raises its policy exception (`didFilterPage()`
+/// loads the plans with the parent query): PHP's login page, where the
+/// buildable page, which doesn't raise, leaves the build out.
+#[tokio::test]
+async fn visitors_see_public_builds() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let mut seen = Vec::new();
+    for path in [
+        "/B1",
+        "/harbormaster/build/1/",
+        "/harbormaster/build/1/1/",
+        "/harbormaster/lint/1/",
+        "/harbormaster/unit/1/",
+        "/harbormaster/build/",
+        "/harbormaster/build/query/all/",
+        "/harbormaster/log/download/9/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let status = response.status().as_u16();
+        let reason = response
+            .headers()
+            .get(FALLBACK_HEADER)
+            .map(|value| value.to_str().unwrap().to_owned());
+        let page = text(response).await;
+        seen.push((path, status, reason, page.contains("Edit Queries...")));
+    }
+    let none = None::<String>;
+    assert_eq!(
+        seen,
+        [
+            ("/B1", 200, none.clone(), false),
+            ("/harbormaster/build/1/", 200, none.clone(), false),
+            ("/harbormaster/build/1/1/", 200, none.clone(), false),
+            ("/harbormaster/lint/1/", 200, none.clone(), false),
+            ("/harbormaster/unit/1/", 200, none.clone(), false),
+            ("/harbormaster/build/", 200, none.clone(), false),
+            ("/harbormaster/build/query/all/", 200, none.clone(), false),
+            ("/harbormaster/log/download/9/", 404, none, false),
+        ]
+    );
+    let page = text(get_logged_out(&test_db, "/harbormaster/build/", None).await).await;
+    for needle in [
+        r#"<a class="jx-tokenizer-token blue ">Unknown Object (????)<input type="hidden" name="initiators[]" value="" />"#,
+        "No builds found.",
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    let page = text(get_logged_out(&test_db, "/harbormaster/build/query/all/", None).await).await;
+    assert!(page.contains("Try &lt;b&gt;"), "{page}");
+
+    // Plan 1 hidden from visitors: the build pages raise, the buildable's
+    // doesn't.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'users'")
+        .await;
+    for path in [
+        "/harbormaster/build/1/",
+        "/harbormaster/lint/1/",
+        "/harbormaster/unit/1/",
+        // The list's cursor (`executeOne()` of the cursor's build).
+        "/harbormaster/build/query/all/?after=1",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    }
+    // Plan 1 for administrators: alice gets the plan's policy exception
+    // from the list's cursor and from the build's older events
+    // (`PhabricatorObjectQuery::executeOne()`), not their content.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'")
+        .await;
+    for path in [
+        "/harbormaster/build/query/all/?after=1",
+        "/transactions/showolder/PHID-HMBD-one/?__ajax__=1&__metablock__=1&viewData=%5B%5D",
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains("Restricted Build Plan"), "{path}: {page}");
+        assert!(!page.contains(r#""timeline":"#), "{path}: {page}");
+    }
+    let response = get_logged_out(&test_db, "/B1", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(!page.contains("Try &lt;b&gt;"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// An autoplan's page (`HarbormasterBuildArcanistAutoplan`): its name, the
+/// most open policy to view it, and no one to edit or run it. A query key which is neither a builtin nor a saved
+/// query is PHP's 404, for logged-out visitors too.
+#[tokio::test]
+async fn autoplans_and_unknown_queries_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (2, 'PHID-HMCP-auto', 'arcanist', 'active', 100, 101, 'arcanist', 'users', \
+               'users', '[]'); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildstep (id, phid, buildPlanPHID, \
+               className, details, dateCreated, dateModified, sequence, name, description, \
+               stepAutoKey) VALUES \
+             (1, 'PHID-HMCS-lint', 'PHID-HMCP-auto', \
+               'HarbormasterArcLintBuildStepImplementation', '[]', 1, 1, 0, 'arcanist.lint', \
+               '', 'arcanist.lint')",
+        )
+        .await;
+    let response = get(&test_db, "/harbormaster/plan/2/", Some(ALICE)).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in [
+        "<title>\u{267b} arc lint + arc unit</title>",
+        "Automatic `arc lint` step.",
+        // The view policy shown: all users.
+        "All Users",
+        r#"<li id="UQ0_"#,
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    // Edit, disable and run: disabled.
+    for action in ["Edit Plan", "Disable Plan", "Run Plan Manually"] {
+        let start = page.find(&format!("</span>{action}</a>")).expect(action);
+        let item = &page[page[..start].rfind("<li ").unwrap()..start];
+        assert!(
+            item.contains("phabricator-action-view-disabled"),
+            "{action}: {item}"
+        );
+    }
+    // More than ten builds: the list's tail button.
+    insert_bobs_revision(&test_db).await;
+    let builds = (1..=11)
+        .map(|id| {
+            format!(
+                "({id}, 'PHID-HMBD-auto{id:02}', 'PHID-HMBB-auto', 'PHID-HMCP-auto', 'passed', \
+                 {id}, {id}, 0, NULL, '{{}}', NULL)"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) \
+             VALUES (1, 'PHID-HMBB-auto', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'passed', 1, 1, \
+               0); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES {builds}"
+        ))
+        .await;
+    let response = get(&test_db, "/harbormaster/plan/2/", Some(ALICE)).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in [
+        r#"<li class="phui-oi-tail"><a class="button button-grey has-icon has-text phui-button-default " href="/harbormaster/build/?plan=PHID-HMCP-auto" role="button">"#,
+        "View All Results</div></a></li>",
+        "Build 11",
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    assert!(!page.contains(">Build 1<"), "{page}");
+    let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/harbormaster/build/query/failed/",
+        "/harbormaster/plan/query/failed/",
+        "/harbormaster/query/failed/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// A plan behavior's dialog asked as a page (`HarbormasterPlanBehaviorController`
+/// without a workflow): the instructions, a radio button per option with
+/// its icon and description, the plan's option checked.
+#[tokio::test]
+async fn plan_behavior_dialogs_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET editPolicy = 'users', \
+               properties = '{\"behavior.arc-land\":\"building\"}'",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/plan/behavior/1/hold-drafts/",
+        &[
+            "<title>Edit Behavior: Hold Drafts</title>",
+            r#"<div class="aphront-form-instructions">Choose a build plan behavior for "<strong>Hold Drafts</strong>".</div>"#,
+            "Users may always use &quot;Request Review&quot; to promote",
+            r#"type="radio" name="option" value="always" checked="checked" />"#,
+            r#"<span class="visual-only phui-icon-view phui-font-fa fa-pause-circle-o yellow" data-meta="0_"#,
+            r#" If Building</label><div class="aphront-form-radio-caption">Revisions are not sent for review until the build completes, but they will be sent for review even if it fails.</div>"#,
+            r#"<button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_"#,
+            r#"<a href="/harbormaster/plan/1/" class="button button-grey" name="__cancel__""#,
+        ],
+    )
+    .await;
+    let page = text(
+        get(
+            &test_db,
+            "/harbormaster/plan/behavior/1/arc-land/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        page.contains(r#"value="building" checked="checked" />"#),
+        "{page}"
+    );
+    let response = get(&test_db, "/harbormaster/plan/behavior/1/nope/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db.drop_databases().await;
 }

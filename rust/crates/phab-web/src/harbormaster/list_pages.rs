@@ -319,6 +319,8 @@ pub(crate) async fn build_items<S: WebState>(
         .iter()
         .map(|status| (*status).to_owned())
         .collect();
+    // A logged-out visitor's "My Builds": `initiatorPHID IN ('')`, which
+    // no build matches.
     let initiators = [viewer.user.phid.as_str().to_owned()];
     let page = harbormaster::builds_page(
         &request,
@@ -571,6 +573,26 @@ pub(crate) async fn builds<S: WebState>(
         "HarbormasterBuildQuery",
     )
     .await?;
+    if let (Some(cursor), true) = (cursor, errors.is_empty()) {
+        // `newInternalCursorFromExternalCursor()` loads the cursor's build
+        // with `executeOne()`, whose `didFilterPage()` raises the policy
+        // exception of a plan the viewer can't see.
+        let scope = Scope::new(state, viewer);
+        let request = scope.request();
+        let id =
+            i64::try_from(cursor.id()).map_err(|_| PageError::Fallback("an invalid cursor"))?;
+        if let harbormaster::Lookup::Visible(build) = harbormaster::build(&request, id)
+            .await
+            .map_err(method_error)?
+        {
+            super::plan::hidden_plans_check(
+                state,
+                &request,
+                std::slice::from_ref(&build.plan_phid),
+            )
+            .await?;
+        }
+    }
     let frame = search_page::Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
     let (items, page) = if errors.is_empty() {
@@ -635,7 +657,18 @@ fn build_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
             }
         })
         .collect();
-    let initiator_tokens = if key == "initiated" {
+    let initiator_tokens = if key == "initiated" && viewer.is_anonymous() {
+        // `buildSavedQueryFromBuiltin()` constrains the initiators to the
+        // visitor's null PHID, which no build has: its token is the
+        // handle of no object.
+        vec![Token {
+            key: String::new(),
+            value: "Unknown Object (????)".to_owned(),
+            icon: None,
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    } else if key == "initiated" {
         vec![Token {
             key: viewer.user.phid.as_str().to_owned(),
             value: format!("{} ({})", viewer.user.user_name, viewer.user.real_name),

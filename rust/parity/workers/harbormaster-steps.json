@@ -1,0 +1,62 @@
+[
+ {
+  "name": "target worker: an \"Abort Older Builds\" target, the build's other targets passed",
+  "class": "HarbormasterTargetWorker",
+  "data": {
+   "targetID": 99001
+  },
+  "priority": 2000,
+  "objectPHID": null,
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (id, phid, buildPlanPHID, className, details, sequence, dateCreated, dateModified, name, description, stepAutoKey) VALUES (99001, 'PHID-HMCS-paritystep00001', 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 'HarbormasterAbortOlderBuildsBuildStepImplementation', '[]', 0, 1794600000, 1794600000, 'Parity step', '', NULL)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildtarget (id, phid, buildPHID, buildStepPHID, className, details, variables, dateCreated, dateModified, targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES (99001, 'PHID-HMBT-paritytarget001', 'PHID-HMBD-sofpghlcpk2kjxf2rg3q', 'PHID-HMCS-paritystep00001', 'HarbormasterAbortOlderBuildsBuildStepImplementation', '[]', '[]', 1794600000, 1794600000, 'target/pending', 'Parity step', NULL, NULL, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET targetStatus = 'target/passed' WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "target worker: a \"Wait for Previous Builds\" target of a diff, the build's other targets passed",
+  "class": "HarbormasterTargetWorker",
+  "data": {
+   "targetID": 99001
+  },
+  "priority": 2000,
+  "objectPHID": null,
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (id, phid, buildPlanPHID, className, details, sequence, dateCreated, dateModified, name, description, stepAutoKey) VALUES (99001, 'PHID-HMCS-paritystep00001', 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 'HarbormasterWaitForPreviousBuildStepImplementation', '[]', 0, 1794600000, 1794600000, 'Parity step', '', NULL)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildtarget (id, phid, buildPHID, buildStepPHID, className, details, variables, dateCreated, dateModified, targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES (99001, 'PHID-HMBT-paritytarget001', 'PHID-HMBD-sofpghlcpk2kjxf2rg3q', 'PHID-HMCS-paritystep00001', 'HarbormasterWaitForPreviousBuildStepImplementation', '[]', '[]', 1794600000, 1794600000, 'target/pending', 'Parity step', NULL, NULL, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET targetStatus = 'target/passed' WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "target worker: an \"Abort Older Builds\" target, another target still building",
+  "class": "HarbormasterTargetWorker",
+  "data": {
+   "targetID": 99001
+  },
+  "priority": 2000,
+  "objectPHID": null,
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (id, phid, buildPlanPHID, className, details, sequence, dateCreated, dateModified, name, description, stepAutoKey) VALUES (99001, 'PHID-HMCS-paritystep00001', 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 'HarbormasterAbortOlderBuildsBuildStepImplementation', '[]', 0, 1794600000, 1794600000, 'Parity step', '', NULL)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildtarget (id, phid, buildPHID, buildStepPHID, className, details, variables, dateCreated, dateModified, targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES (99001, 'PHID-HMBT-paritytarget001', 'PHID-HMBD-sofpghlcpk2kjxf2rg3q', 'PHID-HMCS-paritystep00001', 'HarbormasterAbortOlderBuildsBuildStepImplementation', '[]', '[]', 1794600000, 1794600000, 'target/pending', 'Parity step', NULL, NULL, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET targetStatus = 'target/building', dateCompleted = NULL WHERE id IN (1, 2)"
+  ]
+ },
+ {
+  "name": "target worker: a \"Wait for Previous Builds\" target of a diff, another target waiting for messages",
+  "class": "HarbormasterTargetWorker",
+  "data": {
+   "targetID": 99001
+  },
+  "priority": 2000,
+  "objectPHID": null,
+  "setup": [
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildstep (id, phid, buildPlanPHID, className, details, sequence, dateCreated, dateModified, name, description, stepAutoKey) VALUES (99001, 'PHID-HMCS-paritystep00001', 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 'HarbormasterWaitForPreviousBuildStepImplementation', '[]', 0, 1794600000, 1794600000, 'Parity step', '', NULL)",
+   "INSERT INTO phabricator_harbormaster.harbormaster_buildtarget (id, phid, buildPHID, buildStepPHID, className, details, variables, dateCreated, dateModified, targetStatus, name, dateStarted, dateCompleted, buildGeneration) VALUES (99001, 'PHID-HMBT-paritytarget001', 'PHID-HMBD-sofpghlcpk2kjxf2rg3q', 'PHID-HMCS-paritystep00001', 'HarbormasterWaitForPreviousBuildStepImplementation', '[]', '[]', 1794600000, 1794600000, 'target/pending', 'Parity step', NULL, NULL, 0)",
+   "UPDATE phabricator_harbormaster.harbormaster_build SET buildStatus = 'building' WHERE id = 1",
+   "UPDATE phabricator_harbormaster.harbormaster_buildtarget SET targetStatus = 'target/waiting', dateCompleted = NULL WHERE id IN (1, 2)"
+  ]
+ }
+]

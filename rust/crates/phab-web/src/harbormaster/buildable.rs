@@ -101,8 +101,9 @@ pub(crate) async fn can_edit<S: WebState>(
     let can_edit = phab_policy::filter::has_capability(&viewer, &subject, Capability::EDIT, &facts)
         .map_err(super::internal)?;
     // The author of a diff without revision can always edit it, which
-    // the inherited policies don't say.
-    if !can_edit && buildable.object_phid.phid_type() == PhidType::DIFF {
+    // the inherited policies don't say; a logged-out visitor is no one's
+    // author (`hasAutomaticCapability()` compares PHIDs).
+    if !can_edit && buildable.object_phid.phid_type() == PhidType::DIFF && viewer.is_logged_in() {
         return Err(PageError::Fallback("the edit capability on a diff"));
     }
     Ok(can_edit)

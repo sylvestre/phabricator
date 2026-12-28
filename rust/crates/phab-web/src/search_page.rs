@@ -85,6 +85,8 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
         ],
     ),
     ("HarbormasterBuildableSearchEngine", &[]),
+    // "My Builds" is listed for visitors too, with a null initiator.
+    ("HarbormasterBuildSearchEngine", &[]),
     ("DifferentialChangesetSearchEngine", &[]),
     ("HarbormasterBuildPlanSearchEngine", &[]),
     ("PhabricatorDashboardSearchEngine", &["authored"]),
@@ -97,6 +99,15 @@ const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorEditEngineConfigurationSearchEngine", &[]),
     ("PhabricatorSpacesNamespaceSearchEngine", &[]),
     ("PhabricatorWorkerBulkJobSearchEngine", &["authored"]),
+];
+
+/// The search engines whose list controllers only call
+/// `processSearchRequest()`, which answers 404 for a query key that is
+/// neither a builtin nor a saved query: Rust answers it too.
+const UNKNOWN_KEYS_NOT_FOUND: &[&str] = &[
+    "HarbormasterBuildableSearchEngine",
+    "HarbormasterBuildSearchEngine",
+    "HarbormasterBuildPlanSearchEngine",
 ];
 
 impl Engine<'_> {
@@ -427,8 +438,18 @@ impl Engine<'_> {
             }
         } else {
             self.builtin(key)
-        }
-        .ok_or(PageError::Fallback("a saved search query"))?;
+        };
+        let Some(builtin) = builtin else {
+            // `processSearchRequest()` loads a key which isn't a builtin
+            // among the saved queries: PHP's 404 when none has it ("advanced"
+            // is the advanced search form), for the engines checked.
+            if let Some(key) =
+                key.filter(|key| *key != "advanced" && UNKNOWN_KEYS_NOT_FOUND.contains(&self.class))
+            {
+                crate::search_form::SavedQuery::load_any(state, self.class, key).await?;
+            }
+            return Err(PageError::Fallback("a saved search query"));
+        };
         let named = load_named_queries(state, viewer).await?;
         let builtin = if viewer.is_anonymous() {
             // A pinned query is the default one; named queries only change

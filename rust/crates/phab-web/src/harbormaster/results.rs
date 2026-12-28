@@ -91,11 +91,10 @@ pub(crate) async fn lint_page<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(super::visitor_page(
-            &viewer,
+        return crate::error_pages::shown_to_visitors(
             super::phabricator::lint_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
                 .await,
-        ));
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)
@@ -126,11 +125,10 @@ pub(crate) async fn unit_page<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(super::visitor_page(
-            &viewer,
+        return crate::error_pages::shown_to_visitors(
             super::phabricator::unit_page(state.as_ref(), &viewer, &headers, id, query.as_deref())
                 .await,
-        ));
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)
@@ -163,8 +161,7 @@ pub(crate) async fn unit_view<S: WebState>(
         viewer.require_logged_in()?;
     }
     if style == Style::Phabricator {
-        return crate::error_pages::shown_to_visitors(super::visitor_page(
-            &viewer,
+        return crate::error_pages::shown_to_visitors(
             super::phabricator::unit_view_page(
                 state.as_ref(),
                 &viewer,
@@ -173,7 +170,7 @@ pub(crate) async fn unit_view<S: WebState>(
                 query.as_deref(),
             )
             .await,
-        ));
+        );
     }
     viewer
         .require_application(&*state, super::APPLICATION)
