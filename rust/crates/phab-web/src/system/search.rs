@@ -666,6 +666,22 @@ async fn names<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> Result<
     let as_viewer = viewer.user.viewer();
     let phids = std::slice::from_ref(phid);
     let internal = |error| PageError::Internal(Box::new(error));
+    // A type whose application the viewer can't use loads nothing in PHP
+    // (`canViewerUseQueryApplication()`: "Unknown Object" whether it
+    // exists or not): PHP's, as in [`other_names()`]. People, which can't
+    // be uninstalled, has no editable view policy: everyone uses it.
+    let application = match phid.phid_type() {
+        PhidType::PROJECT => Some("PhabricatorProjectApplication"),
+        PhidType::REVISION => Some("PhabricatorDifferentialApplication"),
+        _ => None,
+    };
+    if let Some(application) = application
+        && !harbormaster::can_use(state, viewer, application).await?
+    {
+        return Err(PageError::Fallback(
+            "handles of applications the viewer can't use",
+        ));
+    }
     let names = match phid.phid_type() {
         PhidType::USER => phab_auth::user::load_users_by_phid(database, phids)
             .await?

@@ -12524,19 +12524,30 @@ async fn get_logged_out_with(
     cookie: Option<&str>,
     login: bool,
 ) -> Response {
+    get_logged_out_configured(test_db, path, (cookie, login), &[]).await
+}
+
+/// [`get_logged_out_with()`] with the settings `more`.
+async fn get_logged_out_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    (cookie, login): (Option<&str>, bool),
+    more: &[(&str, serde_json::Value)],
+) -> Response {
     let mut config = Config::default();
-    config.push_layer(
-        "test",
-        serde_json::Map::from_iter([
-            ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
-            (
-                "security.alternate-file-domain".to_owned(),
-                serde_json::json!(BASE),
-            ),
-            ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
-            ("policy.allow-public".to_owned(), serde_json::json!(true)),
-        ]),
-    );
+    let mut layer = serde_json::Map::from_iter([
+        ("phabricator.base-uri".to_owned(), serde_json::json!(BASE)),
+        (
+            "security.alternate-file-domain".to_owned(),
+            serde_json::json!(BASE),
+        ),
+        ("phabricator.timezone".to_owned(), serde_json::json!("UTC")),
+        ("policy.allow-public".to_owned(), serde_json::json!(true)),
+    ]);
+    for (key, value) in more {
+        layer.insert((*key).to_owned(), value.clone());
+    }
+    config.push_layer("test", layer);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -14232,6 +14243,57 @@ async fn handles_of_commits_and_repositories_render_in_the_phabricator_style() {
             ],
         )
         .await;
+    }
+    // A viewer who can't use Projects or Differential: PHP's handle
+    // query loads nothing of their types (`canViewerUseQueryApplication()`),
+    // "Unknown Object" even for an object they would see: a visitor of a
+    // public install, on a public revision and a public project, when the
+    // applications are for users. PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_revision SET viewPolicy = 'public' \
+               WHERE id = 1; \
+             UPDATE `{ns}_project`.project SET viewPolicy = 'public' WHERE id = 80; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/search/handle/PHID-DREV-one/",
+        "/search/handle/PHID-PROJ-bobs/",
+    ] {
+        let response = get_logged_out_configured(&test_db, path, (None, false), &[]).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(!page.contains("Restricted"), "{path}: {page}");
+    }
+    for (application, path) in [
+        (
+            "PHID-APPS-PhabricatorDifferentialApplication",
+            "/search/handle/PHID-DREV-one/",
+        ),
+        (
+            "PHID-APPS-PhabricatorProjectApplication",
+            "/search/handle/PHID-PROJ-bobs/",
+        ),
+    ] {
+        let settings = [(
+            "phabricator.application-settings",
+            serde_json::json!({application: {"policy": {"view": "users"}}}),
+        )];
+        let response = get_logged_out_configured(&test_db, path, (None, false), &settings).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{path}: {}",
+            text(response).await
+        );
+        assert_eq!(
+            fallback_reason(&response),
+            "handles of applications the viewer can't use",
+            "{path}"
+        );
     }
     // The modern style of a hidden object and query strings stay PHP's.
     for (path, cookie, reason) in [
