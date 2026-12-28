@@ -14338,6 +14338,43 @@ async fn autoplans_and_unknown_queries_render_in_the_phabricator_style() {
             "{action}: {item}"
         );
     }
+    // More than ten builds: the list's tail button.
+    insert_bobs_revision(&test_db).await;
+    let builds = (1..=11)
+        .map(|id| {
+            format!(
+                "({id}, 'PHID-HMBD-auto{id:02}', 'PHID-HMBB-auto', 'PHID-HMCP-auto', 'passed', \
+                 {id}, {id}, 0, NULL, '{{}}', NULL)"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildable (id, phid, buildablePHID, \
+               containerPHID, buildableStatus, dateCreated, dateModified, isManualBuildable) \
+             VALUES (1, 'PHID-HMBB-auto', 'PHID-DIFF-twenty', 'PHID-DREV-two', 'passed', 1, 1, \
+               0); \
+             INSERT INTO `{{ns}}_harbormaster`.harbormaster_build (id, phid, buildablePHID, \
+               buildPlanPHID, buildStatus, dateCreated, dateModified, buildGeneration, \
+               planAutoKey, buildParameters, initiatorPHID) VALUES {builds}"
+        ))
+        .await;
+    let response = get(&test_db, "/harbormaster/plan/2/", Some(ALICE)).await;
+    let reason = response
+        .headers()
+        .get(FALLBACK_HEADER)
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in [
+        r#"<li class="phui-oi-tail"><a class="button button-grey has-icon has-text phui-button-default " href="/harbormaster/build/?plan=PHID-HMCP-auto" role="button">"#,
+        "View All Results</div></a></li>",
+        "Build 11",
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    assert!(!page.contains(">Build 1<"), "{page}");
     let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     test_db

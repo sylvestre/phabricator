@@ -2501,10 +2501,8 @@ pub(crate) async fn plan_page<S: WebState>(
     let page = harbormaster::builds_of_plan(&request, &plan.phid, 10)
         .await
         .map_err(method_error)?;
-    if page.next.is_some() {
-        // The list's tail button.
-        return Err(PageError::Fallback("more than a page of recent builds"));
-    }
+    // More than the page: the list's tail button.
+    let more_builds = page.next.is_some();
     let buildables = harbormaster::buildables_by_phid(
         &request,
         &page
@@ -2704,12 +2702,17 @@ pub(crate) async fn plan_page<S: WebState>(
         }
         build_items.push(item);
     }
+    let builds_uri = format!("/harbormaster/build/?plan={plan_phid}");
     let build_list = ObjectList {
         items: build_items,
         no_data: Some("No recent builds.".to_owned()),
+        tail: if more_builds {
+            vec![("View All Results".to_owned(), builds_uri.clone())]
+        } else {
+            Vec::new()
+        },
         ..ObjectList::default()
     };
-    let builds_uri = format!("/harbormaster/build/?plan={plan_phid}");
     let mut builds_box = ObjectBox::new();
     builds_box.header = Some(Header {
         action_links: vec![view_all(builds_uri, "fa-list-ul", "View All Builds")],

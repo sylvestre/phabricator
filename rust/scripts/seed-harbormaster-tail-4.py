@@ -22,7 +22,9 @@ What it does, in PHP, as admin (the CI bot and an administrator):
   D9152: a manual buildable whose build visitors can't see the plan of; its
   HTTP steps fail on `ci.example.test` and log it;
 - the manual buildable's build restarted from its page, as admin (autobuilds
-  can't be restarted): the buildable and build timelines.
+  can't be restarted): the buildable and build timelines;
+- `harbormaster.queryautotargets` of the lint target of D9140 to D9149's
+  active diffs: twelve autobuilds, more than the autoplan's page lists.
 
 Run it on a fresh copy; the copy's taskmaster runs the queued tasks and the
 script waits for them. It prints the IDs the page list names.
@@ -138,6 +140,13 @@ drain()
 buildable = mysql("SELECT id FROM phabricator_harbormaster.harbormaster_buildable "
                   "WHERE isManualBuildable = 1 ORDER BY id DESC LIMIT 1")[0][0]
 post("admin", f"/harbormaster/buildable/{buildable}/restart/", {"__dialog__": "1"})
+drain()
+
+# Ten more autobuilds (D9140 to D9149, public), last so that the IDs above
+# don't move: the autoplan's page lists ten and its "View All Results".
+for revision in range(9140, 9150):
+    conduit("admin", "harbormaster.queryautotargets", {
+        "objectPHID": active_diff(revision), "targetKeys": ["arcanist.lint"]})
 drain()
 
 for row in mysql("SELECT id, buildablePHID, isManualBuildable, buildableStatus FROM "
