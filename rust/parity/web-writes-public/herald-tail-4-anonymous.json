@@ -1,0 +1,41 @@
+[
+ {
+  "name": "visitor: herald tail 4: the webhooks' advanced search (its empty query saved)",
+  "path": "/herald/webhook/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityheraldtail4visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: herald tail 4: the webhooks' Saved Queries",
+  "path": "/herald/webhook/query/edit/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityheraldtail4visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: herald tail 4: the webhook creation form (the login page)",
+  "path": "/herald/webhook/edit/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityheraldtail4visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: herald tail 4: saving a commit rule (the login page)",
+  "path": "/herald/edit/?content_type=commit&rule_type=global",
+  "fields": {
+   "content_type": "commit",
+   "rule_type": "global",
+   "save": "1",
+   "name": "Visitor",
+   "must_match": "all",
+   "repetition_policy": "every",
+   "rule": "{\"conditions\": [[\"always\", \"unconditionally\", null]], \"actions\": [[\"nothing\", null]]}"
+  },
+  "cookies": "phsid=A/parityheraldtail4visitor",
+  "csrf_page": "/D9113"
+ }
+]

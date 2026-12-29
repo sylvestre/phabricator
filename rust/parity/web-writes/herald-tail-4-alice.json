@@ -1,0 +1,54 @@
+[
+  {
+    "name": "web: create personal commit Herald rule (auditor self)",
+    "path": "/herald/edit/?content_type=commit&rule_type=personal",
+    "fields": {
+      "content_type": "commit",
+      "rule_type": "personal",
+      "save": "1",
+      "name": "Tail 4: my commits",
+      "must_match": "all",
+      "repetition_policy": "first",
+      "rule": "{\"conditions\": [[\"diffusion.commit.repository\", \"isany\", {\"PHID-REPO-paritygit000000\": \"rPARITY\"}]], \"actions\": [[\"diffusion.auditors.self.add\", null], [\"email.self\", null]]}"
+    }
+  },
+  {
+    "name": "web: create personal mail Herald rule (routing)",
+    "path": "/herald/edit/?content_type=PhabricatorMailOutboundMailHeraldAdapter&rule_type=personal",
+    "fields": {
+      "content_type": "PhabricatorMailOutboundMailHeraldAdapter",
+      "rule_type": "personal",
+      "save": "1",
+      "name": "Tail 4: my mail",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"mail.message.subject\", \"contains\", \"[Request]\"]], \"actions\": [[\"routing.self.notification\", null]]}"
+    }
+  },
+  {
+    "name": "web: create personal project Herald rule",
+    "path": "/herald/edit/?content_type=PhabricatorProjectHeraldAdapter&rule_type=personal",
+    "fields": {
+      "content_type": "PhabricatorProjectHeraldAdapter",
+      "rule_type": "personal",
+      "save": "1",
+      "name": "Tail 4: my projects",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"always\", \"unconditionally\", null]], \"actions\": [[\"email.self\", null]]}"
+    }
+  },
+  {
+    "name": "web: create global commit Herald rule without permission",
+    "path": "/herald/edit/?content_type=commit&rule_type=global",
+    "fields": {
+      "content_type": "commit",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: not mine",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"always\", \"unconditionally\", null]], \"actions\": [[\"nothing\", null]]}"
+    }
+  }
+]

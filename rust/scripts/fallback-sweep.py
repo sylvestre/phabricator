@@ -149,12 +149,15 @@ leaves the writes out).
 (`rule_census()`: which content types they run on, what Rust can't
 evaluate of each, the fields, conditions and actions they use, read from
 the Rust sources), then asks what Herald's users ask (`ask_herald()`):
-the lists, every rule's page, edit form and disable dialogs, the creation
-steps of every adapter and rule type, every transcript in each view and
-the webhooks, then the test console about every revision, a commit of
-each repository, every project and a few rules (both steps: the object,
-then its event; the dry runs write transcripts) and, as admin, every
-global rule's edit form posted unchanged (writes: a copy only).
+the lists, their advanced searches and Saved Queries pages, every rule's
+page, edit form and disable dialogs, the creation steps of every adapter
+and rule type, every transcript in each view and the webhooks (their
+pages, creation and edit forms, test and key dialogs, the last requests),
+then the test console about every revision, a commit of each repository,
+every project and a few rules (both steps: the object, then its event; the
+dry runs write transcripts) and, as admin, every global rule's edit form
+posted unchanged, as their authors every personal rule's (writes: a copy
+only).
 
 `--search-forms` asks instead what the search engines' own pages ask
 (`ask_search_forms()`): the advanced search form, every builtin query and
@@ -4520,7 +4523,13 @@ def herald_pages():
         "/herald/", "/herald/query/all/", "/herald/query/active/",
         "/herald/query/authored/", "/herald/transcript/", "/herald/transcript/query/all/",
         "/herald/webhook/", "/herald/webhook/query/all/", "/herald/test/",
-        "/herald/create/", "/herald/new/")]
+        "/herald/create/", "/herald/new/",
+        # The advanced searches and Saved Queries pages of the three
+        # engines, and the webhook creation form.
+        "/herald/query/advanced/", "/herald/query/edit/",
+        "/herald/transcript/query/advanced/", "/herald/transcript/query/edit/",
+        "/herald/webhook/query/advanced/", "/herald/webhook/query/edit/",
+        "/herald/webhook/edit/")]
     for (rule_id,) in query("SELECT id FROM phabricator_herald.herald_rule ORDER BY id"):
         listed += [("herald rule", f"/H{rule_id}"),
                    ("herald rule edit", f"/herald/edit/{rule_id}/"),
@@ -4539,7 +4548,18 @@ def herald_pages():
                    for view in ("", "fields/", "xactions/", "profile/")]
     for (hook,) in query("SELECT id FROM phabricator_herald.herald_webhook ORDER BY id"):
         listed += [("herald webhook", f"/herald/webhook/view/{hook}/"),
-                   ("herald webhook", f"/herald/webhook/edit/{hook}/")]
+                   ("herald webhook", f"/herald/webhook/edit/{hook}/"),
+                   ("herald webhook dialog", f"/herald/webhook/test/{hook}/"),
+                   ("herald webhook dialog", f"/herald/webhook/key/view/{hook}/"),
+                   ("herald webhook dialog", f"/herald/webhook/key/cycle/{hook}/")]
+    for hook, request in query("SELECT webhookPHID, id FROM "
+                               "phabricator_herald.herald_webhookrequest ORDER BY id DESC "
+                               "LIMIT 20"):
+        hook_id = query("SELECT id FROM phabricator_herald.herald_webhook "
+                        f"WHERE phid = '{hook}'")
+        if hook_id:
+            listed.append(("herald webhook request",
+                           f"/herald/webhook/view/{hook_id[0][0]}/request/{request}/"))
     return listed
 
 
@@ -4649,6 +4669,21 @@ def ask_herald(viewers, minted, jobs):
         answers = ask_rust(asked, 1)
         rows += [(viewer, kind, url, status, reason)
                  for (viewer, kind, url), (status, reason) in zip(shown, answers)]
+    # Each personal rule's form posted unchanged by its author.
+    asked, shown = [], []
+    for rule_id, author in query(
+            "SELECT r.id, u.userName FROM phabricator_herald.herald_rule r JOIN "
+            "phabricator_user.user u ON u.phid = r.authorPHID WHERE r.ruleType = 'personal' "
+            "ORDER BY r.id"):
+        if author not in users:
+            continue
+        body = urllib.parse.urlencode({**herald_rule_body(rule_id),
+                                       "__csrf__": tokens[author], "__form__": "1"})
+        asked.append((f"/herald/edit/{rule_id}/", minted[author], body, tokens[author]))
+        shown.append((author, "personal rule save unchanged", f"POST /herald/edit/{rule_id}/"))
+    answers = ask_rust(asked, 1)
+    rows += [(viewer, kind, url, status, reason)
+             for (viewer, kind, url), (status, reason) in zip(shown, answers)]
     return rows
 
 
