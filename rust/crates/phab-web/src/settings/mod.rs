@@ -475,7 +475,15 @@ async fn list_of<S: WebState>(
     }
     let request = LoginRequest::new(method, uri, headers, body);
     let path = format!("/settings/user/{}/", viewer.user.user_name);
-    Ok(request.redirect(state.config(), &path))
+    let mut response = request.redirect(state.config(), &path);
+    if style == Style::Phabricator {
+        // PHP's redirect, which the parity scripts compare.
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("x-phab-style"),
+            axum::http::HeaderValue::from_static("phabricator"),
+        );
+    }
+    Ok(response)
 }
 
 /// `/settings/builtin/global/`: the global default settings, which only

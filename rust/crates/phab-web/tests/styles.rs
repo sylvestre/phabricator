@@ -4120,6 +4120,8 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
             response.headers()[header::LOCATION],
             format!("{BASE}settings/user/alice/")
         );
+        // PHP's redirect, which the parity scripts compare.
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
     }
     // The global defaults: the policy exception of a preferences object
     // without a PHID, which only administrators edit.
