@@ -278,6 +278,37 @@ pub(crate) async fn render<S: WebState>(
         )
         .await;
     }
+    if key == Some("advanced") {
+        let mut forms = Vec::new();
+        for (builtin, _) in ENGINE.builtins {
+            forms.push((*builtin, controls(state, viewer, builtin).await?));
+        }
+        let builtin_controls = move |key: &str| {
+            forms
+                .iter()
+                .find(|(builtin, _)| *builtin == key)
+                .map(|(_, controls)| controls.clone())
+                .unwrap_or_default()
+        };
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "authorPHIDs": [], "ruleTypes": [], "contentTypes": [], "active": null,
+                    "disabled": null, "affectedPHIDs": [], "ids": [], "phids": [],
+                    "subscriberPHIDs": [], "order": null,
+                })),
+                controls: controls(state, viewer, "").await?,
+                builtin_controls: Some(&builtin_controls),
+                crumb_actions: vec![create_rule_action()],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.

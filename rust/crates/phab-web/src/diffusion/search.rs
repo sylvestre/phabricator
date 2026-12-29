@@ -167,14 +167,13 @@ async fn create_action<S: WebState>(
 }
 
 /// `/diffusion/query/edit/` (`processEditRequest()`): the "Saved Queries"
-/// page of repository queries, for users; any query string is PHP's.
+/// page of repository queries; any query string is PHP's.
 pub(crate) async fn manage<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
-    viewer.require_logged_in()?;
     search_page::check_manage_request(query)?;
     let create = create_action(state, viewer).await?;
     search_page::manage(state, viewer, headers, &ENGINE, vec![create]).await
@@ -270,6 +269,16 @@ fn empty_parameters() -> serde_json::Map<String, serde_json::Value> {
     parameters
 }
 
+/// The parameters of an empty query, from a JSON object (its keys in
+/// the order of the engine's fields: the key PHP gives the query depends
+/// on it).
+pub(crate) fn parameters(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    match value {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
 /// `/diffusion/query/advanced/[?query=<key>]` for users, in the
 /// Phabricator style ([`empty_advanced()`]); installs with Spaces (whose
 /// field the empty query has) are PHP's.
@@ -324,7 +333,7 @@ pub(crate) async fn render_advanced<S: WebState>(
 }
 
 /// The controls of a builtin query's form, by key.
-pub(crate) type BuiltinControls = dyn Fn(&str) -> Vec<Control> + Sync;
+pub(crate) type BuiltinControls<'a> = dyn Fn(&str) -> Vec<Control> + Sync + 'a;
 
 /// What [`empty_advanced()`] shows of an engine.
 pub(crate) struct Advanced<'a> {
@@ -336,7 +345,7 @@ pub(crate) struct Advanced<'a> {
     /// The form of a builtin query (`?query=<builtin>`), when Rust draws
     /// the engine's: the page of the named query, its form hidden. `None`
     /// leaves those to PHP.
-    pub(crate) builtin_controls: Option<&'a BuiltinControls>,
+    pub(crate) builtin_controls: Option<&'a BuiltinControls<'a>>,
     pub(crate) crumb_actions: Vec<crate::phui::views::CrumbAction>,
     /// The controller's navigation items (`setNavigationItems()`).
     pub(crate) navigation: Vec<crate::phui::views::ListItem>,

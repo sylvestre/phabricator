@@ -2454,6 +2454,48 @@ Evidence: `parity/writes/projects-tail-4-alice.json` (15: offsets, new groups wi
 
 Checks: full run on fresh fab65, fab66 (cebu, 2026-12-29): writes 1799 / 59 / 0 (1858 = 1840 + 18), web-writes 3042 / 133 / 0 (3175 = 3165 + 10), verdicts == scenarios, 0 DIFFERENT; page lists on fresh copies: alice 865/1/4, admin 929/5/4, common 65/14/0, realdata 518/31/4, realdata-anonymous 786/12/5 (every DIFFERENT D9115's, unchanged), projects-tail 13/0/0, projects-tail-2 13/0/0, projects-tail-4 8/0/0 (alice and admin each), projects-tail-2-anonymous 26/0/0, projects-tail-4-anonymous 2/1/0; workspace tests 2325 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 556 ok, 0 non-ok.
 
+## Search and saved queries, fifth pass (`wip/search-tail-5`)
+
+From `rust-port` 2b0bc67e22, on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before and after: a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --search-forms`, then `--search-actions`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous,nobody --search-forms`, then `--system`).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--search-forms`, users | 237 of 1,447 | 129 of 1,447 |
+| `--search-forms`, visitors | 150 of 688 | 58 of 688 |
+| `--search-actions`, users | 428 of 9,585 | 162 of 9,585 |
+| `--system`, visitors | 140 of 4,766 | 124 of 4,766 |
+
+| Reason | before | after |
+|---|---|---|
+| edits without effect (subscribing again to files and Herald rules, users) | 266 | 0 |
+| a datasource not ported (not routed: build statuses, build plans, document types; users / visitors) | 85 / 40 | 25 / 10 (build initiators, user log types) |
+| a saved search query (advanced searches of twelve engines; users / visitors) | 56 / 14 | 20 / 4 (Conduit log, webhooks, people logs, settings / webhooks) |
+| a saved feed, flag, notification query (their advanced searches, users) | 12 | 0 |
+| logged out (visitors' Saved Queries pages, advanced searches of dashboards, panels, portals, projects, webhook lists) | 54 | 2 (the fulltext engine's Saved Queries) |
+| searches which might be jumps (`--system`, visitors: `r <name>`) | 20 | 4 (`PHID-USER-none`) |
+
+Ported:
+
+1. **Subscriptions without effect** (`apps/files/src/editor.rs`, `apps/herald/src/editor.rs`): subscribing again to a file or a Herald rule, or unsubscribing from one the viewer doesn't follow, does what PHP's editor does with `setContinueOnNoEffect(true)`: no transaction, the object saved (`dateModified`), a publish task without transactions, PHP's answer (the workflow's JSON, the plain post's redirect). Mutes without effect stay PHP's.
+2. **Advanced searches** (`query/advanced/`, `diffusion::search::empty_advanced`) of applications, Conduit methods, bulk jobs, buildables, builds, build plans, Herald rules, mail, feed, flags, notifications and Spaces: the empty query saved under PHP's key (parameters in the order of the engine's fields), the form alone; `?query=<builtin>` draws the builtin query's form.
+3. **Logged-out visitors**: the Saved Queries pages of the engines whose lists Rust draws for them (`search_page::manage_with`: the builtins PHP gives visitors, no "Edit Queries..."; engines with a global named or pinned query stay PHP's), the advanced searches of dashboards, panels, portals and projects, the webhook lists.
+4. **Typeaheads**: `HarbormasterBuildStatusDatasource` (PHP's spec map, by name), `HarbormasterBuildPlanDatasource` (PHP's inverted `withDatasourceQuery()`: every plan the viewer sees whatever was typed, disabled ones closed), `PhabricatorSearchDocumentTypeDatasource` (the document types of the applications the viewer can use); nginx routes them.
+5. **`r <text>` jumps** (`system/search.rs`): the one repository the viewer sees whose Ferret index matches (its `getURI()`), the repository search otherwise, as `DiffusionDatasourceEngineExtension`; texts PHP's compiler rejects stay PHP's.
+
+Checked, unchanged: a buildable whose revision, diff or commit the viewer can't see is PHP's 404 (users and visitors, on a copy), which Rust already answered; `Lookup::Missing`'s comment says so.
+
+What stays PHP's, and why:
+
+- `HarbormasterBuildInitiatorDatasource` (it needs Herald rules' datasource), `PhabricatorUserLogTypeDatasource`; the advanced searches and Saved Queries pages of the Conduit log (Conduit's application menu), webhooks (Herald's menu), people logs and settings; engines without UI (`differential/diff`, `feed/transactions`, Harbormaster artifacts, logs, steps, targets: Rust's 404s, not routed); the sync log.
+- Users' mutes, subscriptions and custom policies of commits and build plans (their editors aren't ported); mutes without effect.
+- `PHID-USER-none` and other PHID jumps; `s <symbol>` jumps; the typeahead help pages PHP hasn't cached; Conduit documentation pages PHP fails to render for visitors.
+- `almanac.*.search`, `calendar.event.search` (not ported) and `bmoexternalaccount.search` without a list; every other `*.search` method answers in Rust for alice and admin.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope.
+
+Evidence: `parity/web-writes/search-tail-5-alice.json` (5, all same) and `parity/web-writes-public/search-tail-5-anonymous.json` (6, all same), `parity/ajax/search-tail-5-typeaheads.json` (21, same as alice, admin and a visitor), page-compare's `search-tail-5` and `search-tail-5-anonymous`; tests `styles.rs` `advanced_searches_save_phps_empty_queries`, `logged_out_visitors_get_saved_queries_pages_and_advanced_searches`, `list_pages_have_their_saved_queries_pages`, `repository_searches_jump_to_the_one_repository_they_find`, `typeahead.rs` `build_and_document_type_typeaheads`, `web_edit.rs` `files_and_herald_rules_are_subscribed_and_muted_through_their_editors`, each failing on the previous code; nginx routing checks.
+
+Checks: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

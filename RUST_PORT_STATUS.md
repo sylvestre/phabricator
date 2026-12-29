@@ -9960,3 +9960,34 @@ rust/FALLBACK_AUDIT.md ("Projects' tail 4") has the tables.
   `legacy_query.rs` offsets; each fails without its change.
 - **Security review fixes**: new projects check the default view and edit policies of types without a transaction, as `validatePolicyTransaction()` does ("The selected edit policy excludes you…"; L1, low); the picture form's `GET` route has its nginx check and comment; the checkout's builtin directory is a fallback of debug builds only; a test of a current picture the viewer can't see.
 - **Checks**: full run on fresh fab65, fab66 (cebu, 2026-12-29): writes 1799 / 59 / 0 (1858 = 1840 + 18), web-writes 3042 / 133 / 0 (3175 = 3165 + 10), verdicts == scenarios, 0 DIFFERENT; page lists on fresh copies: alice 865/1/4, admin 929/5/4, common 65/14/0, realdata 518/31/4, realdata-anonymous 786/12/5 (every DIFFERENT D9115's, unchanged), projects-tail 13/0/0, projects-tail-2 13/0/0, projects-tail-4 8/0/0 (alice and admin each), projects-tail-2-anonymous 26/0/0, projects-tail-4-anonymous 2/1/0; workspace tests 2325 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 556 ok, 0 non-ok.
+
+## 2026-12-29 (search and saved queries, fifth pass)
+
+Branch `wip/search-tail-5`, from `rust-port` 2b0bc67e22;
+rust/FALLBACK_AUDIT.md has the tables ("Search and saved queries, fifth pass").
+
+- **Ported**: subscriptions without effect on files and Herald rules (PHP's editor goes on without
+  the transaction: the object saved, a publish task without transactions, PHP's answer); the
+  advanced searches (`query/advanced/`, the empty query saved under PHP's key, and the builtin
+  queries' forms) of applications, Conduit methods, bulk jobs, buildables, builds, build plans,
+  Herald rules, mail, feed, flags, notifications and Spaces; for logged-out visitors, the Saved
+  Queries pages of the engines whose lists Rust draws for them, the advanced searches of
+  dashboards, panels, portals and projects, and the webhook lists; the typeaheads
+  `HarbormasterBuildStatusDatasource`, `HarbormasterBuildPlanDatasource` (PHP's inverted
+  datasource query: every visible plan) and `PhabricatorSearchDocumentTypeDatasource` (nginx
+  routes them); `r <text>` jumps of the search box (the one visible repository the Ferret index
+  matches). Checked: buildables whose revision, diff or commit the viewer can't see are PHP's 404,
+  as Rust answered (the `Lookup::Missing` comment fixed).
+- **Census** (fresh copies, same steps): `--search-forms` users 237 → 129 of 1,447, visitors
+  150 → 58 of 688; `--search-actions` users 428 → 162 of 9,585 (edits without effect 266 → 0);
+  `--system` visitors 140 → 124 of 4,766.
+- **Left to PHP**: build initiators' and user log types' typeaheads; the advanced searches and
+  Saved Queries of the Conduit log, webhooks, people logs and settings; mutes without effect;
+  users' mutes, subscriptions and custom policies of commits and build plans; PHID and `s` jumps;
+  `almanac.*.search` and `calendar.event.search`; MFA, passwords, OAuth, tokens,
+  `conduit.connect` by rule.
+- New: `parity/web-writes/search-tail-5-alice.json` (5), `parity/web-writes-public/search-tail-5-anonymous.json`
+  (6), `parity/ajax/search-tail-5-typeaheads.json` (21), page-compare lists `search-tail-5` and
+  `search-tail-5-anonymous`, nginx routes and checks for the three typeaheads.
+- **Checks**: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
+

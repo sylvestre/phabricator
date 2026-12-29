@@ -85,11 +85,16 @@ const STATUS_FUNCTIONS: &str = "DifferentialRevisionStatusFunctionDatasource";
 const REPOSITORY_FUNCTIONS: &str = "DiffusionRepositoryFunctionDatasource";
 const TAGGED_REPOSITORIES: &str = "DiffusionTaggedRepositoriesFunctionDatasource";
 const REFS: &str = "DiffusionRefDatasource";
+const BUILD_STATUSES: &str = "HarbormasterBuildStatusDatasource";
+const BUILD_PLANS: &str = "HarbormasterBuildPlanDatasource";
+const DOCUMENT_TYPES: &str = "PhabricatorSearchDocumentTypeDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
-const APPLICATIONS: [&str; 5] = [
+const APPLICATIONS: [&str; 7] = [
+    "PhabricatorSearchApplication",
     "PhabricatorPeopleApplication",
+    "PhabricatorHarbormasterApplication",
     "PhabricatorProjectApplication",
     "PhabricatorDifferentialApplication",
     "PhabricatorMetaMTAApplication",
@@ -277,6 +282,14 @@ enum Source {
     /// `DifferentialRevisionStatusDatasource`: every revision status
     /// (`DifferentialRevisionStatus::getAll()`), by display name.
     Statuses,
+    /// `HarbormasterBuildStatusDatasource`: every build status
+    /// (`HarbormasterBuildStatus::getBuildStatusMap()`), by name.
+    BuildStatuses,
+    /// `HarbormasterBuildPlanDatasource`: the build plans the viewer sees.
+    BuildPlans,
+    /// `PhabricatorSearchDocumentTypeDatasource`: the fulltext indexable
+    /// types of installed applications the viewer sees.
+    DocumentTypes,
     /// `PhabricatorEmojiDatasource`: the emoji of `resources/emoji/manifest.json`
     /// (copied as `catalog/emoji.json`), for remarkup's autocomplete.
     Emoji,
@@ -305,6 +318,8 @@ impl Source {
             }
             Self::Applications => Some("PhabricatorApplicationsApplication"),
             Self::Statuses => Some("PhabricatorDifferentialApplication"),
+            Self::BuildStatuses | Self::BuildPlans => Some("PhabricatorHarbormasterApplication"),
+            Self::DocumentTypes => Some("PhabricatorSearchApplication"),
             Self::Monogram | Self::Emoji => None,
             Self::Function(function) => Some(function.application()),
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
@@ -564,6 +579,9 @@ impl Source {
             REPOSITORY_FUNCTIONS => Self::repository_functions(),
             TAGGED_REPOSITORIES => Self::tagged_repositories(),
             REFS => return Self::refs(parameters),
+            BUILD_STATUSES => Self::BuildStatuses,
+            BUILD_PLANS => Self::BuildPlans,
+            DOCUMENT_TYPES => Self::DocumentTypes,
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {
                 transform: Transform::None,
@@ -783,6 +801,12 @@ impl<S: WebState> Run<'_, S> {
                 Source::Function(function) => Ok(self.function(*function)),
                 Source::Emoji => Ok(self.filter_against_tokens(emoji())),
                 Source::Statuses => Ok(self.filter_against_tokens(statuses())),
+                Source::BuildStatuses => Ok(self.filter_against_tokens(build_statuses())),
+                Source::BuildPlans => self.build_plans(limit).await,
+                Source::DocumentTypes => {
+                    let types = self.document_types().await?;
+                    Ok(self.filter_against_tokens(types))
+                }
                 Source::Projects {
                     for_policy,
                     for_autocomplete,
@@ -1220,6 +1244,149 @@ impl<S: WebState> Run<'_, S> {
             }
         }
         Ok(items)
+    }
+
+    /// `HarbormasterBuildPlanDatasource::loadResults()`: the plans the
+    /// viewer sees, by name (`setOrder('name')`: name ascending, then
+    /// newest first), `limit` of them, "Disabled" closed. PHP's
+    /// `withDatasourceQuery()` inverts its test: it constrains the names
+    /// with `LIKE '%'` when nothing was typed, nothing otherwise, so every
+    /// plan is listed whatever was typed (the results aren't filtered
+    /// against the tokens).
+    async fn build_plans(&self, limit: usize) -> Result<Vec<Item>, PageError> {
+        let state = self.state;
+        let database = state.database();
+        let condition = if self.raw.as_deref().is_none_or(str::is_empty) {
+            "WHERE name LIKE '%'"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT phid FROM {} {condition} ORDER BY name ASC, id DESC",
+            database.table("harbormaster", "harbormaster_buildplan"),
+        );
+        let phids: Vec<Phid> = phab_db::sqlx::query(&sql)
+            .fetch_all(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?
+            .iter()
+            .map(|row| phab_db::rows::text(row, "phid").map(Phid::new))
+            .collect::<Result<_, _>>()?;
+        let scope = crate::harbormaster::Scope::new(state, self.viewer);
+        let visible = phab_app_harbormaster::web::plans_by_phid(&scope.request(), &phids)
+            .await
+            .map_err(crate::harbormaster::method_error)?;
+        let mut items = Vec::new();
+        for phid in &phids {
+            if items.len() >= limit {
+                break;
+            }
+            let Some(plan) = visible.get(phid) else {
+                continue;
+            };
+            let item = Item {
+                name: plan.name.clone(),
+                phid: phid.as_str().to_owned(),
+                closed: (plan.status == "disabled").then_some("Disabled"),
+                default_icon: Some("fa-cubes"),
+                ..Item::default()
+            };
+            check_case(&item.name)?;
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// `PhabricatorSearchDocumentTypeDatasource::buildResults()`: the PHID
+    /// types of the classes implementing `PhabricatorFulltextInterface`
+    /// (`getIndexableDocumentTypes()`) whose application is installed and
+    /// visible to the viewer (`getAllInstalledTypes()`), by name
+    /// (`asort()`), with the type's icon and its application's name.
+    async fn document_types(&self) -> Result<Vec<Item>, PageError> {
+        // `getTypeName()`, PHID type, `getTypeIcon()`, application class
+        // and name; sorted by type name.
+        const TYPES: [(&str, &str, &str, &str, &str); 9] = [
+            (
+                "Dashboard",
+                "DSHB",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Differential Revision",
+                "DREV",
+                "fa-cog",
+                "PhabricatorDifferentialApplication",
+                "Differential",
+            ),
+            (
+                "Diffusion Commit",
+                "CMIT",
+                "fa-code",
+                "PhabricatorDiffusionApplication",
+                "Diffusion",
+            ),
+            (
+                "Event",
+                "CEVT",
+                "fa-calendar",
+                "PhabricatorCalendarApplication",
+                "Calendar",
+            ),
+            (
+                "Panel",
+                "DSHP",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Portal",
+                "PRTL",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Project",
+                "PROJ",
+                "fa-briefcase bluegrey",
+                "PhabricatorProjectApplication",
+                "Projects",
+            ),
+            (
+                "Repository",
+                "REPO",
+                "fa-code",
+                "PhabricatorDiffusionApplication",
+                "Diffusion",
+            ),
+            (
+                "User",
+                "USER",
+                "fa-user bluegrey",
+                "PhabricatorPeopleApplication",
+                "People",
+            ),
+        ];
+        let classes: Vec<&str> = TYPES.iter().map(|(_, _, _, class, _)| *class).collect();
+        let visible = self
+            .viewer
+            .can_see_applications(self.state, &classes)
+            .await?;
+        Ok(TYPES
+            .iter()
+            .zip(visible)
+            .filter(|(_, visible)| *visible)
+            .map(|((name, phid_type, icon, _, application), _)| Item {
+                name: (*name).to_owned(),
+                phid: (*phid_type).to_owned(),
+                icon: Some(json!(icon)),
+                attributes: Some(vec![application]),
+                ..Item::default()
+            })
+            .collect())
     }
 
     /// `PhabricatorApplicationDatasource::loadResults()`: the applications
@@ -1942,6 +2109,40 @@ fn statuses() -> Vec<Item> {
         phid: key.to_owned(),
         icon: Some(json!(icon)),
         ..Item::default()
+    })
+    .collect()
+}
+
+/// `HarbormasterBuildStatusDatasource::buildResults()`: every status of
+/// `getBuildStatusSpecMap()`, in its order, with its icon and color, and
+/// the attribute "Status".
+fn build_statuses() -> Vec<Item> {
+    [
+        "inactive",
+        "pending",
+        "building",
+        "passed",
+        "failed",
+        "aborted",
+        "error",
+        "paused",
+        "deadlocked",
+        "x-pausing",
+        "x-resuming",
+        "x-restarting",
+        "x-aborting",
+    ]
+    .into_iter()
+    .map(|key| {
+        let status = crate::harbormaster::status::build(key);
+        Item {
+            name: status.name,
+            phid: key.to_owned(),
+            icon: Some(json!(status.icon)),
+            color: Some(status.color.to_owned()),
+            attributes: Some(vec!["Status"]),
+            ..Item::default()
+        }
     })
     .collect()
 }

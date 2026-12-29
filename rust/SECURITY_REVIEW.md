@@ -2134,3 +2134,32 @@ Relecture en lecture seule de `git diff 1a0c5f19ae 62c7c3d4b3` par un agent dist
 - **N4** : test ajouté pour une image courante que le lecteur ne peut pas voir (repli vers PHP).
 
 Points vérifiés sans problème : contrôles de vue et d'édition avant le formulaire d'image, `visible_file()` pour l'image courante, échappement, `offset` compté après le filtre de politiques (pas d'oracle), requête avancée des visiteurs (seule la requête vide est enregistrée), noms des politiques Administrators et No One.
+
+## Ajouts du 29 décembre, recherche et requêtes enregistrées, cinquième passe (`wip/search-tail-5`)
+
+Fichiers : `rust/crates/apps/files/src/editor.rs` et `rust/crates/apps/herald/src/editor.rs` (abonnements sans effet), `rust/crates/phab-web/src/search_page.rs` (pages « Saved Queries » des visiteurs), `rust/crates/phab-web/src/diffusion/search.rs` et les pages de liste de douze moteurs (recherches avancées), `rust/crates/phab-web/src/datasource.rs` (trois sources de saisie semi-automatique), `rust/crates/phab-web/src/system/search.rs` (saut `r <texte>`), `rust/crates/phab-web/src/herald/webhooks.rs`, `rust/crates/apps/harbormaster/src/web.rs` (commentaire), `rust/nginx/rust-web.conf`.
+
+- **Abonnements sans effet (fichiers, règles Herald)** : comme l'éditeur de PHP (`setContinueOnNoEffect(true)`), aucune transaction, l'objet enregistré (`dateModified`) et une tâche de publication sans transaction ; la vérification CSRF de PHP passe avant toute écriture, et la visibilité de l'objet est vérifiée comme pour un abonnement avec effet. Rien d'autre n'est écrit (scénarios `search-tail-5-alice.json` comparés ligne à ligne). Les sourdines sans effet restent à PHP.
+- **Recherches avancées** : la requête vide enregistrée sous la clé de PHP (écriture d'un `GET`, comme PHP), le formulaire seul, sans résultat ; une clé d'un autre utilisateur ou d'un autre moteur n'est pas lue ici (les requêtes nommées et les autres paramètres repartent chez PHP). Les jetons des formulaires des requêtes intégrées (« Inbox », « Outbox », « Authored ») ne nomment que le lecteur lui-même.
+- **Visiteurs** : les pages « Saved Queries » ne listent que les requêtes intégrées que PHP donne aux visiteurs (pas celles des utilisateurs connectés, pas « Edit Queries... ») ; dès qu'une requête globale du moteur est nommée ou épinglée, la page repart chez PHP (pas de lecture de requêtes d'autres utilisateurs). Les moteurs dont Rust ne dessine pas la liste pour les visiteurs repartent chez PHP. Les listes de webhooks des visiteurs passent par la politique de Herald et la visibilité de chaque webhook, comme pour les utilisateurs.
+- **Saisie semi-automatique** : les plans de build passent par la visibilité des plans (`plans_by_phid`, politiques et application) ; PHP liste tous les plans visibles quel que soit le texte (son test inversé de `withDatasourceQuery()`), Rust fait de même, sans rien de plus. Les types de documents sont filtrés par les applications que le lecteur peut utiliser. Les états de build sont une liste fixe.
+- **Saut `r <texte>`** : la recherche Ferret des dépôts que le lecteur voit (`diffusion.repository.search`, ses politiques, l'application Diffusion) ; un dépôt caché donne la même recherche qu'un dépôt absent, comme PHP : pas d'oracle d'existence. Un texte que le compilateur de PHP refuse repart chez PHP.
+- **Buildables dont la révision, le diff ou le commit est caché** (note de la relecture précédente) : vérifié sur une copie, PHP répond 404 aux utilisateurs comme aux visiteurs (`willFilterPage()` écarte le buildable sans lever d'exception) ; Rust répondait déjà 404. Aucun changement de comportement, le commentaire de `Lookup::Missing` le dit désormais.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
+
+Pas de question ouverte.
+
+### Relecture indépendante de `wip/search-tail-5` (2026-12-29)
+
+Relecture en lecture seule de `git diff 2b0bc67e22 3276085b83` par un agent distinct de celui qui a écrit la branche. **Aucun problème (ni élevé, ni moyen, ni faible).** Points vérifiés :
+
+- **Abonnements sans effet** (fichiers, règles Herald) : utilisateurs seulement, application Subscriptions, jeton CSRF, puis chargement ; les objets cachés, absents, supprimés, les règles d'objet et les applications inaccessibles restent à PHP avant toute écriture (pas d'oracle) ; seule la vue est exigée, comme `PhabricatorSubscriptionsEditController` ; l'écriture est celle de PHP (`dateModified`, tâche de publication sans transaction).
+- **Recherches avancées des douze moteurs** : contrôle de l'application avant l'enregistrement de la requête vide (sans utilisateur, comme le `saveQuery()` de PHP) ; courrier et notifications réservés aux utilisateurs, formulaires sans résultats ni données d'un autre utilisateur ; `?query=<builtin>` refuse les requêtes que PHP ne donne pas aux visiteurs.
+- **Visiteurs** : `PublicViewer` renvoie à PHP quand `policy.allow-public` est désactivé ; pages Saved Queries limitées aux moteurs dessinés par Rust, repli dès qu'une requête globale est nommée ou épinglée ; listes de webhooks filtrées par la politique de chacun.
+- **Typeaheads** : plans filtrés par leur politique effective (test avec un plan `no-one`) ; types de documents filtrés par application ; expressions nginx exactes.
+- **Sauts `r <texte>`** : `diffusion.repository.search` avec le lecteur, dépôts cachés jamais comptés ; pas de redirection ouverte.
+
+Notes : (1) commentaire périmé dans `object_subscriptions.rs` (les abonnements sans effet sont désormais à Rust) ; (2) `datasource.rs` `build_plans()` lit tous les plans sans LIMIT à chaque frappe (coût seulement) ; (3) pas de test d'une recherche avancée d'une application inaccessible (la sécurité repose sur l'ordre `check_saved()` puis `save()`). À reprendre dans une passe suivante.
+
+Fusion : `wip/projects-tail-4` et `wip/search-tail-5` portaient tous deux la recherche avancée de projets des visiteurs ; la fusion garde la version plus stricte de `wip/search-tail-5` (requête vide seulement ; toute autre requête d'un visiteur va à PHP), et le test de `wip/projects-tail-4` attend ce repli.

@@ -1,0 +1,50 @@
+[
+ {
+  "name": "visitor: search tail 5: the advanced search of dashboards (its empty query saved)",
+  "path": "/dashboard/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 5: the advanced search of panels (its empty query saved)",
+  "path": "/dashboard/panel/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 5: the advanced search of portals (its empty query saved)",
+  "path": "/portal/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 5: the advanced search of projects (its empty query saved)",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 5: the advanced search of bulk jobs (its empty query saved)",
+  "path": "/daemon/bulk/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 5: the advanced search of spaces (its empty query saved)",
+  "path": "/spaces/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail5visitor",
+  "csrf_page": "/D9113"
+ }
+]

@@ -276,6 +276,29 @@ pub(crate) async fn render<S: WebState>(
         return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
             .await;
     }
+    if key == Some("advanced") {
+        // The builtin query has no parameter: its form is the empty
+        // query's.
+        let controls = controls(state)?;
+        let form = controls.clone();
+        let builtin_controls = move |_: &str| form.clone();
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "colors": [], "group": null, "objectFilter": null,
+                })),
+                controls: controls.clone(),
+                builtin_controls: Some(&builtin_controls),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     let flags = load_flags(state, viewer).await?;
     if flags.len() > PAGE_SIZE {

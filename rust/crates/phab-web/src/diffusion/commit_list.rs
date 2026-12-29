@@ -1180,8 +1180,10 @@ pub(crate) async fn phabricator<S: WebState>(
     // parameters are PHP's; so is the advanced search, but without a query
     // to edit: PHP saves its empty query for them as for users.
     let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    // The "Saved Queries" page is theirs too ([`search_page::manage()`]).
     if viewer.is_anonymous()
         && !plain_advanced
+        && key != Some("edit")
         && ((key.is_none() && search_page::has_query_data(query))
             || key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()))
     {

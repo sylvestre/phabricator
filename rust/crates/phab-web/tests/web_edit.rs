@@ -1142,6 +1142,18 @@ async fn insert_rules(test_db: &TestDatabase) {
         .await;
 }
 
+/// The worker tasks' data, in order.
+async fn task_data(test_db: &TestDatabase) -> Vec<serde_json::Value> {
+    lines(
+        test_db,
+        "SELECT data AS line FROM `{ns}_worker`.worker_taskdata ORDER BY id",
+    )
+    .await
+    .iter()
+    .map(|data| serde_json::from_str::<serde_json::Value>(data).unwrap())
+    .collect()
+}
+
 /// The worker tasks' publish states, in order.
 async fn publish_states(test_db: &TestDatabase) -> Vec<serde_json::Value> {
     lines(
@@ -1155,6 +1167,10 @@ async fn publish_states(test_db: &TestDatabase) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the subscriptions and mutes of files and rules share their fixtures"
+)]
 async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors() {
     let Some(test_db) = setup().await else {
         return;
@@ -1205,9 +1221,32 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
         ]
     );
     assert_eq!(publish_states(&test_db).await[1]["mailCCPHIDs"], json!([]));
-    // Unsubscribing again has no effect: PHP's.
+    // Unsubscribing again has no effect: the editor continues on no effect,
+    // saves the file (its `dateModified`) and queues a publish task of no
+    // transaction, as PHP does.
+    test_db
+        .execute("UPDATE `{ns}_file`.file SET dateModified = 1 WHERE id = 1")
+        .await;
     let response = post(&test_db, "/subscriptions/delete/PHID-FILE-1/", DAVE, &form).await;
-    assert_eq!(fallback_reason(&response), "edits without effect");
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/F1"
+    );
+    assert_eq!(lines(&test_db, file_transactions).await.len(), 2);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT(dateModified > 1) AS line FROM `{ns}_file`.file WHERE id = 1"
+        )
+        .await,
+        ["1"]
+    );
+    let data = task_data(&test_db).await;
+    assert_eq!(data.len(), 3);
+    assert_eq!(data[2]["objectPHID"], json!("PHID-FILE-1"));
+    assert_eq!(data[2]["xactionPHIDs"], json!([]));
+    assert_eq!(data[2]["state"]["mailCCPHIDs"], json!([]));
     // Muting a file: PHP's file editor throws, which the modern style
     // leaves to PHP (`tests/styles.rs` draws it in PHP's).
     let response = post(&test_db, "/subscriptions/mute/PHID-FILE-1/", DAVE, &form).await;
@@ -1247,13 +1286,37 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
         vec!["PHID-HRUL-1 68 PHID-USER-dave"]
     );
     assert_eq!(
-        publish_states(&test_db).await[2]["mailMutedPHIDs"],
+        publish_states(&test_db).await[3]["mailMutedPHIDs"],
         json!(["PHID-USER-dave"])
     );
     // And subscribes to it; his own personal rule H2 subscribes him
     // automatically.
     let response = post(&test_db, "/subscriptions/add/PHID-HRUL-1/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::FOUND);
+    // Subscribing again has no effect: the rule is saved, with a publish
+    // task of no transaction, as PHP does.
+    let rule_transactions =
+        "SELECT transactionType AS line FROM `{ns}_herald`.herald_ruletransaction";
+    let before = lines(&test_db, rule_transactions).await.len();
+    test_db
+        .execute("UPDATE `{ns}_herald`.herald_rule SET dateModified = 1 WHERE id = 1")
+        .await;
+    let response = post(&test_db, "/subscriptions/add/PHID-HRUL-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(&test_db, rule_transactions).await.len(), before);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT(dateModified > 1) AS line FROM `{ns}_herald`.herald_rule WHERE id = 1"
+        )
+        .await,
+        ["1"]
+    );
+    let data = task_data(&test_db).await;
+    let last = data.last().unwrap();
+    assert_eq!(last["objectPHID"], json!("PHID-HRUL-1"));
+    assert_eq!(last["xactionPHIDs"], json!([]));
+    assert_eq!(last["state"]["mailCCPHIDs"], json!(["PHID-USER-dave"]));
     let response = post(&test_db, "/subscriptions/add/PHID-HRUL-2/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = text(response).await;

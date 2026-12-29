@@ -247,7 +247,7 @@ async fn load_mails<S: WebState>(
 }
 
 /// `buildSearchForm()` of a builtin query: the viewer as the recipient
-/// (Inbox) or the actor (Outbox).
+/// (Inbox) or the actor (Outbox); `""`, the empty query, has neither.
 fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
     let token = || Token {
         key: viewer.user.phid.as_str().to_owned(),
@@ -263,10 +263,11 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
         placeholder: "Type a username or function...".to_owned(),
         tokens,
     };
-    let (actors, recipients) = if key == "outbox" {
-        (vec![token()], Vec::new())
-    } else {
-        (Vec::new(), vec![token()])
+    let (actors, recipients) = match key {
+        "outbox" => (vec![token()], Vec::new()),
+        "inbox" => (Vec::new(), vec![token()]),
+        // The empty query.
+        _ => (Vec::new(), Vec::new()),
     };
     vec![
         users("Actors", "actorPHIDs", actors),
@@ -275,6 +276,33 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
             value: "Search".to_owned(),
         },
     ]
+}
+
+/// `/mail/query/advanced/[?query=<builtin>]`: the empty query's form, or
+/// a builtin query's ([`crate::diffusion::search::empty_advanced()`]).
+async fn advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    crate::diffusion::search::empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        &ENGINE,
+        crate::diffusion::search::Advanced {
+            empty: crate::diffusion::search::parameters(serde_json::json!({
+                "actorPHIDs": [], "recipientPHIDs": [], "ids": [], "phids": [],
+            })),
+            controls: controls(viewer, ""),
+            builtin_controls: Some(&|key| controls(viewer, key)),
+            crumb_actions: Vec::new(),
+            navigation: Vec::new(),
+        },
+    )
+    .await
 }
 
 /// `/mail/` (`key` is `None`) or `/mail/query/<key>/` in the Phabricator
@@ -290,6 +318,9 @@ pub(crate) async fn render_list<S: WebState>(
     if key == Some("edit") {
         return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
             .await;
+    }
+    if key == Some("advanced") {
+        return advanced(state, viewer, headers, path, query).await;
     }
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));

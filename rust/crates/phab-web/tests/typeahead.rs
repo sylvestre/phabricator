@@ -67,6 +67,7 @@ async fn setup() -> Option<TestDatabase> {
         "file",
         "calendar",
         "repository",
+        "harbormaster",
     ])
     .await?;
     let briefcase =
@@ -1086,6 +1087,103 @@ async fn browse() {
     assert!(
         text.contains("Function \u{b7} Select project members."),
         "{text}"
+    );
+    test_db.drop_databases().await;
+}
+
+/// `wip/search-tail-5`: Harbormaster's build statuses and build plans and
+/// the fulltext search's document types.
+#[tokio::test]
+async fn build_and_document_type_typeaheads() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Every status of `getBuildStatusSpecMap()`, with its icon and color,
+    // sorted by name as the composite sorts its results.
+    let statuses = payload(&test_db, "HarbormasterBuildStatusDatasource", "__ajax__=1").await;
+    assert_eq!(
+        phids(&statuses),
+        [
+            "aborted",
+            "x-aborting",
+            "building",
+            "deadlocked",
+            "failed",
+            "inactive",
+            "passed",
+            "paused",
+            "x-pausing",
+            "pending",
+            "x-restarting",
+            "x-resuming",
+            "error"
+        ]
+    );
+    assert!(
+        statuses.starts_with(
+            r#"[["Aborted",null,"aborted",null,null,null,null,null,"fa-minus-circle",null,null,"red",null,null,null,"content"]"#
+        ),
+        "{statuses}"
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "HarbormasterBuildStatusDatasource",
+                "q=un&raw=un&__ajax__=1"
+            )
+            .await
+        ),
+        ["error"]
+    );
+    // The document types of installed applications, by name.
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorSearchDocumentTypeDatasource",
+                "q=di&raw=di&__ajax__=1"
+            )
+            .await
+        ),
+        ["DREV", "CMIT"]
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorSearchDocumentTypeDatasource",
+                "q=us&raw=us&__ajax__=1"
+            )
+            .await
+        ),
+        ["USER"]
+    );
+    // The plans Alice sees, by name; disabled ones closed. PHP's inverted
+    // `withDatasourceQuery()` lists them all whatever was typed.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES \
+             (1, 'PHID-HMCP-zeta', 'Zeta', 'active', 1, 1, NULL, 'users', 'users', '{}'), \
+             (2, 'PHID-HMCP-alpha', 'alpha build', 'disabled', 1, 1, NULL, 'users', 'users', '{}'), \
+             (3, 'PHID-HMCP-hidden', 'Hidden', 'active', 1, 1, NULL, 'no-one', 'no-one', '{}')",
+        )
+        .await;
+    let plans = payload(&test_db, "HarbormasterBuildPlanDatasource", "__ajax__=1").await;
+    assert_eq!(phids(&plans), ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]);
+    assert!(plans.contains(r#""Disabled""#), "{plans}");
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "HarbormasterBuildPlanDatasource",
+                "q=zz&raw=zz&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]
     );
     test_db.drop_databases().await;
 }

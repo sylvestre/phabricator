@@ -104,6 +104,29 @@ pub(crate) async fn render<S: WebState>(
         return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
             .await;
     }
+    if key == Some("advanced") {
+        // The date controls follow the viewer's settings.
+        let frame = search_page::Frame::load(state, viewer, headers).await?;
+        let chrome = frame.chrome;
+        let chrome = &chrome;
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "userPHIDs": [], "projectPHIDs": [], "rangeStart": null,
+                    "rangeEnd": null, "viewerProjects": [], "ids": [], "phids": [],
+                })),
+                controls: controls(chrome, ""),
+                builtin_controls: Some(&|key| controls(chrome, key)),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     if key.is_none() && search_page::has_query_data(query) {
         // PHP builds and saves a query from the parameters, then shows
         // it; what Rust leaves to PHP is checked before writing.

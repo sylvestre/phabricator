@@ -137,6 +137,25 @@ pub(crate) async fn buildables<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &BUILDABLES,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "objectPHIDs": [], "containerPHIDs": [], "statuses": [], "manual": null,
+                    "ids": [], "phids": [], "order": null,
+                })),
+                controls: buildable_controls(),
+                builtin_controls: Some(&|_| buildable_controls()),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = BUILDABLES.check(state, viewer, key, None).await?;
@@ -563,6 +582,25 @@ pub(crate) async fn builds<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &BUILDS,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "plans": [], "buildables": [], "statuses": [], "initiators": [],
+                    "ids": [], "phids": [], "order": null,
+                })),
+                controls: build_controls(viewer, ""),
+                builtin_controls: Some(&|key| build_controls(viewer, key)),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = BUILDS.check(state, viewer, key, None).await?;
@@ -713,20 +751,42 @@ pub(crate) async fn plans<S: WebState>(
     path: &str,
     (key, query): (Option<&str>, Option<&str>),
 ) -> Result<Response, PageError> {
+    if key == Some("advanced") {
+        // `projectPHIDs` comes from `PhabricatorProjectsSearchEngineExtension`,
+        // enabled only while Projects is installed.
+        if !phab_policy::ApplicationPolicies::from_config(state.config())
+            .is_installed("PhabricatorProjectApplication")
+        {
+            return Err(PageError::Fallback(
+                "the advanced search of an install without Projects",
+            ));
+        }
+        viewer
+            .require_application(state, PLANS.application.class)
+            .await?;
+        let create = plan_create_action(state, viewer).await?;
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &PLANS,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "match": "", "status": [], "ids": [], "phids": [],
+                    "subscriberPHIDs": [], "projectPHIDs": [], "order": null,
+                })),
+                controls: plan_controls(""),
+                builtin_controls: Some(&plan_controls),
+                crumb_actions: vec![create],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
     let (key, title) = PLANS.check(state, viewer, key, None).await?;
-    // `addActionToCrumbs()`: viewers who may create plans get the edit
-    // engine's forms.
-    let create = search_page::CreateForm {
-        engine: "harbormaster.buildplan",
-        application: super::APPLICATION,
-        capability: ("harbormaster.plans", "admin"),
-        name: "Create Build Plan",
-        edit_uri: "/harbormaster/plan/edit/",
-    }
-    .crumb_action(state, viewer)
-    .await?;
+    let create = plan_create_action(state, viewer).await?;
     let errors = search_page::invalid_cursor(
         state,
         cursor,
@@ -773,6 +833,23 @@ pub(crate) async fn plans<S: WebState>(
         query,
         errors,
     )
+}
+
+/// `addActionToCrumbs()`: viewers who may create plans get the edit
+/// engine's forms.
+async fn plan_create_action<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<crate::phui::views::CrumbAction, PageError> {
+    search_page::CreateForm {
+        engine: "harbormaster.buildplan",
+        application: super::APPLICATION,
+        capability: ("harbormaster.plans", "admin"),
+        name: "Create Build Plan",
+        edit_uri: "/harbormaster/plan/edit/",
+    }
+    .crumb_action(state, viewer)
+    .await
 }
 
 /// `buildSearchForm()` of a builtin plan query: "Active Plans" checks

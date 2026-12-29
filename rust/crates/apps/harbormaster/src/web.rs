@@ -65,8 +65,14 @@ pub fn effective_plan_view_policy(request: &ApiRequest<'_>, plan: &Plan) -> Stri
 /// An object the viewer looked up by ID.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup<T> {
-    /// There is no such row, or the viewer can't see what it belongs to
-    /// (`willFilterPage()` drops it, and PHP answers 404).
+    /// There is no such row, or the viewer can't see what it belongs to:
+    /// `HarbormasterBuildableQuery::willFilterPage()` loads the buildable's
+    /// revision, diff or commit with `setParentQuery()` and drops the
+    /// buildable when the viewer can't see it, without raising that
+    /// object's policy exception; `executeOne()` returns null and PHP
+    /// answers 404, to users and to logged-out visitors alike (checked on
+    /// a copy of the install: `B{id}` and its builds, for a revision the
+    /// viewer can't see).
     Missing,
     /// The row exists, and the policy filter rejects it (a policy
     /// exception).
