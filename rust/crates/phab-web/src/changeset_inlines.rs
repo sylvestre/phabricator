@@ -186,6 +186,71 @@ pub(crate) struct InlineContext {
     pub(crate) tail_first: usize,
 }
 
+/// A context read from PHP's cache (`loadInlineCommentContext()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CachedContext {
+    /// No entry PHP reads: computed instead. `unserialize()` failures
+    /// (but of a serialized `false`) are misses
+    /// (`PhabricatorKeyValueSerializingCacheProxy::getKeys()`).
+    Miss,
+    /// The context of the entry (`newFromCacheData()`).
+    Context(InlineContext),
+}
+
+/// The context of a cache entry of `PhabricatorMutableStructureCache`,
+/// as `newCacheDataMap()` wrote it: its filename, then its head, body and
+/// tail lines keyed by their offsets in the file (`array_slice()` keeps
+/// them), which the editor shows plus one. Entries PHP's typed setters
+/// would refuse (a `TypeError`), lines which aren't consecutive or aren't
+/// UTF-8 are PHP's.
+pub(crate) fn context_from_cache(data: &[u8]) -> Result<CachedContext, PageError> {
+    use phab_db::phpser::{Key, Value as Php};
+    let unusual = || unsupported("unusual cached inline contexts");
+    let value = match phab_db::phpser::unserialize(data) {
+        Ok(value) => value,
+        Err(_) => return Ok(CachedContext::Miss),
+    };
+    if !matches!(value, Php::Array(_)) {
+        return Err(unusual());
+    }
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).map_err(|_| unusual());
+    let filename = match value.get(&Key::from("filename")) {
+        Some(Php::Str(bytes)) => text(bytes)?,
+        _ => return Err(unusual()),
+    };
+    let lines = |name: &str| -> Result<(Vec<String>, usize), PageError> {
+        let Some(Php::Array(entries)) = value.get(&Key::from(name)) else {
+            return Err(unusual());
+        };
+        let mut lines = Vec::with_capacity(entries.len());
+        let mut first = 0;
+        for (index, (key, line)) in entries.iter().enumerate() {
+            let (Key::Int(offset), Php::Str(bytes)) = (key, line) else {
+                return Err(unusual());
+            };
+            let offset = usize::try_from(*offset).map_err(|_| unusual())?;
+            if index == 0 {
+                first = offset;
+            } else if offset != first + index {
+                return Err(unusual());
+            }
+            lines.push(text(bytes)?);
+        }
+        Ok((lines, first + 1))
+    };
+    let (head, head_first) = lines("headLines")?;
+    let (body, _) = lines("bodyLines")?;
+    let (tail, tail_first) = lines("tailLines")?;
+    Ok(CachedContext::Context(InlineContext {
+        filename,
+        head,
+        body,
+        tail,
+        head_first,
+        tail_first,
+    }))
+}
+
 /// `simplifyContext()`: the lines up to the first one which says
 /// something (more than 3 characters, trimmed), counting from the comment.
 fn simplify_context(lines: &[String], is_head: bool) -> Vec<String> {
