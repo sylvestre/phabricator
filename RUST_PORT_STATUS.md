@@ -9926,4 +9926,4 @@ rust/FALLBACK_AUDIT.md ("Projects' tail 4") has the tables.
   `projects_of_administrators_render_in_the_phabricator_style`, the visitors' advanced search),
   `project_picture` unit tests, `apps/project` `creates_projects_with_policies_like_php` and
   `legacy_query.rs` offsets; each fails without its change.
-- **Checks**: CHECKS-PENDING
+- **Checks**: full run on fresh fab65, fab66 (cebu, 2026-12-29): writes 1799 / 59 / 0 (1858 = 1840 + 18), web-writes 3042 / 133 / 0 (3175 = 3165 + 10), verdicts == scenarios, 0 DIFFERENT; page lists on fresh copies: alice 865/1/4, admin 929/5/4, common 65/14/0, realdata 518/31/4, realdata-anonymous 786/12/5 (every DIFFERENT D9115's, unchanged), projects-tail 13/0/0, projects-tail-2 13/0/0, projects-tail-4 8/0/0 (alice and admin each), projects-tail-2-anonymous 26/0/0, projects-tail-4-anonymous 2/1/0; workspace tests 2325 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 556 ok, 0 non-ok.
