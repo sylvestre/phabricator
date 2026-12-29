@@ -10015,4 +10015,11 @@ rust/FALLBACK_AUDIT.md ("Herald's tail 4") has the tables.
   4 / 0 / 0), `parity/web-writes-public/herald-tail-4-anonymous.json` (3 / 1 / 0), page-compare
   lists `herald-tail-4` (53 / 0 / 0 admin, 52 / 1 alice) and `herald-tail-4-anonymous`
   (52 / 1 / 0); no new nginx route.
-- **Checks**: FINAL_CHECKS
+- **Checks**: workspace tests 2339 passed / 0 failed (one full run, MySQL); `cargo +nightly fmt
+  --check` and clippy `-D warnings` clean; nginx routing 565 ok / 0 non-ok. Full `parity-all.sh`
+  on fresh fab70/fab71: writes 1799 / 59 / 0 (1858), web-writes 3075 / 132 / 0 (3207 = 3192 + 15),
+  verdicts == scenarios. page-compare on fresh copies: alice 865 / 1 / 4, admin 929 / 5 / 4,
+  common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4, herald-tail-3 33 / 0 / 0,
+  search-tail-5 50 / 0 / 0; public copy realdata-anonymous 786 / 12 / 5, search-tail-5-anonymous
+  39 / 0 / 0; after `seed-herald-tail-4.py` herald-tail-4 alice 52 / 1 / 0, admin 53 / 0 / 0,
+  herald-tail-4-anonymous 52 / 1 / 0 (same / PHP's / DIFFERENT; every DIFFERENT is D9115's).
