@@ -14210,8 +14210,120 @@ async fn list_pages_have_their_saved_queries_pages() {
                dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
         )
         .await;
-    let response = get_logged_out(&test_db, "/project/query/edit/", None).await;
+    // A logged-out visitor of a public install: the builtin queries PHP
+    // gives them, without "Edit Queries..." in the navigation.
+    let page = ok_text(get_logged_out(&test_db, "/project/query/edit/", None).await).await;
+    assert!(page.contains("Global Saved Queries"), "{page}");
+    assert!(page.contains(r#"href="/project/query/all/""#), "{page}");
+    assert!(!page.contains("Edit Queries..."), "{page}");
+    assert!(!page.contains("/project/query/joined/"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// `wip/search-tail-5`: the advanced searches of twelve engines save
+/// PHP's empty query (the key PHP gives it on the copies) and draw its
+/// form, or a builtin query's (`?query=<builtin>`), without results.
+#[tokio::test]
+async fn advanced_searches_save_phps_empty_queries() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for (path, engine, key, field) in [
+        ("/applications/query/advanced/", "PhabricatorAppSearchEngine", "tO5dGL2cP3.T", "name=\"launchable\""),
+        ("/conduit/query/advanced/", "PhabricatorConduitSearchEngine", "Is21EXsHiLuB", "name=\"isStable\""),
+        ("/daemon/bulk/query/advanced/", "PhabricatorWorkerBulkJobSearchEngine", "AG.ylH0dyZF6", "name=\"authorPHIDs\""),
+        ("/harbormaster/build/query/advanced/", "HarbormasterBuildSearchEngine", "ztErLN1wayrU", "name=\"initiators\""),
+        ("/harbormaster/plan/query/advanced/", "HarbormasterBuildPlanSearchEngine", "4fiVZXQXRRgc", "name=\"match\""),
+        ("/harbormaster/query/advanced/", "HarbormasterBuildableSearchEngine", "bkwOxVJM8_jh", "name=\"objectPHIDs\""),
+        ("/herald/query/advanced/", "HeraldRuleSearchEngine", "KAG3cncAfsfj", "name=\"ruleTypes[]\""),
+        ("/mail/query/advanced/", "PhabricatorMetaMTAMailSearchEngine", "unxjc2EZ.c74", "name=\"recipientPHIDs\""),
+        ("/feed/query/advanced/", "PhabricatorFeedSearchEngine", "gA1cyDx3dxMQ", "name=\"userPHIDs\""),
+        ("/flag/query/advanced/", "PhabricatorFlagSearchEngine", "v5siUtIXYzxE", "name=\"objectFilter\""),
+        ("/notification/query/advanced/", "PhabricatorNotificationSearchEngine", "XQKQ4RAT9XpZ", "name=\"unread\""),
+        ("/spaces/query/advanced/", "PhabricatorSpacesNamespaceSearchEngine", "lsVb7N5iWXpE", "name=\"active\""),
+    ] {
+        let page = ok_text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains("Query: Advanced Search</title>"), "{path}: {page}");
+        assert!(page.contains(field), "{path}: {page}");
+        // `$run_query` is false: "Search" alone, no "Save Query".
+        assert!(!page.contains("Save Query"), "{path}: {page}");
+        let sql = format!(
+            "SELECT CONVERT(queryKey USING utf8mb4) FROM `{{ns}}_search`.search_savedquery WHERE engineClassName = '{engine}'"
+        );
+        assert_eq!(text_rows(&test_db, &sql).await, [key], "{path}");
+        // Asked again, the query keeps its row.
+        ok_text(get(&test_db, path, Some(ALICE)).await).await;
+        assert_eq!(text_rows(&test_db, &sql).await, [key], "{path}");
+    }
+    // A builtin query's form: "Inbox" names the viewer as the recipient.
+    let page = ok_text(get(&test_db, "/mail/query/advanced/?query=inbox", Some(ALICE)).await).await;
+    assert!(page.contains("Query: Inbox</title>"), "{page}");
+    assert!(page.contains(r#"name="recipientPHIDs[]" value="#), "{page}");
+    // The empty query names no one.
+    let page = ok_text(get(&test_db, "/mail/query/advanced/", Some(ALICE)).await).await;
+    assert!(!page.contains(r#"name="recipientPHIDs[]" value="#), "{page}");
+    // Other parameters are PHP's.
+    let response = get(&test_db, "/spaces/query/advanced/?active=true", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "a search query");
+    test_db.drop_databases().await;
+}
+
+/// `wip/search-tail-5`: logged-out visitors of a public install get the
+/// Saved Queries pages of the engines whose lists Rust draws for them, the
+/// advanced searches of dashboards and projects, and the webhook lists.
+#[tokio::test]
+async fn logged_out_visitors_get_saved_queries_pages_and_advanced_searches() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for path in [
+        "/applications/query/edit/",
+        "/differential/query/edit/",
+        "/diffusion/query/edit/",
+        "/diffusion/commit/query/edit/",
+        "/dashboard/query/edit/",
+        "/herald/query/edit/",
+        "/daemon/bulk/query/edit/",
+    ] {
+        let page = ok_text(get_logged_out(&test_db, path, None).await).await;
+        assert!(page.contains("Saved Queries</title>"), "{path}: {page}");
+        assert!(page.contains("Global Saved Queries"), "{path}: {page}");
+        assert!(!page.contains("Edit Queries..."), "{path}: {page}");
+    }
+    // The builtin queries of logged-in viewers aren't listed.
+    let page = ok_text(get_logged_out(&test_db, "/daemon/bulk/query/edit/", None).await).await;
+    assert!(!page.contains("Authored Jobs"), "{page}");
+    // Engines whose lists are PHP's for visitors, and visitors with
+    // global named queries of the engine, are PHP's.
+    let response = get_logged_out(&test_db, "/people/query/edit/", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_namedquery (userPHID, engineClassName, \
+               queryName, queryKey, isBuiltin, isDisabled, sequence, dateCreated, \
+               dateModified) VALUES ('scope.global', 'PhabricatorAppSearchEngine', \
+               'Everything', 'everything00', 0, 0, 0, 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/applications/query/edit/", None).await;
+    assert_eq!(fallback_reason(&response), "saved search queries");
+    for path in [
+        "/dashboard/query/advanced/",
+        "/portal/query/advanced/",
+        "/project/query/advanced/",
+    ] {
+        let page = ok_text(get_logged_out(&test_db, path, None).await).await;
+        assert!(page.contains("Query: Advanced Search</title>"), "{path}: {page}");
+    }
+    let page = ok_text(get_logged_out(&test_db, "/herald/webhook/query/all/", None).await).await;
+    assert!(page.contains("Query: All</title>"), "{page}");
+    assert!(page.contains("No webhooks found."), "{page}");
     test_db.drop_databases().await;
 }
 
