@@ -1737,35 +1737,21 @@ DIFFERENTIAL_TAIL_6_VISITOR_PAGES = [
     "/differential/?order=created", "/differential/?limit=10",
 ]
 # `wip/differential-tail-7`: the changesets of diffs without a revision
-# (PHP's aggregate exception), D9124's view options (saved, then PHP's
-# `TypeError`) and the relationship dialogs' searches (the Ferret engine
-# and the named revision): `--viewer-pages differential-tail-7 <phsid>`,
-# as alice and admin, last (the changesets save view states).
+# (PHP's aggregate exception) and D9124's view options (saved, then PHP's
+# `TypeError`): `--viewer-pages differential-tail-7 <phsid>`, as alice
+# and admin, last (the changesets save view states). The relationship
+# selectors' searches are Ajax posts only: `parity/web-writes/differential-tail-7-alice.json`.
 DIFFERENTIAL_TAIL_7_PAGES = [
     "/differential/diff/8/changesets/", "/differential/diff/9101/changesets/query/all/",
     "/differential/changeset/?ref=91295&highlight=python",
     "/differential/changeset/?ref=91295&renderer=1up",
-    "/search/source/revision.has-parent/PHID-DREV-paritymozphab11/?query=MediaStreamTracks"
-    "&filter=all&exclude=PHID-DREV-paritymozphab11",
-    "/search/source/revision.has-parent/PHID-DREV-paritymozphab11/?query=crash+helper"
-    "&filter=open&exclude=PHID-DREV-paritymozphab11",
-    "/search/source/revision.has-child/PHID-DREV-paritymozphab11/?query=D9125"
-    "&filter=all&exclude=PHID-DREV-paritymozphab11",
-    "/search/source/revision.has-child/PHID-DREV-paritymozphab11/?query=PHID-DREV-th5eqmhregpkip6pw5cq"
-    "&filter=all&exclude=PHID-DREV-paritymozphab11",
-    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=title%3Awdspec"
-    "&filter=all&exclude=PHID-DREV-lrfbznmozdi7nxtzlgmb",
-    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=Mozphab"
-    "&filter=created&exclude=PHID-DREV-lrfbznmozdi7nxtzlgmb",
 ]
 # The same for a logged-out visitor of a public install: D9124's view
-# options (ephemeral, PHP's `TypeError`), the login page of a diff and of
-# the relationship searches. After `seed-public-install.sh`:
-# `--viewer-pages differential-tail-7-anonymous`.
+# options (ephemeral, PHP's `TypeError`) and a diff's login page. After
+# `seed-public-install.sh`: `--viewer-pages differential-tail-7-anonymous`.
 DIFFERENTIAL_TAIL_7_VISITOR_PAGES = [
     "/differential/changeset/?ref=91295&highlight=python",
     "/differential/diff/8/changesets/",
-    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=crash",
 ]
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
