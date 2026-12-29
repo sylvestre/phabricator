@@ -2,8 +2,9 @@
 //! query, through the `project.search` query, by name.
 //!
 //! Ported: `ids`, `names`, `phids`, `slugs`, `colors`, `status`, `members`,
-//! and `limit`; the method declares no cursors. Left to PHP: `icons` (PHP passes an empty list
-//! to `withIcons()`), `offset` and values of unusual types.
+//! `limit` and `offset` (the visible projects skipped before the page);
+//! the method declares no cursors. Left to PHP: `icons` (PHP passes an
+//! empty list to `withIcons()`) and values of unusual types.
 
 use std::collections::HashMap;
 
@@ -70,12 +71,10 @@ fn statuses(status: &str) -> Result<Option<Vec<String>>, MethodError> {
 
 /// The constraints of the parameters, as `execute()` applies them.
 fn filters(request: &ApiRequest<'_>) -> Result<Filters, MethodError> {
-    for key in ["icons", "offset"] {
-        if request.value(key).is_some_and(php::is_truthy) {
-            return Err(MethodError::Unsupported(
-                "a project.query parameter not ported",
-            ));
-        }
+    if request.value("icons").is_some_and(php::is_truthy) {
+        return Err(MethodError::Unsupported(
+            "a project.query parameter not ported",
+        ));
     }
     let mut filters = Filters {
         ids: id_list(request.value("ids"))?,
@@ -296,8 +295,18 @@ impl Method for LegacyQuery {
                 order: Order::Name,
                 ancestor_paths: Vec::new(),
             };
+            // `setOffset()`: `execute()` skips the first visible projects,
+            // `executeWithCursorPager()`'s limit after them.
+            let offset = match request.value("offset") {
+                Some(value) if php::is_truthy(value) => pager::offset_value(Some(value), 0)?,
+                _ => 0,
+            };
             let (start, direction) = paging.start();
-            let found = pager::execute(&query, start, direction, size + 1).await?;
+            let found = pager::execute(&query, start, direction, offset + size + 1)
+                .await?
+                .into_iter()
+                .skip(offset)
+                .collect();
             let page = paging.pager().slice(found);
             let (data, slug_map) = results(request, &page.items, &queried_slugs).await?;
             let cursor = |project: Option<Project>| project.map(|project| project.id.to_string());

@@ -64,7 +64,7 @@ fn plainly_visible(file: &File, viewer: &WebUser) -> bool {
 /// `PhabricatorFileQuery` of one file for `viewer`: `None` when it doesn't
 /// exist; a fallback when Rust can't tell whether the viewer sees it (or
 /// PHP would reject it for the original it is a transform of).
-async fn visible_file<S: WebState>(
+pub(crate) async fn visible_file<S: WebState>(
     state: &S,
     viewer: &WebUser,
     phid: &Phid,
@@ -127,7 +127,7 @@ async fn column<S: WebState>(
 }
 
 /// `isTransformableImage()`: a viewable image type `gd` reads.
-fn is_transformable(file: &File, config: &phab_core::Config) -> bool {
+pub(crate) fn is_transformable(file: &File, config: &phab_core::Config) -> bool {
     file.viewable_mime_type(config).is_some_and(|mime_type| {
         ["image/gif", "image/png", "image/jpg", "image/jpeg"]
             .iter()

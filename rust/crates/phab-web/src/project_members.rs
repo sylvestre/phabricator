@@ -859,14 +859,21 @@ pub(crate) async fn picture<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    let style = Style::from_headers(&headers);
     let project = editable(state, &viewer, id).await?;
     let request = LoginRequest::new(method, uri, headers, &body);
-    if !request.is_post() || workflow::is_workflow(&request) {
+    if workflow::is_workflow(&request) {
         return Err(PageError::Fallback("the project picture form"));
     }
-    // A post without `__form__` shows the form, as `isFormPost()` reads it.
-    if !project_edit_page::is_form_post(state, &viewer, &request).await? {
-        return Err(PageError::Fallback("the project picture form"));
+    // `isFormPost()`: PHP shows the form after other requests (a post
+    // without `__form__` too); Rust draws it in the Phabricator style.
+    if !request.is_post() || !project_edit_page::is_form_post(state, &viewer, &request).await? {
+        if style != Style::Phabricator || request.is_post() {
+            return Err(PageError::Fallback("the project picture form"));
+        }
+        // The controller reads no parameter.
+        crate::phui::page::ignored_parameters(request.uri.query(), "the project picture form")?;
+        return crate::project_picture::form(state, &viewer, request.headers(), id).await;
     }
     if request.str("phid") != Some(PHID_VOID) {
         let phid = request.str("phid").unwrap_or_default();

@@ -74,6 +74,7 @@ mod project_edit_page;
 mod project_manage;
 mod project_manage_page;
 mod project_members;
+mod project_picture;
 mod project_profile;
 mod project_search;
 mod projects;
