@@ -696,6 +696,83 @@ async fn diffusion_login_routes_of_visitors() {
     test_db.drop_databases().await;
 }
 
+/// The paths of [`login_required_dialogs_of_users_only_pages()`].
+const USERS_ONLY_WORKFLOWS: &[&str] = &[
+    "/people/disable/1/",
+    "/people/disapprove/1/",
+    "/people/approve/1/via/profile/",
+    "/people/empower/1/",
+    "/people/rename/1/",
+    "/people/delete/1/",
+    "/people/welcome/1/",
+    "/people/editprofile/1/",
+    "/people/picture/99/",
+    "/herald/disable/1/disable/",
+    "/herald/edit/",
+    "/herald/edit/1/",
+    "/herald/new/",
+    "/herald/test/",
+    "/herald/webhook/edit/",
+    "/project/1/item/hide/project.members/",
+    "/project/1/item/edit/1/",
+    "/harbormaster/step/delete/1/",
+    "/harbormaster/step/edit/1/",
+    "/harbormaster/build/abort/1/",
+    "/harbormaster/build/restart/1/buildable/",
+    "/harbormaster/buildable/1/restart/",
+    "/harbormaster/plan/edit/1/",
+    "/harbormaster/plan/disable/1/",
+    "/harbormaster/plan/run/1/",
+    "/harbormaster/plan/behavior/1/arc-lint/",
+    "/transactions/editengine/projects.project/disable/default/",
+    "/transactions/editengine/projects.project/sort/edit/",
+    "/transactions/editengine/projects.project/edit/1/",
+    "/differential/revision/edit/1/",
+    "/differential/revision/edit/1/comment/",
+    "/differential/revision/update/1/",
+    "/differential/diff/create/",
+    "/subscriptions/add/PHID-DREV-1/",
+    "/subscriptions/mute/PHID-DREV-1/",
+    // `wip/search-tail-4`: commits and build plans, which nginx now
+    // sends to Rust for this answer (users' go back to PHP).
+    "/subscriptions/add/PHID-CMIT-1/",
+    "/subscriptions/delete/PHID-HMCP-1/",
+    "/subscriptions/mute/PHID-CMIT-1/",
+    "/subscriptions/mute/PHID-HMCP-1/",
+    "/notification/panel/",
+    "/notification/clear/",
+    "/settings/user/alice/",
+    "/settings/user/alice/page/display/",
+    "/settings/adjust/",
+    "/settings/timezone/60/",
+    // `wip/people-tail-4`: every panel key (those Rust leaves to PHP
+    // and PHP's 404s), the settings list's queries and the global
+    // defaults.
+    "/settings/user/alice/page/password/",
+    "/settings/user/alice/page/bogus/",
+    "/settings/user/alice/page/search/",
+    "/settings/query/all/",
+    "/settings/query/advanced/",
+    "/settings/builtin/global/",
+    "/settings/builtin/global/page/display/",
+    // `wip/logged-out-8`: Files' users-only controllers, flags and the
+    // custom policy dialog.
+    "/file/delete/1/",
+    "/file/edit/1/",
+    "/file/upload/",
+    "/file/uploaddialog/",
+    "/file/uploaddialog/single/",
+    "/file/dropupload/",
+    "/file/iconset/project/select/",
+    "/file/ui/detach/PHID-DREV-1/PHID-FILE-1/",
+    "/file/ui/curtain/attach/PHID-DREV-1/PHID-FILE-1/",
+    "/flag/edit/PHID-DREV-1/",
+    "/flag/delete/1/",
+    "/policy/edit/object/PHID-DREV-1/",
+    "/policy/edit/type/DIFF/",
+    "/policy/edit/object/PHID-DREV-1/PHID-PLCY-1/",
+];
+
 /// `wip/logged-out-7`: the other controllers PHP shows only to users
 /// (people's administration dialogs and forms, Herald's rule forms, a
 /// project's menu items, Harbormaster's forms and commands, edit engines'
@@ -711,81 +788,7 @@ async fn login_required_dialogs_of_users_only_pages() {
     let Some(test_db) = setup().await else {
         return;
     };
-    for path in [
-        "/people/disable/1/",
-        "/people/disapprove/1/",
-        "/people/approve/1/via/profile/",
-        "/people/empower/1/",
-        "/people/rename/1/",
-        "/people/delete/1/",
-        "/people/welcome/1/",
-        "/people/editprofile/1/",
-        "/people/picture/99/",
-        "/herald/disable/1/disable/",
-        "/herald/edit/",
-        "/herald/edit/1/",
-        "/herald/new/",
-        "/herald/test/",
-        "/herald/webhook/edit/",
-        "/project/1/item/hide/project.members/",
-        "/project/1/item/edit/1/",
-        "/harbormaster/step/delete/1/",
-        "/harbormaster/step/edit/1/",
-        "/harbormaster/build/abort/1/",
-        "/harbormaster/build/restart/1/buildable/",
-        "/harbormaster/buildable/1/restart/",
-        "/harbormaster/plan/edit/1/",
-        "/harbormaster/plan/disable/1/",
-        "/harbormaster/plan/run/1/",
-        "/harbormaster/plan/behavior/1/arc-lint/",
-        "/transactions/editengine/projects.project/disable/default/",
-        "/transactions/editengine/projects.project/sort/edit/",
-        "/transactions/editengine/projects.project/edit/1/",
-        "/differential/revision/edit/1/",
-        "/differential/revision/edit/1/comment/",
-        "/differential/revision/update/1/",
-        "/differential/diff/create/",
-        "/subscriptions/add/PHID-DREV-1/",
-        "/subscriptions/mute/PHID-DREV-1/",
-        // `wip/search-tail-4`: commits and build plans, which nginx now
-        // sends to Rust for this answer (users' go back to PHP).
-        "/subscriptions/add/PHID-CMIT-1/",
-        "/subscriptions/delete/PHID-HMCP-1/",
-        "/subscriptions/mute/PHID-CMIT-1/",
-        "/subscriptions/mute/PHID-HMCP-1/",
-        "/notification/panel/",
-        "/notification/clear/",
-        "/settings/user/alice/",
-        "/settings/user/alice/page/display/",
-        "/settings/adjust/",
-        "/settings/timezone/60/",
-        // `wip/people-tail-4`: every panel key (those Rust leaves to PHP
-        // and PHP's 404s), the settings list's queries and the global
-        // defaults.
-        "/settings/user/alice/page/password/",
-        "/settings/user/alice/page/bogus/",
-        "/settings/user/alice/page/search/",
-        "/settings/query/all/",
-        "/settings/query/advanced/",
-        "/settings/builtin/global/",
-        "/settings/builtin/global/page/display/",
-        // `wip/logged-out-8`: Files' users-only controllers, flags and the
-        // custom policy dialog.
-        "/file/delete/1/",
-        "/file/edit/1/",
-        "/file/upload/",
-        "/file/uploaddialog/",
-        "/file/uploaddialog/single/",
-        "/file/dropupload/",
-        "/file/iconset/project/select/",
-        "/file/ui/detach/PHID-DREV-1/PHID-FILE-1/",
-        "/file/ui/curtain/attach/PHID-DREV-1/PHID-FILE-1/",
-        "/flag/edit/PHID-DREV-1/",
-        "/flag/delete/1/",
-        "/policy/edit/object/PHID-DREV-1/",
-        "/policy/edit/type/DIFF/",
-        "/policy/edit/object/PHID-DREV-1/PHID-PLCY-1/",
-    ] {
+    for path in USERS_ONLY_WORKFLOWS {
         let response = post_form(&test_db, true, path, (Some(SESSION), WORKFLOW), &[VIA]).await;
         assert_eq!(
             response.status(),

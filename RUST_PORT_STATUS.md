@@ -9808,3 +9808,39 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags, subscriptions and policie
   `parity/web-writes-public/search-tail-4-anonymous.json` (5), all same; page-compare lists
   `search-tail-4` and `search-tail-4-anonymous`; nginx routing checks (524 ok).
 - **Checks**: (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.
+
+## 2026-12-29 (People and settings, fourth pass: owners' functions, browse dialogs, settings workflows)
+
+Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`). rust/FALLBACK_AUDIT.md
+("People and settings, fourth pass") has the tables.
+
+- **Typeaheads**: `PhabricatorPeopleAnyOwnerDatasource` and `PhabricatorPeopleNoOwnerDatasource`
+  (`anyone()`, `none()`), routed, for visitors too.
+- **Browse dialogs** of users and functions, owners, `viewer()`, `anyone()` and `none()` (routed):
+  titles, placeholders, the "Reference: Advanced Functions" footer, the functions' attributes,
+  selections (PHP's 404 outside the results); more than a page of results with PHP's "More
+  Results" link. Later pages and typed functions stay PHP's.
+- **Settings**: workflow clicks on the menu's panels (the edit engine's dialog, or the list
+  panel's page in the request's metadata block); PHP's 404 for unknown panel keys and the panels
+  Mozilla removed; `/settings/query/<key>/` (users' redirect, administrators' `all`); users'
+  policy exception on `/settings/builtin/global/[page/<key>/]`. nginx routes every panel key.
+- **Invites**: PHP's 403 for users who aren't administrators, the login page for visitors.
+- **What stays PHP's**: authentication panels (by rule), `search` (outside the menu),
+  administrators' global defaults, settings searches and invites, people search posts which
+  aren't form posts, `createdStart`, the relevance order, the logs' advanced search.
+- **Census** (`fallback-sweep.py --people`, fresh copies, 9,152 requests): 293 → 46; visitors
+  (4,422 requests) 108 → 0.
+- New: `parity/web-writes/people-tail-4-alice.json` (93: 87 same, 6 left to PHP),
+  `parity/web-writes-public/people-tail-4-anonymous.json` (59: 58 same, 1 left to PHP),
+  page-compare's `people-tail-4` and `people-tail-4-anonymous` lists; tests `typeahead.rs`
+  `browse_more_results` and additions to `typeahead`, `browse`, `styles.rs`, `settings.rs`,
+  `anonymous.rs`.
+- **Checks** (release build of f6040a979d): `parity-all.sh` on two fresh copies (fab70, fab71):
+  writes 1785 / 55 / 0 (1840), web-writes 3022 / 130 / 0 (3152), verdicts == scenarios.
+  page-compare on fresh copies: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0,
+  people-tail 13 / 0 / 0 (alice, admin), people-tail-4 12 / 0 / 0; after `seed-herald-tail.py`
+  realdata 518 / 31 / 4; after `seed-people-tail-3.py` people-tail-3 14 / 0 / 0 as admin, and as
+  alice once the seed's feed stories were published (a first pass found `/feed/query/all/`
+  different while they were, as people-tail-3 noted); on a public copy realdata-anonymous
+  786 / 12 / 5 and people-tail-4-anonymous 16 / 0 / 0; every DIFFERENT is D9115's. nginx routing
+  544 ok / 0 other, fmt clean.

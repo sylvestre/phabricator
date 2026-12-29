@@ -436,6 +436,10 @@ pub(crate) async fn list<S: WebState>(
 /// users go to their own settings, whatever the key and the method; an
 /// administrator's builtin query is the list, other keys and posts (the
 /// advanced search form) are PHP's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler: one extractor per part of the request"
+)]
 pub(crate) async fn list_query<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
@@ -661,6 +665,42 @@ async fn load_target<S: WebState>(
     Ok(user)
 }
 
+/// The panel of `key`, or the first one (`selectFilter()`). For an
+/// unknown key PHP shows the first panel, Date and Time, whose edit engine
+/// reads the key as its page: the page of another panel of the edit engine
+/// (`search`, a template panel, or one the user's menu lacks) is drawn,
+/// which is PHP's; any other key is the engine's 404 (panels Mozilla's
+/// install doesn't have, such as `notifications`, `conpherence` and
+/// `vcspassword`, a password panel without a password provider, a panel of
+/// another user's menu).
+fn select_panel(
+    groups: &[(&'static str, Vec<Panel>)],
+    key: Option<&str>,
+) -> Result<Panel, PageError> {
+    let panels = || groups.iter().flat_map(|(_, panels)| panels);
+    let selected = match key {
+        Some(key) => match panels().find(|panel| panel.key == key) {
+            Some(panel) => panel,
+            None if EDIT_ENGINE_PAGES.contains(&key) => {
+                return Err(PageError::Fallback("a settings edit page outside the menu"));
+            }
+            None if panels()
+                .next()
+                .is_some_and(|first| first.kind == Kind::Form) =>
+            {
+                return Err(PageError::NotFound);
+            }
+            None => {
+                return Err(PageError::Fallback(
+                    "a settings panel key Rust doesn't know",
+                ));
+            }
+        },
+        None => panels().next().ok_or(PageError::NotFound)?,
+    };
+    Ok(*selected)
+}
+
 async fn show<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -700,35 +740,7 @@ async fn show<S: WebState>(
         }
         groups.retain(|(_, panels)| !panels.is_empty());
     }
-    // `selectFilter()` shows the first panel for an unknown key, Date and
-    // Time, whose edit engine reads the key as its page: the page of
-    // another panel of the edit engine (`search`, a template panel, or
-    // one the user's menu lacks) is drawn, which is PHP's; any other key
-    // is the engine's 404 (panels Mozilla's install doesn't have, such as
-    // `notifications`, `conpherence` and `vcspassword`, a password panel
-    // without a password provider, a panel of another user's menu).
-    let panels = || groups.iter().flat_map(|(_, panels)| panels);
-    let selected = match key {
-        Some(key) => match panels().find(|panel| panel.key == key) {
-            Some(panel) => panel,
-            None if EDIT_ENGINE_PAGES.contains(&key) => {
-                return Err(PageError::Fallback("a settings edit page outside the menu"));
-            }
-            None if panels()
-                .next()
-                .is_some_and(|first| first.kind == Kind::Form) =>
-            {
-                return Err(PageError::NotFound);
-            }
-            None => {
-                return Err(PageError::Fallback(
-                    "a settings panel key Rust doesn't know",
-                ));
-            }
-        },
-        None => panels().next().ok_or(PageError::NotFound)?,
-    };
-    let selected = *selected;
+    let selected = select_panel(&groups, key)?;
     if selected.kind == Kind::Php {
         return Err(PageError::Fallback("this settings panel"));
     }

@@ -15,6 +15,7 @@
 //! are away, names PHP might lowercase differently).
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -194,11 +195,11 @@ pub(crate) async fn browse<S: WebState>(
     request: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let browsed = BROWSED
+    let shown = BROWSED
         .iter()
-        .find(|browsed| browsed.class == class)
+        .find(|shown| shown.class == class)
         .ok_or(PageError::Fallback("a datasource Rust doesn't browse"))?;
-    let source = Source::for_class(browsed.class, &serde_json::Map::new())
+    let source = Source::for_class(shown.class, &serde_json::Map::new())
         .map(browsing)
         .ok_or(PageError::Fallback("a datasource Rust doesn't browse"))?;
     let parameters = super::parameters(query.as_deref(), &body);
@@ -289,11 +290,11 @@ pub(crate) async fn browse<S: WebState>(
         );
     }
 
-    let (browser, frame_id) = browser(&mut resources, &uri, &markup, browsed.placeholder);
+    let (browser, frame_id) = browser(&mut resources, &uri, &markup, shown.placeholder);
     let html = dialog(
         &mut resources,
         (&viewer.csrf_token, uri.path()),
-        browsed,
+        shown,
         &browser,
         &frame_id,
     );
@@ -435,7 +436,8 @@ fn more_link(
                 "more typeahead browse results than a page",
             ));
         }
-        href.push_str(&format!("&{name}={value}"));
+        // Writing to a `String` doesn't fail.
+        let _ = write!(href, "&{name}={value}");
     }
     Ok(phutil_tag(
         "a",
@@ -515,7 +517,7 @@ fn result_html(resources: &mut Resources, item: &Item, button: &str) -> Result<S
 fn dialog(
     resources: &mut Resources,
     (csrf_token, path): (&str, &str),
-    browsed: &Browsed,
+    shown: &Browsed,
     browser: &str,
     frame_id: &str,
 ) -> String {
@@ -545,12 +547,12 @@ fn dialog(
         Attrs::new().with("action", path).with("method", "POST"),
         &format!("{dialog_input}{cancel}"),
     );
-    let help = if browsed.functions {
+    let help = if shown.functions {
         let book = Icon::new("fa-book").render(resources);
         let link = phutil_tag(
             "a",
             &Attrs::new()
-                .with("href", format!("/typeahead/help/{}/", browsed.class))
+                .with("href", format!("/typeahead/help/{}/", shown.class))
                 .with("target", "_blank"),
             Some("Reference: Advanced Functions"),
         );
@@ -558,7 +560,7 @@ fn dialog(
     } else {
         String::new()
     };
-    let header = crate::phui::views::Header::new(browsed.title).render(resources);
+    let header = crate::phui::views::Header::new(shown.title).render(resources);
     let resize = javelin_tag(
         resources,
         "div",

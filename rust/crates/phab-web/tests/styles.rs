@@ -4112,6 +4112,17 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
     );
     let response = get(&test_db, "/settings/user/alice/page/external/", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "this settings panel");
+    test_db.drop_databases().await;
+}
+
+/// The settings list's queries, the global defaults and the invites' list
+/// of users and administrators.
+#[tokio::test]
+async fn settings_lists_global_defaults_and_invites_of_users_and_administrators() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
     // Users' settings list: their own settings, whatever the query.
     for path in ["/settings/query/all/", "/settings/query/advanced/"] {
         let response = get(&test_db, path, Some(ALICE)).await;
