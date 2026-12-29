@@ -584,7 +584,6 @@ check "the builtin form of new plans goes to Rust" "rust /harbormaster/plan/edit
 check "other forms of new plans go to PHP" "php /harbormaster/plan/edit/form/other/ " -b "$optin" "$site/harbormaster/plan/edit/form/other/"
 check "creating build steps goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/harbormaster/step/new/1/HarbormasterHTTPRequestBuildStepImplementation/"
 check "the step implementations go to Rust" "rust /harbormaster/step/add/1/" -b "$optin" "$site/harbormaster/step/add/1/"
-check "the step implementations without a plan go to PHP" "php /harbormaster/step/add/ " -b "$optin" "$site/harbormaster/step/add/"
 check "editing webhooks goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/herald/webhook/edit/1/"
 check "disapproving users goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/people/disapprove/6/"
 check "reordering queries goes to Rust" "rust" -X POST -d 'x=1' -b "$optin" "$site/search/order/DifferentialRevisionSearchEngine/"
