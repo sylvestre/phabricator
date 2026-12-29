@@ -9842,4 +9842,6 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 5").
   DIFFERENT is D9115's. `ajax-compare.py` of `diffusion-tail-5-typeaheads.json` 26 / 0 / 0 as
   alice, admin and a visitor; the new web-writes corpora 12 same + 1 left to PHP and 15 same.
   Workspace tests 2313 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings`
-  clean; nginx routing 540 ok, 0 non-ok. The full `parity-all.sh` waits for the shared slot.
+  clean; nginx routing 540 ok, 0 non-ok. Full `parity-all.sh` on fresh fab65 and fab66: writes
+  1785 / 55 / 0 (1840, as at the tag), web-writes 2944 / 128 / 0 (3072: the tag's 3059 as at the tag,
+  and `diffusion-tail-5-alice.json`'s 13: 12 same, 1 left to PHP), verdicts == scenarios.
