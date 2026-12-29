@@ -170,6 +170,94 @@ fn phids(result: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `validatePolicyTransaction()` checks each policy type of a new object
+/// without a transaction too: a default policy which excludes the actor
+/// (`project.default.edit` here) refuses the creation.
+#[tokio::test]
+async fn new_projects_check_their_default_policies_like_php() {
+    let Some((test_db, mut context)) = setup().await else {
+        return;
+    };
+    let mut config = Config::default();
+    if let Value::Object(map) = json!({
+        "phabricator.application-settings": {
+            "PHID-APPS-PhabricatorProjectApplication": {
+                "policy": {"project.default.edit": "admin"}
+            }
+        }
+    }) {
+        config.push_layer("test", map);
+    }
+    context.config = config;
+    let excludes = |capability: &str| {
+        format!(
+            "The selected {capability} policy excludes you. Choose a {capability} policy which \
+             allows you to {capability} the object."
+        )
+    };
+    let selected = |capability: &str| {
+        format!(
+            "You can not select this {capability} policy, because you would no longer be able \
+             to {capability} the object."
+        )
+    };
+    for (transactions, errors) in [
+        (
+            json!([{"type": "name", "value": "G"}, {"type": "view", "value": "users"}]),
+            vec![excludes("edit")],
+        ),
+        (
+            json!([{"type": "name", "value": "G"}]),
+            vec![excludes("edit")],
+        ),
+        (
+            json!([{"type": "name", "value": "G"}, {"type": "view", "value": "admin"}]),
+            vec![selected("view"), excludes("edit")],
+        ),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                json!({"transactions": transactions}),
+            )
+            .await,
+            format!("Validation errors:\n  - {}", errors.join("\n  - ")),
+            "{transactions}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_project`.project WHERE name = 'G'"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    // A policy the actor passes in place of the default: created.
+    let created = answer(
+        &context,
+        "project.edit",
+        json!({"transactions": [
+            {"type": "name", "value": "G"},
+            {"type": "edit", "value": "users"},
+        ]}),
+    )
+    .await;
+    assert!(created["object"]["phid"].is_string());
+    // With the name's own error: PHP's.
+    assert!(matches!(
+        call(
+            &context,
+            "project.edit",
+            json!({"transactions": [{"type": "name", "value": "Build Reviewers"}]})
+        )
+        .await,
+        Response::Fallback(_)
+    ));
+    test_db.drop_databases().await;
+}
+
 async fn setup() -> Option<(TestDatabase, Context)> {
     let test_db = TestDatabase::create(DATABASES).await?;
     test_db

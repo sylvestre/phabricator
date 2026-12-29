@@ -879,6 +879,21 @@ fn new_state(request: &ApiRequest<'_>) -> Result<State, MethodError> {
     })
 }
 
+/// The view and edit policies of a new project
+/// (`initializeNewProject()`: `project.default.view`, `project.default.edit`).
+pub(crate) fn new_project_policies(request: &ApiRequest<'_>) -> (String, String) {
+    let applications = phab_policy::ApplicationPolicies::from_config(&request.context.config);
+    let policy = |capability: &'static str| {
+        applications
+            .policy(APPLICATION_CLASS, Capability(capability), false)
+            .to_owned()
+    };
+    (
+        policy("project.default.view"),
+        policy("project.default.edit"),
+    )
+}
+
 /// Whether the transactions `changes` of a new project (from Conduit)
 /// raise no validation error of their own: `false` when they do, an
 /// error for what is left to PHP.

@@ -8345,6 +8345,20 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
     )
     .await;
 
+    // A current picture the viewer may not see (another user's file,
+    // not the viewer's own): PHP's, which filters it.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_file`.file SET viewPolicy = '{BOB_PHID}', authorPHID = '{BOB_PHID}' \
+             WHERE id = 98"
+        ))
+        .await;
+    let response = get(&test_db, "/project/picture/1/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "profile pictures Rust can't show"
+    );
+
     // A project the viewer can't edit: PHP's policy exception (its
     // dialog, as a page).
     test_db

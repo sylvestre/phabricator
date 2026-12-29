@@ -154,12 +154,12 @@ async fn check_policies(
             )
         })
         .collect();
-    if policies.is_empty() {
-        return Ok(());
-    }
     let Some(project) = project else {
         return check_new_policies(request, changes, &policies).await;
     };
+    if policies.is_empty() {
+        return Ok(());
+    }
     if project.parent_phid.is_some() {
         return Err(unsupported("policies of subprojects and milestones"));
     }
@@ -241,8 +241,11 @@ async fn check_policies(
 /// view or edit policy the actor doesn't pass excludes them. Their errors
 /// come alone when the other transactions are valid (the editor raises
 /// every type's errors together, and Rust doesn't order them with
-/// others); with other errors the edit is PHP's. New objects scramble no
-/// file secrets (`scrambleFileSecrets()`).
+/// others); with other errors the edit is PHP's. The editor validates
+/// each policy type without a transaction too: the default policy of a
+/// new object (`project.default.view`, `project.default.edit`) which
+/// excludes the actor fails with its own message. New objects scramble
+/// no file secrets (`scrambleFileSecrets()`).
 async fn check_new_policies(
     request: &ApiRequest<'_>,
     changes: &[Change],
@@ -255,14 +258,16 @@ async fn check_new_policies(
     if (1..kinds.len()).any(|index| kinds[..index].contains(&kinds[index])) {
         return Err(unsupported("policy types given twice"));
     }
-    let (mut excluded_view, mut excluded_edit) = (false, false);
+    // `None`: no transaction of the type (the default policy is checked);
+    // `Some(excluded)`: the transaction's policy.
+    let (mut excluded_view, mut excluded_edit) = (None, None);
     for change in policies {
         match change {
             Change::ViewPolicy(policy) => {
-                excluded_view = excludes(request, Capability::VIEW, policy).await?;
+                excluded_view = Some(excludes(request, Capability::VIEW, policy).await?);
             }
             Change::EditPolicy(policy) => {
-                excluded_edit = excludes(request, Capability::EDIT, policy).await?;
+                excluded_edit = Some(excludes(request, Capability::EDIT, policy).await?);
             }
             Change::JoinPolicy(policy) if policy != "obj.project.members" => {
                 check_known_policy(request, policy).await?;
@@ -270,7 +275,32 @@ async fn check_new_policies(
             _ => {}
         }
     }
-    if !(excluded_view || excluded_edit) {
+    let (default_view, default_edit) = editor::new_project_policies(request);
+    // `validatePolicyTransaction()`'s message of each type, view first.
+    let mut errors = Vec::new();
+    for (capability, key, given, default) in [
+        ("view", Capability::VIEW, excluded_view, default_view),
+        ("edit", Capability::EDIT, excluded_edit, default_edit),
+    ] {
+        let message = match given {
+            Some(false) => continue,
+            Some(true) => format!(
+                "You can not select this {capability} policy, because you would no longer be \
+                 able to {capability} the object."
+            ),
+            None => {
+                if !excludes(request, key, &default).await? {
+                    continue;
+                }
+                format!(
+                    "The selected {capability} policy excludes you. Choose a {capability} \
+                     policy which allows you to {capability} the object."
+                )
+            }
+        };
+        errors.push(message);
+    }
+    if errors.is_empty() {
         return Ok(());
     }
     let others: Vec<Change> = changes
@@ -286,16 +316,6 @@ async fn check_new_policies(
     if !editor::new_project_is_valid(request, &others).await? {
         return Err(unsupported("policies which exclude the actor"));
     }
-    let errors: Vec<String> = [("view", excluded_view), ("edit", excluded_edit)]
-        .into_iter()
-        .filter(|(_, excluded)| *excluded)
-        .map(|(capability, _)| {
-            format!(
-                "You can not select this {capability} policy, because you would no longer be \
-                 able to {capability} the object."
-            )
-        })
-        .collect();
     Err(edit::validation_error(&errors))
 }
 

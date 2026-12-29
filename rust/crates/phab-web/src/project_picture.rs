@@ -57,13 +57,16 @@ fn builtin_root() -> PathBuf {
         PathBuf::from,
     );
     let installed = config.join("../../resources/builtin/projects/v3");
-    if installed.is_dir() {
-        return installed;
+    // Debug builds and tests run from the checkout read its tree; release
+    // builds read only the installed one.
+    #[cfg(debug_assertions)]
+    if !installed.is_dir() {
+        return PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../resources/builtin/projects/v3"
+        ));
     }
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../resources/builtin/projects/v3"
-    ))
+    installed
 }
 
 /// `FileFinder($root)->withType('f')->withFollowSymlinks(true)->find()`:

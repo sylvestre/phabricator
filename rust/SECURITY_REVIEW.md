@@ -2087,4 +2087,11 @@ Choix de sécurité :
 
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage des jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
 
+Revue indépendante (corrections sur la branche) :
+
+- **L1 (faible), corrigé** : `validatePolicyTransaction()` de PHP vérifie aussi, pour un nouvel objet, chaque type de politique sans transaction : la politique par défaut (`project.default.view`, `project.default.edit`) qui exclurait l'acteur refuse la création (« The selected edit policy excludes you. Choose a edit policy which allows you to edit the object. »). Rust ne vérifiait que les politiques données : avec `project.default.edit` = admin, une utilisatrice non administratrice créait un projet que PHP refuse. `check_new_policies()` vérifie désormais les politiques par défaut des types sans transaction, avec le message de PHP, vue puis modification ; avec d'autres erreurs, PHP répond ; une politique par défaut personnalisée ou objet renvoie à PHP. Test : `new_projects_check_their_default_policies_like_php` (échoue sans la correction).
+- **N1** : le commentaire de `rust-web.conf` décrit le formulaire d'image ; `test-nginx-routing.sh` vérifie son `GET` (557 ok).
+- **N2** : le chemin de secours du répertoire des images intégrées (`CARGO_MANIFEST_DIR`, l'arbre de compilation) n'existe plus que dans les compilations de débogage et les tests ; une compilation de production ne lit que l'arbre installé.
+- **N4** : test d'une image actuelle que le lecteur ne peut pas voir (fichier d'un autre utilisateur) : PHP répond.
+
 Pas de question ouverte.
