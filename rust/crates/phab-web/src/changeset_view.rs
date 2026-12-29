@@ -397,8 +397,7 @@ async fn phabricator_page<S: WebState>(
     // view state, which PHP saves first, is unchanged.
     let (comments, cache) = match found {
         Ok(found) => found,
-        Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
-        Err(error) => return Err(error),
+        Err(error) => return comments_failed(state, viewer, pending, error).await,
     };
     check_rendering(&changeset, &cache)?;
     // The renderer's original encoding: the forced one, or the first
@@ -540,8 +539,7 @@ async fn phabricator_comparison_page<S: WebState>(
         .await;
         match found {
             Ok(found) => Some(found),
-            Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
-            Err(error) => return Err(error),
+            Err(error) => return comments_failed(state, viewer, pending, error).await,
         }
     } else {
         lint_without_revision(&lint)?;
@@ -1228,6 +1226,27 @@ async fn changed_view_state<S: WebState>(
     ))
 }
 
+/// The answer of a changeset whose comments failed with `error`. PHP saves
+/// the request's view state (`newViewStateFromRequest()`) before it loads
+/// the comments: when they fail as PHP's do
+/// ([`changeset_inlines::DELETED_FILE_CONTEXT`], D9124), the state is
+/// saved, then PHP's exception drawn; other failures write nothing and go
+/// to PHP.
+async fn comments_failed<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    pending: Option<PendingViewState>,
+    error: PageError,
+) -> Result<Response, PageError> {
+    let php_fails = matches!(&error, PageError::Fallback(reason) if *reason == changeset_inlines::DELETED_FILE_CONTEXT);
+    match pending {
+        Some(pending) if php_fails => pending.save(state, viewer).await?,
+        Some(_) => return Err(error),
+        None => {}
+    }
+    changeset_inlines::page_answer(error)
+}
+
 /// A view state to save.
 struct PendingViewState {
     container: Phid,
@@ -1566,8 +1585,8 @@ async fn ajax<S: WebState>(
     // PHP's exception (its dialog) when the comments fail as PHP's do,
     // once the view state, which PHP saves first, is unchanged.
     let (comments, cache) = match found {
-        Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
-        found => found?,
+        Err(error) => return comments_failed(state, viewer, pending, error).await,
+        Ok(found) => found,
     };
     let builtin_engine = view_state.picks_builtin_engine()?;
     let notebook = match changeset_ajax::notebook_sides(&changeset, &cache)? {
@@ -2150,8 +2169,8 @@ async fn comparison_ajax<S: WebState>(
         .await;
         // PHP's exception, as for the changeset's own answer.
         Some(match found {
-            Err(error) if pending.is_none() => return changeset_inlines::page_answer(error),
-            found => found?,
+            Err(error) => return comments_failed(state, viewer, pending, error).await,
+            Ok(found) => found,
         })
     } else {
         lint_without_revision(&lint)?;

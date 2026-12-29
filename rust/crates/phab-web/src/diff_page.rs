@@ -596,6 +596,13 @@ fn cursor(query: Option<&str>) -> Result<Option<i64>, PageError> {
     crate::herald::cursor(query)
 }
 
+/// `PhabricatorDataNotAttachedException`'s message for a diff's revision.
+const NOT_ATTACHED: &str = "Attempting to access attached data on DifferentialDiff \
+    (via getRevision()), but the data is not actually attached. Before accessing \
+    attachable data on an object, you must load and attach it.\n\nData is normally \
+    attached by calling the corresponding needX() method on the Query class when the \
+    object is loaded. You can also call the corresponding attachX() method explicitly.";
+
 /// `DifferentialChangesetListController` in the Phabricator style: the
 /// "All Changesets" query of `DifferentialChangesetSearchEngine`, whose
 /// URIs are the diff's (`/differential/diff/<id>/changesets/`), its
@@ -618,13 +625,37 @@ async fn changeset_list_phabricator<S: WebState>(
     let id = parse_id(id)?;
     let diff = load_diff(state, viewer, id).await?;
     let base = format!("/differential/diff/{}/changesets/", diff.id);
-    // PHP fails on the crumbs of a diff without a revision.
-    let revision = diff
-        .revision_id
-        .filter(|id| *id != 0)
-        .ok_or(PageError::Fallback(
-            "the changesets of a diff without a revision",
-        ))?;
+    // PHP fails on the crumbs of a diff without a revision (its query
+    // attaches no revision), then again building the exception's page:
+    // the bare page of both, once the engine has checked the query.
+    let revision = diff.revision_id.filter(|id| *id != 0);
+    let Some(revision) = revision else {
+        let key = path
+            .strip_prefix(base.as_str())
+            .and_then(|rest| rest.strip_prefix("query/"))
+            .and_then(|rest| rest.strip_suffix('/'));
+        let engine = search_page::Engine {
+            class: "DifferentialChangesetSearchEngine",
+            base: &base,
+            application_uri: "/differential/",
+            parent_crumbs: &[],
+            application: &DIFFERENTIAL,
+            builtins: &[("all", "All Changesets")],
+            can_export: false,
+            can_use_in_panel: false,
+            menu_crumb_actions: false,
+            application_crumb: None,
+            more_navigation: &[],
+        };
+        engine.check(state, viewer, key, query).await?;
+        let exception = ("PhabricatorDataNotAttachedException", NOT_ATTACHED);
+        return Ok(crate::error_pages::standalone_aggregate_exception(
+            state.config(),
+            headers,
+            state.now(),
+            &[exception, exception],
+        ));
+    };
     let crumbs = [
         (format!("D{revision}"), format!("/D{revision}")),
         (

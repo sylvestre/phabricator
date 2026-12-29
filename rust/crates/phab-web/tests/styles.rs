@@ -9596,12 +9596,41 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    // PHP fails on a diff without a revision; parameters are PHP's.
-    let response = get(&test_db, "/differential/diff/31/changesets/", Some(ALICE)).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "the changesets of a diff without a revision"
-    );
+    // PHP fails on the crumbs of a diff without a revision, then again
+    // drawing the exception: the bare page of both, byte for byte as PHP
+    // drew it on a parity copy (`wip/differential-tail-7`), for the
+    // builtin query too; parameters are PHP's.
+    for path in [
+        "/differential/diff/31/changesets/",
+        "/differential/diff/31/changesets/query/all/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        let page = String::from_utf8(
+            body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            page,
+            include_str!("data/diff-changesets-without-revision.html"),
+            "{path}"
+        );
+    }
+    let response = get(
+        &test_db,
+        "/differential/diff/31/changesets/?order=newest",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     let response = get(&test_db, "/differential/diff/create/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
@@ -14040,6 +14069,70 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         assert!(page.contains("TypeError"), "{workflow}: {page}");
         assert!(!page.contains("Gone?"), "{workflow}: {page}");
     }
+    // A user's view options of that changeset (`wip/differential-tail-7`):
+    // PHP saves the view state before it loads the comments, then fails
+    // as for the visitor. Rust saves the same state, then draws PHP's
+    // exception, as a page and as an Ajax answer.
+    // The view state of D2, the changeset's revision.
+    let stored_view_state = |test_db: &TestDatabase| {
+        let database = test_db.database().clone();
+        async move {
+            phab_db::sqlx::query_scalar::<_, String>(&format!(
+                "SELECT CAST(viewState AS CHAR) FROM {} WHERE objectPHID = 'PHID-DREV-two'",
+                database.table("differential", "differential_viewstate"),
+            ))
+            .fetch_all(database.pool())
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
+    let response = get(
+        &test_db,
+        "/differential/changeset/?ref=23&highlight=python",
+        Some(ALICE),
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_ne!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{reason:?}"
+    );
+    let page = text(response).await;
+    assert!(page.contains("TypeError"), "{page}");
+    let stored = stored_view_state(&test_db).await;
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert!(
+        stored[0].contains("\"highlight\":{\"23\":{\"value\":\"python\","),
+        "{stored:?}"
+    );
+    let token = alice_csrf_token(&test_db).await;
+    let response = post(
+        &test_db,
+        "/differential/changeset/",
+        &[
+            ("ref", "23"),
+            ("renderer", "1up"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__csrf__", token.as_str()),
+        ],
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_ne!(
+        response.status(),
+        StatusCode::MISDIRECTED_REQUEST,
+        "{reason:?}"
+    );
+    assert!(text(response).await.contains("TypeError"));
+    let stored = stored_view_state(&test_db).await;
+    assert!(
+        stored[0].contains("\"renderer\":{\"23\":{\"value\":\"1up\","),
+        "{stored:?}"
+    );
     // `wip/logged-out-8`: PHP's controller checks no token, and a
     // visitor's view state is ephemeral: the same answer without a
     // session cookie (a crawler's post; the answer sets PHP's anonymous
