@@ -6883,6 +6883,49 @@ async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style
         .await,
         ["routing.self.email null", "nothing null"]
     );
+    // A rule about rules, enabled once saved, which PHP's Herald evaluates
+    // on itself: PHP's, before any write; enabling a disabled one too.
+    let response = post_as_alice(
+        &test_db,
+        "/herald/edit/?content_type=HeraldRuleAdapter&rule_type=global",
+        &[
+            ("save", "1"),
+            ("name", "Rules"),
+            (
+                "rule",
+                r#"{"conditions":[["adapter","isany",{"commit":"Commits"}]],
+                    "actions":[["nothing",null]]}"#,
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Herald rules about Herald rules"
+    );
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (9, 'Off', '{ALICE_PHID}', 'HeraldRuleAdapter', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-nine', 1, NULL)"
+        ))
+        .await;
+    let response = post_as_alice(&test_db, "/herald/disable/9/enable/", &[]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "Herald rules about Herald rules"
+    );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(CONCAT_WS(' ', COUNT(*), SUM(isDisabled)) AS CHAR) \
+             FROM `{ns}_herald`.herald_rule"
+        )
+        .await,
+        ["3 1"]
+    );
     // An action which isn't the adapter's goes to PHP before any write.
     let response = post_as_alice(
         &test_db,
@@ -6905,7 +6948,7 @@ async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style
             "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_rule"
         )
         .await,
-        ["2"]
+        ["3"]
     );
     assert_page_contains(
         &test_db,

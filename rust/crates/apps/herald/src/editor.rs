@@ -18,7 +18,9 @@
 //!
 //! Left to PHP ([`MethodError::Unsupported`], before anything is written):
 //! object rules, rules written by a newer Herald, and any enabled rule about
-//! Herald rules, which the Rust engine doesn't evaluate.
+//! Herald rules, which the Rust engine doesn't evaluate, the saved rule
+//! included (a rule about rules created or enabled, which PHP's Herald
+//! evaluates on itself).
 //!
 //! `PhabricatorSubscriptionsEditController` and
 //! `PhabricatorSubscriptionsMuteController` edit rules too: the actor's
@@ -781,6 +783,11 @@ pub async fn apply(
         followers.muted = destinations(database, &state.phid, edges::MUTED_BY).await?;
     }
     let (planned, replaces_children) = plan(&mut state, change, (&actor, &mut followers))?;
+    // A rule about rules enabled once saved (created, or enabled again):
+    // PHP's Herald then evaluates it on itself.
+    if state.content_type == RULE_ADAPTER && !state.is_disabled {
+        return Err(unsupported("Herald rules about Herald rules"));
+    }
     let saved = if is_new {
         None
     } else {
