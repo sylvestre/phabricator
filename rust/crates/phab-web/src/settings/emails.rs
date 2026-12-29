@@ -129,7 +129,7 @@ async fn new_address<S: WebState>(
         return Err(PageError::Fallback("auth.email-domains"));
     }
     let request = match action.require_high_security(request).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     if dialog::is_dialog_form_post(state, viewer, &request)? {
@@ -241,7 +241,7 @@ async fn delete_address<S: WebState>(
 ) -> Result<Response, PageError> {
     let (state, viewer) = (action.state, action.viewer);
     let request = match action.require_high_security(request).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     let email = load(state, viewer, id, Which::NotPrimary).await?;
@@ -322,7 +322,7 @@ async fn primary_address<S: WebState>(
 ) -> Result<Response, PageError> {
     let (state, viewer) = (action.state, action.viewer);
     let request = match action.require_high_security(request).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     let email = load(state, viewer, id, Which::VerifiedNotPrimary).await?;

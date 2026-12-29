@@ -1,0 +1,876 @@
+[
+ {
+  "name": "people tail 4 (visitor): alice's password panel (the login page)",
+  "path": "/settings/user/alice/page/password/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's password panel (Login Required)",
+  "path": "/settings/user/alice/page/password/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's external panel (the login page)",
+  "path": "/settings/user/alice/page/external/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's external panel (Login Required)",
+  "path": "/settings/user/alice/page/external/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's search panel (the login page)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's search panel (Login Required)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's bogus panel (the login page)",
+  "path": "/settings/user/alice/page/bogus/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's bogus panel (Login Required)",
+  "path": "/settings/user/alice/page/bogus/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's notifications panel (the login page)",
+  "path": "/settings/user/alice/page/notifications/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's notifications panel (Login Required)",
+  "path": "/settings/user/alice/page/notifications/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's vcspassword panel (the login page)",
+  "path": "/settings/user/alice/page/vcspassword/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's vcspassword panel (Login Required)",
+  "path": "/settings/user/alice/page/vcspassword/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): alice's datetime panel (the login page)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on alice's datetime panel (Login Required)",
+  "path": "/settings/user/alice/page/datetime/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /settings/query/all/ (the login page)",
+  "path": "/settings/query/all/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /settings/query/all/ (Login Required)",
+  "path": "/settings/query/all/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /settings/query/advanced/ (the login page)",
+  "path": "/settings/query/advanced/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /settings/query/advanced/ (Login Required)",
+  "path": "/settings/query/advanced/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /settings/builtin/global/ (the login page)",
+  "path": "/settings/builtin/global/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /settings/builtin/global/ (Login Required)",
+  "path": "/settings/builtin/global/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /settings/builtin/global/page/display/ (the login page)",
+  "path": "/settings/builtin/global/page/display/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /settings/builtin/global/page/display/ (Login Required)",
+  "path": "/settings/builtin/global/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /people/invite/ (the login page)",
+  "path": "/people/invite/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /people/invite/ (Login Required)",
+  "path": "/people/invite/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): /people/invite/query/all/ (the login page)",
+  "path": "/people/invite/query/all/",
+  "fields": {},
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): a workflow click on /people/invite/query/all/ (Login Required)",
+  "path": "/people/invite/query/all/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/",
+  "headers": [
+   "X-Phabricator-Via: /p/alice/"
+  ]
+ },
+ {
+  "name": "people tail 4 (visitor): the settings list's query without a session (the login page)",
+  "path": "/settings/query/all/",
+  "fields": {},
+  "cookies": "",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse dialog of PeopleUserFunction",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleUserFunction for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleUserFunction for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleUserFunction for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleUserFunction for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse dialog of PeopleOwner",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse dialog of Viewer",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of Viewer for 'a'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of Viewer for 'vi'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of Viewer for 'an'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of Viewer for 'no'",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse dialog of PeopleAnyOwner",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleAnyOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleAnyOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleAnyOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleAnyOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse dialog of PeopleNoOwner",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleNoOwner for 'a'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "a",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleNoOwner for 'vi'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "vi",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleNoOwner for 'an'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "an",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the browse results of PeopleNoOwner for 'no'",
+  "path": "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "q": "no",
+   "format": "html"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): selecting viewer() in the Viewer dialog (PHP's 404, left to PHP)",
+  "path": "/typeahead/browse/PhabricatorViewerDatasource/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "select": "{\"offset\":null,\"q\":null,\"phid\":\"viewer()\"}"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "csrf_header": true,
+  "csrf_page": "/p/alice/"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleAnyOwner typeahead for ''",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleAnyOwner typeahead for 'a'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleAnyOwner typeahead for 'no'",
+  "path": "/typeahead/class/PhabricatorPeopleAnyOwnerDatasource/",
+  "fields": {
+   "q": "no",
+   "raw": "no",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleNoOwner typeahead for ''",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "q": "",
+   "raw": "",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleNoOwner typeahead for 'a'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "q": "a",
+   "raw": "a",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ },
+ {
+  "name": "people tail 4 (visitor): the PeopleNoOwner typeahead for 'no'",
+  "path": "/typeahead/class/PhabricatorPeopleNoOwnerDatasource/",
+  "fields": {
+   "q": "no",
+   "raw": "no",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritypeopletail4visitor",
+  "method": "GET"
+ }
+]

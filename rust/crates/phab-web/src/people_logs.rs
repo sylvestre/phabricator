@@ -180,6 +180,21 @@ pub(crate) async fn list<S: WebState>(
         .map(IntoResponse::into_response)
 }
 
+/// `GET /people/invite/` and `/people/invite/query/{key}/`
+/// (`PhabricatorPeopleInviteListController`): the invites, for
+/// administrators (`shouldRequireAdmin()` of the people controllers),
+/// whose list of `PhabricatorAuthInviteSearchEngine` is PHP's; others get
+/// PHP's 403 (posts too: `willBeginExecution()` refuses them first),
+/// visitors its login page (the "Login Required" dialog of their workflow
+/// clicks).
+pub(crate) async fn invites<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+) -> Result<Response, PageError> {
+    system::require_admin(state.as_ref(), &viewer, application::PEOPLE).await?;
+    Err(PageError::Fallback("the invites of an install"))
+}
+
 /// `GET /people/logs/query/{key}/`.
 pub(crate) async fn query<S: WebState>(
     State(state): State<Arc<S>>,

@@ -9845,3 +9845,46 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 5").
   clean; nginx routing 540 ok, 0 non-ok. Full `parity-all.sh` on fresh fab65 and fab66: writes
   1785 / 55 / 0 (1840, as at the tag), web-writes 2944 / 128 / 0 (3072: the tag's 3059 as at the tag,
   and `diffusion-tail-5-alice.json`'s 13: 12 same, 1 left to PHP), verdicts == scenarios.
+
+## 2026-12-29 (People and settings, fourth pass: owners' functions, browse dialogs, settings workflows)
+
+Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`). rust/FALLBACK_AUDIT.md
+("People and settings, fourth pass") has the tables.
+
+- **Typeaheads**: `PhabricatorPeopleAnyOwnerDatasource` and `PhabricatorPeopleNoOwnerDatasource`
+  (`anyone()`, `none()`), routed, for visitors too.
+- **Browse dialogs** of users and functions, owners, `viewer()`, `anyone()` and `none()` (routed):
+  titles, placeholders, the "Reference: Advanced Functions" footer, the functions' attributes,
+  selections (PHP's 404 outside the results); more than a page of results with PHP's "More
+  Results" link. Later pages and typed functions stay PHP's.
+- **Settings**: workflow clicks on the menu's panels (the edit engine's dialog, or the list
+  panel's page in the request's metadata block); PHP's 404 for unknown panel keys and the panels
+  Mozilla removed; `/settings/query/<key>/` (users' redirect, administrators' `all`); users'
+  policy exception on `/settings/builtin/global/[page/<key>/]`. nginx routes every panel key.
+- **Invites**: PHP's 403 for users who aren't administrators, the login page for visitors.
+- **What stays PHP's**: authentication panels (by rule), `search` (outside the menu),
+  administrators' global defaults, settings searches and invites, people search posts which
+  aren't form posts, `createdStart`, the relevance order, the logs' advanced search.
+- **Census** (`fallback-sweep.py --people`, fresh copies, 9,152 requests): 293 → 46; visitors
+  (4,422 requests) 108 → 0.
+- New: `parity/web-writes/people-tail-4-alice.json` (93: 87 same, 6 left to PHP),
+  `parity/web-writes-public/people-tail-4-anonymous.json` (59: 58 same, 1 left to PHP),
+  page-compare's `people-tail-4` and `people-tail-4-anonymous` lists; tests `typeahead.rs`
+  `browse_more_results` and additions to `typeahead`, `browse`, `styles.rs`, `settings.rs`,
+  `anonymous.rs`.
+- **Checks** (release build of f6040a979d): `parity-all.sh` on two fresh copies (fab70, fab71):
+  writes 1785 / 55 / 0 (1840), web-writes 3022 / 130 / 0 (3152), verdicts == scenarios.
+  page-compare on fresh copies: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0,
+  people-tail 13 / 0 / 0 (alice, admin), people-tail-4 12 / 0 / 0; after `seed-herald-tail.py`
+  realdata 518 / 31 / 4; after `seed-people-tail-3.py` people-tail-3 14 / 0 / 0 as admin, and as
+  alice once the seed's feed stories were published (a first pass found `/feed/query/all/`
+  different while they were, as people-tail-3 noted); on a public copy realdata-anonymous
+  786 / 12 / 5 and people-tail-4-anonymous 16 / 0 / 0; every DIFFERENT is D9115's. nginx routing
+  544 ok / 0 other, fmt clean. Workspace tests with MySQL 2315 passed / 0 failed; after the
+  clippy fixes (`select_panel()` extracted, tests split, no behaviour change) phab-web's 800
+  passed / 0 failed and `cargo clippy --workspace --all-targets -D warnings` is clean.
+- **Security review fixes** (three lows): the settings edit engine's default page `extra` is
+  PHP's (it was Rust's 404); stored global defaults (`builtinKey = 'global'`) are PHP's, whose
+  exception names them ("Unknown Object (VOID)" only without them); posts with a body Rust
+  doesn't read (multipart) are no longer taken for bare workflow clicks and go to PHP. A
+  visitor's `viewer()` selection: Rust answers the 404, PHP draws a visitor's Ajax error page.

@@ -87,6 +87,9 @@ pub(crate) struct LoginRequest {
     post: Vec<(String, String)>,
     cookies: HashMap<String, String>,
     set_cookies: Vec<String>,
+    /// A non-empty body which isn't urlencoded (a multipart form): its
+    /// fields aren't in `post`.
+    unparsed_body: bool,
 }
 
 impl LoginRequest {
@@ -101,6 +104,7 @@ impl LoginRequest {
         } else {
             Vec::new()
         };
+        let unparsed_body = !is_form && !body.is_empty();
         let cookies = parse_cookies(&headers);
         Self {
             method,
@@ -110,7 +114,14 @@ impl LoginRequest {
             post,
             cookies,
             set_cookies: Vec::new(),
+            unparsed_body,
         }
+    }
+
+    /// Whether the request has a body this doesn't read (a multipart
+    /// form, JSON): its parameters are unknown.
+    pub fn has_unparsed_body(&self) -> bool {
+        self.unparsed_body
     }
 
     /// `getStr()`: request data is `$_POST + $_GET`, and the last of
@@ -167,6 +178,15 @@ impl LoginRequest {
             }
         }
         parameters
+    }
+
+    /// The names of the request data (`$_POST + $_GET`), duplicates
+    /// included.
+    pub fn parameter_names(&self) -> impl Iterator<Item = &str> {
+        self.post
+            .iter()
+            .chain(&self.get)
+            .map(|(key, _)| key.as_str())
     }
 
     /// `getExists()`.

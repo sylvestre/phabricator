@@ -803,8 +803,22 @@ pub(super) async fn render<S: WebState>(
     {
         return Err(PageError::Fallback("a viewer who is away"));
     }
+    if crate::workflow::is_workflow(&panel.request)
+        && let Some(form) = &content.form
+    {
+        return form_dialog(&panel, form).await;
+    }
     let chrome = Chrome::load(state, viewer, panel.request.headers()).await?;
-    let mut resources = Resources::new(0);
+    // `CelerityStaticResourceResponse` reads `__metablock__` whatever the
+    // request: a workflow request's page is in its block.
+    let block = crate::hovercard::metadata_block(
+        panel
+            .request
+            .str("__metablock__")
+            .map(str::to_owned)
+            .as_ref(),
+    )?;
+    let mut resources = Resources::new(block);
     let is_form = content.form.is_some();
     let footer = if let Some(form) = &content.form {
         edit_form(&mut resources, viewer, form, panel.request.uri.path())?
@@ -859,6 +873,56 @@ pub(super) async fn render<S: WebState>(
     Ok(panel.request.finish(response))
 }
 
+/// The edit engine's answer to an Ajax request of a form panel
+/// (`buildEditResponse()`): a full-width dialog titled with the panel's
+/// name, the form's fields (no head or tail content, no cancel button:
+/// settings have no cancel URI) and its "Save Changes" button.
+async fn form_dialog<S: WebState>(
+    panel: &PanelRequest<'_, S>,
+    form: &FormView,
+) -> Result<Response, PageError> {
+    use crate::phui::views::{Dialog, LazyHtml};
+
+    let (state, viewer) = (panel.state, panel.viewer);
+    let mut resources = crate::workflow::dialog_resources(state, viewer, &panel.request).await?;
+    let mut controls = Vec::new();
+    for field in &form.fields {
+        if let Some(instructions) = &field.instructions {
+            controls.push(Control::Instructions(instructions.clone()));
+        }
+        if let Some(control) = field_control(field) {
+            controls.push(control);
+        }
+    }
+    let user_name = viewer.user.user_name.clone();
+    let children = LazyHtml(std::sync::Arc::new(move |resources: &mut Resources| {
+        resources.require("phui-form-view-css");
+        let mut rendered = phutil_tag(
+            "input",
+            &Attrs::new()
+                .with("type", "hidden")
+                .with("name", "editEngine")
+                .with("value", "true"),
+            None,
+        );
+        for control in &controls {
+            rendered.push_str(&control.render(resources, &user_name));
+        }
+        crate::phui::div("phui-form-view", &rendered)
+    }));
+    let dialog = Dialog {
+        title: form.title.to_owned(),
+        submit_uri: Some(panel.request.uri.path().to_owned()),
+        children: Some(children),
+        submit: Some("Save Changes".to_owned()),
+        width_full: true,
+        standalone: true,
+        ..Dialog::default()
+    };
+    let html = dialog.render(&mut resources, &viewer.csrf_token);
+    crate::workflow::dialog_html(state, &panel.request, &resources, &html)
+}
+
 /// `PhabricatorUserPreferencesSearchEngine`.
 const PREFERENCES_ENGINE: crate::search_page::Engine = crate::search_page::Engine {
     class: "PhabricatorUserPreferencesSearchEngine",
@@ -874,7 +938,8 @@ const PREFERENCES_ENGINE: crate::search_page::Engine = crate::search_page::Engin
     more_navigation: &[],
 };
 
-/// `GET /settings/` for an administrator, in the Phabricator style
+/// `GET /settings/` and `/settings/query/all/` for an administrator, in
+/// the Phabricator style
 /// (`PhabricatorSettingsListController`): the builtin query of
 /// `PhabricatorUserPreferencesSearchEngine`, the settings without a user
 /// (the global defaults), then the viewer's own, with the "Create Global
@@ -884,12 +949,13 @@ pub(super) async fn admin_list<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &axum::http::HeaderMap,
+    key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
     use crate::search_page::{self, Frame};
 
-    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, None, query).await?;
+    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, key, query).await?;
     let database = state.database();
     let global: i64 = phab_db::sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM {} WHERE userPHID IS NULL",

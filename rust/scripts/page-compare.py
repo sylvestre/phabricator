@@ -1958,6 +1958,24 @@ PEOPLE_TAIL_3_PAGES = [
     "/p/mferreiro/", "/p/waqar.ahmed/", "/p/zybo/", "/p/pmenzel/", "/feed/",
     "/feed/query/all/",
 ]
+# `wip/people-tail-4`: the settings pages of panel keys PHP answers with
+# a 404 (unknown keys, the panels Mozilla removed), the settings list's
+# queries and the global defaults (PHP's redirect and policy exception for
+# users, administrators' forms are PHP's), the invites' list (PHP's 403
+# for users): `--viewer-pages people-tail-4 <phsid>`, as alice. Visitors
+# get the login page of each: `people-tail-4-anonymous`.
+PEOPLE_TAIL_4_PAGES = [
+    "/settings/user/alice/page/bogus/", "/settings/user/alice/page/notifications/",
+    "/settings/user/alice/page/conpherence/", "/settings/user/alice/page/vcspassword/",
+    "/settings/user/emilio/page/bogus/", "/settings/query/all/",
+    "/settings/query/advanced/", "/settings/builtin/global/",
+    "/settings/builtin/global/page/datetime/", "/settings/builtin/global/page/display/",
+    "/people/invite/", "/people/invite/query/all/",
+]
+PEOPLE_TAIL_4_VISITOR_PAGES = PEOPLE_TAIL_4_PAGES + [
+    "/settings/user/alice/page/password/", "/settings/user/alice/page/external/",
+    "/settings/user/alice/page/search/", "/settings/user/alice/page/datetime/",
+]
 # `wip/transactions-tail-2`: the form lists of every edit engine and their
 # builtin queries, the dialogs of saved forms and the sort pages (PHP's
 # policy exceptions for alice), and the Conduit console's pages of the
@@ -2520,6 +2538,9 @@ VIEWER_PAGES = {
     # Not a viewer: Manage pages with transactions, after
     # `seed-people-tail-3.py`, as alice and admin.
     "people-tail-3": PEOPLE_TAIL_3_PAGES,
+    # `wip/people-tail-4`, as alice; visitors of a public install.
+    "people-tail-4": PEOPLE_TAIL_4_PAGES,
+    "people-tail-4-anonymous": PEOPLE_TAIL_4_VISITOR_PAGES,
     # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.
     "search-tail-2": SEARCH_TAIL_2_PAGES,
     # Not a viewer: the pages of `wip/system-tail`, as alice, admin and

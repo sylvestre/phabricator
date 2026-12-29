@@ -698,6 +698,63 @@ async fn typeahead() {
         ),
         ["anyone()"]
     );
+    // The owners' functions on their own, as PHP's runtime composite
+    // gives them: every query matches nothing typed, a prefix in the
+    // prefix phase.
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=&raw=&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["Any Owner anyone",null,"anyone()",null,"Any Owner",null,null,null,"fa-certificate",null,null,null,"function",1,null,"content"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=an&raw=an&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["Any Owner anyone",null,"anyone()",null,"Any Owner",null,null,null,"fa-certificate",null,null,null,"function",1,null,"prefix"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleAnyOwnerDatasource",
+            "q=no&raw=no&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        "[]"
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=&raw=&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["No Owner none",null,"none()",null,"No Owner",null,null,null,"fa-ban",null,null,null,"function",1,null,"content"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=no&raw=no&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        r#"[["No Owner none",null,"none()",null,"No Owner",null,null,null,"fa-ban",null,null,null,"function",1,null,"prefix"]]"#
+    );
+    assert_eq!(
+        payload(
+            &test_db,
+            "PhabricatorPeopleNoOwnerDatasource",
+            "q=a&raw=a&__ajax__=true&__metablock__=1"
+        )
+        .await,
+        "[]"
+    );
     assert_eq!(
         phids(
             &payload(
@@ -886,6 +943,15 @@ async fn browse() {
     assert_eq!(selected["key"], "PHID-USER-bob");
     assert_eq!(selected["token"][0], "bob (Bob Alvarez)");
     assert_eq!(selected["token"][2], "PHID-USER-bob");
+    // A selection the query doesn't load: PHP's 404.
+    let response = post_to(
+        &test_db,
+        BROWSE,
+        "select=%7B%22offset%22%3Anull%2C%22q%22%3A%22zy%22%2C%22phid%22%3A%22PHID-USER-bob%22%7D\
+         &__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     // PHP's: other datasources, later pages, functions, the dialog as a
     // page.
@@ -910,6 +976,117 @@ async fn browse() {
         browse_fallback(&test_db, BROWSE, "q=al").await,
         "a typeahead browse page"
     );
+
+    // The people datasources with functions: their results' attributes
+    // ("Function" and the function's own), the owners' functions first
+    // (unique), then users.
+    let owners = "/typeahead/browse/PhabricatorPeopleOwnerDatasource/";
+    let response = post_to(
+        &test_db,
+        owners,
+        "q=an&format=html&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_str(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .strip_prefix("for (;;);")
+            .unwrap(),
+    )
+    .unwrap();
+    let markup = answer["payload"]["markup"].as_str().unwrap();
+    assert_eq!(
+        markup,
+        "<div class=\"typeahead-browse-item grouped\"><div \
+         class=\"phabricator-main-search-typeahead-result\" style=\"\"><button class=\"small \
+         grey\" name=\"select\" value=\"{&quot;offset&quot;:null,&quot;q&quot;:&quot;an&quot;,\
+         &quot;phid&quot;:&quot;anyone()&quot;}\">Select</button><div class=\"result-name\">Any \
+         Owner</div><div class=\"result-type\"><span class=\"visual-only phui-icon-view \
+         phui-font-fa fa-certificate\" data-meta=\"1_0\" aria-hidden=\"true\"></span> Function \
+         \u{b7} Select results with any owner.</div></div></div>"
+    );
+    // The viewer's dialog: its title, placeholder and the reference of its
+    // functions in the footer, between the "Close" button and the resize
+    // handle.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorViewerDatasource/",
+        "__wflow__=true&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_str(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .strip_prefix("for (;;);")
+            .unwrap(),
+    )
+    .unwrap();
+    let dialog = answer["payload"]["dialog"].as_str().unwrap();
+    for expected in [
+        "<span class=\"phui-header-header\">Browse Viewer</span>",
+        "placeholder=\"Type viewer()...\"",
+        "<div class=\"result-name\">Current Viewer</div><div class=\"result-type\"><span \
+         class=\"visual-only phui-icon-view phui-font-fa fa-user\" data-meta=\"1_0\" \
+         aria-hidden=\"true\"></span> Function \u{b7} Select current viewer.</div>",
+        "data-meta=\"1_1\">Close</a></form><div class=\"aphront-dialog-foot\"><span \
+         class=\"visual-only phui-icon-view phui-font-fa fa-book\" data-meta=\"1_2\" \
+         aria-hidden=\"true\"></span> <a href=\"/typeahead/help/PhabricatorViewerDatasource/\" \
+         target=\"_blank\">Reference: Advanced Functions</a></div><div \
+         class=\"aphront-dialog-resize\" data-sigil=\"jx-dialog-resize\" data-meta=\"1_3\">",
+    ] {
+        assert!(dialog.contains(expected), "{expected}\n{dialog}");
+    }
+    // `none()` and `anyone()` on their own, and their selection.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorPeopleNoOwnerDatasource/",
+        "select=%7B%22offset%22%3Anull%2C%22q%22%3Anull%2C%22phid%22%3A%22none()%22%7D\
+         &__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&bytes).unwrap().contains(
+            "{\"key\":\"none()\",\"token\":[\"No Owner none\",null,\"none()\",null,\"No Owner\""
+        ),
+        "{bytes:?}"
+    );
+    // Users with their functions: `members()` of projects.
+    let response = post_to(
+        &test_db,
+        "/typeahead/browse/PhabricatorPeopleUserFunctionDatasource/",
+        "q=beta&format=html&__ajax__=true&__metablock__=1",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    let text = answer["payload"]["markup"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "<div class=\"result-name\">Members: Beta Alpha</div><div class=\"result-type\">"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Function \u{b7} Select project members."),
+        "{text}"
+    );
     test_db.drop_databases().await;
 }
 
@@ -930,4 +1107,81 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+/// More than a page of browse results: the first hundred, then PHP's
+/// "More Results" link to the next offset with the query and the raw query
+/// appended; queries `PhutilURI` would encode, and requests with a query
+/// string, are PHP's.
+#[tokio::test]
+async fn browse_more_results() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let users: Vec<String> = (100..205)
+        .map(|id| {
+            format!("({id}, 'PHID-USER-zz{id}', 'zz{id}', '', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)")
+        })
+        .collect();
+    let tokens: Vec<String> = (100..205).map(|id| format!("('zz{id}', {id})")).collect();
+    let version = hash::digest_for_index(br#"a:3:{i:0;s:17:"http://phab.test/";i:1;N;i:2;N;}"#);
+    let caches: Vec<String> = (100..205)
+        .map(|id| format!("zz{id}"))
+        .chain(["alice", "albert", "alfred", "bob"].map(str::to_owned))
+        .map(|name| {
+            format!(
+                "('PHID-USER-{name}', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+                 '{version},http://phab.test/file/data/zz/profile.png', 'user.profile')"
+            )
+        })
+        .collect();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_nametoken (token, userID) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES {}",
+            users.join(", "),
+            tokens.join(", "),
+            caches.join(", ")
+        ))
+        .await;
+    let payload = browse_payload(&test_db, "q=zz&format=html&__ajax__=true&__metablock__=1").await;
+    let markup = payload["markup"].as_str().unwrap();
+    assert_eq!(markup.matches("typeahead-browse-item grouped").count(), 100);
+    assert!(
+        markup.ends_with(
+            "</div><a href=\"/typeahead/browse/PhabricatorPeopleDatasource/?offset=100&amp;\
+             format=html&amp;q=zz&amp;raw=zz\" class=\"typeahead-browse-more\" \
+             data-sigil=\"typeahead-browse-more\" data-mustcapture=\"1\">More Results</a>"
+        ),
+        "{markup}"
+    );
+    // The dialog: no query, no raw query.
+    let payload = browse_payload(&test_db, "__ajax__=true&__metablock__=1&__wflow__=true").await;
+    let dialog = payload["dialog"].as_str().unwrap();
+    assert!(
+        dialog.contains(
+            "<a href=\"/typeahead/browse/PhabricatorPeopleDatasource/?offset=100&amp;\
+             format=html\" class=\"typeahead-browse-more\""
+        ),
+        "{dialog}"
+    );
+    assert_eq!(
+        browse_fallback(
+            &test_db,
+            &format!("{BROWSE}?format=html"),
+            "q=zz&__ajax__=true"
+        )
+        .await,
+        "more typeahead browse results than a page"
+    );
+    assert_eq!(
+        browse_fallback(&test_db, BROWSE, "q=zz%20&format=html&__ajax__=true").await,
+        "more typeahead browse results than a page"
+    );
+    test_db.drop_databases().await;
 }

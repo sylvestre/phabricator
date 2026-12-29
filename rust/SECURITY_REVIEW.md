@@ -2040,3 +2040,34 @@ Relecture de `git diff df52d02950...e877e267aa` : aucun problème haut, moyen ou
 
 - **Pour information** : le 500 « Undefined array key <id> » de `/diffusion/external/` révèle l'ID d'un dépôt caché et l'existence du commit, aux visiteurs aussi ; c'est la fuite de PHP lui-même (`DiffusionExternalController`), reproduite aux mêmes conditions. À corriger des deux côtés si on le décide.
 - **Pour information** : si Diffusion était désinstallé, les visiteurs auraient la page de connexion au lieu du 404 de PHP sur les pages réservées aux utilisateurs ; sans fuite, et impossible chez Mozilla.
+
+## Ajouts du 29 décembre, People et réglages, quatrième passe (`wip/people-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/datasource.rs`, `rust/crates/phab-web/src/datasource/browse.rs`, `rust/crates/phab-web/src/settings/{mod,lists,phabricator}.rs`, `rust/crates/phab-web/src/people_logs.rs`, `rust/crates/phab-web/src/router.rs`, `rust/crates/phab-web/src/login/request.rs` ; `rust/nginx/rust-web.conf` (sources AnyOwner et NoOwner, dialogues de parcours des sources de personnes, toutes les clés de panneau de `/settings/user/<nom>/page/<clé>/`, `/settings/query/<clé>/`, `/settings/builtin/global/[page/<clé>/]`, `/people/invite/[query/<clé>/]`) ; corpus `parity/web-writes/people-tail-4-alice.json` et `parity/web-writes-public/people-tail-4-anonymous.json` ; listes `people-tail-4` et `people-tail-4-anonymous` de `page-compare.py`. Aucune écriture nouvelle.
+
+Choix de sécurité :
+
+- **Panneaux de réglages en workflow** : le contrôle d'accès à la cible (soi-même, ou un administrateur pour un robot ou une liste de diffusion, qui repart chez PHP) passe avant toute réponse, comme avant ; seule la forme de la réponse change (dialogue du moteur d'édition, page de la liste). Rust n'accepte que les quatre paramètres d'un clic (`__wflow__`, `__ajax__`, `__metablock__`, `__csrf__`) : un `__form__` ou tout autre champ, qui pourrait être une écriture, repart chez PHP sans rien écrire. PHP ne vérifie pas le jeton CSRF de ces requêtes, qui ne sont pas des envois de formulaire ; Rust non plus, et n'écrit rien.
+- **Clés de panneau inconnues** : la 404 de PHP pour toute clé que le menu n'a pas (y compris les panneaux retirés par Mozilla), identique pour toutes ; la page d'un autre utilisateur donne d'abord l'exception de politique de PHP, si bien que la clé ne révèle rien. Les panneaux d'authentification (mots de passe, comptes externes, MFA, jetons) restent chez PHP par règle, même routés vers Rust (qui répond 421).
+- **Réglages par défaut globaux** : un utilisateur non administrateur reçoit l'exception de politique de PHP (« Unknown Object (VOID) », action réservée aux administrateurs) sans que Rust lise les réglages ; le formulaire des administrateurs reste chez PHP. Les autres builtins : 404.
+- **Liste des réglages** (`/settings/query/<clé>/`) : la redirection vers ses propres réglages pour un utilisateur, comme `/settings/` ; la liste de tous les utilisateurs n'est montrée qu'aux administrateurs (requête `all`), les autres requêtes et les envois repartent chez PHP.
+- **Invitations** (`/people/invite/`) : le 403 de PHP pour tout non-administrateur, y compris en POST ; les visiteurs reçoivent la page de connexion (ou le dialogue « Login Required ») ; la liste des administrateurs reste chez PHP.
+- **Sources AnyOwner/NoOwner et dialogues de parcours** : des fonctions fixes (`anyone()`, `none()`, `viewer()`), sans donnée ; les utilisateurs listés passent par la même source que le dialogue « Browse Users » déjà porté (visibilité de People et de Typeahead vérifiée, comme le composite de PHP). `viewer()` n'est pas offert aux visiteurs, et sa sélection par un visiteur donne la 404 de PHP, comme toute sélection hors des résultats chargés. Le lien « More Results » ne reprend que le chemin et des paramètres sûrs (lettres, chiffres, `-_.`) ; sinon PHP répond.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage des jetons d'API, `conduit.connect` et `conduit.getcertificate`, vérification et ajout d'adresses ; `/config/` hors champ.
+
+Corrigé après la revue indépendante (trois points faibles, chacun avec un test qui échoue sans le correctif) :
+
+- **L1, page `extra`** : `newPages()` ajoute toujours la page par défaut `extra` au moteur d'édition des réglages, que PHP dessine par repli sur Date et heure ; Rust répondait sa 404. `extra` rejoint `EDIT_ENGINE_PAGES` et repart chez PHP, pour l'utilisateur comme pour un administrateur sur un robot (`settings.rs`, `bots_settings_and_unknown_panels`).
+- **L2, réglages globaux enregistrés** : quand une ligne `builtinKey = 'global'` (sans `userPHID`) existe, l'exception de PHP nomme l'objet (« Settings N », avec son explication) ; Rust ne répond « Unknown Object (VOID) » que si aucune n'existe, et sinon renvoie à PHP (`styles.rs`, avec et sans la ligne).
+- **L3, envois multipart** : `LoginRequest` ne lit que les corps urlencodés, si bien qu'un POST multipart (`__form__`, `new=true` vers le panneau des adresses) semblait un simple clic et recevait la liste là où PHP exécute l'action. Un corps non vide et non urlencodé n'est plus un clic : PHP répond (`LoginRequest::has_unparsed_body()`, `styles.rs`).
+- La note sur la sélection de `viewer()` par un visiteur est corrigée dans `FALLBACK_AUDIT.md` : Rust décide la 404, PHP dessine la page d'erreur Ajax d'un visiteur.
+
+Pas de question ouverte.
+
+## Relecture indépendante de `wip/people-tail-4` (2026-12-29)
+
+Relecture de `git diff df52d02950...e96865e8a5` : rien de grave ni de moyen. Le contrôle d'accès aux réglages d'un autre utilisateur (404, exception de politique, administrateurs seulement pour les robots et listes de diffusion) passe avant toute réponse, y compris pour les clics en workflow ; sans `__form__`, rien n'est écrit, comme dans PHP. Les panneaux de secrets restent chez PHP ou ne montrent que les listes déjà portées. Les invitations donnent le 403 de PHP avant tout contrôle CSRF. `viewer()` n'est pas offert aux visiteurs. Le lien « More Results » n'accepte que des caractères sûrs.
+
+- **Trois points faibles, corrigés sur la branche (`46cbfe852a`)** : la page « Extra Settings » (`page/extra/`) recevait une 404 de Rust (elle revient à PHP) ; les réglages globaux répondaient toujours « Unknown Object (VOID) » même quand la ligne existe (PHP répond alors) ; un POST multipart passait pour un clic de workflow nu (il revient à PHP). Chacun a un test qui échoue sans la correction.
+- À la fusion avec `wip/diffusion-tail-5`, la route nginx des typeaheads réunit les classes des deux branches.

@@ -117,7 +117,7 @@ pub(crate) async fn generate<S: WebState>(
     let owner = token_owner(state, &viewer, request.str("objectPHID")).await?;
     let panel_uri = tokens_panel_uri(&owner);
     let request = match dialog::require_high_security(state, &viewer, request, &panel_uri).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     if dialog::in_controller(dialog::is_form_post(state, &viewer, &request), conduit)? {
@@ -149,7 +149,7 @@ pub(crate) async fn view<S: WebState>(
     let (token, owner) = load_token(state, &viewer, route_id(&id)?).await?;
     let panel_uri = tokens_panel_uri(&owner);
     let request = match dialog::require_high_security(state, &viewer, request, &panel_uri).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     if dialog::in_controller(dialog::is_form_post(state, &viewer, &request), conduit)? {
@@ -236,7 +236,7 @@ async fn terminate_tokens<S: WebState>(
 ) -> Result<Response, PageError> {
     let panel_uri = tokens_panel_uri(&owner);
     let request = match dialog::require_high_security(state, viewer, request, &panel_uri).await? {
-        Hisec::Granted(request) => request,
+        Hisec::Granted(request) => *request,
         Hisec::Prompt(response) => return Ok(response),
     };
     if tokens.is_empty() {
