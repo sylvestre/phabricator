@@ -40,8 +40,21 @@ impl Capability {
                 | "files.default.view"
                 | "spaces.default.view"
                 | "people.browse"
-                | "harbormaster.plan.default.view"
+                | "harbomaster.plan.default.view"
                 | "calendar.event.default.view"
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capability;
+
+    /// `shouldAllowPublicPolicySetting()` of the default view policy of
+    /// build plans, under PHP's misspelled key.
+    #[test]
+    fn build_plans_default_view_allows_public() {
+        assert!(Capability("harbomaster.plan.default.view").allows_public_policy());
+        assert!(!Capability("harbormaster.plan.default.edit").allows_public_policy());
     }
 }

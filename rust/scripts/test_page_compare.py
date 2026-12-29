@@ -217,6 +217,9 @@ class PhabricatorPagesTest(unittest.TestCase):
 
     def test_every_viewer_list_holds_pages(self):
         for name, pages in page_compare.VIEWER_PAGES.items():
+            if callable(pages):
+                # Read from the copy's database when asked.
+                continue
             self.assertTrue(pages, name)
             self.assertTrue(all(page.startswith("/") for page in pages), name)
             self.assertEqual(len(pages), len(set(pages)), name)

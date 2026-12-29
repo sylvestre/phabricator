@@ -261,7 +261,7 @@ async fn build_targets(
             .to_owned()
     };
     let policies = (
-        policy(("harbormaster.plan.default.view", "users")),
+        policy(("harbomaster.plan.default.view", "users")),
         policy(("harbormaster.plan.default.edit", "admin")),
     );
     let spec = autobuild::Autobuild {

@@ -324,3 +324,40 @@ async fn creates_autotargets() {
     ));
     test_db.drop_databases().await;
 }
+
+/// The autoplan gets the application's default view policy of new plans,
+/// read under PHP's misspelled key (`harbomaster.plan.default.view`).
+#[tokio::test]
+async fn new_autoplans_take_the_default_view_policy() {
+    let Some(test_db) = TestDatabase::create(DATABASES).await else {
+        return;
+    };
+    test_db.execute(&SEED.replace("TOKEN", TOKEN)).await;
+    let mut config = config();
+    if let Value::Object(map) = json!({"phabricator.application-settings": {
+        "PHID-APPS-PhabricatorHarbormasterApplication": {"policy": {
+            "harbomaster.plan.default.view": "admin",
+        }}
+    }}) {
+        config.push_layer("settings", map);
+    }
+    let context = Context {
+        database: test_db.database().clone(),
+        config,
+        hostname: "web1".to_owned(),
+    };
+    answer(
+        &context,
+        json!({"objectPHID": "PHID-DIFF-1", "targetKeys": ["arcanist.lint"]}),
+    )
+    .await;
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CONCAT_WS(' ', id, viewPolicy, editPolicy) AS line \
+             FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 2",
+        )
+        .await,
+        ["2 admin admin"]
+    );
+}

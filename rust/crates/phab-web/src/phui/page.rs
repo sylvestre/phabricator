@@ -772,6 +772,7 @@ impl Chrome {
             next.replace('/', "%2F")
                 .replace(':', "%3A")
                 .replace(';', "%3B")
+                .replace('$', "%24")
         );
         Self::logged_out_with(
             state,

@@ -468,3 +468,46 @@ async fn creates_plans_and_empties_names() {
 
     test_db.drop_databases().await;
 }
+
+/// The application's settings are read under PHP's keys: "Can Create
+/// Build Plans" (`harbormaster.plans`) lets alice create a plan, which
+/// gets the default view policy of `harbomaster.plan.default.view` (PHP's
+/// misspelled key).
+#[tokio::test]
+async fn reads_the_application_settings_under_phps_keys() {
+    let Some((test_db, mut context)) = setup().await else {
+        return;
+    };
+    if let Value::Object(map) = json!({"phabricator.application-settings": {
+        "PHID-APPS-PhabricatorHarbormasterApplication": {"policy": {
+            "harbormaster.plans": "users",
+            "harbomaster.plan.default.view": "admin",
+        }}
+    }}) {
+        context.config.push_layer("settings", map);
+    }
+    let response = call(
+        &context,
+        json!({"transactions": [{"type": "name", "value": "Alice's"}]}),
+    )
+    .await;
+    assert!(
+        matches!(
+            response,
+            Response::Envelope(Envelope {
+                error_code: None,
+                ..
+            })
+        ),
+        "{response:?}"
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CONCAT_WS(' ', name, viewPolicy, editPolicy) AS value \
+             FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 4"
+        )
+        .await,
+        ["Alice's admin admin"]
+    );
+}

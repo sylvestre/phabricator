@@ -1,0 +1,8 @@
+[
+ {"name": "web: harbormaster tail 5: create a plan through the builtin form form/default/", "path": "/harbormaster/plan/edit/form/default/", "fields": {"editEngine": "true", "name": "Nightly <b>", "policy.view": "users", "policy.edit": "admin"}},
+ {"name": "web: harbormaster tail 5: post the builtin form form/default/ without a name", "path": "/harbormaster/plan/edit/form/default/", "fields": {"editEngine": "true", "name": "", "policy.view": "users", "policy.edit": "admin"}},
+ {"name": "web: harbormaster tail 5: delete a step without an ID", "path": "/harbormaster/step/delete/", "fields": {"__dialog__": "1"}},
+ {"name": "web: harbormaster tail 5: post the step form without an ID", "path": "/harbormaster/step/edit/", "fields": {"name": "x"}},
+ {"name": "web: harbormaster tail 5: open the step list without a plan (workflow)", "path": "/harbormaster/step/add/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true},
+ {"name": "web: harbormaster tail 5: log 1's lines, as the log view's script asks them", "path": "/harbormaster/log/render/1/", "fields": {"__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true, "headers": ["X-Phabricator-Via: /harbormaster/log/view/1/"]}
+]

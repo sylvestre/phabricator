@@ -37,10 +37,10 @@ const NAME_LENGTH: usize = 128;
 /// `PhabricatorHarbormasterApplication`.
 const APPLICATION_CLASS: &str = "PhabricatorHarbormasterApplication";
 /// `HarbormasterCreatePlansCapability` and its default policy.
-const CAN_CREATE_PLANS: (&str, &str) = ("harbormaster.plan.create", "admin");
+const CAN_CREATE_PLANS: (&str, &str) = ("harbormaster.plans", "admin");
 /// The application's default policies of new plans
 /// (`initializeNewBuildPlan()`).
-const DEFAULT_VIEW: (&str, &str) = ("harbormaster.plan.default.view", "users");
+const DEFAULT_VIEW: (&str, &str) = ("harbomaster.plan.default.view", "users");
 const DEFAULT_EDIT: (&str, &str) = ("harbormaster.plan.default.edit", "admin");
 /// `HarbormasterBuildPlanBehavior::getTransactionMetadataKey()`.
 const BEHAVIOR_KEY: &str = "behavior-key";

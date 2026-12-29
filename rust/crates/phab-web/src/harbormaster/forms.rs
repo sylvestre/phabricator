@@ -861,16 +861,17 @@ pub(crate) async fn plan_edit<S: WebState>(
 }
 
 /// `HarbormasterCreatePlansCapability`, "admin" by default.
-const CAN_CREATE_PLANS: (&str, &str) = ("harbormaster.plan.create", "admin");
-/// `HarbormasterBuildPlanDefaultViewCapability`, "users" by default.
-const DEFAULT_VIEW: (&str, &str) = ("harbormaster.plan.default.view", "users");
+const CAN_CREATE_PLANS: (&str, &str) = ("harbormaster.plans", "admin");
+/// `HarbormasterBuildPlanDefaultViewCapability`, "users" by default (its
+/// key is misspelled in PHP).
+const DEFAULT_VIEW: (&str, &str) = ("harbomaster.plan.default.view", "users");
 /// `HarbormasterBuildPlanDefaultEditCapability`, "admin" by default.
 const DEFAULT_EDIT: (&str, &str) = ("harbormaster.plan.default.edit", "admin");
 
 /// `GET|POST /harbormaster/plan/edit/`: the creation form of
 /// `HarbormasterBuildPlanEditEngine` in the Phabricator style and its
 /// post, which creates the plan with its name and policies. Viewers who
-/// may not create plans (PHP's policy exception), tags and subscribers,
+/// may not create plans get PHP's policy exception. Tags and subscribers,
 /// policies Rust doesn't set, posts without their fields, query strings
 /// and workflow requests go to PHP. The modern style has its own form.
 pub(crate) async fn plan_create<S: WebState>(
@@ -880,7 +881,35 @@ pub(crate) async fn plan_create<S: WebState>(
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    let state = state.as_ref();
+    create_page(state.as_ref(), &viewer, method, (uri, headers), body).await
+}
+
+/// `GET|POST /harbormaster/plan/edit/form/<key>/`: the builtin form
+/// `default` is the creation form, posting to its own URI (the engine
+/// isn't configurable: no other form exists, PHP's 404 after the create
+/// capability's check, left to PHP).
+pub(crate) async fn plan_create_form<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    Path(key): Path<String>,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
+    if key != "default" {
+        return Err(PageError::Fallback("an edit action"));
+    }
+    create_page(state.as_ref(), &viewer, method, (uri, headers), body).await
+}
+
+/// [`plan_create()`] at `uri`.
+async fn create_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    method: Method,
+    (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
+) -> Result<Response, PageError> {
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
@@ -893,7 +922,25 @@ pub(crate) async fn plan_create<S: WebState>(
     )
     .await?
     {
-        return Err(PageError::Fallback("viewers who can't create build plans"));
+        // `requireCreateCapability()`: the edit capability of the engine,
+        // whose policy is the application's "Can Create Build Plans"
+        // (`getCreateNewObjectPolicy()`); its handle names no object.
+        let config = state.config();
+        let policy = phab_policy::ApplicationPolicies::from_config(config)
+            .custom_policy(
+                super::APPLICATION,
+                phab_policy::Capability(CAN_CREATE_PLANS.0),
+                CAN_CREATE_PLANS.1,
+            )
+            .to_owned();
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            viewer,
+            ("Unknown Object (????)", &policy),
+            &[],
+            super::plan::plan_controller(),
+        )
+        .await);
     }
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
     if form.exists("__ajax__") || form.exists("__wflow__") {
@@ -921,7 +968,7 @@ pub(crate) async fn plan_create<S: WebState>(
         }
         if !phabricator {
             let defaults = (default_view, default_edit);
-            return modern_plan_create(state, &viewer, &uri, defaults, (String::new(), Vec::new()))
+            return modern_plan_create(state, viewer, &uri, defaults, (String::new(), Vec::new()))
                 .await;
         }
         let shown = PlanForm {
@@ -933,11 +980,11 @@ pub(crate) async fn plan_create<S: WebState>(
             policies: None,
         };
         let target = PlanTarget::New(&default_view, &default_edit);
-        return render_plan_form(state, &viewer, (&form, uri.path()), target, shown).await;
+        return render_plan_form(state, viewer, (&form, uri.path()), target, shown).await;
     }
     create_plan_post(
         state,
-        &viewer,
+        viewer,
         (form, uri.path()),
         (default_view, default_edit),
     )
