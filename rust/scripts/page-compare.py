@@ -1736,6 +1736,37 @@ DIFFERENTIAL_TAIL_6_VISITOR_PAGES = [
     "/differential/?repositoryPHIDs%5B0%5D=PHID-REPO-wsjgxglylx2klxfvabgk",
     "/differential/?order=created", "/differential/?limit=10",
 ]
+# `wip/differential-tail-7`: the changesets of diffs without a revision
+# (PHP's aggregate exception), D9124's view options (saved, then PHP's
+# `TypeError`) and the relationship dialogs' searches (the Ferret engine
+# and the named revision): `--viewer-pages differential-tail-7 <phsid>`,
+# as alice and admin, last (the changesets save view states).
+DIFFERENTIAL_TAIL_7_PAGES = [
+    "/differential/diff/8/changesets/", "/differential/diff/9101/changesets/query/all/",
+    "/differential/changeset/?ref=91295&highlight=python",
+    "/differential/changeset/?ref=91295&renderer=1up",
+    "/search/source/revision.has-parent/PHID-DREV-paritymozphab11/?query=MediaStreamTracks"
+    "&filter=all&exclude=PHID-DREV-paritymozphab11",
+    "/search/source/revision.has-parent/PHID-DREV-paritymozphab11/?query=crash+helper"
+    "&filter=open&exclude=PHID-DREV-paritymozphab11",
+    "/search/source/revision.has-child/PHID-DREV-paritymozphab11/?query=D9125"
+    "&filter=all&exclude=PHID-DREV-paritymozphab11",
+    "/search/source/revision.has-child/PHID-DREV-paritymozphab11/?query=PHID-DREV-th5eqmhregpkip6pw5cq"
+    "&filter=all&exclude=PHID-DREV-paritymozphab11",
+    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=title%3Awdspec"
+    "&filter=all&exclude=PHID-DREV-lrfbznmozdi7nxtzlgmb",
+    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=Mozphab"
+    "&filter=created&exclude=PHID-DREV-lrfbznmozdi7nxtzlgmb",
+]
+# The same for a logged-out visitor of a public install: D9124's view
+# options (ephemeral, PHP's `TypeError`), the login page of a diff and of
+# the relationship searches. After `seed-public-install.sh`:
+# `--viewer-pages differential-tail-7-anonymous`.
+DIFFERENTIAL_TAIL_7_VISITOR_PAGES = [
+    "/differential/changeset/?ref=91295&highlight=python",
+    "/differential/diff/8/changesets/",
+    "/search/source/revision.has-parent/PHID-DREV-lrfbznmozdi7nxtzlgmb/?query=crash",
+]
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
 # file hidden from all but its author), the notifications of a subscriber
@@ -2678,6 +2709,11 @@ VIEWER_PAGES = {
     "differential-tail-6": DIFFERENTIAL_TAIL_6_PAGES,
     # The pages of `wip/differential-tail-6` for a logged-out visitor.
     "differential-tail-6-anonymous": DIFFERENTIAL_TAIL_6_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/differential-tail-7`, as alice and
+    # admin, last.
+    "differential-tail-7": DIFFERENTIAL_TAIL_7_PAGES,
+    # The pages of `wip/differential-tail-7` for a logged-out visitor.
+    "differential-tail-7-anonymous": DIFFERENTIAL_TAIL_7_VISITOR_PAGES,
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,
