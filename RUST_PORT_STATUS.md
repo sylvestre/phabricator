@@ -9834,3 +9834,12 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 5").
   `parity/web-writes/diffusion-tail-5-alice.json` (13),
   `parity/web-writes-public/diffusion-tail-5-anonymous.json` (15), page-compare's
   `diffusion-tail-5` and `diffusion-tail-5-anonymous`; nginx routing checks.
+- **Checks** (branch release build of 99a096b853, later commits fmt, clippy and docs only;
+  `rust-port` df52d02950 unchanged): page-compare on a fresh private copy, seeds in the tag run's
+  order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, diffusion-tail-5 4 / 0 / 0 as
+  alice and as admin, after `seed-herald-tail.py` realdata 518 / 31 / 4; on a fresh public copy
+  (session `none`): realdata-anonymous 786 / 12 / 5, diffusion-tail-5-anonymous 14 / 0 / 0; every
+  DIFFERENT is D9115's. `ajax-compare.py` of `diffusion-tail-5-typeaheads.json` 26 / 0 / 0 as
+  alice, admin and a visitor; the new web-writes corpora 12 same + 1 left to PHP and 15 same.
+  Workspace tests 2313 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings`
+  clean; nginx routing 540 ok, 0 non-ok. The full `parity-all.sh` waits for the shared slot.
