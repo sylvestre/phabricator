@@ -4189,8 +4189,20 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
-    // Their settings list (the builtin query): the search form posts back
-    // to the page's own path, as PHP's `getRequestURI()`.
+    test_db.drop_databases().await;
+}
+
+/// The administrators' settings list (the builtin query): its search form
+/// posts back to the page's own path, as PHP's `getRequestURI()`.
+#[tokio::test]
+async fn the_settings_list_of_administrators_posts_to_its_own_path() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
     record_setup_issues(&test_db, "[]", NOW - 10).await;
     for path in ["/settings/", "/settings/query/all/"] {
         let response = get(&test_db, path, Some(ALICE)).await;
