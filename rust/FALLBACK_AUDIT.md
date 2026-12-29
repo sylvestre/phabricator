@@ -2460,7 +2460,7 @@ What stays PHP's, and why:
 
 Evidence: `parity/web-writes/search-tail-5-alice.json` (5, all same) and `parity/web-writes-public/search-tail-5-anonymous.json` (6, all same), `parity/ajax/search-tail-5-typeaheads.json` (21, same as alice, admin and a visitor), page-compare's `search-tail-5` and `search-tail-5-anonymous`; tests `styles.rs` `advanced_searches_save_phps_empty_queries`, `logged_out_visitors_get_saved_queries_pages_and_advanced_searches`, `list_pages_have_their_saved_queries_pages`, `repository_searches_jump_to_the_one_repository_they_find`, `typeahead.rs` `build_and_document_type_typeaheads`, `web_edit.rs` `files_and_herald_rules_are_subscribed_and_muted_through_their_editors`, each failing on the previous code; nginx routing checks.
 
-CHECKS_PLACEHOLDER
+Checks: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
 
 ## Per area
 
