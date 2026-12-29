@@ -571,6 +571,43 @@ pub(crate) async fn disable_uri<S: WebState>(
              shown to users.",
         )
     };
+    let phabricator_page = crate::style::Style::from_headers(&post.headers)
+        == crate::style::Style::Phabricator
+        && !crate::workflow::is_workflow(&request)
+        && crate::phui::page::unsupported_request(post.uri.query()).is_none();
+    if phabricator_page {
+        // `newDialog()` as the controller's page: Diffusion's crumbs
+        // (`buildApplicationCrumbs()`), the dialog's title, one paragraph.
+        let children = format!(
+            "<p class=\"aphront-dialog-view-paragraph\">{}</p>",
+            crate::diff_html::escape(body)
+        );
+        let dialog = crate::phui::views::Dialog {
+            title: title.to_owned(),
+            submit_uri: Some(request.uri.path().to_owned()),
+            children: Some(crate::phui::views::LazyHtml(std::sync::Arc::new(
+                move |_| children.clone(),
+            ))),
+            submit: Some(title.to_owned()),
+            cancel_uri: view,
+            cancel_text: "Cancel".to_owned(),
+            ..crate::phui::views::Dialog::default()
+        };
+        let controller = context_controller();
+        let mut resources = crate::phui::Resources::new(0);
+        for name in controller.required {
+            resources.require(name);
+        }
+        return crate::revision_edit_page::application_dialog_page_in(
+            state,
+            viewer,
+            request.headers(),
+            (resources, &dialog),
+            (controller.application, controller.crumbs),
+            None,
+        )
+        .await;
+    }
     Ok(dialog_page(
         state,
         viewer,

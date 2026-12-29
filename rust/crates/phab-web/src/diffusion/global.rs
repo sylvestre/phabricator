@@ -529,6 +529,10 @@ async fn phabricator_unknown_external<S: WebState>(
 
 /// `GET /diffusion/external/`: the commit with the hash `id`, as a
 /// redirect to its browse page, or the commits sharing it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP's controller reads the request, loads the commits and answers in one method"
+)]
 pub(crate) async fn external<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
@@ -566,9 +570,44 @@ pub(crate) async fn external<S: WebState>(
     ids.sort_unstable();
     ids.dedup();
     let repositories = visible_repositories(state, &viewer, &ids).await?;
+    // PHP indexes the repositories the viewer sees by ID, and fails on the
+    // first commit of another (`$repositories[$id]`: the warning its error
+    // handler throws). The order of `loadAllWhere()`'s rows is MySQL's:
+    // only when every such commit is of the same repository is the
+    // message known.
+    let mut hidden: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !repositories.contains_key(id))
+        .collect();
+    hidden.dedup();
+    match hidden.as_slice() {
+        [] => {}
+        [id] => {
+            // A page's controller raised it (a `GET`: no token to check),
+            // which PHP shows visitors as users.
+            let mut response = crate::error_pages::Unhandled::raised(
+                "RuntimeException",
+                &format!("Undefined array key {id}"),
+                crate::error_pages::Controller::new(
+                    &super::dialogs::DIFFUSION_DIALOG,
+                    "/diffusion/",
+                ),
+            )
+            .into_response();
+            response
+                .extensions_mut()
+                .insert(crate::error_pages::RaisedOnPage);
+            return crate::error_pages::shown_to_visitors(Ok(response));
+        }
+        _ => {
+            return Err(PageError::Fallback(
+                "commits of several repositories the viewer can't see",
+            ));
+        }
+    }
     let mut found = Vec::new();
     for row in &commits {
-        // PHP fails on commits of repositories the viewer can't see.
         let repository =
             repositories
                 .get(&rows::int(row, "repositoryID")?)

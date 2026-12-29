@@ -113,7 +113,7 @@ const UNKNOWN_KEYS_NOT_FOUND: &[&str] = &[
 impl Engine<'_> {
     /// The builtin queries PHP hides from logged-out visitors, or `None`
     /// when Rust doesn't draw the engine's pages for them.
-    fn logged_in_builtins(&self) -> Option<&'static [&'static str]> {
+    pub(crate) fn logged_in_builtins(&self) -> Option<&'static [&'static str]> {
         LOGGED_OUT_ENGINES
             .iter()
             .find(|(class, _)| *class == self.class)
@@ -155,7 +155,7 @@ impl Engine<'_> {
 
     /// The builtin queries of the viewer: [`Self::builtins`], without
     /// those PHP lists only for logged-in viewers.
-    fn builtins_of(&self, logged_out: bool) -> Vec<(&'static str, &'static str)> {
+    pub(crate) fn builtins_of(&self, logged_out: bool) -> Vec<(&'static str, &'static str)> {
         let hidden = if logged_out {
             self.logged_in_builtins().unwrap_or_default()
         } else {
@@ -1380,6 +1380,23 @@ pub(crate) fn render_saved<S: WebState>(
         if failed {
             search_box.form_errors = Some((Some("Query Errors".to_owned()), saved.query_errors));
         }
+    } else if named {
+        // The advanced search of a named query (`$named_query` without
+        // `$run_query`): its form hidden behind "Edit Query", no anchor and
+        // no results.
+        search_box.show_hide = Some((
+            ShowHide {
+                show: "Edit Query".to_owned(),
+                hide: "Hide Query".to_owned(),
+                href: format!(
+                    "{}query/advanced/?query={query_key}",
+                    engine.application_uri
+                ),
+                open: false,
+            },
+            form,
+        ));
+        search_box.children = Box::new(|_: &mut Resources| String::new());
     } else {
         search_box.children = form;
     }

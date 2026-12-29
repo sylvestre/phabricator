@@ -245,6 +245,7 @@ async fn engines_phabricator<S: WebState>(
                 (headers, &path, query),
                 &ENGINE_SEARCH,
                 crate::diffusion::search::Advanced {
+                    builtin_controls: None,
                     empty: engines_empty_query(),
                     controls: engines_controls(),
                     crumb_actions: Vec::new(),
@@ -982,6 +983,7 @@ async fn forms_phabricator<S: WebState>(
             (headers, &path, query),
             &search,
             crate::diffusion::search::Advanced {
+                builtin_controls: None,
                 empty: forms_empty_query(),
                 controls: form_controls(None, None),
                 crumb_actions: vec![crumb_action],

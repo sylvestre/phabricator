@@ -11898,6 +11898,17 @@ async fn uri_forms_render_in_the_phabricator_style() {
                'mirror', 'always', 0, 1, 1)",
         )
         .await;
+    // The confirmation of `uri/disable/<id>/` as its controller's page.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/1/uri/disable/101/",
+        &[
+            "<title>Disable URI</title>",
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Disable URI</span> </span></div><form action="/diffusion/1/uri/disable/101/" method="POST" class="aphront-dialog-view " role="dialog" data-sigil="jx-dialog">"#,
+            r#"<div class="aphront-dialog-body grouped"><p class="aphront-dialog-view-paragraph">Disable this URI? It will no longer be observed, fetched, mirrored, served or shown to users.</p></div><div class="aphront-dialog-tail grouped"><button name="__submit__" type="submit" data-sigil="__default__" data-meta="0_0">Disable URI</button><a href="/diffusion/1/uri/view/101/" class="button button-grey" name="__cancel__" data-sigil="jx-workflow-button" data-meta="0_1">Cancel</a></div></form>"#,
+        ],
+    )
+    .await;
     assert_page_contains(
         &test_db,
         "/diffusion/1/uri/edit/102/",
@@ -14885,6 +14896,35 @@ async fn visitors_get_the_policies_and_handles_of_commits_and_repositories() {
         assert!(page.contains(expected), "{path}: {page}");
         assert!(!page.contains("Parity"), "{path}: {page}");
     }
+    // The external of a commit of a repository the visitor can't see:
+    // PHP's warning (`$repositories[1]`) as its unhandled exception page,
+    // for visitors as for users; the visible one redirects.
+    let response = get_logged_out(
+        &test_db,
+        "/diffusion/external/?id=9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        None,
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(
+        response.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{reason:?}"
+    );
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Unhandled Exception (&quot;RuntimeException&quot;)</title>"),
+        "{page}"
+    );
+    assert!(page.contains("Undefined array key 1"), "{page}");
+    assert!(!page.contains("Parity"), "{page}");
+    let response = get_logged_out(
+        &test_db,
+        "/diffusion/external/?id=aaaa2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c",
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     test_db.drop_databases().await;
 }
 
@@ -15309,8 +15349,12 @@ async fn commit_hashes_jump_to_the_one_commit_they_name() {
 /// (`wip/diffusion-tail-4`): the form
 /// alone, saving the empty query PHP builds from the request (its key is
 /// PHP's), again from its key; a key no query has is PHP's 404 page;
-/// builtin queries stay PHP's.
+/// the builtin queries' pages (their form hidden); visitors' too.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "users' and visitors' advanced searches share their fixtures"
+)]
 async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -15365,18 +15409,59 @@ async fn the_repository_advanced_search_renders_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    for (path, cookie, reason) in [
+    // A builtin query's: its page without results, the form hidden.
+    assert_page_contains(
+        &test_db,
+        "/diffusion/query/advanced/?query=active",
+        &[
+            "<title>Query: Active Repositories</title>",
+            r#"<span class="phui-header-header">Active Repositories</span></div><div class="phui-header-col3"><div class="phui-header-action-links"><a class="button button-grey has-icon has-text phui-button-default msl phui-header-action-link" href="/diffusion/query/advanced/?query=active" role="button" id="UQ0_0" data-sigil="reveal-content" data-meta="0_1">"#,
+            r#"<div class="phui-object-box-hidden-content" id="UQ0_2" style="display: none;"><form class="" action="/diffusion/query/advanced/" method="POST">"#,
+            r#"<option selected="selected" value="open">Active Repositories</option>"#,
+            r#"phui-list-item-selected"><a href="/diffusion/query/active/" class="phui-list-item-href""#,
+        ],
+    )
+    .await;
+    // Visitors': the empty query (saved again as PHP saves it) and the
+    // builtin queries, as users'.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for (path, expected) in [
         (
-            "/diffusion/query/advanced/?query=active",
-            Some(ALICE),
-            "the advanced search of a builtin query",
+            "/diffusion/query/advanced/",
+            "<title>Query: Advanced Search</title>",
         ),
         (
-            "/diffusion/query/advanced/?callsigns=X",
-            Some(ALICE),
-            "a search query",
+            "/diffusion/query/advanced/?query=all",
+            "<title>Query: All Repositories</title>",
+        ),
+        (
+            "/diffusion/commit/query/advanced/",
+            "<title>Query: Advanced Search</title>",
         ),
     ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        assert!(page.contains(expected), "{path}: {page}");
+        // The crumb PHP gives visitors too: its link is the form's
+        // "nocreate" (the login page).
+        assert!(
+            page.contains(r#"<a href="/diffusion/edit/nocreate/" class="phui-crumbs-action" data-sigil="workflow">"#)
+                || path.contains("/commit/"),
+            "{path}: {page}"
+        );
+    }
+    for (path, cookie, reason) in [(
+        "/diffusion/query/advanced/?callsigns=X",
+        Some(ALICE),
+        "a search query",
+    )] {
         let response = get(&test_db, path, cookie).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }

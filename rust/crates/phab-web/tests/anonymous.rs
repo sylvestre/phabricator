@@ -658,6 +658,13 @@ async fn diffusion_login_routes_of_visitors() {
         "/diffusion/edit/1/",
         "/diffusion/edit/1/page/basics/",
         "/diffusion/edit/1/page/nowhere/",
+        // Repository creation, the sync log, symbols and identity forms.
+        "/diffusion/edit/",
+        "/diffusion/edit/nocreate/",
+        "/diffusion/edit/form/default/",
+        "/diffusion/synclog/",
+        "/diffusion/symbol/main/",
+        "/diffusion/identity/edit/form/default/",
     ] {
         let response = get(&test_db, &format!("{path}?__ajax__=true"), Some(SESSION)).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -673,6 +680,8 @@ async fn diffusion_login_routes_of_visitors() {
         (true, "/diffusion/1/uri/edit/4/form/"),
         (true, "/diffusion/abc/pathtree/"),
         (true, "/diffusion/commit/edit/abc/"),
+        (true, "/diffusion/identity/edit/form/default/page/x/"),
+        (false, "/diffusion/edit/nocreate/"),
         (false, "/diffusion/1/pathtree/master/"),
         (false, "/diffusion/edit/1/page/basics/"),
     ] {

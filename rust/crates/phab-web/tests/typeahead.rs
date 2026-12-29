@@ -394,6 +394,73 @@ async fn typeahead() {
         "[]"
     );
 
+    // Branches and tags (`DiffusionRefDatasource`): the cursors whose raw
+    // name starts with the query, bytes compared, newest first, of the
+    // repositories the viewer sees, with their types and repositories as
+    // parameters; the cursor's icon. A name stored in another encoding is
+    // PHP's.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_refcursor (id, phid, repositoryPHID, \
+               refType, refNameHash, refNameRaw, refNameEncoding, isPermanent) VALUES \
+             (1, 'PHID-RREF-master', 'PHID-REPO-pub', 'branch', '{master}', 'master', 'utf8', 1), \
+             (2, 'PHID-RREF-main', 'PHID-REPO-pub', 'branch', '{main}', 'main', 'utf8', 1), \
+             (3, 'PHID-RREF-tag', 'PHID-REPO-pub', 'tag', '{tag}', 'Main-1.0', 'utf8', 1), \
+             (4, 'PHID-RREF-secret', 'PHID-REPO-sec', 'branch', '{master}', 'master', 'utf8', 1)",
+            master = hash::digest_for_index(b"master"),
+            main = hash::digest_for_index(b"main"),
+            tag = hash::digest_for_index(b"Main-1.0"),
+        ))
+        .await;
+    assert_eq!(
+        payload(&test_db, "DiffusionRefDatasource", "q=ma&raw=ma&__ajax__=1").await,
+        "[[\"main\",null,\"PHID-RREF-main\",null,null,null,null,null,\"fa-code-fork\",null,\
+         null,null,null,null,null,\"prefix\"],[\"master\",null,\"PHID-RREF-master\",null,null,\
+         null,null,null,\"fa-code-fork\",null,null,null,null,null,null,\"prefix\"]]"
+    );
+    assert_eq!(
+        phids(&payload(&test_db, "DiffusionRefDatasource", "__ajax__=1").await),
+        ["PHID-RREF-main", "PHID-RREF-tag", "PHID-RREF-master"]
+    );
+    assert_eq!(
+        phids(&payload(&test_db, "DiffusionRefDatasource", "q=Ma&raw=Ma&__ajax__=1").await),
+        ["PHID-RREF-tag"]
+    );
+    let parameters = "parameters=%7B%22refTypes%22%3A%5B%22branch%22%5D%2C%22repositoryPHIDs%22\
+                      %3A%5B%22PHID-REPO-pub%22%5D%7D";
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DiffusionRefDatasource",
+                &format!("q=&{parameters}&__ajax__=1")
+            )
+            .await
+        ),
+        ["PHID-RREF-main", "PHID-RREF-master"]
+    );
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository_refcursor SET refNameEncoding = 'ISO-8859-1' \
+             WHERE id = 2",
+        )
+        .await;
+    assert_eq!(
+        fallback(&test_db, "DiffusionRefDatasource", "q=ma&raw=ma&__ajax__=1").await,
+        "a ref name not stored as UTF-8"
+    );
+
+    // A class PHP doesn't have: no results, whatever is asked.
+    assert_eq!(
+        payload(
+            &test_db,
+            "DiffusionCommitDatasource",
+            "q=par&raw=par&parameters=nope&__ajax__=1"
+        )
+        .await,
+        "[]"
+    );
+
     // The header's search: applications (with their sprites), and the
     // projects of a token, which no user, repository or symbol matches.
     let applications = payload(
@@ -663,6 +730,32 @@ async fn typeahead() {
             .await
         ),
         ["tagged(PHID-PROJ-beta)"]
+    );
+    // `tagged()` alone, each project's token.
+    assert_eq!(
+        payload(
+            &test_db,
+            "DiffusionTaggedRepositoriesFunctionDatasource",
+            "q=beta&raw=beta&__ajax__=1"
+        )
+        .await,
+        payload(
+            &test_db,
+            "DiffusionRepositoryFunctionDatasource",
+            "q=beta&raw=beta&__ajax__=1"
+        )
+        .await
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "DiffusionTaggedRepositoriesFunctionDatasource",
+                "__ajax__=1"
+            )
+            .await
+        ),
+        ["tagged(PHID-PROJ-alpha)", "tagged(PHID-PROJ-beta)"]
     );
     test_db.drop_databases().await;
 }

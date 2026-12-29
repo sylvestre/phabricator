@@ -1306,9 +1306,12 @@ async fn lint_and_external(fixture: &Fixture) {
         page.contains("This external (&#34;nope&#34;) does not appear"),
         page
     );
+    // A commit of a repository the viewer can't see: PHP's warning
+    // (`$repositories[3]`) as its unhandled exception, which the error
+    // pages draw (`styles.rs`).
     check_eq!(
         fallback(fixture, "/diffusion/external/?id=aaaabbbbccccdddd").await,
-        "a commit of a repository the viewer can't see"
+        "PHP's unhandled exceptions"
     );
     fallback(fixture, "/diffusion/external/?uri=x&id=y").await;
 }
