@@ -23,8 +23,8 @@ use phab_core::Phid;
 use phab_db::phpser::{Key, Value as Php};
 
 use super::{
-    APPLICATION, PROJECTS, REVISIONS, as_list, condition_name, effect, effect_phids, field_name,
-    load_handles, phids_of, text, transcript_value_html, transcript_value_phids,
+    APPLICATION, PROJECTS, REVISIONS, RULES, as_list, condition_name, effect, effect_phids,
+    field_name, load_handles, phids_of, text, transcript_value_html, transcript_value_phids,
 };
 use crate::diff_html::escape;
 use crate::error::PageError;
@@ -1236,12 +1236,17 @@ async fn phabricator<S: WebState>(
             // Other adapters' transcripts only when no rule ran: their
             // fields and transactions aren't ported, but for projects' and
             // empty lists of transactions (a rule saved without effect).
+            // The transactions of rules render whatever ran: the view
+            // shows nothing else of the transcript.
             let no_rules = transcript.rules.is_empty()
                 && transcript.conditions.is_empty()
                 && transcript.applied.is_empty()
                 && object.fields.is_empty();
-            let generic = no_rules
-                && (view != "xactions" || object.content_type == PROJECTS || !has_transactions);
+            let generic = (view == "xactions" && object.content_type == RULES)
+                || (no_rules
+                    && (view != "xactions"
+                        || object.content_type == PROJECTS
+                        || !has_transactions));
             if object.content_type != REVISIONS && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }
@@ -1291,6 +1296,8 @@ async fn phabricator<S: WebState>(
                 &xaction_phids,
             )
             .await?
+        } else if content_type == Some(RULES) {
+            super::rule_page::load_rule_titles(state, viewer, &object, &xaction_phids).await?
         } else {
             crate::revision_view::timeline::load_titles(state, viewer, &object, &xaction_phids)
                 .await?

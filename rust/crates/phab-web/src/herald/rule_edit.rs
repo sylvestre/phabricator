@@ -1,6 +1,12 @@
 //! `/herald/edit/[{id}/]` (`HeraldRuleController`): the rule editor, for
 //! global and personal revision rules (`differential`) whose fields and
-//! actions the Rust Herald engine implements.
+//! actions the Rust Herald engine implements, and in the Phabricator style
+//! (`wip/herald-tail-4`) for global and personal rules of every other
+//! adapter (commits, diffs, projects, outbound mail, calendar events,
+//! Herald rules), whose fields and actions the rule pages render: saving
+//! them writes what PHP writes; their evaluation stays where it was (the
+//! Rust editors and workers leave writes with enabled rules of those
+//! adapters to PHP, or evaluate diff rules themselves).
 //!
 //! PHP's form is built by the `herald-rule-editor` script, which posts the
 //! conditions and actions as JSON (`rule`: `{"conditions": [[field,
@@ -12,9 +18,9 @@
 //! `saveRule()`'s: the same validation errors, then the Rust rule editor
 //! ([`phab_app_herald::editor`]).
 //!
-//! Left to PHP (`421`): object rules, other adapters, rules whose fields,
-//! conditions or actions aren't ported (the engine would leave revision
-//! edits to PHP), rules of a newer Herald, bit conditions, regular
+//! Left to PHP (`421`): object rules, other adapters in the modern style,
+//! rules whose fields, conditions or actions aren't ported (revision rules
+//! the engine would leave to PHP; spaces and project subtypes), rules of a newer Herald, bit conditions, regular
 //! expressions Rust can't decide on, posts PHP answers with an exception
 //! (rule data which doesn't decode, without conditions or actions, unknown
 //! actions, targets which aren't lists), and what the editor leaves to PHP
@@ -36,7 +42,7 @@ use serde_json::{Map, Value, json};
 use super::create::{ADAPTERS, can_manage_global};
 use super::edit::{Refusal, apply_validated};
 use super::rule::{can_edit, visible_rules};
-use super::{APPLICATION, Kind, REVISIONS, field, load_handles, rule_form, status_name};
+use super::{APPLICATION, Kind, REVISIONS, field, load_handles, rule_form};
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
 use crate::login::request::LoginRequest;
@@ -132,6 +138,87 @@ const CONDITIONS: &[&str] = &[
     "regexp-pair",
 ];
 
+/// The other adapters' actions (commits, outbound mail, diffs, calendar
+/// events), saved as PHP saves them: their rules aren't evaluated by the
+/// Rust engine, whose editors and workers leave the writes with enabled
+/// rules of these adapters to PHP.
+const OTHER_ACTIONS: &[(&str, bool)] = &[
+    ("diffusion.auditors.add", true),
+    ("diffusion.auditors.self.add", false),
+    // `STANDARD_REMARKUP`, `STANDARD_TEXT`: the target as posted.
+    ("comment", false),
+    ("differential.block", false),
+    ("routing.self.email", false),
+    ("routing.self.notification", false),
+];
+
+/// What the editor saves of an adapter's rules: its fields, its actions
+/// (and whether their targets are PHID lists) and its repetition
+/// policies, the first being `head_key()`'s.
+struct Support {
+    fields: Vec<&'static str>,
+    actions: Vec<(&'static str, bool)>,
+    repetition: Vec<String>,
+}
+
+/// The revision adapter's: what the Rust engine evaluates. The others':
+/// the fields and actions their catalog offers either rule type which the
+/// rule pages render ([`super::field()`], [`super::action()`]), and their
+/// repetition policies.
+fn support(content_type: &str) -> Option<Support> {
+    if content_type == REVISIONS {
+        return Some(Support {
+            fields: FIELDS.to_vec(),
+            actions: ACTIONS.to_vec(),
+            repetition: REPETITION
+                .iter()
+                .map(|(key, _)| (*key).to_owned())
+                .collect(),
+        });
+    }
+    let adapter = rule_form::catalog()?.get(content_type)?;
+    let mut fields: Vec<&'static str> = Vec::new();
+    let mut actions: Vec<(&'static str, bool)> = Vec::new();
+    for editor in adapter["rule_types"].as_object()?.values() {
+        let info = &editor["info"];
+        for key in info["conditionMap"].as_object()?.keys() {
+            let known = FIELDS
+                .iter()
+                .chain(&["rule"])
+                .copied()
+                .find(|field| field == key)
+                .or_else(|| super::field_key(key));
+            if let Some(known) = known
+                && !fields.contains(&known)
+            {
+                fields.push(known);
+            }
+        }
+        for key in info["targets"].as_object()?.keys() {
+            if let Some(found) = ACTIONS
+                .iter()
+                .chain(OTHER_ACTIONS)
+                .find(|(action, _)| action == key)
+                && !actions.contains(found)
+            {
+                actions.push(*found);
+            }
+        }
+    }
+    // `getRepetitionOptionMap()`'s order.
+    let offered = adapter["repetition"].as_object()?;
+    let repetition = REPETITION
+        .iter()
+        .filter(|(key, _)| offered.contains_key(*key))
+        .map(|(key, _)| (*key).to_owned())
+        .collect();
+    Some(Support {
+        fields,
+        actions,
+        repetition,
+    })
+}
+
 /// `getRepetitionOptionMap()` of the revision adapter.
 const REPETITION: &[(&str, &str)] = &[
     ("every", "every time this rule matches:"),
@@ -183,16 +270,18 @@ struct Edited {
 pub(super) fn is_phid_list_action(key: &str) -> Option<bool> {
     ACTIONS
         .iter()
+        .chain(OTHER_ACTIONS)
         .find(|(known, _)| *known == key)
         .map(|(_, list)| *list)
 }
 
 /// `getEditorValue()` of a stored value: tokenizers get a map of the
-/// values to their names, which saving turns back into the list.
-fn editor_value(value: &Value, tokens: bool, handles: &HashMap<Phid, Handle>) -> Value {
-    if !tokens {
+/// values to their names, which saving turns back into the list; `kind`
+/// is the field's, whose value map names values which aren't PHIDs.
+fn editor_value(value: &Value, tokens: Option<Kind>, handles: &HashMap<Phid, Handle>) -> Value {
+    let Some(kind) = tokens else {
         return value.clone();
-    }
+    };
     let mut map = Map::new();
     if let Some(entries) = entries(value) {
         for entry in entries {
@@ -202,7 +291,7 @@ fn editor_value(value: &Value, tokens: bool, handles: &HashMap<Phid, Handle>) ->
                     .full_name
                     .clone()
             } else {
-                status_name(&key).unwrap_or(&key).to_owned()
+                kind.mapped_name(&key).unwrap_or(&key).to_owned()
             };
             map.insert(key, json!(name));
         }
@@ -210,16 +299,20 @@ fn editor_value(value: &Value, tokens: bool, handles: &HashMap<Phid, Handle>) ->
     Value::Object(map)
 }
 
-/// Whether a field's values are a tokenizer's.
-fn is_token_field(key: &str, condition: &str) -> bool {
-    matches!(
-        field(key),
-        Some((_, Kind::Phid | Kind::PhidList | Kind::Status))
-    ) && !matches!(condition, "exists" | "!exists")
+/// The kind of a field whose values are a tokenizer's.
+fn token_field(key: &str, condition: &str) -> Option<Kind> {
+    field(key)
+        .map(|(_, kind)| kind)
+        .filter(|kind| kind.is_tokens() && !matches!(condition, "exists" | "!exists"))
 }
 
 /// The existing rule, as its form shows it.
-async fn existing<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<Edited, PageError> {
+async fn existing<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: i64,
+    phabricator: bool,
+) -> Result<Edited, PageError> {
     let rule = herald::load_rules(
         state.database(),
         &RuleFilter {
@@ -241,11 +334,12 @@ async fn existing<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<E
     if !can_edit(state, &scope, &rule).await? {
         return Err(super::rule::edit_rejection(state, viewer, &rule).await);
     }
-    if rule.content_type != REVISIONS {
-        return Err(PageError::Fallback(
+    // The modern style's form draws revision rules only.
+    let support = support(&rule.content_type)
+        .filter(|_| phabricator || rule.content_type == REVISIONS)
+        .ok_or(PageError::Fallback(
             "a Herald rule of an adapter not ported",
-        ));
-    }
+        ))?;
     if phab_app_herald::editor::config_version(state.database(), id)
         .await?
         .is_some_and(|version| version > phab_app_herald::editor::CONFIG_VERSION)
@@ -266,17 +360,21 @@ async fn existing<S: WebState>(state: &S, viewer: &WebUser, id: i64) -> Result<E
     };
     let mut phids: Vec<Phid> = Vec::new();
     for condition in &conditions {
-        if !FIELDS.contains(&condition.field.as_str())
+        if !support.fields.contains(&condition.field.as_str())
             || !CONDITIONS.contains(&condition.condition.as_str())
         {
             return Err(PageError::Fallback("a Herald condition not ported"));
         }
-        if is_token_field(&condition.field, &condition.condition) {
+        if token_field(&condition.field, &condition.condition).is_some() {
             phids.extend(phids_in(&condition.value));
         }
     }
     for action in &actions {
-        let Some((_, list)) = ACTIONS.iter().find(|(key, _)| *key == action.action) else {
+        let Some((_, list)) = support
+            .actions
+            .iter()
+            .find(|(key, _)| *key == action.action)
+        else {
             return Err(PageError::Fallback("a Herald action not ported"));
         };
         if *list {
@@ -309,7 +407,7 @@ fn editor_json(
     let conditions: Vec<Value> = conditions
         .iter()
         .map(|condition| {
-            let tokens = is_token_field(&condition.field, &condition.condition);
+            let tokens = token_field(&condition.field, &condition.condition);
             json!([
                 condition.field,
                 condition.condition,
@@ -320,9 +418,9 @@ fn editor_json(
     let actions: Vec<Value> = actions
         .iter()
         .map(|action| {
-            let tokens = ACTIONS
-                .iter()
-                .any(|(key, list)| *key == action.action && *list);
+            let tokens = is_phid_list_action(&action.action)
+                .unwrap_or(false)
+                .then_some(Kind::PhidList);
             json!([action.action, editor_value(&action.target, tokens, handles)])
         })
         .collect();
@@ -465,7 +563,7 @@ type PostedRule = (Vec<ConditionValue>, Vec<ActionValue>, Vec<String>);
 
 /// `saveRule()`'s reading of the posted `rule`: the conditions and
 /// actions, and the errors of `willSaveCondition()`.
-fn posted_rule(json: Option<&str>) -> Result<PostedRule, PageError> {
+fn posted_rule(json: Option<&str>, support: &Support) -> Result<PostedRule, PageError> {
     let exception = || PageError::Fallback("rule data PHP fails to decode");
     let data: Value = serde_json::from_str(json.ok_or_else(exception)?).map_err(|_| exception())?;
     let Value::Object(data) = data else {
@@ -486,7 +584,7 @@ fn posted_rule(json: Option<&str>) -> Result<PostedRule, PageError> {
         else {
             return Err(PageError::Fallback("unusual Herald conditions"));
         };
-        if !FIELDS.contains(&key.as_str()) {
+        if !support.fields.contains(&key.as_str()) {
             return Err(PageError::Fallback("a Herald field not ported"));
         }
         let value = match array_keys(value) {
@@ -511,7 +609,7 @@ fn posted_rule(json: Option<&str>) -> Result<PostedRule, PageError> {
         let Some(Value::String(key)) = items.first() else {
             return Err(PageError::Fallback("unusual Herald actions"));
         };
-        let Some((_, list)) = ACTIONS.iter().find(|(known, _)| known == key) else {
+        let Some((_, list)) = support.actions.iter().find(|(known, _)| known == key) else {
             return Err(PageError::Fallback("a Herald action not ported"));
         };
         let target = items.get(1).cloned().unwrap_or(Value::Null);
@@ -706,7 +804,8 @@ fn require_plain_page(request: &LoginRequest) -> Result<(), PageError> {
     Ok(())
 }
 
-/// The editor saves rules of revisions only: the others go to PHP.
+/// The modern style's editor saves rules of revisions only: the others go
+/// to PHP.
 fn require_revision_rule(edited: &Edited) -> Result<(), PageError> {
     if edited.content_type != REVISIONS {
         return Err(PageError::Fallback(
@@ -733,6 +832,10 @@ async fn global_rules_rejection<S: WebState>(state: &S, viewer: &WebUser) -> Pag
     .await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's checks and saveRule()'s steps, in PHP's order"
+)]
 async fn handle<S: WebState>(
     state: &S,
     viewer: WebUser,
@@ -746,7 +849,7 @@ async fn handle<S: WebState>(
         require_plain_page(&request)?;
     }
     let edited = if let Some(id) = id {
-        existing(state, &viewer, id).await?
+        existing(state, &viewer, id, phabricator).await?
     } else {
         match new_rule(state, &viewer, &request, (&uri, phabricator)).await? {
             Ok(edited) => edited,
@@ -775,13 +878,20 @@ async fn handle<S: WebState>(
         return Ok(Page(page).into_response());
     }
 
-    require_revision_rule(&edited)?;
-    // saveRule().
+    // The modern style saves revision rules only.
+    if !phabricator {
+        require_revision_rule(&edited)?;
+    }
+    let support = support(&edited.content_type).ok_or(PageError::Fallback(
+        "a Herald rule of an adapter not ported",
+    ))?;
+    // saveRule(): a policy the adapter doesn't offer is its first.
     let name = request.str("name").unwrap_or_default().to_owned();
     let match_all = request.str("must_match") == Some("all");
     let repetition = request
         .str("repetition_policy")
-        .filter(|policy| REPETITION.iter().any(|(key, _)| key == policy))
+        .filter(|policy| support.repetition.iter().any(|key| key == policy))
+        .or(support.repetition.first().map(String::as_str))
         .unwrap_or("every")
         .to_owned();
     let mut errors = Vec::new();
@@ -791,7 +901,7 @@ async fn handle<S: WebState>(
         errors.push("Rule must have a name.".to_owned());
     }
     let rule_json = request.str("rule");
-    let (conditions, actions, condition_errors) = posted_rule(rule_json)?;
+    let (conditions, actions, condition_errors) = posted_rule(rule_json, &support)?;
     errors.extend(condition_errors);
     // `saveRule()` mutates the rule shown again after errors.
     let mut posted = Edited {
@@ -899,11 +1009,15 @@ mod tests {
 
     #[test]
     fn reads_posted_rules_like_php() {
-        let (conditions, actions, errors) = posted_rule(Some(
-            r#"{"conditions": [null, ["cc", "any", {"PHID-USER-a": "a", "7": "x"}],
+        let revisions = support(REVISIONS).unwrap();
+        let (conditions, actions, errors) = posted_rule(
+            Some(
+                r#"{"conditions": [null, ["cc", "any", {"PHID-USER-a": "a", "7": "x"}],
                 ["differential.revision.title", "regexp", "nope"]],
                "actions": {"3": ["subscribers.add", {"PHID-USER-b": "b"}], "4": ["nothing"]}}"#,
-        ))
+            ),
+            &revisions,
+        )
         .unwrap();
         assert_eq!(conditions[0].value, json!(["PHID-USER-a", 7]));
         assert_eq!(actions[0].target, json!(["PHID-USER-b"]));
@@ -918,7 +1032,7 @@ mod tests {
             r#"{"conditions": [["cc", "exists", null]], "actions": [["nope", 1]]}"#,
             r#"{"conditions": [["cc", "exists", null]], "actions": [["email.other", null]]}"#,
         ] {
-            assert!(posted_rule(Some(invalid)).is_err(), "{invalid}");
+            assert!(posted_rule(Some(invalid), &revisions).is_err(), "{invalid}");
         }
         assert_eq!(
             condition_error("regexp-pair", &json!("[\"@a@\"]")).unwrap(),

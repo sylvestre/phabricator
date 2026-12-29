@@ -4,6 +4,9 @@
 //! status as an icon), under Herald's "Webhooks" crumb, with Herald's
 //! application menu.
 //!
+//! Since `wip/herald-tail-4`, the advanced search (`query/advanced/`, the
+//! empty query PHP saves) and the Saved Queries page (`query/edit/`).
+//!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
 //! any query string, more than a page of webhooks, and configured webhook
 //! forms for viewers who can create webhooks (the crumb's action).
@@ -116,6 +119,30 @@ pub(crate) async fn render<S: WebState>(
     key: Option<&str>,
     query: Option<&str>,
 ) -> Result<Response, PageError> {
+    if key == Some("edit") {
+        let create = create_webhook_action(state, viewer).await?;
+        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, vec![create]))
+            .await;
+    }
+    if key == Some("advanced") {
+        let builtin_controls = |key: &str| controls(key);
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "statuses": [], "ids": [], "phids": [], "projectPHIDs": [], "order": null,
+                })),
+                controls: controls(""),
+                builtin_controls: Some(&builtin_controls),
+                crumb_actions: vec![create_webhook_action(state, viewer).await?],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let (key, title) = ENGINE.check(state, viewer, key, query).await?;
     let create = create_webhook_action(state, viewer).await?;
     let (items, has_more) = items(state, viewer, key, PAGE_SIZE).await?;

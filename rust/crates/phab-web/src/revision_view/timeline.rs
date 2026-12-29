@@ -925,7 +925,45 @@ pub(crate) struct TitledTransaction {
     pieces: Vec<Piece>,
 }
 
+/// A piece of a title other modules build ([`TitledTransaction::new()`]).
+pub(crate) enum TitlePiece {
+    /// HTML.
+    Html(String),
+    /// `renderHandleLink()`: a hovercard link.
+    Link(Phid),
+    /// A hovercard link PHP renders and throws away.
+    Discard(Phid),
+}
+
 impl TitledTransaction {
+    /// A title built elsewhere, like a Herald rule transaction's.
+    pub(crate) fn new(id: i64, date: i64, pieces: Vec<TitlePiece>) -> Self {
+        let pieces = pieces
+            .into_iter()
+            .map(|piece| match piece {
+                TitlePiece::Html(html) => Piece::Html(html),
+                TitlePiece::Link(phid) => Piece::Link(phid),
+                TitlePiece::Discard(phid) => Piece::Discard(phid),
+            })
+            .collect();
+        Self { id, date, pieces }
+    }
+
+    /// The PHIDs whose handles the title renders.
+    pub(crate) fn handle_phids(&self) -> Vec<Phid> {
+        let mut phids = Vec::new();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Link(phid) | Piece::Discard(phid) | Piece::Plain(phid) => {
+                    phids.push(phid.clone());
+                }
+                Piece::Links(list) | Piece::List(list) => phids.extend(list.iter().cloned()),
+                Piece::Text(_) | Piece::Html(_) | Piece::Bug(_) => {}
+            }
+        }
+        phids
+    }
+
     /// Renders the title, as `getTitle()` renders it: its handle links
     /// number their metadata then, the discarded ones included.
     pub(crate) fn render(

@@ -2243,6 +2243,41 @@ def harbormaster_tail_5_pages():
     return pages
 
 
+# The pages of `wip/herald-tail-4`, after `seed-herald-tail-4.py`, as alice
+# and admin: the pages, edit forms and disable dialogs of the rules of every
+# other adapter (commits, projects, outbound mail, calendar events, Herald
+# rules, diffs; global and personal), the tagged webhook's page, the
+# webhook creation form, the webhooks' advanced search and Saved Queries,
+# and the transaction views of the transcripts the rules' saves wrote
+# (`HeraldRuleAdapter`'s, with the rule transactions' titles). The IDs are
+# read from the copy's database.
+def herald_tail_4_pages():
+    def rows(sql):
+        out = subprocess.run(
+            ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+             "-ppassword", "-N"], input=sql, capture_output=True, text=True,
+            check=True).stdout
+        return [line.split("\t") for line in out.strip().splitlines()]
+    rules = [rule_id for (rule_id, rule_type) in rows(
+        "SELECT id, ruleType FROM phabricator_herald.herald_rule "
+        "WHERE name LIKE 'Tail 4:%' ORDER BY id") if rule_type != "object"]
+    if not rules:
+        raise SystemExit("herald-tail-4: run seed-herald-tail-4.py first")
+    pages = []
+    for rule_id in rules:
+        pages += [f"/H{rule_id}", f"/herald/edit/{rule_id}/",
+                  f"/herald/disable/{rule_id}/disable/", f"/herald/disable/{rule_id}/enable/"]
+    hooks = rows("SELECT id FROM phabricator_herald.herald_webhook WHERE name = 'Tail 4 Hook'")
+    pages += [f"/herald/webhook/view/{hook}/" for (hook,) in hooks]
+    pages += ["/herald/webhook/edit/", "/herald/webhook/query/advanced/",
+              "/herald/webhook/query/edit/"]
+    pages += [f"/herald/transcript/{transcript}/xactions/" for (transcript,) in rows(
+        "SELECT t.id FROM phabricator_herald.herald_transcript t JOIN "
+        "phabricator_herald.herald_rule r ON r.phid = t.objectPHID "
+        "WHERE r.name LIKE 'Tail 4:%' AND r.ruleType != 'object' ORDER BY t.id")]
+    return pages
+
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -2675,6 +2710,13 @@ VIEWER_PAGES = {
     # `seed-harbormaster-tail-5.py`, as alice and admin (read from the
     # copy when asked).
     "harbormaster-tail-5": harbormaster_tail_5_pages,
+    # Not a viewer: the rules of every adapter and their transcripts of
+    # `wip/herald-tail-4`, after `seed-herald-tail-4.py`, as alice and
+    # admin.
+    "herald-tail-4": herald_tail_4_pages,
+    # The same pages for a logged-out visitor of a public install, after
+    # `seed-public-install.sh` and `seed-herald-tail-4.py`: PHP's login page.
+    "herald-tail-4-anonymous": herald_tail_4_pages,
     # The same pages for a logged-out visitor of a public install.
     "harbormaster-tail-5-anonymous": harbormaster_tail_5_pages,
     # Not a viewer: project histories and policy exceptions, after
@@ -2956,10 +2998,12 @@ def listed_pages(args):
                                                       ["projects-tail-4-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
-                                                      ["diffusion-tail-5-anonymous"]):
+                                                      ["diffusion-tail-5-anonymous"],
+                                                      ["herald-tail-4-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
-        return (args[2] if len(args) > 2 else ANONYMOUS), VIEWER_PAGES[args[1]]
+        pages = VIEWER_PAGES[args[1]]
+        return (args[2] if len(args) > 2 else ANONYMOUS), (pages() if callable(pages) else pages)
     if args[:1] == ["--viewer-pages"]:
         if len(args) < 3 or args[1] not in VIEWER_PAGES:
             raise SystemExit(f"--viewer-pages takes one of {', '.join(VIEWER_PAGES)} "

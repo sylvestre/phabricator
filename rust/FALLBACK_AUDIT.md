@@ -2540,6 +2540,41 @@ Evidence: `parity/web-writes/differential-tail-7-alice.json` (31 scenarios: the 
 
 Checks: Branch release build (bc333e47d4): workspace tests with MySQL 2338 passed / 0 failed (2335 at the tag), `cargo +nightly fmt --check` and clippy `-D warnings` clean, nginx routing 565 ok / 0 non-ok (no new route). Full `parity-all.sh` on fresh fab65 and fab66: writes 1799 / 59 / 0 (1858, as at the tag), web-writes 3091 / 132 / 0 (3223: the 31 new scenarios 29 / 2 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab65: alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 518 / 31 / 4, differential-tail-3 18 / 0 / 0, differential-tail-4 23 / 0 / 0, differential-tail-6 17 / 0 / 0 and differential-tail-7 4 / 0 / 0, as alice and admin; on a fresh public fab66 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, differential-tail-6-anonymous 11 / 0 / 0, differential-tail-7-anonymous 2 / 0 / 0. Every DIFFERENT is D9115's.
 
+## Herald's tail 4: rules of every adapter, rule transcripts, webhooks (`wip/herald-tail-4`)
+
+From `rust-port` 4c9319fbfa (`fabrique-20261229.2`). The dump's rules are all revision rules (27 enabled, all evaluated by Rust) and it has no webhook: the dump alone left 21 of 13,158 requests to PHP (`herald-tail-3`'s after). To see what Herald's other adapters cost, `seed-herald-tail-4.py` adds, through PHP's forms, a tagged webhook and rules of every adapter (commits global and personal, projects, outbound mail, calendar events, Herald rules, diffs, a commit object rule); `fallback-sweep.py --herald` now also asks the lists' advanced searches and Saved Queries, the webhooks' forms, dialogs and requests, and posts personal rules unchanged as their authors.
+
+`--herald` on fresh seeded copies of `cebu-20261216.sql` (alice, admin, emilio, valentin; 13,617 requests each run):
+
+| Reason (requests left to PHP) | before (tag, fresh fab71) | after (fresh fab70) |
+|---|---|---|
+| a Herald rule of an adapter not ported (pages, edit forms, unchanged saves of H29-H37) | 54 | 0 |
+| a transcript of an adapter not ported (rule transcripts' views) | 72 | 12 (the rules, fields and profile views of a rule transcript where a rule about rules ran) |
+| an object Herald rule (H38's page, form, dialogs) | 20 | 20 |
+| names of objects Rust doesn't look up (test console, commits) | 16 | 16 |
+| a saved search query (the webhooks' advanced search and Saved Queries) | 8 | 0 |
+| tagged webhooks | 4 | 0 |
+| the webhook creation form | 4 | 3 ("viewers who can't create webhooks": PHP's policy exception for non-administrators) |
+| an action the Herald adapter doesn't have (H21) | 1 | 1 |
+| total | 179 | 52 |
+
+Visitors (`--viewers anonymous,nobody`, fresh public copy seeded): 10 of 6,344 requests after (the webhook's page and its three dialogs: "logged out"; H38: object rule); before, on the unseeded public copy, 0 of 6,120.
+
+Ported (Phabricator style):
+
+1. **Rules of every adapter** (`herald/rule_page.rs`, `herald/mod.rs`): their pages, with the other adapters' fields (commits, diffs, projects' exact projects and description, mail subjects, event names, and the content type and rule type fields of rules about rules, named from their value maps as `HeraldTokenizerFieldValue` names them) and actions (auditors, the rule author as auditor, comments, block messages, mail routing).
+2. **Their editor** (`herald/rule_edit.rs`, `herald/rule_form.rs`): forms of existing rules and saves (create and edit) of global and personal rules, with the fields and actions their catalog offers which the rule pages describe (`Support`), PHID-list targets as `array_keys` (`willSaveActionValue()`), a repetition policy the adapter lacks replaced by its first (`head_key()`); the existing editor writes them. Tokens of the adapter and rule type datasources.
+3. **Bug found by the corpus**: creating a rule about rules (or enabling one again) made PHP's Herald evaluate it on itself (its transcript has the rule's fields); the editor only refused when such a rule was already enabled. Both are now PHP's before anything is written.
+4. **Rule transcripts' transaction views** (`herald/transcript.rs`, `rule_page::load_rule_titles()`): titled as on the rule page, without "Show Details", whatever ran (the view shows nothing else).
+5. **Webhooks**: tagged webhooks' pages (the "Tags" panel, `revision_view::tag_list()`, shared with revisions), the creation form (`GET`) for viewers who may create webhooks, the advanced search (PHP's empty query saved) and Saved Queries page, with Herald's application menu (`search_page::controller_menu_of()`).
+6. **The last security review's notes**: comments of `object_subscriptions.rs` and the Herald editor; `build_plans()` pages through plans; a test that advanced searches of applications the viewer can't use write nothing.
+
+What stays PHP's, and why: object rules (their policy is the trigger object's; PHP's target step); the test console about commits (the resolver and the commit adapter's fields); views of rule transcripts where a rule ran other than `xactions/`; H21's form; visitors' webhook pages and dialogs; the modern style's saves of other adapters; mutes without effect.
+
+Sites (`fallback-sites.py`): 3,892 → 3,894, Herald 196 → 198 (the new guards: rules about rules saved enabled, unknown tags, the modern style's other-adapter forms).
+
+Evidence: `parity/web-writes/herald-tail-4.json` (11: rules of six adapters created, form errors, an edit and its form, disabling, a rule about rules created and one enabled) 9 same, 2 left to PHP, 0 DIFFERENT; `herald-tail-4-alice.json` (4: personal commit, mail and project rules, a global rule refused) 4 same; `web-writes-public/herald-tail-4-anonymous.json` (4) 3 same, 1 left to PHP. page-compare's `herald-tail-4` (53 pages: the rules' pages, forms and dialogs, the webhook's pages and forms, the rule transcripts' transaction views) same as alice (52, the creation form PHP's) and admin (53); `herald-tail-4-anonymous` 52 same, 1 PHP's (the webhook's page).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

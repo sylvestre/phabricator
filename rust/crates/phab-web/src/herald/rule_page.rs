@@ -6,8 +6,13 @@
 //! column, then the curtain (the rule's actions, then subscriptions, mute
 //! and flag, "Referenced Files" and "Subscribers") and the header.
 //!
+//! Rules of every adapter render (`wip/herald-tail-4`), their fields and
+//! actions from the tables of every adapter's ([`super::field()`],
+//! [`super::action()`]).
+//!
 //! Left to PHP (`421`), on top of what the modern page leaves it (object
-//! rules, adapters other than revisions, fields and actions not ported)
+//! rules, unknown adapters, fields and actions not ported: spaces and
+//! project subtypes)
 //! and what the chrome can't draw ([`crate::phui::page::Chrome`]): query
 //! strings, handles [`PageHandles`] doesn't render, what
 //! [`ObjectCurtain`] doesn't draw, transactions other than the rule's own
@@ -30,8 +35,8 @@ use serde_json::{Value, json};
 use super::rule::{can_edit, has_valid_author, visible_rules};
 use super::search::{ENGINE, HERALD};
 use super::{
-    APPLICATION, Description, Kind, REVISIONS, action, adapter_name, as_list, condition_name,
-    content_source_name, field, rule_type_name, status_name, text,
+    APPLICATION, Description, Kind, action, adapter_name, as_list, condition_name,
+    content_source_name, field, rule_type_name, text,
 };
 use crate::diff_html::escape;
 use crate::error::PageError;
@@ -125,18 +130,18 @@ fn condition_value(condition: &Condition) -> Result<ConditionValue, PageError> {
                 escape(&text(value))
             }
         }
-        Kind::Phid | Kind::PhidList | Kind::Status => {
+        Kind::Phid | Kind::PhidList | Kind::Status | Kind::Adapter | Kind::RuleType => {
             if empty {
                 return Ok(ConditionValue::Html(String::new()));
             }
             let values = as_list(value);
             if values.is_empty() {
                 "<em>None</em>".to_owned()
-            } else if kind == Kind::Status {
+            } else if kind.is_mapped() {
                 escape(
                     &values
                         .iter()
-                        .map(|value| status_name(value).unwrap_or(value).to_owned())
+                        .map(|value| kind.mapped_name(value).unwrap_or(value).to_owned())
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -215,6 +220,10 @@ fn description(
             Description::Flag(prefix, suffix) => {
                 format!("{prefix} {} {suffix}", super::flag_color(&record.target))
             }
+            Description::Text(_) | Description::Summary(_) => escape(
+                &super::description_text(description, &record.target)
+                    .ok_or(PageError::Fallback("unusual Herald action targets"))?,
+            ),
         };
         let icon = icon.render(resources);
         html.push_str(&item(format!("{icon}{text}")));
@@ -432,6 +441,108 @@ fn title(
             _ => return Err(PageError::Fallback("a Herald rule transaction not ported")),
         },
     ))
+}
+
+/// The transactions among `phids` of the rule `rule`, which the Herald
+/// transcripts of `HeraldRuleAdapter` list (`buildTransactionsTranscriptPanel()`),
+/// with their `getTitle()` (the timeline's titles without the "(Show
+/// Details)" link `PHUITimelineEventView` adds to edits) and the handles
+/// they render. The transaction query loads them as the viewer: those they
+/// can't see are left out, and the panel shows their PHID, as PHP's.
+pub(crate) async fn load_rule_titles<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    rule: &Phid,
+    phids: &[Phid],
+) -> Result<
+    (
+        HashMap<Phid, crate::revision_view::timeline::TitledTransaction>,
+        crate::revision_view::Handles,
+    ),
+    PageError,
+> {
+    use crate::revision_view::timeline::{TitlePiece, TitledTransaction};
+    let mut titled = HashMap::new();
+    let mut handle_phids = Vec::new();
+    let mut rule_handle = None;
+    if !phids.is_empty() {
+        let scope = Scope::new(state, viewer);
+        let rules = herald::load_rules(
+            state.database(),
+            &RuleFilter {
+                phids: Some(std::slice::from_ref(rule)),
+                ..RuleFilter::default()
+            },
+        )
+        .await?;
+        // `willFilterPage()` drops the transactions of objects the viewer
+        // can't load.
+        if let Some(row) = visible_rules(state, &scope, rules).await?.first() {
+            // The rule's handle, which "created this object." loads
+            // without showing it.
+            rule_handle = Some(crate::hovercard::Handle {
+                phid: rule.clone(),
+                name: format!("H{}", row.id),
+                uri: format!("/H{}", row.id),
+                closed: row.is_disabled,
+                is_user: false,
+                availability: crate::hovercard::Availability::Full,
+            });
+            let transactions = phab_app_harbormaster::web::transactions(
+                state.database(),
+                TransactionTable::HeraldRule,
+                rule,
+            )
+            .await?;
+            let listed: Vec<&Transaction> = transactions
+                .iter()
+                .filter(|transaction| phids.contains(&transaction.phid))
+                .collect();
+            let subjects: Vec<_> = listed
+                .iter()
+                .map(|transaction| transaction.subject())
+                .collect();
+            let visible = phab_app_differential::storage::visible_subjects(
+                state.database(),
+                state.config(),
+                &scope.viewer(),
+                &subjects,
+                state.now(),
+            )
+            .await
+            .map_err(|error| PageError::Internal(Box::new(error)))?;
+            for (transaction, visible) in listed.into_iter().zip(visible) {
+                if !visible {
+                    continue;
+                }
+                let (_, pieces) = title(transaction, rule)?;
+                let mut converted = Vec::new();
+                for piece in pieces {
+                    converted.push(match piece {
+                        // The edit's "(Show Details)" link isn't the title's.
+                        Piece::Html(html)
+                            if html.starts_with(" <a href=\"/transactions/detail/") =>
+                        {
+                            continue;
+                        }
+                        Piece::Html(html) => TitlePiece::Html(html),
+                        Piece::Link(phid) => TitlePiece::Link(phid),
+                        Piece::Discard(phid) => TitlePiece::Discard(phid),
+                    });
+                }
+                let shown =
+                    TitledTransaction::new(transaction.id, transaction.date_created, converted);
+                handle_phids.extend(shown.handle_phids());
+                titled.insert(transaction.phid.clone(), shown);
+            }
+        }
+    }
+    handle_phids.retain(|phid| phid != rule);
+    let mut handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
+    if let Some(handle) = rule_handle {
+        handles.links.insert(rule.clone(), handle);
+    }
+    Ok((titled, handles))
 }
 
 /// A transaction of the timeline with its title and icon.
@@ -934,7 +1045,7 @@ async fn visible_rule<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::Fallback("Herald rules the viewer can't see"))?;
-    if rule.content_type != REVISIONS {
+    if adapter_name(&rule.content_type).is_none() {
         return Err(PageError::Fallback(
             "a Herald rule of an adapter not ported",
         ));
@@ -1063,7 +1174,7 @@ pub(crate) async fn render<S: WebState>(
         .await?
         .pop()
         .ok_or(PageError::PolicyDenied)?;
-    if rule.content_type != REVISIONS {
+    if adapter_name(&rule.content_type).is_none() {
         return Err(PageError::Fallback(
             "a Herald rule of an adapter not ported",
         ));

@@ -1,0 +1,140 @@
+[
+  {
+    "name": "web: create global commit Herald rule (auditors, comment, build)",
+    "path": "/herald/edit/?content_type=commit&rule_type=global",
+    "fields": {
+      "content_type": "commit",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: <commits> & \"more\"",
+      "must_match": "any",
+      "repetition_policy": "first",
+      "rule": "{\"conditions\": [[\"diffusion.commit.message\", \"contains\", \"security\"], [\"diffusion.commit.author\", \"isany\", {\"{@alice}\": \"alice\"}], [\"diffusion.commit.affected\", \"regexp\", \"@^/security/@\"], [\"diffusion.commit.enormous\", \"true\", null], [\"diffusion.commit.merge\", \"false\", null], [\"herald.acting-user\", \"isany\", {\"{@admin}\": \"admin\"}]], \"actions\": [[\"diffusion.auditors.add\", {\"{@alice}\": \"alice\"}], [\"comment\", \"Please **audit** this.\"], [\"harbormaster.build\", {\"PHID-HMCP-o4d7wsnufwwlxwvd7zjk\": \"Plan\"}], [\"email.other\", {\"{@alice}\": \"alice\"}]]}"
+    }
+  },
+  {
+    "name": "web: create global commit Herald rule with a bad regexp (form errors)",
+    "path": "/herald/edit/?content_type=commit&rule_type=global",
+    "fields": {
+      "content_type": "commit",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: bad",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"diffusion.commit.message\", \"regexp\", \"nope\"]], \"actions\": [[\"nothing\", null]]}"
+    }
+  },
+  {
+    "name": "web: create global project Herald rule",
+    "path": "/herald/edit/?content_type=PhabricatorProjectHeraldAdapter&rule_type=global",
+    "fields": {
+      "content_type": "PhabricatorProjectHeraldAdapter",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: projects",
+      "must_match": "all",
+      "repetition_policy": "change",
+      "rule": "{\"conditions\": [[\"projects.exact\", \"any\", {\"PHID-PROJ-cvurjiwfvh756mv2vhvi\": \"bmo-core-security\"}], [\"new-object\", \"true\", null], [\"herald.custom/std:project:internal:description\", \"contains\", \"secret\"]], \"actions\": [[\"email.other\", {\"{@alice}\": \"alice\"}]]}"
+    }
+  },
+  {
+    "name": "web: create global calendar Herald rule",
+    "path": "/herald/edit/?content_type=PhabricatorCalendarEventHeraldAdapter&rule_type=global",
+    "fields": {
+      "content_type": "PhabricatorCalendarEventHeraldAdapter",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: calendar",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"calendar.event.name\", \"contains\", \"standup\"]], \"actions\": [[\"comment\", \"Noted.\"], [\"subscribers.add\", {\"{@alice}\": \"alice\"}]]}"
+    }
+  },
+  {
+    "name": "web: create global mail Herald rule (a policy the adapter doesn't offer)",
+    "path": "/herald/edit/?content_type=PhabricatorMailOutboundMailHeraldAdapter&rule_type=global",
+    "fields": {
+      "content_type": "PhabricatorMailOutboundMailHeraldAdapter",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: mail",
+      "must_match": "all",
+      "repetition_policy": "first",
+      "rule": "{\"conditions\": [[\"mail.message.subject\", \"contains\", \"[Updated]\"]], \"actions\": [[\"nothing\", null]]}"
+    }
+  },
+  {
+    "name": "web: create global Herald rule about rules",
+    "path": "/herald/edit/?content_type=HeraldRuleAdapter&rule_type=global",
+    "fields": {
+      "content_type": "HeraldRuleAdapter",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: rules",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"adapter\", \"isany\", {\"commit\": \"Commits\"}], [\"rule-type\", \"!isany\", {\"personal\": \"Personal\"}]], \"actions\": [[\"email.other\", {\"{@alice}\": \"alice\"}]]}"
+    }
+  },
+  {
+    "name": "web: create global diff Herald rule (block)",
+    "path": "/herald/edit/?content_type=differential.diff&rule_type=global",
+    "fields": {
+      "content_type": "differential.diff",
+      "rule_type": "global",
+      "save": "1",
+      "name": "Tail 4: diffs",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"differential.diff.content\", \"contains\", \"password=\"]], \"actions\": [[\"differential.block\", \"No passwords, please.\"]]}"
+    }
+  },
+  {
+    "name": "web: edit a global commit Herald rule",
+    "path": "/herald/edit/900/",
+    "sql": [
+      "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (900, 'Tail 4: old commit rule', '{@admin}', 'commit', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-tail4edit0000000', 0, NULL)",
+      "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (900, 'diffusion.commit.message', 'contains', '\"old\"')",
+      "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (900, 'nothing', 'null')"
+    ],
+    "fields": {
+      "save": "1",
+      "name": "Tail 4: renamed commit rule",
+      "must_match": "any",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"diffusion.commit.message\", \"contains\", \"new\"]], \"actions\": [[\"diffusion.auditors.add\", {\"{@alice}\": \"alice\"}]]}"
+    }
+  },
+  {
+    "name": "web: the edit form of a global commit Herald rule",
+    "path": "/herald/edit/900/",
+    "method": "GET",
+    "sql": [
+      "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (900, 'Tail 4: old commit rule', '{@admin}', 'commit', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-tail4edit0000000', 0, NULL)",
+      "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (900, 'diffusion.commit.message', 'contains', '\"old\"')",
+      "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (900, 'nothing', 'null')"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: enable a disabled Herald rule about rules (left to PHP)",
+    "path": "/herald/disable/901/enable/",
+    "sql": [
+      "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (901, 'Tail 4: rules off', '{@admin}', 'HeraldRuleAdapter', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-tail4rules000000', 1, NULL)",
+      "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (901, 'always', 'unconditionally', 'null')",
+      "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (901, 'nothing', 'null')"
+    ],
+    "fields": {}
+  },
+  {
+    "name": "web: disable a global commit Herald rule",
+    "path": "/herald/disable/900/disable/",
+    "sql": [
+      "INSERT INTO phabricator_herald.herald_rule (id, name, authorPHID, contentType, mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, phid, isDisabled, triggerObjectPHID) VALUES (900, 'Tail 4: old commit rule', '{@admin}', 'commit', 1, 38, 1, 1, 'every', 'global', 'PHID-HRUL-tail4edit0000000', 0, NULL)",
+      "INSERT INTO phabricator_herald.herald_condition (ruleID, fieldName, fieldCondition, value) VALUES (900, 'diffusion.commit.message', 'contains', '\"old\"')",
+      "INSERT INTO phabricator_herald.herald_action (ruleID, action, target) VALUES (900, 'nothing', 'null')"
+    ],
+    "fields": {}
+  }
+]

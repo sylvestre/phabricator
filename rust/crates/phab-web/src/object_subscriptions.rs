@@ -11,8 +11,11 @@
 //! exception, before anything is written. Left to PHP (`421`, before writing):
 //! objects the viewer can't see or
 //! whose application they can't use (PHP's policy exception or its "Bad
-//! Object" dialog), deleted files, object rules, subscriptions and mutes
-//! without effect and what the editors leave to PHP. Objects which don't
+//! Object" dialog), deleted files, object rules, mutes without effect and
+//! what the editors leave to PHP. Subscriptions without effect (subscribing
+//! again, unsubscribing from an object the viewer doesn't follow) are
+//! Rust's: the editors save the object and queue a publish task without a
+//! transaction, as PHP's continue on no effect. Objects which don't
 //! exist get PHP's answer: the 400 of the mute dialog, the "Bad Object"
 //! dialog of the subscribe action (left to PHP).
 

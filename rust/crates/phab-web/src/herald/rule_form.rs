@@ -39,7 +39,7 @@ use crate::viewer::WebUser;
 
 /// What `setupEditorBehavior()` gives the script for a new rule of each
 /// adapter and rule type.
-fn catalog() -> Option<&'static Value> {
+pub(super) fn catalog() -> Option<&'static Value> {
     static CATALOG: OnceLock<Option<Value>> = OnceLock::new();
     CATALOG
         .get_or_init(|| serde_json::from_str(include_str!("../../catalog/herald.json")).ok())
@@ -128,6 +128,25 @@ async fn wire_tokens<S: WebState>(
                 return Err(PageError::Fallback("unknown revision statuses"));
             };
             map.insert(value.clone(), wire_token(value, name, Some(icon), None, ""));
+        }
+        return Ok(Value::Object(map));
+    }
+    // `HeraldAdapterDatasource`, `HeraldRuleTypeDatasource`: results of
+    // the adapters' content types and the rule types, named; values
+    // without a result have no token (`renderTokensFromResults()`).
+    let named: Option<fn(&str) -> Option<&'static str>> = match datasource {
+        "HeraldAdapterDatasource" => Some(super::adapter_name),
+        "HeraldRuleTypeDatasource" => Some(super::rule_type_name),
+        _ => None,
+    };
+    if let Some(named) = named {
+        for value in values {
+            if let Some(name) = named(value) {
+                map.insert(value.clone(), wire_token(value, name, None, None, ""));
+            }
+        }
+        if map.is_empty() {
+            return Ok(json!([]));
         }
         return Ok(Value::Object(map));
     }

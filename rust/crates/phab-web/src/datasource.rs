@@ -1261,38 +1261,52 @@ impl<S: WebState> Run<'_, S> {
         } else {
             ""
         };
-        let sql = format!(
-            "SELECT phid FROM {} {condition} ORDER BY name ASC, id DESC",
-            database.table("harbormaster", "harbormaster_buildplan"),
-        );
-        let phids: Vec<Phid> = phab_db::sqlx::query(&sql)
-            .fetch_all(database.pool())
-            .await
-            .map_err(phab_db::DbError::from)?
-            .iter()
-            .map(|row| phab_db::rows::text(row, "phid").map(Phid::new))
-            .collect::<Result<_, _>>()?;
+        // Read in pages of `limit + 1` plans, each filtered by policy, until
+        // `limit` visible ones are found or the table ends, as the policy
+        // aware query pages its raw results, rather than every plan on
+        // every keystroke. The order has a unique tiebreaker (`id`), so the
+        // pages neither skip nor repeat a plan.
+        let chunk = limit + 1;
         let scope = crate::harbormaster::Scope::new(state, self.viewer);
-        let visible = phab_app_harbormaster::web::plans_by_phid(&scope.request(), &phids)
-            .await
-            .map_err(crate::harbormaster::method_error)?;
         let mut items = Vec::new();
-        for phid in &phids {
-            if items.len() >= limit {
+        let mut offset = 0usize;
+        while items.len() < limit {
+            let sql = format!(
+                "SELECT phid FROM {} {condition} ORDER BY name ASC, id DESC LIMIT {chunk} \
+                 OFFSET {offset}",
+                database.table("harbormaster", "harbormaster_buildplan"),
+            );
+            let phids: Vec<Phid> = phab_db::sqlx::query(&sql)
+                .fetch_all(database.pool())
+                .await
+                .map_err(phab_db::DbError::from)?
+                .iter()
+                .map(|row| phab_db::rows::text(row, "phid").map(Phid::new))
+                .collect::<Result<_, _>>()?;
+            let visible = phab_app_harbormaster::web::plans_by_phid(&scope.request(), &phids)
+                .await
+                .map_err(crate::harbormaster::method_error)?;
+            for phid in &phids {
+                if items.len() >= limit {
+                    break;
+                }
+                let Some(plan) = visible.get(phid) else {
+                    continue;
+                };
+                let item = Item {
+                    name: plan.name.clone(),
+                    phid: phid.as_str().to_owned(),
+                    closed: (plan.status == "disabled").then_some("Disabled"),
+                    default_icon: Some("fa-cubes"),
+                    ..Item::default()
+                };
+                check_case(&item.name)?;
+                items.push(item);
+            }
+            if phids.len() < chunk {
                 break;
             }
-            let Some(plan) = visible.get(phid) else {
-                continue;
-            };
-            let item = Item {
-                name: plan.name.clone(),
-                phid: phid.as_str().to_owned(),
-                closed: (plan.status == "disabled").then_some("Disabled"),
-                default_icon: Some("fa-cubes"),
-                ..Item::default()
-            };
-            check_case(&item.name)?;
-            items.push(item);
+            offset += chunk;
         }
         Ok(items)
     }

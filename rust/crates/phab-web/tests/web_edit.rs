@@ -1353,6 +1353,34 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
     assert_eq!(last["objectPHID"], json!("PHID-HRUL-1"));
     assert_eq!(last["xactionPHIDs"], json!([]));
     assert_eq!(last["state"]["mailCCPHIDs"], json!(["PHID-USER-dave"]));
+    // `wip/herald-tail-4` (the module comment of `object_subscriptions.rs`):
+    // unsubscribing Bob from a rule he doesn't follow is Rust's too, as
+    // `setContinueOnNoEffect(true)`: no transaction, a publish task without
+    // one, PHP's redirect.
+    let bob_token = csrf_token(&test_db, "PHID-USER-bob", "bob-token").await;
+    let bob_form = [("__form__", "1"), ("__csrf__", bob_token.as_str())];
+    let tasks = task_data(&test_db).await.len();
+    let response = post(
+        &test_db,
+        "/subscriptions/delete/PHID-HRUL-1/",
+        BOB,
+        &bob_form,
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "http://phabricator.test/H1"
+    );
+    assert_eq!(lines(&test_db, rule_transactions).await.len(), before);
+    let data = task_data(&test_db).await;
+    assert_eq!(data.len(), tasks + 1);
+    assert_eq!(data.last().unwrap()["xactionPHIDs"], json!([]));
     let response = post(&test_db, "/subscriptions/add/PHID-HRUL-2/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::OK);
     let page = text(response).await;
