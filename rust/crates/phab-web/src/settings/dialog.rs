@@ -473,7 +473,7 @@ pub(crate) fn require_valid_csrf<S: WebState>(
 pub(super) enum Hisec {
     /// The session is in high security, or needs no factor: the action
     /// goes on with the request.
-    Granted(LoginRequest),
+    Granted(Box<LoginRequest>),
     /// The prompt, to answer with.
     Prompt(Response),
 }
@@ -495,7 +495,7 @@ pub(super) async fn require_high_security<S: WebState>(
     // token without the CSRF check (`newHighSecurityToken()`): the
     // callers check it (`isFormPost()`) before writing.
     let plan = match plan_high_security(state, viewer, &request).await? {
-        Planned::Token => return Ok(Hisec::Granted(request)),
+        Planned::Token => return Ok(Hisec::Granted(Box::new(request))),
         Planned::Challenge(plan) => plan,
     };
     // PHP checks the token after issuing the challenges: left to PHP,
@@ -506,7 +506,7 @@ pub(super) async fn require_high_security<S: WebState>(
     require_writable(state)?;
     let info = request.info(state.hostname().unwrap_or_default());
     let (factors, answered) = match mfa::execute(state.database(), *plan, now, &info).await? {
-        HighSecurity::Token => return Ok(Hisec::Granted(request)),
+        HighSecurity::Token => return Ok(Hisec::Granted(Box::new(request))),
         HighSecurity::Prompt { factors, answered } => (factors, answered),
     };
     let is_wait = factors

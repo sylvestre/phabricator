@@ -9846,3 +9846,8 @@ Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`).
   544 ok / 0 other, fmt clean. Workspace tests with MySQL 2315 passed / 0 failed; after the
   clippy fixes (`select_panel()` extracted, tests split, no behaviour change) phab-web's 800
   passed / 0 failed and `cargo clippy --workspace --all-targets -D warnings` is clean.
+- **Security review fixes** (three lows): the settings edit engine's default page `extra` is
+  PHP's (it was Rust's 404); stored global defaults (`builtinKey = 'global'`) are PHP's, whose
+  exception names them ("Unknown Object (VOID)" only without them); posts with a body Rust
+  doesn't read (multipart) are no longer taken for bare workflow clicks and go to PHP. A
+  visitor's `viewer()` selection: Rust answers the 404, PHP draws a visitor's Ajax error page.

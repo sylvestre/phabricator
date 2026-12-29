@@ -2033,4 +2033,11 @@ Choix de sécurité :
 
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage des jetons d'API, `conduit.connect` et `conduit.getcertificate`, vérification et ajout d'adresses ; `/config/` hors champ.
 
+Corrigé après la revue indépendante (trois points faibles, chacun avec un test qui échoue sans le correctif) :
+
+- **L1, page `extra`** : `newPages()` ajoute toujours la page par défaut `extra` au moteur d'édition des réglages, que PHP dessine par repli sur Date et heure ; Rust répondait sa 404. `extra` rejoint `EDIT_ENGINE_PAGES` et repart chez PHP, pour l'utilisateur comme pour un administrateur sur un robot (`settings.rs`, `bots_settings_and_unknown_panels`).
+- **L2, réglages globaux enregistrés** : quand une ligne `builtinKey = 'global'` (sans `userPHID`) existe, l'exception de PHP nomme l'objet (« Settings N », avec son explication) ; Rust ne répond « Unknown Object (VOID) » que si aucune n'existe, et sinon renvoie à PHP (`styles.rs`, avec et sans la ligne).
+- **L3, envois multipart** : `LoginRequest` ne lit que les corps urlencodés, si bien qu'un POST multipart (`__form__`, `new=true` vers le panneau des adresses) semblait un simple clic et recevait la liste là où PHP exécute l'action. Un corps non vide et non urlencodé n'est plus un clic : PHP répond (`LoginRequest::has_unparsed_body()`, `styles.rs`).
+- La note sur la sélection de `viewer()` par un visiteur est corrigée dans `FALLBACK_AUDIT.md` : Rust décide la 404, PHP dessine la page d'erreur Ajax d'un visiteur.
+
 Pas de question ouverte.

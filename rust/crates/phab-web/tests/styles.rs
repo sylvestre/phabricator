@@ -4192,6 +4192,50 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     test_db.drop_databases().await;
 }
 
+/// What the settings pages leave to PHP after the security review: stored
+/// global defaults (PHP's exception names them) and multipart posts.
+#[tokio::test]
+async fn settings_stored_global_defaults_and_multipart_posts_go_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // Stored global defaults: PHP's exception names them ("Settings N").
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES ('PHID-PSET-global', NULL, \
+               '{}', 1, 1, 'global')",
+        )
+        .await;
+    for path in [
+        "/settings/builtin/global/",
+        "/settings/builtin/global/page/display/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "global default settings",
+            "{path}"
+        );
+    }
+    // A multipart post (whose fields aren't read) to a list panel: PHP's,
+    // which may run one of its actions.
+    let response = post_as(
+        &test_db,
+        "/settings/user/alice/page/email/",
+        ALICE,
+        (
+            "multipart/form-data; boundary=x",
+            &[("__form__", "1"), ("new", "true")],
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "an action of a settings panel");
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn settings_pages_php_draws_differently_go_to_php() {
     let Some(test_db) = setup().await else {

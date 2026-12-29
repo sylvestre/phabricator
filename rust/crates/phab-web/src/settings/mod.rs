@@ -526,6 +526,19 @@ async fn refuse_global_defaults<S: WebState>(
     if viewer.user.is_admin {
         return Err(PageError::Fallback("global default settings"));
     }
+    // `executeOne()` names the stored global defaults ("Settings N", with
+    // its explanation) when they exist: PHP's.
+    let database = state.database();
+    let stored: i64 = phab_db::sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM {} WHERE builtinKey = 'global' AND userPHID IS NULL",
+        database.table("user", "user_preferences")
+    ))
+    .fetch_one(database.pool())
+    .await
+    .map_err(|error| PageError::from(phab_db::DbError::from(error)))?;
+    if stored != 0 {
+        return Err(PageError::Fallback("global default settings"));
+    }
     Err(crate::error_pages::edit_rejection(
         state,
         viewer,
@@ -600,8 +613,9 @@ pub(crate) async fn user_panel<S: WebState>(
 
 /// The keys of the pages of `PhabricatorSettingsEditEngine`: the panels
 /// of `PhabricatorEditEngineSettingsPanel` (`newPages()`), whatever the
-/// menu shows.
-const EDIT_ENGINE_PAGES: [&str; 8] = [
+/// menu shows, and the default page `extra` the edit engine always adds.
+const EDIT_ENGINE_PAGES: [&str; 9] = [
+    "extra",
     "datetime",
     "language",
     "diff",
@@ -619,9 +633,12 @@ const WORKFLOW_PARAMETERS: [&str; 4] = ["__wflow__", "__ajax__", "__metablock__"
 /// A workflow request without anything else: no form post, no dialog
 /// button, no Quicksand, no parameter a panel reads.
 fn is_bare_workflow(request: &LoginRequest) -> bool {
-    request
-        .parameter_names()
-        .all(|name| WORKFLOW_PARAMETERS.contains(&name))
+    // A body `LoginRequest` doesn't read (a multipart form) may carry
+    // anything, which PHP reads.
+    !request.has_unparsed_body()
+        && request
+            .parameter_names()
+            .all(|name| WORKFLOW_PARAMETERS.contains(&name))
 }
 
 /// The user whose settings these are: PHP requires `CAN_VIEW` and

@@ -377,11 +377,18 @@ async fn bots_settings_and_unknown_panels() {
     // template panel) are PHP's.
     let response = get(&test_db, "/settings/user/alice/page/bogus/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = get(&test_db, "/settings/user/alice/page/search/", ALICE).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a settings edit page outside the menu"
-    );
+    // `search`, and `extra`, the default page every edit engine has.
+    for path in [
+        "/settings/user/alice/page/search/",
+        "/settings/user/alice/page/extra/",
+    ] {
+        let response = get(&test_db, path, ALICE).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a settings edit page outside the menu",
+            "{path}"
+        );
+    }
     // Administrators manage bots: SSH keys and Conduit API tokens in the
     // Phabricator style only, panels bots don't have aren't Rust's.
     for path in [
@@ -400,11 +407,17 @@ async fn bots_settings_and_unknown_panels() {
     // edit engine; one of its pages, PHP's.
     let response = get(&test_db, "/settings/user/bot/page/sessions/", ADMIN).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = get(&test_db, "/settings/user/bot/page/diff/", ADMIN).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a settings edit page outside the menu"
-    );
+    for path in [
+        "/settings/user/bot/page/diff/",
+        "/settings/user/bot/page/extra/",
+    ] {
+        let response = get(&test_db, path, ADMIN).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "a settings edit page outside the menu",
+            "{path}"
+        );
+    }
     // Other users get PHP's policy exception.
     let response = get(&test_db, "/settings/user/bot/page/ssh/", ALICE).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
