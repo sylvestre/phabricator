@@ -431,8 +431,11 @@ fn plan(
             if subscribe && !new.iter().any(|phid| phid == actor) {
                 new.push(actor.to_owned());
             }
+            // Without effect, the subscriptions controller's editor drops
+            // the transaction (`setContinueOnNoEffect(true)`) and saves the
+            // rule all the same, with a publish task of no transaction.
             if new == old {
-                return Err(unsupported("edits without effect"));
+                return Ok((planned, replaces_children));
             }
             // The new edge is the newest.
             if subscribe {
@@ -1075,9 +1078,12 @@ mod tests {
         assert_eq!(planned[0].new, json!(["PHID-USER-bob", actor]));
         assert_eq!(followers.subscribers, [actor, "PHID-USER-bob"]);
         assert_eq!(followers.subscriptions.0, [actor]);
-        // Subscribing again has no effect: PHP's editor goes on, Rust leaves
-        // it to PHP.
-        assert!(plan(&mut state, Change::Subscribe(true), (actor, &mut followers)).is_err());
+        // Subscribing again has no effect: the editor goes on without the
+        // transaction, as PHP's continues on no effect.
+        let (planned, _) =
+            plan(&mut state, Change::Subscribe(true), (actor, &mut followers)).unwrap();
+        assert!(planned.is_empty());
+        assert_eq!(followers.subscriptions.0, [actor]);
         let (planned, _) = plan(
             &mut state,
             Change::Subscribe(false),

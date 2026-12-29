@@ -1,0 +1,73 @@
+[
+ {
+  "name": "web: alice subscribes again to a file she is subscribed to (no effect: the file saved, a publish task)",
+  "path": "/subscriptions/add/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "sql": [
+   "DELETE FROM phabricator_file.edge WHERE src = 'PHID-FILE-fm5c34wxzbuct5hw454h' AND type = 21 AND dst = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "DELETE FROM phabricator_user.edge WHERE src = 'PHID-USER-smtgbo5evsea6efnaz7m' AND type = 22 AND dst = 'PHID-FILE-fm5c34wxzbuct5hw454h'",
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-FILE-fm5c34wxzbuct5hw454h', 21, 'PHID-USER-smtgbo5evsea6efnaz7m', 1700000000, 0, NULL)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 22, 'PHID-FILE-fm5c34wxzbuct5hw454h', 1700000000, 0, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice unsubscribes from a file she isn't subscribed to (no effect)",
+  "path": "/subscriptions/delete/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "sql": [
+   "DELETE FROM phabricator_file.edge WHERE src = 'PHID-FILE-fm5c34wxzbuct5hw454h' AND type = 21 AND dst = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "DELETE FROM phabricator_user.edge WHERE src = 'PHID-USER-smtgbo5evsea6efnaz7m' AND type = 22 AND dst = 'PHID-FILE-fm5c34wxzbuct5hw454h'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes again to a file, as a plain form post (no effect)",
+  "path": "/subscriptions/add/PHID-FILE-fm5c34wxzbuct5hw454h/",
+  "sql": [
+   "DELETE FROM phabricator_file.edge WHERE src = 'PHID-FILE-fm5c34wxzbuct5hw454h' AND type = 21 AND dst = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "DELETE FROM phabricator_user.edge WHERE src = 'PHID-USER-smtgbo5evsea6efnaz7m' AND type = 22 AND dst = 'PHID-FILE-fm5c34wxzbuct5hw454h'",
+   "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-FILE-fm5c34wxzbuct5hw454h', 21, 'PHID-USER-smtgbo5evsea6efnaz7m', 1700000000, 0, NULL)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 22, 'PHID-FILE-fm5c34wxzbuct5hw454h', 1700000000, 0, NULL)"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice subscribes again to a global Herald rule (no effect: the rule saved, a publish task)",
+  "path": "/subscriptions/add/PHID-HRUL-actemail0000014/",
+  "sql": [
+   "DELETE FROM phabricator_herald.edge WHERE src = 'PHID-HRUL-actemail0000014' AND type = 21 AND dst = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "DELETE FROM phabricator_user.edge WHERE src = 'PHID-USER-smtgbo5evsea6efnaz7m' AND type = 22 AND dst = 'PHID-HRUL-actemail0000014'",
+   "INSERT INTO phabricator_herald.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-HRUL-actemail0000014', 21, 'PHID-USER-smtgbo5evsea6efnaz7m', 1700000000, 0, NULL)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 22, 'PHID-HRUL-actemail0000014', 1700000000, 0, NULL)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice unsubscribes from a Herald rule she isn't subscribed to (no effect)",
+  "path": "/subscriptions/delete/PHID-HRUL-actemail0000014/",
+  "sql": [
+   "DELETE FROM phabricator_herald.edge WHERE src = 'PHID-HRUL-actemail0000014' AND type = 21 AND dst = 'PHID-USER-smtgbo5evsea6efnaz7m'",
+   "DELETE FROM phabricator_user.edge WHERE src = 'PHID-USER-smtgbo5evsea6efnaz7m' AND type = 22 AND dst = 'PHID-HRUL-actemail0000014'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ }
+]

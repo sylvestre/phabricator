@@ -210,13 +210,16 @@ async fn destinations(
 /// The old and new values of the actor's `core:subscribers` transaction
 /// (`getPHIDList()`: the old list, the actor added last or removed); the
 /// subscribers as the edit leaves them (the new edge is the newest) and
-/// the subscriptions it adds or removes are updated.
+/// the subscriptions it adds or removes are updated. `None` without
+/// effect: the subscriptions controller's editor continues on no effect
+/// (`setContinueOnNoEffect(true)`), drops the transaction and saves the
+/// file all the same, with a publish task of no transaction.
 fn plan_subscription(
     subscribers: &mut Vec<String>,
     (added, removed): &mut (Vec<String>, Vec<String>),
     actor: &str,
     subscribe: bool,
-) -> Result<(Value, Value), EditError> {
+) -> Option<(Value, Value)> {
     let old = subscribers.clone();
     // A subscriber who subscribes again keeps their place.
     let mut new: Vec<String> = old
@@ -228,7 +231,7 @@ fn plan_subscription(
         new.push(actor.to_owned());
     }
     if new == old {
-        return Err(EditError::Unsupported("edits without effect"));
+        return None;
     }
     if subscribe {
         subscribers.insert(0, actor.to_owned());
@@ -237,7 +240,7 @@ fn plan_subscription(
         subscribers.retain(|phid| phid != actor);
         removed.push(actor.to_owned());
     }
-    Ok((json!(old), json!(new)))
+    Some((json!(old), json!(new)))
 }
 
 /// Plans `changes` of the file `phid` by `actor`, who may edit it.
@@ -317,7 +320,10 @@ pub async fn plan(
                 (json!(old), json!(new))
             }
             Change::Subscribe(subscribe) => {
-                plan_subscription(&mut subscribers, &mut subscriptions, actor, *subscribe)?
+                match plan_subscription(&mut subscribers, &mut subscriptions, actor, *subscribe) {
+                    Some(values) => values,
+                    None => continue,
+                }
             }
         };
         transactions.push(Planned {
@@ -521,7 +527,7 @@ mod tests {
             )
         );
         assert_eq!(subscribers, ["PHID-USER-al", "PHID-USER-bob"]);
-        assert!(plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true).is_err());
+        assert!(plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", true).is_none());
         let values = plan_subscription(&mut subscribers, &mut changes, "PHID-USER-al", false);
         assert_eq!(values.unwrap().1, json!(["PHID-USER-bob"]));
         assert_eq!(
