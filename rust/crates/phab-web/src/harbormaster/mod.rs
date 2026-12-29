@@ -49,7 +49,8 @@ pub(crate) use command::{
     command_via as build_command_via, run_or_command as build_run_or_command,
 };
 pub(crate) use forms::{
-    buildable_command, plan_behavior, plan_create, plan_disable, plan_edit, plan_run, step_delete,
+    buildable_command, plan_behavior, plan_create, plan_create_form, plan_disable, plan_edit,
+    plan_run, step_delete,
 };
 pub(crate) use lists::{
     build_query, buildable_query, buildables as buildable_list, builds as build_list, plan_query,
@@ -66,7 +67,9 @@ pub(crate) use results::{
 };
 pub(crate) use revision::{DiffChecks, diff_checks};
 pub(crate) use step::show as step;
-pub(crate) use step_forms::{add as step_add, create as step_create, edit as step_edit};
+pub(crate) use step_forms::{
+    add as step_add, create as step_create, edit as step_edit, without_id as step_without_id,
+};
 
 use crate::error::PageError;
 use crate::state::WebState;

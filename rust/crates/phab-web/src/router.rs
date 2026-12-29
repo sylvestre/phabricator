@@ -359,8 +359,25 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::plan_create::<S>).post(harbormaster::plan_create::<S>),
         )
         .route(
+            "/harbormaster/plan/edit/form/{key}/",
+            routing::get(harbormaster::plan_create_form::<S>)
+                .post(harbormaster::plan_create_form::<S>),
+        )
+        .route(
             "/harbormaster/plan/edit/{id}/{action}/",
             routing::any(|| async { crate::fallback_response("an edit action") }),
+        )
+        .route(
+            "/harbormaster/step/add/",
+            routing::any(harbormaster::step_without_id::<S>),
+        )
+        .route(
+            "/harbormaster/step/edit/",
+            routing::any(harbormaster::step_without_id::<S>),
+        )
+        .route(
+            "/harbormaster/step/delete/",
+            routing::any(harbormaster::step_without_id::<S>),
         )
         .route(
             "/harbormaster/step/add/{id}/",

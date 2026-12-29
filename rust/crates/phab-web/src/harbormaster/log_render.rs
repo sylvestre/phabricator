@@ -8,8 +8,12 @@
 //! The Ajax answer is PHP's JSON, markup included: the "Show More" and
 //! "Follow Log" rows with their metadata, and the CSS of their icons
 //! (`javelin_resources`, as `buildAjaxResponse()` names it). Without `__ajax__`, PHP shows the fragment in a page
-//! ("Standalone Log Fragment"), which Rust renders in its own interface,
-//! its rows linking to the fragments they would load. Also left to PHP:
+//! ("Standalone Log Fragment"): PHP's page in the Phabricator style, for
+//! logged-out visitors too (`shouldAllowPublic()`); the modern style
+//! renders it in its own interface, its rows linking to the fragments
+//! they would load. A log of a build whose plan the viewer can't see
+//! raises the plan's policy exception (`executeOne()`: the log query
+//! loads its targets, builds and plans with its raising). Also left to PHP:
 //! what PHP fails on (logs without a line map, reads of bytes no chunk
 //! holds, views without lines), parameters `(int)` reads differently
 //! from plain integers, lines which are not UTF-8 (PHP's escaping drops
@@ -35,6 +39,7 @@ use crate::phui::views::Icon;
 use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
+use crate::style::Style;
 use crate::viewer::WebUser;
 
 /// The bytes a line is assumed to take when planning reads.
@@ -990,23 +995,43 @@ fn fragment_rows(rows: Vec<Row>, id: i64) -> Vec<FragmentRow> {
 /// `GET|POST /harbormaster/log/render/{id}/[${lines}]`.
 async fn handle<S: WebState>(
     state: &S,
-    viewer: &WebUser,
+    (viewer, style): (&WebUser, Style),
     (id, lines): (i64, Option<&str>),
     method: Method,
     (uri, headers, body): (Uri, HeaderMap, Bytes),
 ) -> Result<Response, PageError> {
+    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    // A logged-out visitor's page in the modern style is PHP's.
+    if viewer.is_anonymous() && style != Style::Phabricator && !form.exists("__ajax__") {
+        viewer.require_logged_in()?;
+    }
     viewer
         .require_application(state, super::APPLICATION)
         .await?;
     let scope = Scope::new(state, viewer);
-    let log = match harbormaster::log(&scope.request(), id)
+    let request = scope.request();
+    let log = match harbormaster::log(&request, id)
         .await
         .map_err(method_error)?
     {
         Lookup::Visible(log) => log,
         Lookup::Missing | Lookup::Denied => return Err(PageError::NotFound),
     };
-    let form = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    // `executeOne()` raises the policy exception of the build's plan when
+    // the viewer can't see it, before anything is read (PHP checks no
+    // CSRF token here).
+    let target = harbormaster::targets_by_phid(&request, std::slice::from_ref(&log.target_phid))
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible log without its target"))?;
+    let build = harbormaster::builds_by_phid(&request, &[target.build_phid])
+        .await
+        .map_err(method_error)?
+        .pop()
+        .ok_or(PageError::Fallback("a visible target without its build"))?;
+    super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
+        .await?;
     if form.is_post() {
         // `JX.Request` posts the token in its header only.
         if !crate::workflow::has_valid_csrf(state, viewer, &form)? {
@@ -1055,6 +1080,9 @@ async fn handle<S: WebState>(
         );
         return Ok(crate::datasource::ajax_response(state, &headers, body));
     }
+    if style == Style::Phabricator {
+        return fragment_page(state, viewer, &headers, id, &rows).await;
+    }
     let title = format!("Build Log {id} - Standalone Fragment");
     let current = uri.path_and_query().map_or("/", |path| path.as_str());
     Ok(Page(FragmentPage {
@@ -1065,29 +1093,79 @@ async fn handle<S: WebState>(
     .into_response())
 }
 
+/// The standalone page of a fragment in the Phabricator style: PHP's
+/// "Standalone Log Fragment" box under its crumbs. The table renders in
+/// the controller, before the page requires its resources.
+async fn fragment_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    id: i64,
+    rows: &[Row],
+) -> Result<Response, PageError> {
+    use crate::phui::page::{Chrome, Page as PhuiPage};
+    use crate::phui::views::{Header, ObjectBox};
+    let chrome = Chrome::load(state, viewer, headers).await?;
+    let log_uri = format!("/harbormaster/log/view/{id}/");
+    let mut resources = Resources::new(0);
+    let table = ajax_markup(rows, &log_uri, &mut resources)?;
+    resources.require("harbormaster-css");
+    Chrome::will_render(&mut resources);
+    let mut render_box = ObjectBox::new();
+    render_box.header = Some(Header::new("Standalone Log Fragment"));
+    render_box.background = Some("phui-box-blue-property".to_owned());
+    render_box.children = Box::new(move |_: &mut Resources| table.clone());
+    let footer = render_box.render(&mut resources);
+    let body = crate::phui::views::two_column_without_header(&mut resources, &footer);
+    let page = PhuiPage {
+        title: format!("Build Log {id} \u{b7} Standalone Fragment"),
+        application: &super::phabricator::HARBORMASTER,
+        crumb_actions: Vec::new(),
+        crumbs: super::phabricator::crumbs(&[
+            (&format!("Build Log {id}"), Some(log_uri.clone())),
+            ("Fragment", None),
+        ]),
+        crumbs_border: true,
+        nav: None,
+        application_menu: super::phabricator::ENGINE.navigation_for(viewer, None),
+        classes: Vec::new(),
+    };
+    let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
+    Ok(crate::phui::page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
+}
+
 /// `/harbormaster/log/render/{id}/`.
 pub(crate) async fn show<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
+    style: Style,
     Path(id): Path<i64>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
     body: Bytes,
 ) -> Result<Response, PageError> {
-    handle(
-        state.as_ref(),
-        &viewer,
-        (id, None),
-        method,
-        (uri, headers, body),
+    crate::error_pages::shown_to_visitors(
+        handle(
+            state.as_ref(),
+            (&viewer, style),
+            (id, None),
+            method,
+            (uri, headers, body),
+        )
+        .await,
     )
-    .await
 }
 
 /// `/harbormaster/log/render/{id}/${lines}`.
 pub(crate) async fn show_lines<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
+    style: Style,
     Path((id, lines)): Path<(i64, String)>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
@@ -1102,14 +1180,16 @@ pub(crate) async fn show_lines<S: WebState>(
             None => digits(range),
         })
         .ok_or(PageError::NotFound)?;
-    handle(
-        state.as_ref(),
-        &viewer,
-        (id, Some(range)),
-        method,
-        (uri, headers, body),
+    crate::error_pages::shown_to_visitors(
+        handle(
+            state.as_ref(),
+            (&viewer, style),
+            (id, Some(range)),
+            method,
+            (uri, headers, body),
+        )
+        .await,
     )
-    .await
 }
 
 #[cfg(test)]

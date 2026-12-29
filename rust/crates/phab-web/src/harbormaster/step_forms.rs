@@ -149,6 +149,21 @@ fn implementation_groups() -> Vec<super::step_pages::Group> {
     groups
 }
 
+/// `/harbormaster/step/add/`, `/harbormaster/step/edit/` and
+/// `/harbormaster/step/delete/`, without the ID their routes leave
+/// optional (`(?:(?P<id>\d+)/)?`): the plan or step query of the null ID
+/// finds nothing, PHP's 404 whatever the method. The controllers aren't
+/// public: a logged-out visitor gets the login page.
+pub(crate) async fn without_id<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+) -> Result<Response, PageError> {
+    viewer
+        .require_application(state.as_ref(), super::APPLICATION)
+        .await?;
+    Err(PageError::NotFound)
+}
+
 /// `GET /harbormaster/step/add/<plan>/`.
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,

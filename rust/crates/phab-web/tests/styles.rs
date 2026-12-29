@@ -13442,6 +13442,20 @@ async fn logged_out_visitors_get_the_login_page() {
             "/herald/transcript/9/",
             Some("1700000000%2C%2Fherald%2Ftranscript%2F9%2F"),
         ),
+        // Steps without an ID (`wip/harbormaster-tail-5`): the
+        // controllers aren't public.
+        (
+            "/harbormaster/step/add/",
+            Some("1700000000%2C%2Fharbormaster%2Fstep%2Fadd%2F"),
+        ),
+        (
+            "/harbormaster/step/edit/",
+            Some("1700000000%2C%2Fharbormaster%2Fstep%2Fedit%2F"),
+        ),
+        (
+            "/harbormaster/step/delete/",
+            Some("1700000000%2C%2Fharbormaster%2Fstep%2Fdelete%2F"),
+        ),
         (
             "/people/revisions/1/",
             Some("1700000000%2C%2Fpeople%2Frevisions%2F1%2F"),
@@ -16013,5 +16027,161 @@ async fn plan_behavior_dialogs_render_in_the_phabricator_style() {
     );
     let response = get(&test_db, "/harbormaster/plan/behavior/1/nope/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db.drop_databases().await;
+}
+
+/// A log fragment asked as a page (`HarbormasterBuildLogRenderController`
+/// without `__ajax__`): PHP's "Standalone Log Fragment" box, the table's
+/// metadata first, for logged-out visitors of public builds too. A log of
+/// a build whose plan the viewer can't see raises the plan's policy
+/// exception, in the page and in the Ajax answer of the log view's
+/// script, whose lines it doesn't show.
+#[tokio::test]
+async fn log_fragments_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildlog (id, phid, logSource, \
+               logType, duration, live, dateCreated, dateModified, buildTargetPHID, filePHID, \
+               byteLength, chunkFormat, lineMap) VALUES \
+             (3, 'PHID-HMCL-3', 'remote', 'stdout', NULL, 0, 9, 10, 'PHID-HMBT-one', NULL, 14, \
+               'text', '[[],13,3,\"\"]'); \
+             INSERT INTO `{ns}_harbormaster`.harbormaster_buildlogchunk (logID, encoding, size, \
+               chunk, headOffset, tailOffset) VALUES \
+             (3, 'text', 14, 'one\\ntwo\\nthree\\n', 0, 14); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let expected = [
+        "<title>\u{267b} Build Log 3 \u{b7} Standalone Fragment</title>",
+        r#"<a href="/harbormaster/log/view/3/" class="phui-crumb-view"><span class="phui-crumb-name"> Build Log 3</span> </a>"#,
+        r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Fragment</span> </span>"#,
+        r#"<div class="phui-two-column-view phui-side-column-right without-header ">"#,
+        r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Standalone Log Fragment</span></div><div class="phui-header-col3"></div></div></h1></div><table class="harbormaster-log-table PhabricatorMonospaced" data-sigil="phabricator-source" data-meta="0_0"><tr><th><a href="/harbormaster/log/view/3/$1" data-n="1"></a></th><td>one"#,
+        "<td>three\n</td>",
+    ];
+    assert_page_contains(&test_db, "/harbormaster/log/render/3/", &expected).await;
+    // A highlighted range.
+    let page = text(get(&test_db, "/harbormaster/log/render/3/$2", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            r#"<tr class="phabricator-source-highlight"><th><a href="/harbormaster/log/view/3/$2""#
+        ),
+        "{page}"
+    );
+    // A visitor, when the revision, its diff and the plan are public.
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/harbormaster/log/render/3/", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in &expected[1..] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+    let response = get_logged_out(&test_db, "/harbormaster/log/render/99/", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // The plan hidden from visitors: PHP's login page.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'users'")
+        .await;
+    let response = get_logged_out(&test_db, "/harbormaster/log/render/3/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    // The plan hidden from alice: its exception, never the log's lines.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'admin'")
+        .await;
+    for path in [
+        "/harbormaster/log/render/3/",
+        "/harbormaster/log/render/3/?__ajax__=1&__metablock__=1",
+        "/harbormaster/log/render/3/$2?__ajax__=1",
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains("Restricted Build Plan"), "{path}: {page}");
+        assert!(!page.contains("three"), "{path}: {page}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// The creation form of build plans: a viewer without "Can Create Build
+/// Plans" gets the edit engine's policy exception (its handle names no
+/// object), at `/harbormaster/plan/edit/` and at the builtin form's
+/// `form/default/`, whose form posts to itself. The capability and the
+/// default view policy of new plans are read from the application's
+/// settings under PHP's keys (`harbormaster.plans`, and the misspelled
+/// `harbomaster.plan.default.view`). Steps without an ID are PHP's 404.
+#[tokio::test]
+async fn plan_creation_follows_the_application_settings() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for path in [
+        "/harbormaster/plan/edit/",
+        "/harbormaster/plan/edit/form/default/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_ne!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        for needle in [
+            "<title>You Shall Not Pass: Unknown Object (????)</title>",
+            "You do not have permission to edit this object.",
+            "Administrators can take this action.",
+            r#"<a href="/harbormaster/plan/" class="phui-crumb-view"><span class="phui-crumb-name"> Build Plans</span> </a>"#,
+        ] {
+            assert!(page.contains(needle), "{path}: {needle}: {page}");
+        }
+    }
+    let settings = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorHarbormasterApplication": {"policy": {
+            "harbormaster.plans": "users",
+            "harbomaster.plan.default.view": "admin",
+        }}}),
+    )];
+    for path in [
+        "/harbormaster/plan/edit/",
+        "/harbormaster/plan/edit/form/default/",
+    ] {
+        let response = get_configured(&test_db, path, Some(ALICE), &settings).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {reason:?}");
+        let page = text(response).await;
+        for needle in [
+            format!(r#"<form class="" action="{path}" method="POST">"#),
+            r#"name="policy.view" value="admin" />"#.to_owned(),
+        ] {
+            assert!(page.contains(&needle), "{path}: {needle}: {page}");
+        }
+    }
+    let response = get_configured(
+        &test_db,
+        "/harbormaster/plan/edit/form/other/",
+        Some(ALICE),
+        &settings,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "an edit action");
+    for path in [
+        "/harbormaster/step/add/",
+        "/harbormaster/step/edit/",
+        "/harbormaster/step/delete/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
     test_db.drop_databases().await;
 }
