@@ -4613,7 +4613,7 @@ async fn herald_rules_of_other_adapters_render_in_the_phabricator_style() {
         "/herald/edit/7/",
         &[
             "Edit Herald Rule: Rules</title>",
-            r#"&quot;conditions&quot;:{&quot;0&quot;:[&quot;adapter&quot;,&quot;isany&quot;,{&quot;commit&quot;:[null,null,&quot;commit&quot;,null,&quot;Commits&quot;],&quot;differential&quot;:[null,null,&quot;differential&quot;,null,&quot;Differential Revisions&quot;]}]"#,
+            r"&quot;conditions&quot;:{&quot;0&quot;:[&quot;adapter&quot;,&quot;isany&quot;,{&quot;commit&quot;:[null,null,&quot;commit&quot;,null,&quot;Commits&quot;],&quot;differential&quot;:[null,null,&quot;differential&quot;,null,&quot;Differential Revisions&quot;]}]",
         ],
     )
     .await;
@@ -4622,7 +4622,7 @@ async fn herald_rules_of_other_adapters_render_in_the_phabricator_style() {
         "/herald/edit/6/",
         &[
             "Edit Herald Rule: Commits</title>",
-            r#"[&quot;comment&quot;,&quot;Please **audit**.&quot;]"#,
+            r"[&quot;comment&quot;,&quot;Please **audit**.&quot;]",
         ],
     )
     .await;
@@ -6743,6 +6743,10 @@ async fn the_herald_test_console_tests_rules_and_objects_without_events() {
 /// saves are PHP's), PHP's dialogs explain bad choices, and the global
 /// rules' policy exception is PHP's.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the forms, then the saves of each adapter, on one database"
+)]
 async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -8247,8 +8251,15 @@ async fn empty_rule_transcript(test_db: &TestDatabase) {
     let page = text(response).await;
     assert!(page.contains("No data available."), "{page}");
 
-    // `wip/herald-tail-4`: the transactions a rule's save applied, titled
-    // as on the rule's page (without "Show Details"), whatever ran.
+    applied_rule_transcript(test_db).await;
+}
+
+/// `wip/herald-tail-4`: the transactions a rule's save applied, titled as
+/// on the rule's page (without "Show Details"), whatever ran.
+async fn applied_rule_transcript(test_db: &TestDatabase) {
+    let empty = hex::encode(phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([]),
+    ));
     let applied = |phids: &[&str]| {
         hex::encode(phab_db::phpser::serialize(
             &phab_db::phpser::Value::Object {
@@ -8302,7 +8313,7 @@ async fn empty_rule_transcript(test_db: &TestDatabase) {
         test_db,
         "/herald/transcript/8/xactions/",
         &[
-            r#"bob</a> created this object.</td>"#,
+            r"bob</a> created this object.</td>",
             r#"bob</a> renamed this rule from <span class="phui-timeline-value"></span> to <span class="phui-timeline-value">Tag &lt;b&gt;</span>.</td>"#,
             r#"<tr><td>PHID-XACT-HRUL-3</td><td class="wide"></td><td></td></tr>"#,
         ],

@@ -832,6 +832,10 @@ async fn global_rules_rejection<S: WebState>(state: &S, viewer: &WebUser) -> Pag
     .await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's checks and saveRule()'s steps, in PHP's order"
+)]
 async fn handle<S: WebState>(
     state: &S,
     viewer: WebUser,

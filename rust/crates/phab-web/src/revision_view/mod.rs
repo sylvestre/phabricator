@@ -3098,7 +3098,7 @@ fn curtain(
 
     // The panels: tags, referenced files, subscribers.
     let mut panels = Vec::new();
-    let tags = tag_list(resources, handles, &facts.projects)?;
+    let tags = tag_list(resources, handles, facts.projects)?;
     panels.push(("Tags", tags));
     let mut refs = String::new();
     for file in &facts.files.visible {
