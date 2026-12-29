@@ -1,0 +1,506 @@
+[
+ {
+  "name": "web: differential tail 7: the parent selector searches a word of titles",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "MediaStreamTracks",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches two words, open revisions",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "crash helper",
+   "filter": "open",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a phrase",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "\"crash helper\"",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a title function",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "title:wdspec",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a word and a negation",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "crash -reports",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches by monogram (the named revision first)",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D9125",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a lower case monogram",
+  "path": "/search/source/revision.has-child/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "d9112",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches the revision's own monogram (named, not excluded)",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D9111",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the child selector searches by PHID",
+  "path": "/search/source/revision.has-child/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "{D9114}",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the child selector searches a monogram alice can't see",
+  "path": "/search/source/revision.has-child/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D51",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the child selector searches a monogram which doesn't exist",
+  "path": "/search/source/revision.has-child/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D99999",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a monogram with a leading zero",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D09125",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches alice's open revisions",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "Mozphab",
+   "filter": "created",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a word, assigned to alice",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "Mozphab",
+   "filter": "assigned",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a word without exclusion",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "Mozphab",
+   "filter": "all"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the parent selector searches a quote PHP's compiler rejects (PHP's)",
+  "path": "/search/source/revision.has-parent/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "\"crash",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: D9124's changeset with a language (saved, then PHP's TypeError)",
+  "path": "/differential/changeset/?ref=91295&highlight=python",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 7: D9124's changeset unified (saved, then PHP's TypeError)",
+  "path": "/differential/changeset/?ref=91295&renderer=1up",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 7: D9124's changeset hidden from an Ajax request (saved, then PHP's TypeError)",
+  "path": "/differential/changeset/",
+  "fields": {
+   "ref": "91295",
+   "hidden": "1",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__wflow__": "true"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the changesets of alice's diff without a revision (/differential/diff/8/changesets/, PHP's aggregate exception)",
+  "path": "/differential/diff/8/changesets/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 7: the changesets of alice's diff without a revision (/differential/diff/8/changesets/query/all/, PHP's aggregate exception)",
+  "path": "/differential/diff/8/changesets/query/all/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: differential tail 7: the editor of alice's draft on D9125 whose context PHP cached",
+  "path": "/differential/comment/inline/edit/9125/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__wflow__": "true",
+   "op": "edit",
+   "is_new": "true",
+   "on_right": "1",
+   "id": "84",
+   "renderer": "2up"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction_comment SET authorPHID = '{@alice}', transactionPHID = NULL, attributes = '{\"editing\":true}' WHERE id = 84"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the editor of alice's draft on D9125 whose cached context differs (PHP reads the cache)",
+  "path": "/differential/comment/inline/edit/9125/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__wflow__": "true",
+   "op": "edit",
+   "is_new": "true",
+   "on_right": "1",
+   "id": "84",
+   "renderer": "2up"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction_comment SET authorPHID = '{@alice}', transactionPHID = NULL, attributes = '{\"editing\":true}' WHERE id = 84",
+   "UPDATE phabricator_cache.cache_general SET cacheData = REPLACE(cacheData, 'assert_equals', 'ASSERT_EQUALS') WHERE cacheKey = 'phabricator:inline(PHID-XCMT-tq2q2yjttgt7ehkfwtap).context(v1)'"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: the editor of alice's draft on D9125 whose cached context is a serialized false (PHP's TypeError, left to PHP)",
+  "path": "/differential/comment/inline/edit/9125/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "3",
+   "__wflow__": "true",
+   "op": "edit",
+   "is_new": "true",
+   "on_right": "1",
+   "id": "84",
+   "renderer": "2up"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_transaction_comment SET authorPHID = '{@alice}', transactionPHID = NULL, attributes = '{\"editing\":true}' WHERE id = 84",
+   "UPDATE phabricator_cache.cache_general SET cacheData = 'b:0;' WHERE cacheKey = 'phabricator:inline(PHID-XCMT-tq2q2yjttgt7ehkfwtap).context(v1)'"
+  ]
+ },
+ {
+  "name": "web: differential tail 7: subscribers posted unchanged (the no effect dialog)",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "subscriberPHIDs",
+     "value": [
+      "{@bob}"
+     ],
+     "initialValue": [
+      "{@bob}"
+     ]
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: differential tail 7: subscribers posted unchanged with a comment (post as comment)",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "subscriberPHIDs",
+     "value": [
+      "{@bob}"
+     ],
+     "initialValue": [
+      "{@bob}"
+     ]
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": "Thanks."
+  }
+ },
+ {
+  "name": "web: differential tail 7: subscribers posted unchanged with a comment, continued",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "subscriberPHIDs",
+     "value": [
+      "{@bob}"
+     ],
+     "initialValue": [
+      "{@bob}"
+     ]
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": "Thanks.",
+   "__continue__": "1"
+  }
+ },
+ {
+  "name": "web: differential tail 7: an empty subscriber list posted unchanged",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "subscriberPHIDs",
+     "value": [],
+     "initialValue": []
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: differential tail 7: reviewers posted unchanged",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "reviewers",
+     "value": [
+      "{@bob}"
+     ],
+     "initialValue": [
+      "{@bob}"
+     ]
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: differential tail 7: project tags posted unchanged with an accept",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "projectPHIDs",
+     "value": [
+      "PHID-PROJ-fw4ppopw3mj73juscyek"
+     ],
+     "initialValue": [
+      "PHID-PROJ-fw4ppopw3mj73juscyek"
+     ]
+    },
+    {
+     "type": "accept",
+     "value": true,
+     "initialValue": null
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": ""
+  }
+ },
+ {
+  "name": "web: differential tail 7: project tags posted unchanged with an accept, continued",
+  "path": "/differential/revision/edit/9114/comment/",
+  "fields": {
+   "editengine.actions": [
+    {
+     "type": "projectPHIDs",
+     "value": [
+      "PHID-PROJ-fw4ppopw3mj73juscyek"
+     ],
+     "initialValue": [
+      "PHID-PROJ-fw4ppopw3mj73juscyek"
+     ]
+    },
+    {
+     "type": "accept",
+     "value": true,
+     "initialValue": null
+    }
+   ],
+   "comment_metadata": "{}",
+   "comment": "",
+   "__continue__": "1"
+  }
+ }
+]

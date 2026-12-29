@@ -333,8 +333,13 @@ pub(crate) fn list_transaction(
             "value": {"+": added, "-": removed},
         })),
         (false, false) => Err("list changes which add and remove"),
-        // Neither is an edit without effect.
-        (true, true) => Err("list changes without effect"),
+        // Neither: PHP's edge value `array()`, which changes nothing (the
+        // editor's "no effect"); the empty addition says the same.
+        (true, true) if edit_type == "reviewers" => Ok(json!({
+            "type": "reviewers.edit",
+            "value": {"+": [], "-": []},
+        })),
+        (true, true) => Ok(json!({"type": format!("{edit_type}.add"), "value": []})),
     }
 }
 
@@ -2172,7 +2177,21 @@ mod tests {
                 "value": {"+": ["blocking(a)"], "-": ["a"]},
             })])
         );
-        assert!(reviewers(json!(["a"]), json!(["a"])).is_err());
+        // Unchanged: PHP's empty edge value, without effect.
+        assert_eq!(
+            reviewers(json!(["a"]), json!(["a"])),
+            Ok(vec![
+                json!({"type": "reviewers.edit", "value": {"+": [], "-": []}})
+            ])
+        );
+        let subscribers = transactions(&form(
+            vec![action("subscriberPHIDs", json!(["a"]), json!(["a"]))],
+            "",
+        ));
+        assert_eq!(
+            subscribers.map(|(transactions, _)| transactions),
+            Ok(vec![json!({"type": "subscribers.add", "value": []})])
+        );
         assert!(reviewers(json!("a"), json!([])).is_err());
     }
 

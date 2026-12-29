@@ -453,3 +453,88 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
     );
     request
 }
+
+/// Stores `data` as PHP's cached context of comment 30
+/// (`PhabricatorKeyValueDatabaseCache`, raw).
+async fn cache_context(test_db: &TestDatabase, data: &str) {
+    let key = "phabricator:inline(PHID-XCMT-30).context(v1)";
+    let sql = format!(
+        "REPLACE INTO `{}_cache`.cache_general (cacheKeyHash, cacheKey, cacheFormat, cacheData, \
+         cacheCreated, cacheExpires) VALUES (?, ?, 'raw', ?, 1, NULL)",
+        test_db.database().namespace()
+    );
+    phab_db::sqlx::query(&sql)
+        .bind(hash::digest_for_index(key.as_bytes()))
+        .bind(key)
+        .bind(data.as_bytes())
+        .execute(test_db.database().pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_editor_shows_phps_cached_context() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Bob's draft with a suggestion: the editor shows the context's head
+    // and tail around it, numbered from their offsets plus one.
+    test_db
+        .execute(
+            "UPDATE `{ns}_draft`.draft_versioneddraft SET properties = \
+             '{\"inline.state\":{\"text\":\"Nit\",\"hasSuggestion\":true,\
+             \"suggestionText\":\"y\"}}'",
+        )
+        .await;
+    let edit = [
+        ("op", "edit"),
+        ("id", "30"),
+        ("on_right", "1"),
+        ("renderer", "2up"),
+    ];
+    // Changeset 10 has two hunks: no context of its own, so no table.
+    let page = payload(op(&test_db, "bob", &edit).await).await;
+    assert!(!page.contains("inline-suggestion-table"), "{page}");
+    // PHP's cached context (`wip/differential-tail-7`), which Rust used to
+    // leave to PHP.
+    cache_context(
+        &test_db,
+        "a:4:{s:8:\"filename\";s:3:\"a.c\";s:9:\"headLines\";a:2:{i:2;s:5:\"head\n\";\
+         i:3;s:6:\"head2\n\";}s:9:\"bodyLines\";a:1:{i:4;s:3:\" x\n\";}s:9:\"tailLines\";\
+         a:1:{i:5;s:5:\"tail\n\";}}",
+    )
+    .await;
+    let page = payload(op(&test_db, "bob", &edit).await).await;
+    let answer: serde_json::Value =
+        serde_json::from_str(page.strip_prefix("for (;;);").unwrap()).unwrap();
+    let view = answer["payload"]["view"].as_str().unwrap();
+    for cell in [
+        "<td class=\"inline-suggestion-line-cell PhabricatorMonospaced\">3</td>\
+         <td class=\"inline-suggestion-text-cell PhabricatorMonospaced\">head\n</td>",
+        "<td class=\"inline-suggestion-line-cell PhabricatorMonospaced\">4</td>\
+         <td class=\"inline-suggestion-text-cell PhabricatorMonospaced\">head2\n</td>",
+        "<td class=\"inline-suggestion-line-cell PhabricatorMonospaced\">6</td>\
+         <td class=\"inline-suggestion-text-cell PhabricatorMonospaced\">tail\n</td>",
+    ] {
+        assert!(view.contains(cell), "{cell}: {view}");
+    }
+    // An entry which doesn't unserialize is a miss: computed again.
+    cache_context(&test_db, "a:4:{broken").await;
+    let page = payload(op(&test_db, "bob", &edit).await).await;
+    assert!(!page.contains("inline-suggestion-table"), "{page}");
+    // A serialized `false`, or lines PHP's typed setters refuse, are PHP's
+    // `TypeError`s: left to PHP.
+    for data in [
+        "b:0;",
+        "a:4:{s:8:\"filename\";s:3:\"a.c\";s:9:\"headLines\";N;s:9:\"bodyLines\";a:0:{}\
+         s:9:\"tailLines\";a:0:{}}",
+    ] {
+        cache_context(&test_db, data).await;
+        assert_eq!(
+            fallback_reason(&op(&test_db, "bob", &edit).await),
+            "unusual cached inline contexts",
+            "{data}"
+        );
+    }
+    test_db.drop_databases().await;
+}

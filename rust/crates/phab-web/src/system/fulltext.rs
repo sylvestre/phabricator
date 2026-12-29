@@ -7,7 +7,8 @@
 //! omnipotent viewer, the Ferret constraint of the query
 //! ([`phab_app_search::fulltext`]) and the `relevance` order; then the
 //! results of every type ordered by the type's relevance and each
-//! document's rank. [`document_query()`] is `PhabricatorSearchDocumentQuery`:
+//! document's rank, paged in memory from [`type_lists()`] (each type's
+//! query runs once per request). [`document_query()`] is `PhabricatorSearchDocumentQuery`:
 //! pages of those PHIDs, kept when the viewer's handle of the object is
 //! complete and not filtered by its policy, as many as the offset pager
 //! asks for. The page then lists them as `PhabricatorSearchResultView`
@@ -228,6 +229,9 @@ struct Search {
     filter: DocumentFilter,
     /// The `types` parameter, in its order.
     types: Vec<String>,
+    /// `excludePHIDs`: the object selector's own object, which
+    /// `willFilterPage()` drops.
+    exclude: Option<String>,
 }
 
 impl Search {
@@ -276,6 +280,7 @@ impl Search {
                 ..DocumentFilter::default()
             },
             types: saved.list("types")?,
+            exclude: None,
         })
     }
 
@@ -453,17 +458,19 @@ async fn check_project_graph<S: WebState>(
     Ok(())
 }
 
-/// `PhabricatorFerretFulltextStorageEngine::executeSearch()`: the PHIDs
-/// of results `offset` to `offset + limit`, with the omnipotent viewer.
-async fn execute_search<S: WebState>(
+/// The results of each document type of `search`, in the type's order
+/// (`relevance`), with the omnipotent viewer: what every page of
+/// [`execute_search()`] reads. PHP runs the types' queries again for each
+/// page, with `LIMIT offset + limit`; their rows don't change within a
+/// request, so Rust runs them once and pages them in memory, which bounds
+/// the statements of a request however many results the viewer can't see.
+async fn type_lists<S: WebState>(
     state: &S,
     search: &Search,
-    offset: usize,
-    limit: usize,
-) -> Result<Vec<String>, PageError> {
+) -> Result<Vec<Vec<TypeResult>>, PageError> {
     let database = state.database();
     let has_spaces = spaces_exist(state).await?;
-    let mut list: Vec<TypeResult> = Vec::new();
+    let mut lists = Vec::new();
     for document_type in search.document_types() {
         let sql = fulltext::build(
             database,
@@ -480,27 +487,37 @@ async fn execute_search<S: WebState>(
         let found = fulltext::ranked(database, &sql)
             .await
             .map_err(fulltext_error)?;
-        let mut results = type_results(
-            state,
-            &document_type,
-            found,
-            has_spaces,
-            search.constraint.is_some(),
-        )
-        .await?;
+        lists.push(
+            type_results(
+                state,
+                &document_type,
+                found,
+                has_spaces,
+                search.constraint.is_some(),
+            )
+            .await?,
+        );
+    }
+    Ok(lists)
+}
+
+/// `PhabricatorFerretFulltextStorageEngine::executeSearch()`: the PHIDs
+/// of results `offset` to `offset + limit` of the types' results
+/// ([`type_lists()`]).
+fn execute_search(lists: &[Vec<TypeResult>], offset: usize, limit: usize) -> Vec<String> {
+    let mut list: Vec<&TypeResult> = Vec::new();
+    for results in lists {
         // `setLimit($offset + $limit)`.
-        results.truncate(offset + limit);
-        list.extend(results);
+        list.extend(results.iter().take(offset.saturating_add(limit)));
     }
     // `msortv()` of the metadata: the type's relevance, then the rank,
     // stable.
     list.sort_by_key(|result| (result.type_relevance, -result.rank));
-    Ok(list
-        .into_iter()
+    list.into_iter()
         .skip(offset)
         .take(limit)
-        .map(|result| result.phid)
-        .collect())
+        .map(|result| result.phid.clone())
+        .collect()
 }
 
 fn fulltext_error(error: fulltext::Error) -> PageError {
@@ -514,6 +531,7 @@ fn fulltext_error(error: fulltext::Error) -> PageError {
 /// A result the viewer sees, as `PhabricatorSearchResultView` renders it.
 #[derive(Debug, Clone)]
 struct Item {
+    phid: String,
     type_name: &'static str,
     full_name: String,
     uri: String,
@@ -573,6 +591,7 @@ async fn visible_items<S: WebState>(
         items.insert(
             phid.to_string(),
             Item {
+                phid: phid.to_string(),
                 type_name,
                 full_name: handle.full_name,
                 uri: handle.uri,
@@ -704,16 +723,40 @@ async fn document_query<S: WebState>(
     let mut total_seen = 0;
     let mut count = 0;
     let mut results = Vec::new();
+    let lists = type_lists(state, search).await?;
+    // The handles already loaded, `None` for those the viewer can't use.
+    // PHP loads the handles of each page; past a few hidden results the
+    // pages are one or two results each, so Rust loads ahead, the window
+    // doubling up to the overheat limit: a bounded number of loads.
+    let mut known: HashMap<String, Option<Item>> = HashMap::new();
+    let mut window = 0;
     loop {
         let raw_limit = (need - count).min(1024);
-        let phids = execute_search(state, search, unfiltered_offset, raw_limit).await?;
+        let phids = execute_search(&lists, unfiltered_offset, raw_limit);
+        if phids.iter().any(|phid| !known.contains_key(phid)) {
+            window = (window * 2)
+                .max(raw_limit)
+                .min(overheat_limit.saturating_sub(total_seen).max(raw_limit));
+            let mut ahead = execute_search(&lists, unfiltered_offset, window);
+            ahead.extend(phids.iter().cloned());
+            ahead.retain(|phid| !known.contains_key(phid));
+            ahead.sort();
+            ahead.dedup();
+            let mut visible = visible_items(state, viewer, &ahead).await?;
+            for phid in ahead {
+                let item = visible.remove(&phid);
+                known.insert(phid, item);
+            }
+        }
         unfiltered_offset += phids.len();
         total_seen += phids.len();
-        let mut visible = visible_items(state, viewer, &phids).await?;
         for phid in &phids {
-            let Some(item) = visible.remove(phid) else {
+            let Some(item) = known.get(phid).cloned().flatten() else {
                 continue;
             };
+            if search.exclude.as_ref() == Some(phid) {
+                continue;
+            }
             count += 1;
             if count > offset {
                 results.push(item);
@@ -729,6 +772,34 @@ async fn document_query<S: WebState>(
             return Err(PageError::Fallback("an overheated fulltext search"));
         }
     }
+}
+
+/// The results of the object selector's source with a query
+/// (`PhabricatorSearchRelationshipSourceController`): the objects of
+/// `types` the Ferret engine finds for `query` and `filter`, as
+/// `PhabricatorSearchDocumentQuery` pages them (offset 0, `limit`), but
+/// `exclude`; `(phid, full name, uri)` of each handle. A query PHP's
+/// compiler rejects, or text Rust can't fold, is PHP's.
+pub(crate) async fn selector_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (query, filter): (&str, DocumentFilter),
+    types: &[&str],
+    exclude: Option<&str>,
+    limit: usize,
+) -> Result<Vec<(String, String, String)>, PageError> {
+    let constraint = Constraint::compile(query).map_err(fulltext_error)?;
+    let search = Search {
+        constraint,
+        filter,
+        types: types.iter().map(|key| (*key).to_owned()).collect(),
+        exclude: exclude.map(str::to_owned),
+    };
+    Ok(document_query(state, viewer, &search, 0, limit)
+        .await?
+        .into_iter()
+        .map(|item| (item.phid, item.full_name, item.uri))
+        .collect())
 }
 
 /// `preg_quote()`, without a delimiter.

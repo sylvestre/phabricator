@@ -1520,6 +1520,41 @@ pub(crate) fn standalone_exception(
     now: i64,
     (class, message): (&str, &str),
 ) -> Response {
+    standalone_exceptions(config, headers, now, &[(class, message)])
+}
+
+/// [`standalone_exception()`] of a `PhutilAggregateException` PHP raised
+/// building the response to an exception (`AphrontApplicationConfiguration`
+/// catches both): the aggregate, then each of `exceptions`, in their own
+/// boxes. The aggregate's message lists each exception, its lines after
+/// the first indented (`PhutilAggregateException::__construct()`).
+pub(crate) fn standalone_aggregate_exception(
+    config: &phab_core::Config,
+    headers: &HeaderMap,
+    now: i64,
+    exceptions: &[(&str, &str)],
+) -> Response {
+    let mut message = "Encountered a processing exception, then another exception when trying \
+                       to build a response for the first exception."
+        .to_owned();
+    for (class, text) in exceptions {
+        message.push_str("\n    - ");
+        message.push_str(class);
+        message.push_str(": ");
+        message.push_str(&text.split('\n').collect::<Vec<_>>().join("\n      "));
+    }
+    let mut boxes = vec![("PhutilAggregateException", message.as_str())];
+    boxes.extend_from_slice(exceptions);
+    standalone_exceptions(config, headers, now, &boxes)
+}
+
+/// The page of [`standalone_exception()`] with a box per exception.
+fn standalone_exceptions(
+    config: &phab_core::Config,
+    headers: &HeaderMap,
+    now: i64,
+    exceptions: &[(&str, &str)],
+) -> Response {
     const STYLES: [&str; 2] = [
         include_str!("../assets/php/config-template.css"),
         include_str!("../assets/php/unhandled-exception.css"),
@@ -1528,15 +1563,22 @@ pub(crate) fn standalone_exception(
         .iter()
         .map(|css| format!("<style type=\"text/css\">{css}</style>"))
         .collect();
+    let mut boxes = String::new();
+    for (class, message) in exceptions {
+        let _ = write!(
+            boxes,
+            "<div class=\"unhandled-exception-detail\"><h1 \
+             class=\"unhandled-exception-title\">{}</h1><div \
+             class=\"unhandled-exception-body\">{}</div></div>",
+            escape(class),
+            escape(message).replace('\n', "<br />\n"),
+        );
+    }
     let html = format!(
         "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    \
          <title>Unhandled Exception</title>\n    {}\n  </head>\n  <body \
-         class=\"unhandled-exception\"><div class=\"unhandled-exception-detail\"><h1 \
-         class=\"unhandled-exception-title\">{}</h1><div \
-         class=\"unhandled-exception-body\">{}</div></div></body>\n</html>",
+         class=\"unhandled-exception\">{boxes}</body>\n</html>",
         resources.join("\n"),
-        escape(class),
-        escape(message).replace('\n', "<br />\n"),
     );
     let mut response = page::html_response(config, headers, now, html);
     *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;

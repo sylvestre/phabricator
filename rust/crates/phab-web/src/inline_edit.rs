@@ -831,9 +831,10 @@ pub(crate) async fn edit<S: WebState>(
 }
 
 /// The context of the comment the editor opens (`needInlineContext()`):
-/// none with a document engine; PHP's cached one is PHP's to show; else
-/// computed as PHP does (which PHP would then cache: Rust doesn't write
-/// PHP's cache, a later read computes the same).
+/// none with a document engine; the one in PHP's cache when it has one
+/// ([`changeset_inlines::context_from_cache()`]); else computed as PHP
+/// does (which PHP would then cache: Rust doesn't write PHP's cache, a
+/// later read computes the same).
 async fn edit_context<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -847,8 +848,11 @@ async fn edit_context<S: WebState>(
     let cached = phab_app_diffusion::cache::read(&scope.request(), std::slice::from_ref(&key))
         .await
         .map_err(harbormaster::method_error)?;
-    if cached.first().is_some_and(Option::is_some) {
-        return Err(PageError::Fallback("inline comments with a cached context"));
+    if let Some(Some(data)) = cached.first()
+        && let changeset_inlines::CachedContext::Context(context) =
+            changeset_inlines::context_from_cache(data)?
+    {
+        return Ok(Some(context));
     }
     match load_changeset(state, inline.changeset_id).await? {
         None => Ok(None),

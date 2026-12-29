@@ -9991,3 +9991,29 @@ rust/FALLBACK_AUDIT.md has the tables ("Search and saved queries, fifth pass").
   `search-tail-5-anonymous`, nginx routes and checks for the three typeaheads.
 - **Checks**: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
 
+
+## 2026-12-29 (Differential, seventh pass: D9124's view options, diffs without a revision, the relationship selectors' searches)
+
+Branch `wip/differential-tail-7`, from `rust-port` 4c9319fbfa (`fabrique-20261229.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 7").
+
+- **Ported**: the view state changes of D9124's changeset (a comment PHP can't read the context
+  of) saved as PHP saves them before its `TypeError`, then PHP's error, page and Ajax; the
+  changesets list of a diff without a revision as PHP's `PhutilAggregateException` page (byte for
+  byte); the parent and child selectors' searches (`PhabricatorSearchRelationshipSourceController`
+  with a query: the named revision first, then the Ferret engine's visible results, filtered and
+  without the excluded revision); the inline editor of a comment whose context PHP cached (the
+  cached context, a broken entry a miss); comment form tokenizers posted unchanged as edits
+  without effect (the "no effect" dialog, "Post as Comment", continue posts).
+- **Census** (fresh copies, same steps): users `--ajax` 32 → 0 of 12,429; users `--differential`
+  27 → 2 of 34,545 (the census's concurrent writes); the selectors' searches, now asked by the
+  census, 1,920 → 300 of 1,920 (searches from revisions the viewer can't see); visitors `--ajax`
+  and `--differential` 0 → 0; emilio's reviewer write corpus: 47 "list changes without effect"
+  of 1,420 now Rust's.
+- **Left to PHP**: selectors' searches from a hidden revision, queries PHP's compiler rejects,
+  commit selectors; unusual cached contexts (a serialized `false`); the changesets list of a diff
+  without a revision with parameters; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/web-writes/differential-tail-7-alice.json` (31), page-compare lists
+  `differential-tail-7` and `differential-tail-7-anonymous`; tests in `styles.rs`,
+  `relationships.rs`, `inline_edit.rs`, `web_edit.rs`; no new nginx route.
+- **Checks**: Branch release build (bc333e47d4): workspace tests with MySQL 2338 passed / 0 failed (2335 at the tag), `cargo +nightly fmt --check` and clippy `-D warnings` clean, nginx routing 565 ok / 0 non-ok (no new route). Full `parity-all.sh` on fresh fab65 and fab66: writes 1799 / 59 / 0 (1858, as at the tag), web-writes 3091 / 132 / 0 (3223: the 31 new scenarios 29 / 2 / 0, the others as at the tag), verdicts == scenarios. Page-compare on a fresh fab65: alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 518 / 31 / 4, differential-tail-3 18 / 0 / 0, differential-tail-4 23 / 0 / 0, differential-tail-6 17 / 0 / 0 and differential-tail-7 4 / 0 / 0, as alice and admin; on a fresh public fab66 (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, differential-tail-6-anonymous 11 / 0 / 0, differential-tail-7-anonymous 2 / 0 / 0. Every DIFFERENT is D9115's.

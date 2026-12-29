@@ -49,10 +49,15 @@
 //! revision itself (PHP's "Invalid Relationship" dialog) and the cycles of
 //! parents and children (its "Circular Dependency" dialog, with the cycle
 //! the edge editor finds, `phab_app_differential::edit::cycles`) are
-//! drawn by Rust in the Phabricator style, but for workflow requests. The selector's results with a
-//! query, which PHP finds with the Ferret fulltext engine and by object
-//! name, are left to PHP too: without one, they are the revisions the
-//! filter selects among those with a Ferret document, newest first.
+//! drawn by Rust in the Phabricator style, but for workflow requests.
+//!
+//! The selector's results: without a query, the revisions the filter
+//! selects among those with a Ferret document, newest first; with one,
+//! the revision it names (`D123`, `d123` or a PHID, which the exclusion
+//! doesn't drop) first, then what the Ferret engine finds of the query
+//! among the visible revisions the filter selects, but the excluded one
+//! (`PhabricatorSearchRelationshipSourceController`). A query PHP's
+//! compiler rejects is left to PHP.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1340,16 +1345,18 @@ pub(crate) async fn source<S: WebState>(
         }
         Err(other) => return Err(other),
     }
-    if parameters
-        .get("query")
-        .is_some_and(|query| !query.is_empty())
-    {
-        return Err(PageError::Fallback("fulltext queries"));
-    }
     let viewer_phid = viewer.user.phid.to_string();
     let constraints =
         filter_constraints(parameters.get("filter").map(String::as_str), &viewer_phid);
     let exclude = parameters.get("exclude");
+    if let Some(query) = parameters.get("query").filter(|query| !query.is_empty()) {
+        let payload = query_results(state, &viewer, query, constraints, exclude).await?;
+        let body = format!(
+            "for (;;);{}",
+            phab_conduit::json::encode(&json!({"error": null, "payload": payload}))
+        );
+        return Ok(datasource::ajax_response(state, &headers, body));
+    }
     // `PhabricatorSearchDocumentQuery`: pages of the engine's PHIDs, the
     // revisions the viewer can see, but the excluded one, in order.
     let mut results: Vec<Revision> = Vec::new();
@@ -1398,6 +1405,101 @@ pub(crate) async fn source<S: WebState>(
     Ok(datasource::ajax_response(state, &headers, body))
 }
 
+/// The selector's results for a query: the revision the query names
+/// (`queryObjectNames()`: a monogram, or a PHID, which the viewer sees),
+/// then those the Ferret engine finds
+/// ([`system::fulltext::selector_results()`]), but the excluded one; each
+/// once, in that order, as `PhabricatorHandleObjectSelectorDataView`
+/// renders their handles.
+async fn query_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+    (author, owner, open): (Option<&str>, Option<&str>, bool),
+    exclude: Option<&String>,
+) -> Result<Vec<Value>, PageError> {
+    let filter = phab_app_search::fulltext::DocumentFilter {
+        authors: author.map(str::to_owned).into_iter().collect(),
+        owners: owner.map(str::to_owned).into_iter().collect(),
+        is_closed: open.then_some(false),
+        ..Default::default()
+    };
+    let found = system::fulltext::selector_results(
+        state,
+        viewer,
+        (query, filter),
+        &["DREV"],
+        exclude.map(String::as_str),
+        SOURCE_LIMIT,
+    )
+    .await?;
+    let mut payload: Vec<Value> = Vec::new();
+    let mut listed: Vec<String> = Vec::new();
+    if let Some(named) = named_revision(state, viewer, query).await? {
+        listed.push(named.phid.to_string());
+        payload.push(json!({
+            "phid": named.phid.as_str(),
+            "name": format!("D{}: {}", named.id, named.title),
+            "uri": format!("/D{}", named.id),
+        }));
+    }
+    for (phid, name, uri) in found {
+        if listed.contains(&phid) {
+            continue;
+        }
+        payload.push(json!({"phid": phid, "name": name, "uri": uri}));
+        listed.push(phid);
+    }
+    Ok(payload)
+}
+
+/// `PhabricatorObjectQuery` of the query as a name, of revisions only:
+/// a PHID (`PHID-` first) of a revision, or a monogram
+/// (`DifferentialRevisionPHIDType::canLoadNamedObject()`, `/^D[1-9]\d*$/i`,
+/// its ID cast as PHP casts it), which the viewer sees.
+async fn named_revision<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    query: &str,
+) -> Result<Option<Revision>, PageError> {
+    let loaded = if query.starts_with("PHID-") {
+        let phid = Phid::new(query);
+        if phid.phid_type() != PhidType::REVISION {
+            return Ok(None);
+        }
+        storage::load_revisions(state.database(), &[phid]).await?
+    } else {
+        let Some(id) = revision_name_id(query) else {
+            return Ok(None);
+        };
+        storage::load_revisions_by_id(state.database(), &[id]).await?
+    };
+    let visible = storage::visible_revisions(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        loaded,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    Ok(visible.into_iter().next())
+}
+
+/// The ID of a revision's monogram as `DifferentialRevisionPHIDType`
+/// reads it: `/^D[1-9]\d*$/i` (whose `$` matches before a final newline
+/// too), then `(int)substr($name, 1)`, which saturates.
+fn revision_name_id(name: &str) -> Option<i64> {
+    let name = name.strip_suffix('\n').unwrap_or(name);
+    let digits = name.strip_prefix(['D', 'd'])?;
+    if !digits.starts_with(|first: char| matches!(first, '1'..='9'))
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(digits.parse::<i64>().unwrap_or(i64::MAX))
+}
+
 /// PHP's routes of the relationship dialog and of its source.
 pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
     Router::new()
@@ -1414,6 +1516,17 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_revision_names_like_php() {
+        assert_eq!(revision_name_id("D12"), Some(12));
+        assert_eq!(revision_name_id("d12"), Some(12));
+        assert_eq!(revision_name_id("D12\n"), Some(12));
+        assert_eq!(revision_name_id("D99999999999999999999"), Some(i64::MAX));
+        for name in ["D0", "D012", "D12 ", "D", "12", "D1x", "D12\n\n", "DD1"] {
+            assert_eq!(revision_name_id(name), None, "{name:?}");
+        }
+    }
 
     fn list(phids: &[&str]) -> Vec<String> {
         phids.iter().map(|phid| (*phid).to_owned()).collect()

@@ -496,6 +496,42 @@ async fn changing_subscribers_adds_them() {
 }
 
 #[tokio::test]
+async fn lists_posted_unchanged_have_no_effect() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // A tokenizer posted as the form drew it: PHP's edge value is an empty
+    // list, which changes nothing. Alone: "Action Has No Effect".
+    for unchanged in [
+        r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":["PHID-USER-dave"]}]"#,
+        r#"[{"type":"subscriberPHIDs","value":[],"initialValue":[]}]"#,
+        r#"[{"type":"projectPHIDs","value":[],"initialValue":[]}]"#,
+        r#"[{"type":"reviewers","value":["PHID-USER-alice"],"initialValue":["PHID-USER-alice"]}]"#,
+    ] {
+        let response = comment(&test_db, unchanged, &[("comment", "")]).await;
+        assert_modern_dialog(response).await;
+        assert_eq!(
+            transactions(&test_db).await,
+            Vec::<String>::new(),
+            "{unchanged}"
+        );
+    }
+    // With a comment: "Post as Comment", which posts the comment alone.
+    let unchanged = r#"[{"type":"subscriberPHIDs","value":["PHID-USER-dave"],"initialValue":["PHID-USER-dave"]}]"#;
+    let response = comment(&test_db, unchanged, &[("comment", "Ping.")]).await;
+    assert_modern_dialog(response).await;
+    let continued = [("comment", "Ping."), ("__continue__", "1")];
+    let response = comment(&test_db, unchanged, &continued).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        transactions(&test_db).await,
+        [format!(
+            r#"core:comment {WEB_SOURCE} {{"remarkup.control":[],"core.groupID":"G"}}"#
+        )]
+    );
+}
+
+#[tokio::test]
 async fn continue_posts_drop_what_has_no_effect() {
     let Some(test_db) = setup().await else {
         return;

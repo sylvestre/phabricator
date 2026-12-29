@@ -157,6 +157,28 @@ async fn csrf_token(test_db: &TestDatabase) -> String {
     csrf::new_token(&secret, &key, NOW).unwrap()
 }
 
+/// Indexes the revision `phid` with its title, as the indexer does.
+async fn index(test_db: &TestDatabase, phid: &str, title: &str, modified: i64) {
+    use phab_app_search::ferret::{self, Document};
+    let corpus = ferret::build(&[("titl".to_owned(), title.to_owned())]).unwrap();
+    let document = Document {
+        object_phid: phid.to_owned(),
+        is_closed: phid == "PHID-DREV-3",
+        epoch_created: 1,
+        epoch_modified: modified,
+        author_phid: Some("PHID-USER-alice".to_owned()),
+        owner_phid: None,
+    };
+    ferret::write(
+        test_db.database(),
+        phab_app_search::object::Kind::Revision.ferret(),
+        &document,
+        &corpus,
+    )
+    .await
+    .unwrap();
+}
+
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
     let config = config();
     let state = Arc::new(State {
@@ -509,9 +531,57 @@ async fn the_source_lists_revisions_like_php() {
         .map(|item| item["name"].clone())
         .collect();
     assert_eq!(names, [json!("D2: Second"), json!("D1: Open")]);
-    // Queries are fulltext searches.
-    let response = post(&test_db, source, &[("query", "second")]).await;
-    assert_eq!(fallback_reason(&response), "fulltext queries");
+    // Queries are fulltext searches (`wip/differential-tail-7`): the
+    // revision the query names first, which isn't excluded, then the
+    // documents found, by rank, then modification, the excluded and the
+    // hidden ones dropped. (Queries of many ngrams, such as PHIDs, keep the
+    // test server's optimizer busy for minutes: the parity corpus has them.)
+    for (phid, title, modified) in [
+        ("PHID-DREV-1", "Open crash", 9),
+        ("PHID-DREV-2", "Second crash", 1),
+        ("PHID-DREV-3", "Third crash", 5),
+        ("PHID-DREV-4", "Hidden crash", 3),
+    ] {
+        index(&test_db, phid, title, modified).await;
+    }
+    let names = |text: String| -> Vec<serde_json::Value> {
+        payload(text)["payload"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].clone())
+            .collect()
+    };
+    for (query, filter, expected) in [
+        ("crash", "all", vec!["D3: Third", "D2: Second"]),
+        ("CRASH", "open", vec!["D2: Second"]),
+        ("crash", "created", vec![]),
+        ("D3", "all", vec!["D3: Third"]),
+        ("d1", "all", vec!["D1: Open"]),
+        ("D1\n", "all", vec!["D1: Open"]),
+        ("D4", "all", vec![]),
+        ("D01", "all", vec![]),
+        ("second", "all", vec!["D2: Second"]),
+    ] {
+        let response = post(
+            &test_db,
+            source,
+            &[
+                ("query", query),
+                ("filter", filter),
+                ("exclude", "PHID-DREV-1"),
+            ],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{query}");
+        let found = names(body(response).await);
+        let expected: Vec<serde_json::Value> =
+            expected.into_iter().map(|name| json!(name)).collect();
+        assert_eq!(found, expected, "{query} {filter}");
+    }
+    // A query PHP's compiler rejects is PHP's.
+    let response = post(&test_db, source, &[("query", "\"crash")]).await;
+    assert_eq!(fallback_reason(&response), "a query PHP's compiler rejects");
     let hidden = "/search/source/revision.has-parent/PHID-DREV-4/";
     let response = post(&test_db, hidden, &[]).await;
     assert_eq!(fallback_reason(&response), "relationships which don't load");
@@ -548,4 +618,86 @@ async fn edits_without_effect_save_the_revision() {
         assert_eq!(response.status(), StatusCode::FOUND, "{fields:?}");
     }
     assert_eq!(edge_transactions(&test_db).await, Vec::<String>::new());
+}
+
+/// How many times the Ferret engine's ranked select ran on this test's
+/// revision documents: the executions of its prepared statements
+/// (`performance_schema.prepared_statements_instances`, while the pool's
+/// connections live; their text is cut at 1,024 bytes).
+async fn ranked_selects(test_db: &TestDatabase) -> i64 {
+    let pattern = format!(
+        "%AS _ft_rank%FROM `{}_differential`.`differential_revision_fdocument` ft_doc%",
+        test_db.database().namespace()
+    );
+    phab_db::sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(COALESCE(SUM(COUNT_EXECUTE), 0) AS SIGNED) FROM \
+         performance_schema.prepared_statements_instances WHERE SQL_TEXT LIKE ?",
+    )
+    .bind(pattern)
+    .fetch_one(test_db.database().pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn searches_past_hidden_revisions_run_the_engine_once() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // 99 revisions Bob sees, newest first, then 51 he doesn't: PHP pages
+    // past the hidden ones one at a time (`need - count`); each page used
+    // to run the engine's whole select again.
+    let mut values = Vec::new();
+    for id in 10..160 {
+        let policy = if id < 109 { "users" } else { "PHID-USER-alice" };
+        values.push(format!(
+            "({id}, 'Zebra {id}', 'PHID-DREV-z{id}', 'needs-review', '', '', 'PHID-USER-alice', \
+             1, 1, '{{}}', 'k', '{policy}', '{policy}', NULL, '{{}}', 'PHID-DIFF-z{id}')"
+        ));
+    }
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES {}",
+            values.join(", ")
+        ))
+        .await;
+    for id in 10..160 {
+        index(
+            &test_db,
+            &format!("PHID-DREV-z{id}"),
+            &format!("Zebra {id}"),
+            1000 - id,
+        )
+        .await;
+    }
+    let before = ranked_selects(&test_db).await;
+    let fields = [
+        ("__ajax__", "1"),
+        ("filter", "all"),
+        ("query", "zebra"),
+        ("exclude", "PHID-DREV-1"),
+    ];
+    let response = post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-1/",
+        &fields,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body(response).await;
+    let payload: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    let names: Vec<&str> = payload["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 99, "{text}");
+    assert_eq!(names[0], "D10: Zebra 10");
+    assert_eq!(names[98], "D108: Zebra 108");
+    // Before: 52 selects, one for each page.
+    assert_eq!(ranked_selects(&test_db).await - before, 1);
 }
