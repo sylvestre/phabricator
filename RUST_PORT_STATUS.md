@@ -9991,3 +9991,28 @@ rust/FALLBACK_AUDIT.md has the tables ("Search and saved queries, fifth pass").
   `search-tail-5-anonymous`, nginx routes and checks for the three typeaheads.
 - **Checks**: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
 
+
+## 2026-12-29 (Herald's tail 4: rules of every adapter, rule transcripts, webhooks)
+
+Branch `wip/herald-tail-4`, from `rust-port` 4c9319fbfa (`fabrique-20261229.2`).
+rust/FALLBACK_AUDIT.md ("Herald's tail 4") has the tables.
+
+- **Ported** (Phabricator style): the pages, edit forms and saves of global and personal rules of
+  every adapter (commits, diffs, projects, outbound mail, calendar events, Herald rules) with the
+  fields and actions the rule pages describe; the transaction views of rule transcripts; tagged
+  webhooks' pages, the webhook creation form, the webhooks' advanced search and Saved Queries.
+- **Bug fixed**: a rule about rules created or enabled again is evaluated by PHP's Herald on
+  itself; the Rust editor wrote it without that evaluation. Now PHP's, before any write.
+- **Security review notes**: comments of `object_subscriptions.rs` and the Herald editor,
+  `build_plans()` paging, a test of advanced searches by viewers who can't use the application.
+- **Census** (`fallback-sweep.py --herald` on fresh copies seeded with `seed-herald-tail-4.py`):
+  179 → 52 of 13,617 requests; visitors after 10 of 6,344 (webhook pages, the object rule).
+  `fallback-sites.py`: 3,892 → 3,894 (Herald 196 → 198).
+- **What stays PHP's**: object rules, the commit test console, views of rule transcripts where a
+  rule ran (but `xactions/`), H21's form, visitors' webhook pages, the modern style's saves of
+  other adapters; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `seed-herald-tail-4.py`, `parity/web-writes/herald-tail-4{,-alice}.json` (9 / 2 / 0,
+  4 / 0 / 0), `parity/web-writes-public/herald-tail-4-anonymous.json` (3 / 1 / 0), page-compare
+  lists `herald-tail-4` (53 / 0 / 0 admin, 52 / 1 alice) and `herald-tail-4-anonymous`
+  (52 / 1 / 0); no new nginx route.
+- **Checks**: FINAL_CHECKS
