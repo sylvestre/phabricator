@@ -1801,9 +1801,10 @@ async fn forms(test_db: &TestDatabase) {
     // The creation form of plans, after the capability.
     let page = page_as(test_db, "/harbormaster/plan/edit/", ROOT).await;
     assert!(page.contains("<h1>Create Build Plan</h1>"), "{page}");
+    // A viewer without "Can Create Build Plans": PHP's policy exception.
     assert_eq!(
-        fallback(test_db, "/harbormaster/plan/edit/", Some(ALICE)).await,
-        "viewers who can't create build plans"
+        status(test_db, "/harbormaster/plan/edit/", ALICE).await,
+        StatusCode::FORBIDDEN
     );
     assert_eq!(
         get(test_db, "/harbormaster/step/edit/1/", Some(ALICE))

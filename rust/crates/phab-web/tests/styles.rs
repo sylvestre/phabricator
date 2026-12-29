@@ -12363,9 +12363,21 @@ async fn creation_forms(test_db: &TestDatabase) {
         ],
     )
     .await;
+    // PHP's policy exception, before anything is written.
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>You Shall Not Pass: Unknown Object (????)</title>"),
+        "{page}"
+    );
     assert_eq!(
-        fallback_reason(&response),
-        "viewers who can't create build plans"
+        rows(
+            test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_harbormaster`.harbormaster_buildplan \
+             WHERE name = 'Nightly'"
+        )
+        .await,
+        ["0"]
     );
     record_setup_issues(test_db, "[]", NOW - 10).await;
     test_db
