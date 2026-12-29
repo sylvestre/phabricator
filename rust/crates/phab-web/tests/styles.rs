@@ -9090,13 +9090,10 @@ async fn harbormaster_lists_render_in_the_phabricator_style() {
         ],
     )
     .await;
-    for path in [
-        "/harbormaster/?after=1&x=2",
-        "/harbormaster/query/advanced/",
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
-    }
+    // The advanced search is Rust's since `wip/search-tail-5`
+    // (`advanced_searches_save_phps_empty_queries`).
+    let response = get(&test_db, "/harbormaster/?after=1&x=2", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     // A key which is neither a builtin nor a saved query: PHP's 404.
     let response = get(&test_db, "/harbormaster/build/query/failed/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -13607,9 +13604,9 @@ async fn logged_out_visitors_get_the_login_page() {
         "{page}"
     );
     assert!(!page.contains("/project/view/1/"), "{page}");
-    // The advanced search form is drawn in the modern style only.
-    let response = get_logged_out(&test_db, "/project/query/advanced/", None).await;
-    assert_eq!(fallback_reason(&response), "logged out");
+    // The advanced search of the empty query (`wip/search-tail-5`).
+    let page = ok_text(get_logged_out(&test_db, "/project/query/advanced/", None).await).await;
+    assert!(page.contains("Query: Advanced Search</title>"), "{page}");
     for path in [
         "/settings/",
         "/notification/",
@@ -14726,9 +14723,16 @@ async fn advanced_search_and_saved_queries_of_dashboards_render() {
                dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
         )
         .await;
-    for path in ["/dashboard/query/advanced/", "/portal/query/edit/"] {
-        let response = get_logged_out(&test_db, path, None).await;
-        assert_eq!(fallback_reason(&response), "logged out", "{path}");
+    // `wip/search-tail-5`: visitors' too.
+    for (path, title) in [
+        (
+            "/dashboard/query/advanced/",
+            "Query: Advanced Search</title>",
+        ),
+        ("/portal/query/edit/", "Saved Queries</title>"),
+    ] {
+        let page = ok_text(get_logged_out(&test_db, path, None).await).await;
+        assert!(page.contains(title), "{path}: {page}");
     }
     test_db.drop_databases().await;
 }
