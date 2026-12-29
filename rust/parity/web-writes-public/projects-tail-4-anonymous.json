@@ -1,0 +1,42 @@
+[
+ {
+  "name": "visitor: the advanced project search (saves the empty query)",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityprojectstail4visitor",
+  "sql": [
+   "DELETE FROM phabricator_search.search_savedquery WHERE engineClassName = 'PhabricatorProjectSearchEngine'"
+  ]
+ },
+ {
+  "name": "visitor: the advanced project search, its empty query saved before",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityprojectstail4visitor"
+ },
+ {
+  "name": "visitor: the advanced project search without a session",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phab_ui=rust"
+ },
+ {
+  "name": "visitor: the advanced search of the builtin query 'all' (PHP's)",
+  "path": "/project/query/advanced/",
+  "method": "GET",
+  "fields": {
+   "query": "all"
+  },
+  "cookies": "phsid=A/parityprojectstail4visitor"
+ },
+ {
+  "name": "visitor: a project's picture form (login page)",
+  "path": "/project/picture/6/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/parityprojectstail4visitor"
+ }
+]

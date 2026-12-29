@@ -1848,6 +1848,24 @@ PROJECTS_TAIL_2_VISITOR_PAGES = [
 ] + ["/project/members/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
      "/project/watchers/6/remove/?phid=PHID-USER-smtgbo5evsea6efnaz7m",
      "/project/edit/3/", "/project/lock/3/"]
+# `wip/projects-tail-4`: the project picture forms (bmo-core-security,
+# the group which only its members see, reviewer projects, a parameter
+# PHP ignores, a project which doesn't exist) and the advanced search.
+# PHP draws each page first and writes the builtin images it offers, so
+# Rust draws them from the same rows: `--viewer-pages projects-tail-4
+# <phsid>`, as alice and admin, on any copy.
+PROJECTS_TAIL_4_PAGES = [
+    "/project/picture/1/", "/project/picture/3/", "/project/picture/6/", "/project/picture/7/",
+    "/project/picture/38/", "/project/picture/7/?x=1", "/project/picture/999/",
+    "/project/query/advanced/",
+]
+# `wip/projects-tail-4` for a logged-out visitor of a public install
+# (`seed-public-install.sh`): the advanced search of the empty query PHP
+# saves for them, a builtin query's (PHP's), a picture form's login page:
+# `--viewer-pages projects-tail-4-anonymous`.
+PROJECTS_TAIL_4_VISITOR_PAGES = [
+    "/project/query/advanced/", "/project/query/advanced/?query=all", "/project/picture/6/",
+]
 # `wip/diffusion-tail-3`: directories at a tag (the tag's "Details"),
 # the Saved Queries pages of repositories, commits and identities, the
 # commits' advanced search: `--viewer-pages diffusion-tail-3 <phsid>`, as
@@ -2505,6 +2523,7 @@ VIEWER_PAGES = {
     # Not a viewer: policy explanations of hidden projects, as alice and
     # admin.
     "projects-tail-2": PROJECTS_TAIL_2_PAGES,
+    "projects-tail-4": PROJECTS_TAIL_4_PAGES,
     # Not a viewer: moved and copied files, after
     # `seed-differential-tail-3.py`, as alice and admin.
     "differential-tail-3": DIFFERENTIAL_TAIL_3_PAGES,
@@ -2521,6 +2540,9 @@ VIEWER_PAGES = {
     "feed-tail-3": FEED_TAIL_3_PAGES,
     # The project forms of `wip/projects-tail-2` for a logged-out visitor.
     "projects-tail-2-anonymous": PROJECTS_TAIL_2_VISITOR_PAGES,
+    # The advanced search and picture form of `wip/projects-tail-4` for a
+    # logged-out visitor.
+    "projects-tail-4-anonymous": PROJECTS_TAIL_4_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/diffusion-tail-3`, as alice and admin.
     "diffusion-tail-3": DIFFUSION_TAIL_3_PAGES,
     # The Diffusion pages of `wip/diffusion-tail-3` for a logged-out visitor.
@@ -2761,6 +2783,7 @@ def listed_pages(args):
                                                       ["search-tail-3-anonymous"],
                                                       ["search-tail-4-anonymous"],
                                                       ["projects-tail-2-anonymous"],
+                                                      ["projects-tail-4-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"]):

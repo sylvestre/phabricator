@@ -707,7 +707,9 @@ fn plan_transaction(
                 Change::EditPolicy(_) => ("core:edit-policy", &state.edit_policy),
                 _ => ("core:join-policy", &state.join_policy),
             };
-            (kind, json!(old), json!(policy), None)
+            // `getTransactionOldValue()`: none for a new object.
+            let old = if is_new { Value::Null } else { json!(old) };
+            (kind, old, json!(policy), None)
         }
         // `getApplicationTransactionHasEffect()`: `!==`, so an empty
         // description is an effect without a row.
@@ -875,6 +877,28 @@ fn new_state(request: &ApiRequest<'_>) -> Result<State, MethodError> {
         milestone_parent: None,
         description: None,
     })
+}
+
+/// Whether the transactions `changes` of a new project (from Conduit)
+/// raise no validation error of their own: `false` when they do, an
+/// error for what is left to PHP.
+pub(crate) async fn new_project_is_valid(
+    request: &ApiRequest<'_>,
+    changes: &[Change],
+) -> Result<bool, MethodError> {
+    let state = new_state(request)?;
+    match validate(
+        (&request.context.database, Source::Conduit),
+        (true, None),
+        &state,
+        changes,
+    )
+    .await
+    {
+        Ok(()) => Ok(true),
+        Err(error) if edit::validation_messages(&error).is_some() => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// `validateTransaction()` in the order of the editor's types, and what

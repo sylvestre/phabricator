@@ -616,8 +616,8 @@ async fn leaves_the_rest_to_php() {
         (
             "project.edit",
             json!({"transactions": [
-                {"type": "name", "value": "New"},
-                {"type": "view", "value": "users"},
+                {"type": "name", "value": ""},
+                {"type": "view", "value": "admin"},
             ]}),
         ),
         (
@@ -1097,4 +1097,118 @@ async fn refuses_policies_which_exclude_the_actor_like_php() {
         .await,
         ["PHID-USER-bob"]
     );
+}
+
+/// `project.edit` creating a root project with its policies, as BMO's
+/// sync creates groups: `validatePolicyTransaction()` against a project
+/// which has no members yet, the policy transactions without old values
+/// (`getTransactionOldValue()` of a new object).
+#[tokio::test]
+async fn creates_projects_with_policies_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let message = |capability: &str| {
+        format!(
+            "You can not select this {capability} policy, because you would no longer be able \
+             to {capability} the object."
+        )
+    };
+    let created = answer(
+        &context,
+        "project.edit",
+        json!({"transactions": [
+            {"type": "name", "value": "Group"},
+            {"type": "view", "value": "users"},
+            {"type": "edit", "value": "PHID-USER-alice"},
+            {"type": "join", "value": "admin"},
+            {"type": "members.set", "value": ["PHID-USER-bob"]},
+        ]}),
+    )
+    .await;
+    let phid = created["object"]["phid"].as_str().unwrap().to_owned();
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', viewPolicy, editPolicy, joinPolicy) AS line \
+                 FROM `{{ns}}_project`.project WHERE phid = '{phid}'"
+            )
+        )
+        .await,
+        ["users PHID-USER-alice admin"]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+                 FROM `{{ns}}_project`.project_transaction WHERE objectPHID = '{phid}' \
+                 AND transactionType LIKE 'core:%-policy' ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "core:view-policy null \"users\"",
+            "core:edit-policy null \"PHID-USER-alice\"",
+            "core:join-policy null \"admin\"",
+        ]
+    );
+    // Policies alice doesn't pass: a new project has no member yet, so
+    // the member list doesn't keep her view.
+    for (transactions, errors) in [
+        (
+            json!([
+                {"type": "name", "value": "Hidden"},
+                {"type": "view", "value": "admin"},
+                {"type": "edit", "value": "admin"},
+                {"type": "members.set", "value": ["PHID-USER-alice"]},
+            ]),
+            vec![message("view"), message("edit")],
+        ),
+        (
+            json!([
+                {"type": "edit", "value": "no-one"},
+                {"type": "name", "value": "Locked"},
+            ]),
+            vec![message("edit")],
+        ),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                json!({"transactions": transactions}),
+            )
+            .await,
+            format!("Validation errors:\n  - {}", errors.join("\n  - ")),
+            "{transactions}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_project`.project WHERE name IN ('Hidden', 'Locked')"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    // With the name's own error, or the members' object policy: PHP's.
+    for transactions in [
+        json!([{"type": "name", "value": "Group"}, {"type": "view", "value": "admin"}]),
+        json!([
+            {"type": "name", "value": "Members"},
+            {"type": "view", "value": "obj.project.members"},
+            {"type": "members.set", "value": ["PHID-USER-alice"]},
+        ]),
+    ] {
+        assert!(
+            matches!(
+                call(&context, "project.edit", json!({"transactions": transactions})).await,
+                Response::Fallback(_)
+            ),
+            "{transactions}"
+        );
+    }
+    test_db.drop_databases().await;
 }

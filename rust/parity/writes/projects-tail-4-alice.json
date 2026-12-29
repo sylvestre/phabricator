@@ -1,0 +1,227 @@
+[
+ {
+  "name": "alice pages project.query by offset, as old clients did (offset 5, limit 5)",
+  "method": "project.query",
+  "params": {
+   "limit": 5,
+   "offset": 5
+  }
+ },
+ {
+  "name": "alice skips the first project of project.query",
+  "method": "project.query",
+  "params": {
+   "offset": 1
+  }
+ },
+ {
+  "name": "alice skips projects of project.query with a string offset",
+  "method": "project.query",
+  "params": {
+   "offset": "30",
+   "limit": 3
+  }
+ },
+ {
+  "name": "alice skips every project of project.query",
+  "method": "project.query",
+  "params": {
+   "offset": 100
+  }
+ },
+ {
+  "name": "alice gives project.query a zero offset",
+  "method": "project.query",
+  "params": {
+   "offset": 0,
+   "limit": 2
+  }
+ },
+ {
+  "name": "alice gives project.query an offset and a status",
+  "method": "project.query",
+  "params": {
+   "offset": 2,
+   "limit": 2,
+   "status": "status-active"
+  }
+ },
+ {
+  "name": "alice gives project.query an offset which isn't a number (PHP's)",
+  "method": "project.query",
+  "params": {
+   "offset": "abc"
+  }
+ },
+ {
+  "name": "alice creates a group which only administrators may see and edit, as BMO's sync would (both errors, view first)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-group"
+    },
+    {
+     "type": "description",
+     "value": "A group."
+    },
+    {
+     "type": "view",
+     "value": "admin"
+    },
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "join",
+     "value": "admin"
+    },
+    {
+     "type": "members.set",
+     "value": [
+      "PHID-USER-smtgbo5evsea6efnaz7m"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a group she may see but only administrators edit (the edit error)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-edit"
+    },
+    {
+     "type": "view",
+     "value": "users"
+    },
+    {
+     "type": "edit",
+     "value": "admin"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a group only she may see and edit, joinable by administrators",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-mine"
+    },
+    {
+     "type": "view",
+     "value": "PHID-USER-smtgbo5evsea6efnaz7m"
+    },
+    {
+     "type": "edit",
+     "value": "PHID-USER-smtgbo5evsea6efnaz7m"
+    },
+    {
+     "type": "join",
+     "value": "admin"
+    },
+    {
+     "type": "members.set",
+     "value": [
+      "PHID-USER-smtgbo5evsea6efnaz7m",
+      "PHID-USER-fif5kbialmk5jf3cg56r"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a public group whose members join it",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-open"
+    },
+    {
+     "type": "view",
+     "value": "users"
+    },
+    {
+     "type": "join",
+     "value": "obj.project.members"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a group visible to secure-revision's members, which she isn't (the view error)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-secure"
+    },
+    {
+     "type": "view",
+     "value": "PHID-PROJ-ny4vv46ou3q6czrebiig"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a group only administrators see, named as an existing project (PHP's: the name's error too)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "Build Reviewers"
+    },
+    {
+     "type": "view",
+     "value": "admin"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a nameless group only administrators see (PHP's: the name's error too)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "view",
+     "value": "admin"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alice creates a group seen by its members (the members' object policy: PHP's)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-members"
+    },
+    {
+     "type": "view",
+     "value": "obj.project.members"
+    },
+    {
+     "type": "members.set",
+     "value": [
+      "PHID-USER-smtgbo5evsea6efnaz7m"
+     ]
+    }
+   ]
+  }
+ }
+]

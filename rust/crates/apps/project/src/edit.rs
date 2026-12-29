@@ -5,12 +5,12 @@
 //! Ported transaction types: `name`, `icon`, `color`, `slugs`,
 //! `description`, `members.add`, `members.remove` and `members.set` with
 //! user PHIDs, once each but for colors and icons, edits without
-//! transactions, and on existing root projects `view`, `edit` and `join`
-//! ([`check_policies()`]). Projects are named by IDs, PHIDs or hashtags.
-//! Left to PHP: the other types (custom fields, `space`, `parent`,
-//! `milestone`, ...), policies of new projects, subprojects and
-//! milestones, usernames, other monograms, projects the viewer can't see,
-//! and edit forms configured in the web UI.
+//! transactions, and on root projects, new or not, `view`, `edit` and
+//! `join` ([`check_policies()`]). Projects are named by IDs, PHIDs or
+//! hashtags. Left to PHP: the other types (custom fields, `space`,
+//! `parent`, `milestone`, ...), policies of subprojects and milestones,
+//! usernames, other monograms, projects the viewer can't see, and edit
+//! forms configured in the web UI.
 
 use phab_conduit::edit::{self, Identifier, RawTransaction};
 use phab_conduit::{ApiRequest, Method, MethodError, MethodFuture};
@@ -158,7 +158,7 @@ async fn check_policies(
         return Ok(());
     }
     let Some(project) = project else {
-        return Err(unsupported("policies of new projects"));
+        return check_new_policies(request, changes, &policies).await;
     };
     if project.parent_phid.is_some() {
         return Err(unsupported("policies of subprojects and milestones"));
@@ -231,6 +231,72 @@ async fn check_policies(
         ));
     }
     Ok(())
+}
+
+/// [`check_policies()`] of a new root project (BMO's group creation):
+/// `validatePolicyTransaction()` with the project
+/// `initializeNewProject()` makes, which has no members yet
+/// (`attachMemberPHIDs(array())`: the member list of the edit is only a
+/// hint to the members' object policy, which Rust leaves to PHP), so a
+/// view or edit policy the actor doesn't pass excludes them. Their errors
+/// come alone when the other transactions are valid (the editor raises
+/// every type's errors together, and Rust doesn't order them with
+/// others); with other errors the edit is PHP's. New objects scramble no
+/// file secrets (`scrambleFileSecrets()`).
+async fn check_new_policies(
+    request: &ApiRequest<'_>,
+    changes: &[Change],
+    policies: &[&Change],
+) -> Result<(), MethodError> {
+    let kinds: Vec<std::mem::Discriminant<Change>> = policies
+        .iter()
+        .map(|change| std::mem::discriminant(*change))
+        .collect();
+    if (1..kinds.len()).any(|index| kinds[..index].contains(&kinds[index])) {
+        return Err(unsupported("policy types given twice"));
+    }
+    let (mut excluded_view, mut excluded_edit) = (false, false);
+    for change in policies {
+        match change {
+            Change::ViewPolicy(policy) => {
+                excluded_view = excludes(request, Capability::VIEW, policy).await?;
+            }
+            Change::EditPolicy(policy) => {
+                excluded_edit = excludes(request, Capability::EDIT, policy).await?;
+            }
+            Change::JoinPolicy(policy) if policy != "obj.project.members" => {
+                check_known_policy(request, policy).await?;
+            }
+            _ => {}
+        }
+    }
+    if !(excluded_view || excluded_edit) {
+        return Ok(());
+    }
+    let others: Vec<Change> = changes
+        .iter()
+        .filter(|change| {
+            !matches!(
+                change,
+                Change::ViewPolicy(_) | Change::EditPolicy(_) | Change::JoinPolicy(_)
+            )
+        })
+        .cloned()
+        .collect();
+    if !editor::new_project_is_valid(request, &others).await? {
+        return Err(unsupported("policies which exclude the actor"));
+    }
+    let errors: Vec<String> = [("view", excluded_view), ("edit", excluded_edit)]
+        .into_iter()
+        .filter(|(_, excluded)| *excluded)
+        .map(|(capability, _)| {
+            format!(
+                "You can not select this {capability} policy, because you would no longer be \
+                 able to {capability} the object."
+            )
+        })
+        .collect();
+    Err(edit::validation_error(&errors))
 }
 
 /// Whether `policy` is one Rust checks as PHP does (else left to PHP): a
