@@ -4189,6 +4189,20 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // Their settings list (the builtin query): the search form posts back
+    // to the page's own path, as PHP's `getRequestURI()`.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    for path in ["/settings/", "/settings/query/all/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!(
+                "<form class=\"\" action=\"{path}\" method=\"POST\">"
+            )),
+            "{path}: {page}"
+        );
+    }
     test_db.drop_databases().await;
 }
 

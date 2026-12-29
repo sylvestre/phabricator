@@ -473,7 +473,14 @@ async fn list_of<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     if viewer.user.is_admin {
         if style == Style::Phabricator {
-            return phabricator::admin_list(state, viewer, &headers, key, uri.query()).await;
+            return phabricator::admin_list(
+                state,
+                viewer,
+                &headers,
+                key,
+                (uri.path(), uri.query()),
+            )
+            .await;
         }
         return Err(PageError::Fallback("the settings of every user"));
     }

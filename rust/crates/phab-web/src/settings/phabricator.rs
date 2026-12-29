@@ -950,7 +950,7 @@ pub(super) async fn admin_list<S: WebState>(
     viewer: &WebUser,
     headers: &axum::http::HeaderMap,
     key: Option<&str>,
-    query: Option<&str>,
+    (path, query): (&str, Option<&str>),
 ) -> Result<Response, PageError> {
     use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
     use crate::search_page::{self, Frame};
@@ -1015,7 +1015,9 @@ pub(super) async fn admin_list<S: WebState>(
         state,
         viewer,
         headers,
-        "/settings/",
+        // The form posts back to the page's own path, as PHP's
+        // `getRequestURI()` (`/settings/` or `/settings/query/all/`).
+        path,
         &PREFERENCES_ENGINE,
         &frame,
         Resources::new(0),
