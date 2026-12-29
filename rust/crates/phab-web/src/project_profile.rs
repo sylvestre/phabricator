@@ -606,8 +606,8 @@ pub(crate) struct ProjectPolicy {
     pub(crate) is_project: bool,
 }
 
-/// The policy `policy` of a project's page: the global policies "All
-/// Users" and "Public", or a project the viewer sees (its handle's name
+/// The policy `policy` of a project's page: the global policies ("All
+/// Users", "Public", "Administrators", "No One"), or a project the viewer sees (its handle's name
 /// and icon: `getDisplayName()`, `getDisplayIconIcon()`); `None` for the
 /// others (other global and object policies, users, custom policies,
 /// milestones, projects the viewer can't see), which go to PHP.
@@ -624,6 +624,9 @@ pub(crate) async fn project_policy<S: WebState>(
     match policy {
         "users" => return Ok(Some(global("fa-users", "All Users"))),
         "public" => return Ok(Some(global("fa-globe", "Public"))),
+        // `getGlobalPolicyName()`, without a short name, and `getIcon()`.
+        "admin" => return Ok(Some(global("fa-eye", "Administrators"))),
+        "no-one" => return Ok(Some(global("fa-ban", "No One"))),
         _ => {}
     }
     let phid = Phid::from(policy.to_owned());

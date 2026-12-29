@@ -1420,7 +1420,9 @@ async fn project_members_render_in_both_styles() {
 
     // What the page can't draw like PHP goes to PHP.
     test_db
-        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'admin' WHERE id = 1")
+        .execute(&format!(
+            "UPDATE `{{ns}}_project`.project SET joinPolicy = '{BOB_PHID}' WHERE id = 1"
+        ))
         .await;
     let response = get(&test_db, "/project/members/1/", Some(ALICE)).await;
     assert_eq!(
@@ -8351,6 +8353,35 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
     assert!(page.contains("aphront-access-dialog"), "{page}");
     assert!(page.contains("You Shall Not Pass"), "{page}");
     assert!(!page.contains("profile-image-form"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// Projects which only administrators join (BMO's groups), or no one:
+/// the global policies' names, as `getGlobalPolicyName()` gives them.
+#[tokio::test]
+async fn projects_of_administrators_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'admin' WHERE id = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/",
+        &[r#"<div class="phui-curtain-panel-header">Joinable By</div><div class="phui-curtain-panel-body"><a href="/policy/explain/PHID-PROJ-alpha/join/" data-sigil="workflow">Administrators</a></div>"#],
+    )
+    .await;
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'no-one' WHERE id = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/",
+        &[r#"data-sigil="workflow">No One</a></div>"#],
+    )
+    .await;
     test_db.drop_databases().await;
 }
 

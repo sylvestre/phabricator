@@ -1122,6 +1122,19 @@ def ask_projects(viewers, minted, jobs):
                        for (viewer, kind, url), (status, reason) in zip(shown, answers))
 
     users = [viewer for viewer in viewers if viewer not in ("anonymous", "nobody")]
+    # PHP writes the builtin images of the project picture form the first
+    # time it draws one (`loadBuiltin()`: the images of
+    # `resources/builtin/projects/v3/`, and the icon and color picture of
+    # each icon and color), as it did long ago on real installs: it draws
+    # the form of the first project of each icon and color, as admin.
+    if users:
+        session = minted.get("admin") or minted[users[0]]
+        firsts = query("SELECT MIN(id) FROM phabricator_project.project "
+                       "WHERE parentProjectPHID IS NULL GROUP BY icon, color")
+        for (pid,) in firsts:
+            subprocess.run(["curl", "-s", "-o", "/dev/null", "-x", PROXY, "-H",
+                            "X-Phab-Skip-Rust: 1", "-b", f"phsid={session}",
+                            f"{STACK}/project/picture/{pid}/"], check=False)
     run([(viewer, r) for viewer in viewers for r in listed if r[0] == "read"], jobs)
     run([(viewer, r) for viewer in users for r in listed if r[0] == "conduit"], jobs)
     for viewer in users:
