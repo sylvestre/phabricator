@@ -2433,6 +2433,103 @@ SEARCH_TAIL_4_PAGES = SEARCH_TAIL_4_POLICY_PAGES + [
 # The same policy dialogs for a logged-out visitor of a public install
 # (the build plan's: the login page).
 SEARCH_TAIL_4_VISITOR_PAGES = SEARCH_TAIL_4_POLICY_PAGES
+# The pages of `wip/search-tail-5`, as alice and admin: the advanced
+# searches of twelve engines (the empty query PHP saves, and the builtin
+# queries' forms), the "Saved Queries" pages and advanced searches Rust
+# draws for logged-out visitors, and the webhook lists.
+SEARCH_TAIL_5_PAGES = [
+    "/applications/query/advanced/",
+    "/conduit/query/advanced/",
+    "/daemon/bulk/query/advanced/",
+    "/harbormaster/build/query/advanced/",
+    "/harbormaster/plan/query/advanced/",
+    "/harbormaster/query/advanced/",
+    "/herald/query/advanced/",
+    "/mail/query/advanced/",
+    "/feed/query/advanced/",
+    "/flag/query/advanced/",
+    "/notification/query/advanced/",
+    "/spaces/query/advanced/",
+    "/applications/query/advanced/?query=launcher",
+    "/conduit/query/advanced/?query=modern",
+    "/conduit/query/advanced/?query=all",
+    "/daemon/bulk/query/advanced/?query=authored",
+    "/harbormaster/build/query/advanced/?query=initiated",
+    "/harbormaster/build/query/advanced/?query=waiting",
+    "/harbormaster/plan/query/advanced/?query=active",
+    "/harbormaster/query/advanced/?query=all",
+    "/herald/query/advanced/?query=authored",
+    "/herald/query/advanced/?query=active",
+    "/mail/query/advanced/?query=inbox",
+    "/mail/query/advanced/?query=outbox",
+    "/feed/query/advanced/?query=projects",
+    "/flag/query/advanced/?query=all",
+    "/notification/query/advanced/?query=unread",
+    "/spaces/query/advanced/?query=active",
+    "/applications/query/edit/",
+    "/conduit/query/edit/",
+    "/daemon/bulk/query/edit/",
+    "/dashboard/panel/query/advanced/",
+    "/dashboard/panel/query/edit/",
+    "/dashboard/query/advanced/",
+    "/dashboard/query/edit/",
+    "/differential/query/edit/",
+    "/diffusion/commit/query/edit/",
+    "/diffusion/query/edit/",
+    "/feed/query/edit/",
+    "/file/query/edit/",
+    "/flag/query/edit/",
+    "/herald/query/edit/",
+    "/herald/webhook/",
+    "/herald/webhook/query/active/",
+    "/herald/webhook/query/all/",
+    "/portal/query/advanced/",
+    "/portal/query/edit/",
+    "/project/query/advanced/",
+    "/project/query/edit/",
+    "/spaces/query/edit/"]
+# The same pages for a logged-out visitor of a public install (the
+# builtin queries of users are PHP's 404s, left to PHP).
+SEARCH_TAIL_5_VISITOR_PAGES = [
+    "/applications/query/advanced/",
+    "/conduit/query/advanced/",
+    "/daemon/bulk/query/advanced/",
+    "/harbormaster/build/query/advanced/",
+    "/harbormaster/plan/query/advanced/",
+    "/harbormaster/query/advanced/",
+    "/herald/query/advanced/",
+    "/feed/query/advanced/",
+    "/spaces/query/advanced/",
+    "/applications/query/advanced/?query=launcher",
+    "/conduit/query/advanced/?query=modern",
+    "/conduit/query/advanced/?query=all",
+    "/harbormaster/build/query/advanced/?query=waiting",
+    "/harbormaster/plan/query/advanced/?query=active",
+    "/harbormaster/query/advanced/?query=all",
+    "/herald/query/advanced/?query=active",
+    "/spaces/query/advanced/?query=active",
+    "/applications/query/edit/",
+    "/conduit/query/edit/",
+    "/daemon/bulk/query/edit/",
+    "/dashboard/panel/query/advanced/",
+    "/dashboard/panel/query/edit/",
+    "/dashboard/query/advanced/",
+    "/dashboard/query/edit/",
+    "/differential/query/edit/",
+    "/diffusion/commit/query/edit/",
+    "/diffusion/query/edit/",
+    "/feed/query/edit/",
+    "/file/query/edit/",
+    "/flag/query/edit/",
+    "/herald/query/edit/",
+    "/herald/webhook/",
+    "/herald/webhook/query/active/",
+    "/herald/webhook/query/all/",
+    "/portal/query/advanced/",
+    "/portal/query/edit/",
+    "/project/query/advanced/",
+    "/project/query/edit/",
+    "/spaces/query/edit/"]
 # Pages whose remarkup PHP renders and caches on its first visit, as
 # production holds it after any visit (`PhabricatorMarkupOneOff`: Rust
 # reads PHP's cache and goes to PHP without it): PHP draws them once
@@ -2623,6 +2720,10 @@ VIEWER_PAGES = {
     # logged-out visitor.
     "search-tail-4": SEARCH_TAIL_4_PAGES,
     "search-tail-4-anonymous": SEARCH_TAIL_4_VISITOR_PAGES,
+    # The pages of `wip/search-tail-5`, as alice and admin, and for a
+    # logged-out visitor.
+    "search-tail-5": SEARCH_TAIL_5_PAGES,
+    "search-tail-5-anonymous": SEARCH_TAIL_5_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -2806,6 +2907,7 @@ def listed_pages(args):
                                                       ["dashboards-tail-2-anonymous"],
                                                       ["search-tail-3-anonymous"],
                                                       ["search-tail-4-anonymous"],
+                                                      ["search-tail-5-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
