@@ -2307,6 +2307,38 @@ Evidence: page-compare's `search-tail-4` (policy dialogs, the user's custom poli
 
 Checks (branch release build; `rust-port` 285c59e4ec unchanged): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840, as at the tag), web-writes 2925 / 125 / 0 (3050; the 13 new scenarios all same, 5 scenarios of older corpora now Rust's), verdicts == scenarios. Page-compare on a fresh private copy, seeds in the tag run's order: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, search-tail-2 10 / 3 / 0 and search-tail-3 16 / 0 / 0 (alice and admin), search-tail-4 29 / 3 / 0 as alice and as admin (the 3: the custom policy dialog of a user as a page, a 500 in both, and the Saved Queries pages of the Conduit log and webhooks, PHP's); on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, logged-out-6-anonymous 346 / 9 / 0, logged-out-8-anonymous 34 / 4 / 0, search-tail-3-anonymous 27 / 1 / 0, search-tail-4-anonymous 11 / 0 / 0; every DIFFERENT is D9115's. Every `web-writes-public` corpus on the public copy without DIFFERENT (358 / 15 / 0 in all; search-tail-4-anonymous 5 / 0 / 0). Workspace tests with MySQL 2305 passed / 0 failed (2299 at the tag), nginx routing 524 ok / 0 non-ok, fmt and clippy clean.
 
+## People and settings, fourth pass (`wip/people-tail-4`)
+
+From `rust-port` df52d02950 (`fabrique-20261228.2`). Authentication (MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect`/`getcertificate`, adding and verifying addresses) and its settings panels stay PHP's by rule; nothing here writes.
+
+Census: `fallback-sweep.py --people` as alice, admin, emilio and valentin on a fresh copy of `cebu-20261216.sql` (9,152 requests, 2,462 URLs), and as visitors of a public install (`seed-public-install.sh`, anonymous and nobody, 4,422 requests).
+
+| Reason (requests left to PHP, users) | before | after |
+|---|---|---|
+| nginx sends it to PHP: AnyOwner and NoOwner datasources | 96 | 0 |
+| nginx sends it to PHP: browse dialogs of UserFunction, Owner, Viewer, AnyOwner, NoOwner | 40 | 0 |
+| nginx sends it to PHP: settings panel keys nginx didn't route (vcspassword, search, password, notifications, external, conpherence, an unknown key; page and workflow) | 56 | 0 (now `this settings panel` 16, `a settings edit page outside the menu` 12) |
+| nginx sends it to PHP: `/settings/query/...`, `/settings/builtin/global/...`, `/people/invite/` and the rest | 28 | 0 (administrators' `global default settings` 3, `a saved search query` 1, `the invites of an install` 1) |
+| a workflow request (settings panels) | 60 | 0 |
+| people search posts which aren't form posts, `createdStart`, the relevance order, the logs' advanced search | 13 | 13 |
+| total (URLs) | 293 (164) | 46 (37) |
+
+Visitors: 108 → 0 (AnyOwner and NoOwner 48, browse dialogs 20, panels 28, settings list 10, invites 2: the login page or the "Login Required" dialog, as PHP).
+
+Ported:
+
+1. **AnyOwner and NoOwner datasources** (`/typeahead/class/PhabricatorPeople{Any,No}OwnerDatasource/`, `datasource.rs`): the fixed `anyone()` and `none()` tokens, filtered against the query's tokens as PHP's function datasources are, for visitors too.
+2. **Browse dialogs of the people datasources with functions** (`datasource/browse.rs`): users and functions, owners, `viewer()`, `anyone()`, `none()`: their titles and placeholders, the "Reference: Advanced Functions" footer of datasources with functions, the functions' attributes ("Function", their descriptions, `members()`'s "Select project members."), selections; a selection outside the page of results gets PHP's 404. More than a page of results: the first hundred and PHP's "More Results" link (`replaceQueryParam()` of `offset`, `format`, `q`, `raw` on a URI without a query string; queries `PhutilURI` would encode go to PHP).
+3. **Settings workflow clicks** (`settings/mod.rs`, `settings/phabricator.rs`): a click on a panel of the menu (`__wflow__`, `__ajax__`, `__metablock__`, `__csrf__` and nothing else) gets the edit engine's dialog for edit engine panels (`WIDTH_FULL`, the panel's name, its form with the hidden `editEngine`, "Save Changes") and the page itself for list panels (email, email preferences, MFA, SSH keys, activity, API tokens, sessions, temporary tokens) with the request's metadata block. Other parameters (`__form__`, anything which could be a write), managed users' panels and the modern style stay PHP's.
+4. **Unknown panel keys**: PHP's `selectFilter()` falls back to the first panel, an edit engine whose `pageKey` isn't a page: its 404 for unknown keys and the panels Mozilla removed (notifications, conpherence, vcspassword); `search` (an edit engine page outside the menu) stays PHP's.
+5. **The settings list's queries** (`/settings/query/<key>/`): users' redirect to their own settings; administrators' `all` as `/settings/`, other queries and posts PHP's.
+6. **Global default settings** (`/settings/builtin/global/[page/<key>/]`): users get PHP's policy exception ("Unknown Object (VOID)", only administrators edit builtins); other builtins 404; administrators' form PHP's.
+7. **Invites** (`/people/invite/[query/<key>/]`): PHP's 403 for users who aren't administrators (pages and posts); administrators' list PHP's.
+
+What stays PHP's: authentication panels (password, external accounts) and their workflow clicks, the `search` page, administrators' global defaults, settings searches and invites, people search posts which aren't form posts, `createdStart`, the relevance order, the logs' advanced search, browse pages past the first and typed functions, visitors' 404 of a `viewer()` selection.
+
+Evidence: `parity/web-writes/people-tail-4-alice.json` (new, 93 scenarios: 87 same, 6 left to PHP) and `parity/web-writes-public/people-tail-4-anonymous.json` (new, 59: 58 same, 1 left to PHP); page-compare's `people-tail-4` (alice) and `people-tail-4-anonymous` (visitors) lists, every page the same; tests `typeahead.rs` (`typeahead`, `browse`, `browse_more_results`), `styles.rs` `settings_workflows_unknown_panels_and_global_defaults_render_in_the_phabricator_style`, `settings.rs` `bots_settings_and_unknown_panels`, `anonymous.rs` (users-only dialogs, visitors' Login Required), each confirmed failing without the change.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

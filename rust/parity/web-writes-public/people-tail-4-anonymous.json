@@ -785,7 +785,7 @@
   "csrf_page": "/p/alice/"
  },
  {
-  "name": "people tail 4 (visitor): selecting viewer() in the Viewer dialog (not a result for visitors: PHP's 404)",
+  "name": "people tail 4 (visitor): selecting viewer() in the Viewer dialog (PHP's 404, left to PHP)",
   "path": "/typeahead/browse/PhabricatorViewerDatasource/",
   "fields": {
    "__wflow__": "true",
