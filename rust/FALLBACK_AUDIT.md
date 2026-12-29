@@ -2378,6 +2378,48 @@ What stays PHP's: authentication panels (password, external accounts) and their 
 
 Evidence: `parity/web-writes/people-tail-4-alice.json` (new, 93 scenarios: 87 same, 6 left to PHP) and `parity/web-writes-public/people-tail-4-anonymous.json` (new, 59: 58 same, 1 left to PHP); page-compare's `people-tail-4` (alice) and `people-tail-4-anonymous` (visitors) lists, every page the same; tests `typeahead.rs` (`typeahead`, `browse`, `browse_more_results`), `styles.rs` `settings_workflows_unknown_panels_and_global_defaults_render_in_the_phabricator_style`, `settings.rs` `bots_settings_and_unknown_panels`, `anonymous.rs` (users-only dialogs, visitors' Login Required), each confirmed failing without the change.
 
+## Harbormaster's tail 5: standalone log fragments, steps without an ID, plan creation's exception, PHP's capability keys (`wip/harbormaster-tail-5`)
+
+From `rust-port` 1a0c5f19ae (`fabrique-20261229.1`), on fresh copies of the dump (`cebu-20261216.sql`), release builds (the tag's binary, then the branch's), the same steps in the same order before and after: a private copy, `fallback-sweep.py --harbormaster --viewers alice,admin,emilio` (pages, the bots' reads in JSON and form encoding, their writes on 40 diffs, everything again); a public copy after `seed-public-install.sh`, `--harbormaster --viewers alice,anonymous`.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--harbormaster`, users (private copy) | 51 of 7,959 | 5 of 7,942 |
+| `--harbormaster`, visitor (public copy) | 16 of 899 | 0 of 900 |
+| `--harbormaster`, alice on the public copy | 852 of 2,557 | 854 of 2,564 (852 + 2: the favicon and the race, below) |
+
+| Reason, `--harbormaster` | before | after |
+|---|---|---|
+| a page without its Phabricator style (log fragments asked as pages: `/harbormaster/log/render/1/`, `$2-4`) | 16 (+8 on the public copy) | 0 |
+| logged out (visitors' log fragments) | 8 | 0 |
+| (not routed) steps without an ID (`/harbormaster/step/{add,edit,delete}/`) | 18 (+12) | 0 |
+| (not routed) an edit action (`/harbormaster/plan/edit/form/default/`) | 6 (+4) | 0 |
+| viewers who can't create build plans (`/harbormaster/plan/edit/`) | 4 (+2) | 0 |
+| internal error: `queryautotargets` racing another for the new autoplan (MySQL's duplicate key; PHP fails the same way, then finds the plan) | 7 (+1) | 5 (+2) |
+| a favicon PHP composes (alice on the public copy, after the bots' writes gave her notifications: the favicon with the unread dot, which PHP composes with GD once and caches; checked: once PHP has drawn one page for her, Rust serves `/B1`) | 833 | 852 |
+
+The last pass's figure (93 of 7,900, `wip/harbormaster-tail-4`) counted 85 requests as not routed, among them plan edit pages the sweep then misread; at the tag the same steps give 51.
+
+Ported:
+
+1. **Standalone log fragments** (`harbormaster/log_render.rs`): `/harbormaster/log/render/<id>/[$<lines>]` asked as a page is PHP's "Standalone Log Fragment" (the fragment's table, its metadata first, in a blue box under the crumbs Harbormaster > Build Log N > Fragment), for users and logged-out visitors of public installs (`PublicPostViewer`; the visitors' Ajax posts of the log view's script too). PHP's 404 is shown to visitors.
+2. **The plan's policy exception** of a log's build (`plan::hidden_plans_check`, as on the log page): in the page and in the Ajax answer, which before this branch rendered the lines to a user who sees the build but not its plan (PHP raises: `HarbormasterBuildLogQuery` loads the targets, builds and plans with its raising). Visitors: the login page, PHP's.
+3. **Steps without an ID** (`step_forms::without_id`, routed): PHP's 404 for users, whatever the method; the login page for visitors (the controllers aren't public).
+4. **The creation form of plans** (`forms::create_page`): viewers without "Can Create Build Plans" get the edit engine's policy exception ("Unknown Object (????)", the capability's policy explained); `form/default/` (routed) is the builtin form, posting to itself; other form keys stay PHP's (the engine isn't configurable: PHP's 404).
+5. **PHP's capability keys**: `harbormaster.plans` (Rust read `harbormaster.plan.create`) and the misspelled `harbomaster.plan.default.view` (Rust read `harbormaster.plan.default.view`), in the web form, `harbormaster.buildplan.edit`, the autoplan of `queryautotargets` and `shouldAllowPublicPolicySetting()`: configured policies were ignored.
+6. **The logged-out chrome's login link** (`viewer.rs`, `phui/page.rs`): paths with `$` are escaped (`%24`) as PHP escapes them; they went to PHP ("a login link Rust can't encode"), which kept visitors' log line ranges PHP's.
+
+What stays PHP's, and why:
+
+- **HTTP steps in the worker** (a request can't be taken back), `willStartBuild()` of "Abort Older Builds", "Wait for Previous Builds" of commits (as in tail 4).
+- Census artefacts: the composed favicon (PHP's GD image, once per install and unread state), `queryautotargets` losing the race for the new autoplan (once per install).
+- Visitors' fragments of logs whose plan they can't see (PHP's login page), invalid CSRF tokens on fragment posts (PHP checks none: PHP answers), forms of plans other than `default`.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope.
+
+Evidence: page-compare's `harbormaster-tail-5` (15 pages after `seed-harbormaster-tail-4.py` and `seed-harbormaster-tail-5.py`, whose logs' IDs it reads from the copy: the dump's logs, a log of "Admin Build" (administrators only) and of "Open Build", their line ranges and log pages, the steps without an ID, the creation form and `form/default/`) as alice and admin, `harbormaster-tail-5-anonymous` for visitors of a public copy; `parity/web-writes/harbormaster-tail-5.json` (6), `-alice.json` (6) and `parity/web-writes-public/harbormaster-tail-5-anonymous.json` (7). Tests: `styles.rs` (`log_fragments_render_in_the_phabricator_style`, `plan_creation_follows_the_application_settings`, `logged_out_visitors_get_the_login_page`), `apps/harbormaster/tests/plan_edit.rs` (`reads_the_application_settings_under_phps_keys`), `autotargets.rs` (`new_autoplans_take_the_default_view_policy`), `phab-policy` (`build_plans_default_view_allows_public`); each fails without its fix.
+
+CHECKS_PLACEHOLDER
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

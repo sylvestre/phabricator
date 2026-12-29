@@ -9888,3 +9888,35 @@ Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`).
   exception names them ("Unknown Object (VOID)" only without them); posts with a body Rust
   doesn't read (multipart) are no longer taken for bare workflow clicks and go to PHP. A
   visitor's `viewer()` selection: Rust answers the 404, PHP draws a visitor's Ajax error page.
+
+## 2026-12-29 (Harbormaster, fifth pass)
+
+Branch `wip/harbormaster-tail-5`, from `rust-port` 1a0c5f19ae (`fabrique-20261229.1`);
+rust/FALLBACK_AUDIT.md has the tables ("Harbormaster's tail 5").
+
+- **Ported**: log fragments asked as pages (`/harbormaster/log/render/<id>/[$<lines>]`, PHP's
+  "Standalone Log Fragment" in the Phabricator style), for users and logged-out visitors, with
+  the visitors' Ajax posts of the log view; the plan's policy exception for logs of builds whose
+  plan the viewer can't see, in the page and in the Ajax answer (a fix: the Ajax answer showed
+  the lines); `/harbormaster/step/{add,edit,delete}/` without an ID (PHP's 404, the login page
+  for visitors); PHP's policy exception on the plan creation form for viewers without "Can
+  Create Build Plans", and the builtin form `/harbormaster/plan/edit/form/default/`; the
+  application settings read under PHP's keys (`harbormaster.plans`, and the misspelled
+  `harbomaster.plan.default.view`: configured policies were ignored, a configured create policy
+  stricter than administrators let administrators create plans PHP refused); visitors' login
+  links of paths with `$` (log line ranges), which went to PHP.
+- **Census** (fresh copies, same steps): `--harbormaster` users 51 → 5 of 7,942 (the five:
+  `queryautotargets` racing another for the new autoplan, MySQL's duplicate key, once per
+  install); a visitor 16 → 0 of 900; alice on the public copy 852 → 854 of 2,564, all but the
+  race "a favicon PHP composes" (the unread dot's favicon PHP composes with GD once per install,
+  after which Rust serves the pages: checked).
+- **Left to PHP**: HTTP build steps (a request can't be taken back), `willStartBuild()` of
+  "Abort Older Builds", "Wait for Previous Builds" of commits; the composed favicon; visitors'
+  fragments of logs of plans they can't see (PHP's login page); plan forms other than `default`;
+  MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/web-writes/harbormaster-tail-5.json` (6) and `-alice.json` (6),
+  `parity/web-writes-public/harbormaster-tail-5-anonymous.json` (7), page-compare's
+  `harbormaster-tail-5` and `harbormaster-tail-5-anonymous` (15 pages, after
+  `seed-harbormaster-tail-4.py` and the new `seed-harbormaster-tail-5.py`; the seeded logs' IDs
+  are read from the copy), nginx routes and checks for the steps without an ID and `form/default/`.
+- **Checks**: CHECKS_PLACEHOLDER
