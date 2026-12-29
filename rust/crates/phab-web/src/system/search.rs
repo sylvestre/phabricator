@@ -9,8 +9,8 @@
 //! above, or saves the query of the scope the viewer picked (a
 //! `search_savedquery` row of `PhabricatorSearchApplicationSearchEngine`)
 //! and redirects to its results, which PHP shows. Queries which might be
-//! jumps Rust doesn't make (other monograms, `p`, `r`, `s` and `u` with an
-//! argument, object names, URIs of the install) go to PHP before anything
+//! jumps Rust doesn't make (other monograms, `s` with an argument, object
+//! names, URIs of the install) go to PHP before anything
 //! is written, as do posts which aren't the header's (without
 //! `search:primary`, with `jump=no`) and invalid CSRF tokens (PHP saves
 //! the query without checking one).
@@ -295,10 +295,71 @@ async fn project_jump<S: WebState>(
     Ok(search)
 }
 
+/// The jump of `DiffusionDatasourceEngineExtension` for `r <text>`: the
+/// one repository whose Ferret index matches the text (`getURI()`), or
+/// the repository search when none or several do, or when the viewer
+/// can't use Diffusion (`PhabricatorRepositoryQuery` then finds nothing).
+/// Texts PHP's compiler rejects (an exception page) are PHP's.
+async fn repository_jump<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    raw: &str,
+) -> Result<String, PageError> {
+    use phab_conduit::Method as _;
+
+    let search = format!(
+        "/diffusion/?order=relevance&query={}#R",
+        crate::diffusion::uri::escape(raw)
+    );
+    if !viewer
+        .can_see_applications(state, &["PhabricatorDiffusionApplication"])
+        .await?[0]
+    {
+        return Ok(search);
+    }
+    let context = crate::web_edit::context(state);
+    let mut params = Map::new();
+    params.insert("constraints".to_owned(), json!({"query": raw}));
+    params.insert("limit".to_owned(), json!(2));
+    let request = crate::web_edit::request(state, &context, viewer, params);
+    let unsupported = || PageError::Fallback("repository searches Rust doesn't run");
+    let found = phab_app_diffusion::repository_search::RepositorySearch
+        .execute(&request)
+        .await
+        .map_err(|_| unsupported())?;
+    let data = found
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(unsupported)?;
+    if let [repository] = data.as_slice() {
+        let fields = repository.get("fields").ok_or_else(unsupported)?;
+        let text = |key: &str| {
+            fields
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
+        // `PhabricatorRepository::getURI()`.
+        if let Some(short_name) = text("shortName") {
+            return Ok(format!("/source/{short_name}/"));
+        }
+        if let Some(callsign) = text("callsign") {
+            return Ok(format!("/diffusion/{callsign}/"));
+        }
+        let id = repository
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(unsupported)?;
+        return Ok(format!("/diffusion/{id}/"));
+    }
+    Ok(search)
+}
+
 /// The jumps of `PhabricatorPeopleDatasourceEngineExtension` (`u`, `u
-/// <name>`) and `ProjectDatasourceEngineExtension` (`p`, which PHP sends
-/// to Diffusion, `p <text>`), for queries without control characters; no
-/// other extension's rule matches them.
+/// <name>`), `ProjectDatasourceEngineExtension` (`p`, which PHP sends
+/// to Diffusion, `p <text>`) and `DiffusionDatasourceEngineExtension`
+/// (`r <text>`), for queries without control characters; no other
+/// extension's rule matches them.
 async fn extension_jump<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -317,6 +378,9 @@ async fn extension_jump<S: WebState>(
     }
     if let Some(raw) = after_prefix(query, b'p') {
         return Ok(Some(project_jump(state, viewer, raw).await?));
+    }
+    if let Some(raw) = after_prefix(query, b'r') {
+        return Ok(Some(repository_jump(state, viewer, raw).await?));
     }
     Ok(None)
 }

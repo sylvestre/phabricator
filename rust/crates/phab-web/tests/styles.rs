@@ -15747,6 +15747,63 @@ async fn commit_hashes_jump_to_the_one_commit_they_name() {
     test_db.drop_databases().await;
 }
 
+/// `r <text>` (`wip/search-tail-5`): the jump to the one repository the
+/// viewer sees whose Ferret index matches the text (`getURI()`), the
+/// repository search otherwise; `r` and two spaces is an empty text, which
+/// every repository matches.
+#[tokio::test]
+async fn repository_searches_jump_to_the_one_repository_they_find() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_repositories(&test_db).await;
+    let location = |response: &Response| {
+        assert_eq!(
+            response.status(),
+            StatusCode::FOUND,
+            "{:?}",
+            response.headers().get(FALLBACK_HEADER)
+        );
+        response.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let response = get(&test_db, "/search/?query=r%20zzzz", Some(ALICE)).await;
+    assert!(
+        location(&response).ends_with("/diffusion/?order=relevance&query=zzzz#R"),
+        "{response:?}"
+    );
+    // Two repositories match: the search.
+    let response = get(&test_db, "/search/?query=R%20%20", Some(ALICE)).await;
+    assert!(
+        location(&response).ends_with("/diffusion/?order=relevance&query=%20#R"),
+        "{response:?}"
+    );
+    // One the viewer sees: its page, by short name, callsign or ID.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'no-one' WHERE id = 1",
+        )
+        .await;
+    let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
+    assert!(location(&response).ends_with("/source/empty/"), "{response:?}");
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET repositorySlug = NULL, callsign = 'EMP' \
+             WHERE id = 2",
+        )
+        .await;
+    let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
+    assert!(location(&response).ends_with("/diffusion/EMP/"), "{response:?}");
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET callsign = NULL WHERE id = 2")
+        .await;
+    let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
+    assert!(location(&response).ends_with("/diffusion/2/"), "{response:?}");
+    test_db.drop_databases().await;
+}
+
 /// The repositories' and identities' advanced search
 /// (`wip/diffusion-tail-4`): the form
 /// alone, saving the empty query PHP builds from the request (its key is
