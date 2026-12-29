@@ -1470,6 +1470,8 @@ pub(crate) fn render_saved<S: WebState>(
     }
     if let Some(menu) = controller_menu {
         application_menu.extend(menu);
+    } else if let Some(menu) = controller_menu_of(engine, frame) {
+        application_menu.extend(menu);
     } else {
         application_menu.extend(engine.frame_navigation(frame, None));
         application_menu.extend(saved.navigation.iter().cloned());
@@ -1670,6 +1672,14 @@ pub(crate) async fn manage_page<S: WebState>(
     manage(state, viewer, headers, engine, crumb_actions).await
 }
 
+/// The application menu of controllers which build another engine's
+/// (`buildApplicationMenu()`): `HeraldWebhookController`'s is Herald's,
+/// the rules' engine and its utilities.
+fn controller_menu_of(engine: &Engine<'_>, frame: &Frame) -> Option<Vec<ListItem>> {
+    (engine.class == "HeraldWebhookSearchEngine")
+        .then(|| crate::herald::RULE_SEARCH_ENGINE.frame_navigation(frame, None))
+}
+
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
 /// page, with the viewer's personal queries and the global ones
 /// (`loadAllNamedQueries()`), the default query's pin green
@@ -1804,8 +1814,12 @@ pub(crate) async fn manage_with<S: WebState>(
             application_menu.push(ListItem::link(action.name.clone(), action.href.clone()));
         }
     }
-    application_menu.extend(engine.frame_navigation(&frame, None));
-    application_menu.extend(navigation);
+    if let Some(menu) = controller_menu_of(engine, &frame) {
+        application_menu.extend(menu);
+    } else {
+        application_menu.extend(engine.frame_navigation(&frame, None));
+        application_menu.extend(navigation);
+    }
     let application = engine.application;
     let crumbs = manage_crumbs(engine, management_uri);
     let page = Page {

@@ -53,7 +53,7 @@ pub(super) const HERALD: Application = Application {
 
 /// `HeraldRuleSearchEngine`, with the utilities and webhooks Herald lists
 /// after its queries.
-pub(super) const ENGINE: Engine = Engine {
+pub(crate) const ENGINE: Engine = Engine {
     class: "HeraldRuleSearchEngine",
     base: "/herald/",
     application_uri: "/herald/",

@@ -17,6 +17,7 @@ mod rule_edit;
 pub(crate) mod rule_form;
 pub(crate) mod rule_page;
 mod search;
+pub(crate) use search::ENGINE as RULE_SEARCH_ENGINE;
 mod test_console;
 mod transcript;
 mod webhook_edit;
@@ -68,6 +69,9 @@ const REVISIONS: &str = "differential";
 /// `PhabricatorProjectHeraldAdapter`'s content type.
 const PROJECTS: &str = "PhabricatorProjectHeraldAdapter";
 
+/// `HeraldRuleAdapter`'s content type.
+const RULES: &str = "HeraldRuleAdapter";
+
 /// The ID of a rule monogram (`/H(?P<id>[1-9]\d*)`).
 pub(crate) fn parse_rule_monogram(monogram: &str) -> Option<i64> {
     monogram
@@ -116,6 +120,10 @@ enum Kind {
     Bool,
     /// `revision.status`: a PHID field whose values are status keys.
     Status,
+    /// `adapter` (`HeraldRuleAdapterField`): content types, named.
+    Adapter,
+    /// `rule-type` (`HeraldRuleTypeField`): rule types, named.
+    RuleType,
     /// `contentsource`: a select of the content sources.
     ContentSource,
     /// `always`.
@@ -185,11 +193,137 @@ const REVISION_FIELDS: &[(&str, &str, Kind)] = &[
     ("comment.content", "Comment content", Kind::TextList),
 ];
 
+/// The fields of the other adapters (commits, diffs, projects, outbound
+/// mail, calendar events, Herald rules) the rule pages and editor render:
+/// each field class has one key, whatever adapter offers it. Spaces and
+/// project subtypes (their handles and the install's subtype map) aren't
+/// listed: rules using them go to PHP.
+const OTHER_FIELDS: &[(&str, &str, Kind)] = &[
+    ("diffusion.commit.auditors", "Auditors", Kind::PhidList),
+    ("diffusion.commit.author", "Author", Kind::Phid),
+    (
+        "diffusion.commit.author.projects",
+        "Author's projects",
+        Kind::PhidList,
+    ),
+    ("diffusion.commit.branches", "Branches", Kind::TextList),
+    ("diffusion.commit.message", "Commit message", Kind::Text),
+    ("diffusion.commit.committer", "Committer", Kind::Phid),
+    (
+        "diffusion.commit.committer.projects",
+        "Committer's projects",
+        Kind::PhidList,
+    ),
+    ("diffusion.commit.merge", "Is merge commit", Kind::Bool),
+    ("diffusion.commit.repository", "Repository", Kind::Phid),
+    (
+        "diffusion.commit.repository.projects",
+        "Repository projects",
+        Kind::PhidList,
+    ),
+    ("diffusion.commit.affected", "Affected files", Kind::TextList),
+    ("diffusion.commit.enormous", "Change is enormous", Kind::Bool),
+    ("diffusion.commit.diff", "Diff content", Kind::TextMap),
+    ("diffusion.commit.diff.new", "Diff content added", Kind::TextMap),
+    ("diffusion.commit.diff.old", "Diff content removed", Kind::TextMap),
+    (
+        "diffusion.commit.revision.accepted",
+        "Accepted Differential revision",
+        Kind::Bool,
+    ),
+    (
+        "diffusion.commit.revision.accepting",
+        "Accepting reviewers",
+        Kind::PhidList,
+    ),
+    (
+        "diffusion.commit.revision.reviewers",
+        "Differential reviewers",
+        Kind::PhidList,
+    ),
+    ("diffusion.commit.revision", "Differential revision", Kind::Bool),
+    (
+        "diffusion.commit.revision.subscribers",
+        "Differential subscribers",
+        Kind::PhidList,
+    ),
+    (
+        "diffusion.commit.builds.wrong",
+        "Revision has build warning",
+        Kind::Bool,
+    ),
+    (
+        "diffusion.commit.autoclose",
+        "Commit Autocloses (Deprecated)",
+        Kind::Always,
+    ),
+    ("diffusion.commit.reviewer", "Reviewer (Deprecated)", Kind::Phid),
+    ("differential.diff.author", "Author", Kind::Phid),
+    (
+        "differential.diff.author.projects",
+        "Author's projects",
+        Kind::PhidList,
+    ),
+    ("differential.diff.repository", "Repository", Kind::Phid),
+    (
+        "differential.diff.repository.projects",
+        "Repository projects",
+        Kind::PhidList,
+    ),
+    ("differential.diff.affected", "Affected files", Kind::TextList),
+    ("differential.diff.content", "Changed file content", Kind::TextMap),
+    ("differential.diff.new", "Added file content", Kind::TextMap),
+    ("differential.diff.old", "Removed file content", Kind::TextMap),
+    ("projects.exact", "Projects being edited", Kind::PhidList),
+    (
+        "herald.custom/std:project:internal:description",
+        "Description",
+        Kind::Text,
+    ),
+    ("mail.message.subject", "Subject", Kind::Text),
+    ("calendar.event.name", "Name", Kind::Text),
+    ("adapter", "Content type", Kind::Adapter),
+    ("rule-type", "Rule type", Kind::RuleType),
+];
+
 fn field(key: &str) -> Option<(&'static str, Kind)> {
     REVISION_FIELDS
         .iter()
+        .chain(OTHER_FIELDS)
         .find(|(field, _, _)| *field == key)
         .map(|(_, name, kind)| (*name, *kind))
+}
+
+/// A field's key as the tables of [`field()`] have it.
+fn field_key(key: &str) -> Option<&'static str> {
+    REVISION_FIELDS
+        .iter()
+        .chain(OTHER_FIELDS)
+        .find(|(field, _, _)| *field == key)
+        .map(|(field, _, _)| *field)
+}
+
+impl Kind {
+    /// Whether the field's tokenizer has a value map
+    /// (`getDatasourceValueMap()`): its values render as their names.
+    fn is_mapped(self) -> bool {
+        matches!(self, Self::Status | Self::Adapter | Self::RuleType)
+    }
+
+    /// The name of a value of a mapped field (`idx($value_map, $v, $v)`).
+    fn mapped_name(self, value: &str) -> Option<&'static str> {
+        match self {
+            Self::Status => status_name(value),
+            Self::Adapter => adapter_name(value),
+            Self::RuleType => rule_type_name(value),
+            _ => None,
+        }
+    }
+
+    /// A tokenizer's values (`STANDARD_PHID`, `STANDARD_PHID_LIST`...).
+    fn is_tokens(self) -> bool {
+        matches!(self, Self::Phid | Self::PhidList) || self.is_mapped()
+    }
 }
 
 /// `getHeraldFieldName()` of a field of the revision adapter.
@@ -444,18 +578,18 @@ fn condition_value_html(
                 escape(&text(value))
             }
         }
-        Kind::Phid | Kind::PhidList | Kind::Status => {
+        Kind::Phid | Kind::PhidList | Kind::Status | Kind::Adapter | Kind::RuleType => {
             if empty {
                 return Ok(String::new());
             }
             let values = as_list(value);
             if values.is_empty() {
                 "<em>None</em>".to_owned()
-            } else if kind == Kind::Status {
+            } else if kind.is_mapped() {
                 escape(
                     &values
                         .iter()
-                        .map(|value| status_name(value).unwrap_or(value).to_owned())
+                        .map(|value| kind.mapped_name(value).unwrap_or(value).to_owned())
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -504,15 +638,15 @@ fn transcript_value_html(
                 escape(&value)
             }
         }
-        Kind::Phid | Kind::PhidList | Kind::Status => {
+        Kind::Phid | Kind::PhidList | Kind::Status | Kind::Adapter | Kind::RuleType => {
             let values = as_list(value);
             if values.is_empty() {
                 "<em>None</em>".to_owned()
-            } else if kind == Kind::Status {
+            } else if kind.is_mapped() {
                 escape(
                     &values
                         .iter()
-                        .map(|value| status_name(value).unwrap_or(value).to_owned())
+                        .map(|value| kind.mapped_name(value).unwrap_or(value).to_owned())
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -558,6 +692,12 @@ enum Description {
     Targets(&'static str),
     /// A flag color: "Mark with Red flag."
     Flag(&'static str, &'static str),
+    /// A sentence ending with the text target, as `pht()` prints a
+    /// string: "Block diff with message: ...".
+    Text(&'static str),
+    /// A sentence ending with the summary of the remarkup target
+    /// (`PhabricatorMarkupEngine::summarize()`): "Add comment: ...".
+    Summary(&'static str),
 }
 
 /// What an action's effects say (`getActionEffectMap()` and
@@ -696,7 +836,62 @@ const ACTIONS: &[(&str, &str, Description, Effects)] = &[
         Description::Targets("Call webhooks"),
         Effects::Webhooks,
     ),
+    // The other adapters' actions, whose effects transcripts don't render.
+    (
+        "diffusion.auditors.add",
+        "Add auditors",
+        Description::Targets("Add auditors"),
+        Effects::Other,
+    ),
+    (
+        "diffusion.auditors.self.add",
+        "Add me as an auditor",
+        Description::Fixed("Add rule author as auditor."),
+        Effects::Other,
+    ),
+    (
+        "comment",
+        "Add comment",
+        Description::Summary("Add comment"),
+        Effects::Other,
+    ),
+    (
+        "routing.self.email",
+        "Deliver as email",
+        Description::Fixed("Deliver as email."),
+        Effects::Other,
+    ),
+    (
+        "routing.self.notification",
+        "Deliver as notification",
+        Description::Fixed("Deliver as notification."),
+        Effects::Other,
+    ),
+    (
+        "differential.block",
+        "Block diff with message",
+        Description::Text("Block diff with message"),
+        Effects::Other,
+    ),
 ];
+
+/// The text a `Text` or `Summary` description ends with: the target as
+/// `pht('%s')` prints a string (a summary of it for remarkup), or `None`
+/// for targets which aren't strings.
+fn description_text(description: Description, target: &Php) -> Option<String> {
+    let Php::Str(bytes) = target else {
+        return None;
+    };
+    let value = std::str::from_utf8(bytes).ok()?;
+    match description {
+        Description::Text(prefix) => Some(format!("{prefix}: {value}")),
+        Description::Summary(prefix) => Some(format!(
+            "{prefix}: {}",
+            crate::feed_builder::summarize(value)
+        )),
+        _ => None,
+    }
+}
 
 fn action(key: &str) -> Option<(&'static str, Description, Effects)> {
     ACTIONS
@@ -758,6 +953,10 @@ fn action_description_html(
         Description::Flag(prefix, suffix) => {
             format!("{prefix} {} {suffix}", flag_color(target))
         }
+        Description::Text(_) | Description::Summary(_) => escape(
+            &description_text(description, target)
+                .ok_or(PageError::Fallback("unusual Herald action targets"))?,
+        ),
     })
 }
 

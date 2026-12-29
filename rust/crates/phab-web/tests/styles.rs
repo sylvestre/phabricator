@@ -4539,6 +4539,96 @@ async fn herald_rules_render_in_both_styles() {
     test_db.drop_databases().await;
 }
 
+/// `wip/herald-tail-4`: the pages and edit forms of rules of the other
+/// adapters (commits, Herald rules, outbound mail): their fields, the
+/// value maps' names, the actions' targets; personal rules of others stay
+/// hidden as before.
+#[tokio::test]
+async fn herald_rules_of_other_adapters_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, \
+               phid, isDisabled, triggerObjectPHID) VALUES \
+             (6, 'Commits', '{BOB_PHID}', 'commit', 0, 38, 1, 1, 'first', 'global', \
+               'PHID-HRUL-six', 0, NULL), \
+             (7, 'Rules', '{BOB_PHID}', 'HeraldRuleAdapter', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-seven', 1, NULL), \
+             (8, 'My mail', '{BOB_PHID}', 'PhabricatorMailOutboundMailHeraldAdapter', 1, 38, 1, \
+               1, 'every', 'personal', 'PHID-HRUL-eight', 0, NULL); \
+             INSERT INTO `{{ns}}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES \
+             (1, 6, 'diffusion.commit.message', 'contains', '\"secret<b>\"'), \
+             (2, 6, 'diffusion.commit.enormous', 'true', 'null'), \
+             (3, 7, 'adapter', 'isany', '[\"commit\",\"differential\"]'), \
+             (4, 7, 'rule-type', '!isany', '[\"personal\"]'), \
+             (5, 8, 'mail.message.subject', 'contains', '\"[Request]\"'); \
+             INSERT INTO `{{ns}}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (1, 6, 'diffusion.auditors.add', '[\"{ALICE_PHID}\"]'), \
+             (2, 6, 'comment', '\"Please **audit**.\"'), \
+             (3, 7, 'nothing', 'null'), \
+             (4, 8, 'routing.self.email', 'null')"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/H6",
+        &[
+            "Commit message contains secret&lt;b&gt;</div>",
+            "Change is enormous is true",
+            r#"Add auditors: <span class=""><a href="/p/alice/" class="phui-handle phui-link-person" data-sigil="hovercard""#,
+            "Add comment: Please **audit**.",
+            "Take these actions the first time this rule matches:",
+            "When any of these conditions are met:",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/H7",
+        &[
+            "Content type is any of Commits, Differential Revisions</div>",
+            "Rule type is not any of Personal</div>",
+        ],
+    )
+    .await;
+    // Bob's personal rule: anyone sees it (`getMostOpenPolicy()`).
+    assert_page_contains(
+        &test_db,
+        "/H8",
+        &["Subject contains [Request]</div>", "Deliver as email."],
+    )
+    .await;
+    // The edit forms, for administrators: the tokens of the value maps.
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 60).await;
+    assert_page_contains(
+        &test_db,
+        "/herald/edit/7/",
+        &[
+            "Edit Herald Rule: Rules</title>",
+            r#"&quot;conditions&quot;:{&quot;0&quot;:[&quot;adapter&quot;,&quot;isany&quot;,{&quot;commit&quot;:[null,null,&quot;commit&quot;,null,&quot;Commits&quot;],&quot;differential&quot;:[null,null,&quot;differential&quot;,null,&quot;Differential Revisions&quot;]}]"#,
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/edit/6/",
+        &[
+            "Edit Herald Rule: Commits</title>",
+            r#"[&quot;comment&quot;,&quot;Please **audit**.&quot;]"#,
+        ],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn herald_rule_timelines_and_change_details() {
     let Some(test_db) = setup().await else {
@@ -6097,6 +6187,106 @@ async fn webhook_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// `wip/herald-tail-4`: a tagged webhook's page shows its tags (newest
+/// last, with hovercards), the creation form is the Phabricator style's
+/// for viewers who may create webhooks, and the webhooks' advanced search
+/// saves PHP's empty query.
+#[tokio::test]
+async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_webhook (id, phid, name, webhookURI, viewPolicy, \
+               editPolicy, status, hmacKey, dateCreated, dateModified) VALUES \
+             (1, 'PHID-HWBH-1', 'CI', 'https://ci.example/', 'users', 'admin', 'enabled', \
+               'abcdefghijklmnopqrstuvwxyz234567', 1, 1); \
+             INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (1, 'Frontend', 'PHID-PROJ-front', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{}', 'default', 'frontend'), \
+             (2, 'Backend', 'PHID-PROJ-back', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'tag', 'red', 'k', 0, 0, 0, 'b', 0, 'k002', '{}', 'default', 'backend'); \
+             INSERT INTO `{ns}_herald`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-HWBH-1', 41, 'PHID-PROJ-front', 1, 0), \
+             ('PHID-HWBH-1', 41, 'PHID-PROJ-back', 2, 0)",
+        )
+        .await;
+    let body = ok_text(get(&test_db, "/herald/webhook/view/1/", Some(ALICE)).await).await;
+    let front = body
+        .find("aria-hidden=\"true\"></span>Frontend</span></a>")
+        .unwrap_or_else(|| panic!("{body}"));
+    let back = body
+        .find("aria-hidden=\"true\"></span>Backend</span></a>")
+        .unwrap_or_else(|| panic!("{body}"));
+    assert!(front < back, "{body}");
+    assert!(
+        body.contains(
+            "<a href=\"/tag/frontend/\" class=\"phui-tag-view phui-tag-type-shade phui-tag-blue \
+             phui-tag-shade phui-tag-icon-view \" data-sigil=\"hovercard\""
+        ),
+        "{body}"
+    );
+    // A tag the viewer can't see goes to PHP.
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET viewPolicy = 'no-one' WHERE id = 2")
+        .await;
+    let response = get(&test_db, "/herald/webhook/view/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+
+    // The creation form, for administrators.
+    let response = get(&test_db, "/herald/webhook/edit/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "viewers who can't create webhooks"
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 60).await;
+    let body = ok_text(get(&test_db, "/herald/webhook/edit/", Some(ALICE)).await).await;
+    for expected in [
+        "Create Webhook</title>",
+        "action=\"/herald/webhook/edit/\"",
+        "name=\"editEngine\" value=\"true\"",
+        "<option selected=\"selected\" value=\"enabled\">Enabled</option>",
+        r"\/policy\/edit\/type\/HWBH\/",
+        "<button type=\"submit\" name=\"__submit__\">Create Webhook</button>",
+        "aphront-form-required",
+    ] {
+        assert!(body.contains(expected), "{expected}: {body}");
+    }
+    let response = get(&test_db, "/herald/webhook/edit/?name=x", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the webhook creation form");
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_webhook"
+        )
+        .await,
+        ["1"]
+    );
+
+    // The advanced search saves PHP's empty query; the Saved Queries page.
+    let body = ok_text(get(&test_db, "/herald/webhook/query/advanced/", Some(ALICE)).await).await;
+    assert!(body.contains("Query: Advanced Search</title>"), "{body}");
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(parameters AS CHAR) FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'HeraldWebhookSearchEngine'"
+        )
+        .await,
+        ["{\"statuses\":[],\"ids\":[],\"phids\":[],\"projectPHIDs\":[],\"order\":null}"]
+    );
+    let body = ok_text(get(&test_db, "/herald/webhook/query/edit/", Some(ALICE)).await).await;
+    assert!(body.contains("Saved Queries</title>"), "{body}");
+    test_db.drop_databases().await;
+}
+
 /// The icon picker's dialog, as a page under the Files crumb.
 #[tokio::test]
 async fn icon_set_dialogs_render_in_the_phabricator_style() {
@@ -6625,17 +6815,97 @@ async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style
         ],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "a Herald rule of an adapter not ported"
+    // `wip/herald-tail-4`: Rust saves it as PHP does, a policy the adapter
+    // doesn't offer being its first.
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert!(
+        response.headers()["location"]
+            .to_str()
+            .unwrap()
+            .ends_with("/H1"),
+        "{response:?}"
     );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(CONCAT_WS(' ', contentType, ruleType, repetitionPolicy, mustMatchAll) \
+               AS CHAR) FROM `{ns}_herald`.herald_rule"
+        )
+        .await,
+        ["PhabricatorProjectHeraldAdapter global every 1"]
+    );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(transactionType AS CHAR) FROM `{ns}_herald`.herald_ruletransaction \
+             ORDER BY id"
+        )
+        .await,
+        ["core:create", "herald:edit", "herald:name"]
+    );
+    let response = post_as_alice(
+        &test_db,
+        "/herald/edit/?content_type=PhabricatorMailOutboundMailHeraldAdapter&rule_type=personal",
+        &[
+            ("save", "1"),
+            ("name", "Mail"),
+            ("repetition_policy", "first"),
+            (
+                "rule",
+                r#"{"conditions":[["mail.message.subject","contains","[Updated]"]],
+                    "actions":[["routing.self.email",null],["nothing",null]]}"#,
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(CONCAT_WS(' ', r.contentType, r.ruleType, r.repetitionPolicy, \
+               r.mustMatchAll, c.fieldName, c.fieldCondition, c.value) AS CHAR) \
+             FROM `{ns}_herald`.herald_rule r JOIN `{ns}_herald`.herald_condition c \
+               ON c.ruleID = r.id WHERE r.id = 2"
+        )
+        .await,
+        [
+            "PhabricatorMailOutboundMailHeraldAdapter personal every 0 mail.message.subject \
+             contains \"[Updated]\""
+        ]
+    );
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(CONCAT_WS(' ', action, target) AS CHAR) \
+             FROM `{ns}_herald`.herald_action \
+             WHERE ruleID = 2 ORDER BY id"
+        )
+        .await,
+        ["routing.self.email null", "nothing null"]
+    );
+    // An action which isn't the adapter's goes to PHP before any write.
+    let response = post_as_alice(
+        &test_db,
+        "/herald/edit/?content_type=PhabricatorMailOutboundMailHeraldAdapter&rule_type=global",
+        &[
+            ("save", "1"),
+            ("name", "Mail"),
+            (
+                "rule",
+                r#"{"conditions":[["always","unconditionally",null]],
+                    "actions":[["diffusion.auditors.add",{"PHID-USER-alice":"alice"}]]}"#,
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "a Herald action not ported");
     assert_eq!(
         text_rows(
             &test_db,
             "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_rule"
         )
         .await,
-        ["0"]
+        ["2"]
     );
     assert_page_contains(
         &test_db,
@@ -7933,6 +8203,68 @@ async fn empty_rule_transcript(test_db: &TestDatabase) {
     assert_eq!(response.status(), StatusCode::OK, "{response:?}");
     let page = text(response).await;
     assert!(page.contains("No data available."), "{page}");
+
+    // `wip/herald-tail-4`: the transactions a rule's save applied, titled
+    // as on the rule's page (without "Show Details"), whatever ran.
+    let applied = |phids: &[&str]| {
+        hex::encode(phab_db::phpser::serialize(&phab_db::phpser::Value::Object {
+            class: "HeraldObjectTranscript".to_owned(),
+            properties: vec![
+                (
+                    phab_db::phpser::protected("phid"),
+                    phab_db::phpser::Value::str("PHID-HRUL-one"),
+                ),
+                (
+                    phab_db::phpser::protected("type"),
+                    phab_db::phpser::Value::str("HeraldRuleAdapter"),
+                ),
+                (
+                    phab_db::phpser::protected("name"),
+                    phab_db::phpser::Value::str("H1"),
+                ),
+                (
+                    phab_db::phpser::protected("fields"),
+                    phab_db::phpser::Value::list([]),
+                ),
+                (
+                    phab_db::phpser::protected("appliedTransactionPHIDs"),
+                    phab_db::phpser::Value::list(
+                        phids.iter().map(|phid| phab_db::phpser::Value::str(phid)),
+                    ),
+                ),
+            ],
+        }))
+    };
+    let object = applied(&["PHID-XACT-HRUL-1", "PHID-XACT-HRUL-2", "PHID-XACT-HRUL-3"]);
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (8, 'PHID-HLXS-8', {NOW}, 'web1', 0.001, 'PHID-HRUL-one', 0, \
+               UNHEX('{object}'), UNHEX('{empty}'), UNHEX('{empty}'), UNHEX('{empty}'), 0); \
+             INSERT INTO `{{ns}}_herald`.herald_ruletransaction (id, phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (1, 'PHID-XACT-HRUL-1', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', \
+               NULL, 0, 'core:create', 'null', 'null', '{{}}', '{{}}', {NOW}, {NOW}), \
+             (2, 'PHID-XACT-HRUL-2', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', \
+               NULL, 0, 'herald:name', 'null', '\"Tag <b>\"', '{{}}', '{{}}', {NOW}, {NOW})"
+        ))
+        .await;
+    assert_page_contains(
+        test_db,
+        "/herald/transcript/8/xactions/",
+        &[
+            r#"bob</a> created this object.</td>"#,
+            r#"bob</a> renamed this rule from <span class="phui-timeline-value"></span> to <span class="phui-timeline-value">Tag &lt;b&gt;</span>.</td>"#,
+            r#"<tr><td>PHID-XACT-HRUL-3</td><td class="wide"></td><td></td></tr>"#,
+        ],
+    )
+    .await;
+    let page = text(get(test_db, "/herald/transcript/8/xactions/", Some(ALICE)).await).await;
+    assert!(!page.contains("/transactions/detail/"), "{page}");
 }
 
 #[tokio::test]

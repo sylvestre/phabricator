@@ -3098,57 +3098,7 @@ fn curtain(
 
     // The panels: tags, referenced files, subscribers.
     let mut panels = Vec::new();
-    let tags = if facts.projects.is_empty() {
-        "<em>None</em>".to_owned()
-    } else {
-        let mut items = String::new();
-        for project in facts.projects.iter().rev() {
-            let handle = handles.link(project)?;
-            let (icon, color) = handles
-                .projects
-                .get(project)
-                .ok_or(PageError::Fallback("projects Rust can't show"))?;
-            // `PHUITagView::getTagContent()` renders the icon first.
-            resources.require("phui-tag-view-css");
-            let icon = Icon::new(icon.clone()).render(resources);
-            let core = phutil_tag(
-                "span",
-                &Attrs::new().with("class", "phui-tag-core "),
-                Some(&format!("{icon}{}", escape(&handle.name))),
-            );
-            resources.init_behavior("phui-hovercards");
-            let tag = TagView::default().render(
-                resources,
-                "a",
-                Attrs::new()
-                    .with("href", &handle.uri)
-                    .with(
-                        "class",
-                        format!(
-                            "phui-tag-view phui-tag-type-shade phui-tag-{color} phui-tag-shade \
-                             phui-tag-icon-view"
-                        ),
-                    )
-                    .with("sigil", "hovercard")
-                    .with(
-                        "meta",
-                        json!({"hovercardSpec": {"objectPHID": project.as_str()}}),
-                    ),
-                Some(&core),
-            );
-            items.push_str(&phutil_tag(
-                "li",
-                &Attrs::new().with("class", "phabricator-handle-tag-list-item"),
-                Some(&tag),
-            ));
-        }
-        TagView::default().render(
-            resources,
-            "ul",
-            Attrs::new().with("class", "phabricator-handle-tag-list"),
-            Some(&items),
-        )
-    };
+    let tags = tag_list(resources, handles, &facts.projects)?;
     panels.push(("Tags", tags));
     let mut refs = String::new();
     for file in &facts.files.visible {
@@ -3439,6 +3389,69 @@ async fn broken_diffs<S: WebState>(
         .map(|row| Ok(Phid::new(rows::text(row, "buildablePHID")?)))
         .collect::<Result<_, DbError>>()
         .map_err(PageError::from)
+}
+
+
+/// `PhabricatorProjectsCurtainExtension`'s "Tags" panel of an object's
+/// projects (its edges, newest first, as `load_destination_phids()` reads
+/// them; the panel reverses them): a `PHUIHandleTagListView` with
+/// hovercards, or "None".
+pub(crate) fn tag_list(
+    resources: &mut Resources,
+    handles: &Handles,
+    projects: &[Phid],
+) -> Result<String, PageError> {
+    Ok(if projects.is_empty() {
+        "<em>None</em>".to_owned()
+    } else {
+        let mut items = String::new();
+        for project in projects.iter().rev() {
+            let handle = handles.link(project)?;
+            let (icon, color) = handles
+                .projects
+                .get(project)
+                .ok_or(PageError::Fallback("projects Rust can't show"))?;
+            // `PHUITagView::getTagContent()` renders the icon first.
+            resources.require("phui-tag-view-css");
+            let icon = Icon::new(icon.clone()).render(resources);
+            let core = phutil_tag(
+                "span",
+                &Attrs::new().with("class", "phui-tag-core "),
+                Some(&format!("{icon}{}", escape(&handle.name))),
+            );
+            resources.init_behavior("phui-hovercards");
+            let tag = TagView::default().render(
+                resources,
+                "a",
+                Attrs::new()
+                    .with("href", &handle.uri)
+                    .with(
+                        "class",
+                        format!(
+                            "phui-tag-view phui-tag-type-shade phui-tag-{color} phui-tag-shade \
+                             phui-tag-icon-view"
+                        ),
+                    )
+                    .with("sigil", "hovercard")
+                    .with(
+                        "meta",
+                        json!({"hovercardSpec": {"objectPHID": project.as_str()}}),
+                    ),
+                Some(&core),
+            );
+            items.push_str(&phutil_tag(
+                "li",
+                &Attrs::new().with("class", "phabricator-handle-tag-list-item"),
+                Some(&tag),
+            ));
+        }
+        TagView::default().render(
+            resources,
+            "ul",
+            Attrs::new().with("class", "phabricator-handle-tag-list"),
+            Some(&items),
+        )
+    })
 }
 
 #[cfg(test)]

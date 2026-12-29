@@ -14,8 +14,10 @@
 //! after the engine's fields), once each new policy keeps its capability
 //! for the viewer (`validatePolicyTransaction()`).
 //!
-//! Left to PHP (`421`, before writing): creating webhooks
-//! (`/herald/webhook/edit/`), edit actions, new policies Rust doesn't
+//! Creating webhooks (`/herald/webhook/edit/`): the creation form in the
+//! Phabricator style (`wip/herald-tail-4`) and its post, below.
+//!
+//! Left to PHP (`421`, before writing): edit actions, new policies Rust doesn't
 //! check or which exclude the viewer (PHP's validation error), view
 //! policy changes which scramble the secrets of attached files, posts
 //! which change the tags, or don't post the name, URI, status or tags (PHP
@@ -208,7 +210,7 @@ pub(crate) async fn edit<S: WebState>(
             &hook,
             (name, webhook_uri, status),
             posted("projectPHIDs"),
-            shown,
+            (shown, true),
         )
         .await?;
         return Ok(crate::style::unwritten(response));
@@ -291,8 +293,8 @@ const CAN_CREATE_WEBHOOKS: (&str, &str) = ("herald.webhooks", "admin");
 /// stays enabled, and the posted policies (old values null for a new
 /// object, so a missing one has no effect), each marked `core.create`
 /// (and `core.default` for a policy the form started with). Viewers who
-/// may not create webhooks (PHP's policy exception), the form (gets), its
-/// validation errors in the modern style (the Phabricator style shows the
+/// may not create webhooks (PHP's policy exception), the modern style's
+/// form (gets) and validation errors (the Phabricator style shows the
 /// form again), tags and workflow requests are left to PHP.
 #[expect(
     clippy::too_many_lines,
@@ -308,7 +310,10 @@ pub(crate) async fn create<S: WebState>(
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
-    if !request.is_post() {
+    if !request.is_post()
+        && (Style::from_headers(request.headers()) != Style::Phabricator
+            || uri.query().is_some())
+    {
         return Err(PageError::Fallback("the webhook creation form"));
     }
     if request.exists("__ajax__") || request.exists("__wflow__") {
@@ -328,6 +333,43 @@ pub(crate) async fn create<S: WebState>(
     {
         return Err(PageError::Fallback("viewers who can't create webhooks"));
     }
+    let default_view = if state.config().allow_public() {
+        phab_policy::POLICY_PUBLIC
+    } else {
+        phab_policy::POLICY_USER
+    };
+    let default_edit = viewer.user.phid.to_string();
+    let new_hook = Webhook {
+        id: 0,
+        phid: Phid::new(""),
+        name: String::new(),
+        webhook_uri: String::new(),
+        view_policy: default_view.to_owned(),
+        edit_policy: default_edit.clone(),
+        status: "enabled".to_owned(),
+        hmac_key: String::new(),
+    };
+    if !request.is_post() {
+        // The creation form (`initializeNewWebhook()`'s values): its
+        // fields marked required, no tags.
+        let shown = Shown {
+            errors: Vec::new(),
+            name: None,
+            uri: None,
+            status: None,
+            policies: [(None, false), (None, false)],
+        };
+        return render_with_errors(
+            state,
+            &viewer,
+            request.headers(),
+            &new_hook,
+            (None, None, Some("enabled".to_owned())),
+            (Vec::new(), Vec::new()),
+            (shown, false),
+        )
+        .await;
+    }
     if !request.bool("editEngine") || uri.query().is_some() {
         return Err(PageError::Fallback(
             "posts which aren't the creation form's",
@@ -340,12 +382,6 @@ pub(crate) async fn create<S: WebState>(
     if !crate::revision_edit::list(&request, "projectPHIDs").is_empty() {
         return Err(PageError::Fallback("tag or subscriber changes"));
     }
-    let default_view = if state.config().allow_public() {
-        phab_policy::POLICY_PUBLIC
-    } else {
-        phab_policy::POLICY_USER
-    };
-    let default_edit = viewer.user.phid.to_string();
     let name = request.str("name").map(str::to_owned);
     let webhook_uri = request.str("uri").map(str::to_owned);
     let status = request.str("status").map(str::to_owned);
@@ -368,16 +404,6 @@ pub(crate) async fn create<S: WebState>(
         if Style::from_headers(request.headers()) != Style::Phabricator {
             return Err(PageError::Fallback("the creation form's errors"));
         }
-        let new_hook = Webhook {
-            id: 0,
-            phid: Phid::new(""),
-            name: String::new(),
-            webhook_uri: String::new(),
-            view_policy: default_view.to_owned(),
-            edit_policy: default_edit.clone(),
-            status: "enabled".to_owned(),
-            hmac_key: String::new(),
-        };
         let posted_list = |key: &str| {
             (
                 crate::revision_edit::list(&request, key),
@@ -391,7 +417,7 @@ pub(crate) async fn create<S: WebState>(
             &new_hook,
             (name, webhook_uri, status),
             posted_list("projectPHIDs"),
-            shown,
+            (shown, true),
         )
         .await?;
         return Ok(crate::style::unwritten(response));
@@ -595,7 +621,8 @@ async fn validate<S: WebState>(
 /// The form again after the post's validation errors, in the Phabricator
 /// style: the posted values (a missing field is empty, a missing policy
 /// the webhook's), the box's errors, the fields' short messages; no field
-/// is marked required once the form is submitted.
+/// is marked required once the form is submitted (`submitted`). Not
+/// submitted, the creation form as `GET` shows it.
 #[allow(clippy::too_many_lines)]
 async fn render_with_errors<S: WebState>(
     state: &S,
@@ -604,7 +631,7 @@ async fn render_with_errors<S: WebState>(
     hook: &Webhook,
     (name, webhook_uri, status): (Option<String>, Option<String>, Option<String>),
     (tags, tags_initial): (Vec<String>, Vec<String>),
-    shown: Shown,
+    (shown, submitted): (Shown, bool),
 ) -> Result<Response, PageError> {
     use crate::phui::edit_page::{self, EditPage, with_error};
 
@@ -632,7 +659,7 @@ async fn render_with_errors<S: WebState>(
                 label: "Name".to_owned(),
                 name: "name".to_owned(),
                 value: name,
-                required: false,
+                required: !submitted,
                 caption: None,
             },
             shown.name,
@@ -642,7 +669,7 @@ async fn render_with_errors<S: WebState>(
                 label: "URI".to_owned(),
                 name: "uri".to_owned(),
                 value: webhook_uri,
-                required: false,
+                required: !submitted,
                 caption: None,
             },
             shown.uri,

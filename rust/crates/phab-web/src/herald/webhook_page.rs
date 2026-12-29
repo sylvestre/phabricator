@@ -12,7 +12,8 @@
 //!
 //! Left to PHP (`421`), on top of what the modern page leaves it (webhooks
 //! called by object rules): query strings, silent mode (its warning is
-//! remarkup), tagged webhooks, referenced files, policies other than the
+//! remarkup), tags Rust can't render (subprojects, milestones, archived
+//! and hidden projects), referenced files, policies other than the
 //! global and custom ones, request objects whose handles Rust doesn't
 //! load, rule authors the hovercards don't load, timelines with
 //! transactions other than the webhook's own and its policies, and what
@@ -251,14 +252,19 @@ fn error_code_name<'a>(error_type: &str, error_code: &'a str) -> &'a str {
 }
 
 /// `newCurtainView()` with the controller's actions and the panels of the
-/// curtain extensions: "Tags" (none: tagged webhooks go to PHP) and
-/// "Referenced Files".
-fn curtain(resources: &mut Resources, action_list_id: &str, actions: &[Action]) -> String {
+/// curtain extensions: "Tags" and "Referenced Files".
+fn curtain(
+    resources: &mut Resources,
+    action_list_id: &str,
+    actions: &[Action],
+    (tag_handles, tags): (&crate::revision_view::Handles, &[Phid]),
+) -> Result<String, PageError> {
     resources.require("phui-curtain-view-css");
     let list = crate::phui::views::action_list_with_id(resources, actions, Some(action_list_id));
+    let tag_list = crate::revision_view::tag_list(resources, tag_handles, tags)?;
     let mut panels = String::new();
     for (header, body) in [
-        ("Tags", "<em>None</em>".to_owned()),
+        ("Tags", tag_list),
         (
             "Referenced Files",
             crate::object_curtain::ref_list(resources, ""),
@@ -282,7 +288,7 @@ fn curtain(resources: &mut Resources, action_list_id: &str, actions: &[Action]) 
         .push("phui-two-column-properties".to_owned());
     curtain_box.children = Box::new(move |_| format!("{list}{panels}"));
     let rendered = curtain_box.render(resources);
-    TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
+    Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
 }
 
 /// `GET /herald/webhook/view/<id>/[request/<requestID>/]` in the
@@ -320,9 +326,7 @@ pub(super) async fn render<S: WebState>(
         None,
     )
     .await?;
-    if !tags.is_empty() {
-        return Err(PageError::Fallback("tagged webhooks"));
-    }
+    let tag_handles = crate::revision_view::load_handles(state, viewer, &tags).await?;
     crate::object_curtain::refuse_files_and_flags(state, viewer, &hook.phid).await?;
     let status = status_spec(&hook.status)?;
     let view_policy = policy_icon_name(&hook.view_policy)?;
@@ -525,7 +529,12 @@ pub(super) async fn render<S: WebState>(
         ..Action::link(name, uri)
     })
     .collect::<Vec<_>>();
-    let side = curtain(&mut resources, &action_list_id, &actions);
+    let side = curtain(
+        &mut resources,
+        &action_list_id,
+        &actions,
+        (&tag_handles, &tags),
+    )?;
     let header = Header {
         icon: Some("fa-cloud-upload".to_owned()),
         action_list_id: Some(action_list_id),
