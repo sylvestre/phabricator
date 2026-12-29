@@ -14555,6 +14555,54 @@ async fn advanced_searches_save_phps_empty_queries() {
     test_db.drop_databases().await;
 }
 
+/// `wip/herald-tail-4`: an advanced search by a viewer who can't use the
+/// engine's application gets PHP's answer, the application's policy
+/// exception which `PhabricatorController::willBeginExecution()` raises
+/// before the controller saves anything: Rust hands the request to PHP
+/// before it writes, and no `search_savedquery` row is written; a viewer
+/// who may use it gets the form and PHP's row.
+#[tokio::test]
+async fn advanced_searches_of_applications_the_viewer_cant_use_save_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let count = "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_search`.search_savedquery";
+    for (path, application) in [
+        (
+            "/flag/query/advanced/",
+            "PHID-APPS-PhabricatorFlagsApplication",
+        ),
+        (
+            "/harbormaster/plan/query/advanced/",
+            "PHID-APPS-PhabricatorHarbormasterApplication",
+        ),
+    ] {
+        for policy in ["no-one", "admin"] {
+            let hidden = [(
+                "phabricator.application-settings",
+                serde_json::json!({application: {"policy": {"view": policy}}}),
+            )];
+            let response = get_configured(&test_db, path, Some(ALICE), &hidden).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::MISDIRECTED_REQUEST,
+                "{path} {policy}"
+            );
+            assert_eq!(
+                fallback_reason(&response),
+                "policy exceptions Rust doesn't explain",
+                "{path} {policy}"
+            );
+            assert_eq!(text_rows(&test_db, count).await, ["0"], "{path} {policy}");
+        }
+    }
+    // With the application usable, the search saves PHP's empty query.
+    let page = ok_text(get(&test_db, "/flag/query/advanced/", Some(ALICE)).await).await;
+    assert!(page.contains("Query: Advanced Search</title>"), "{page}");
+    assert_eq!(text_rows(&test_db, count).await, ["1"]);
+    test_db.drop_databases().await;
+}
+
 /// `wip/search-tail-5`: logged-out visitors of a public install get the
 /// Saved Queries pages of the engines whose lists Rust draws for them, the
 /// advanced searches of dashboards and projects, and the webhook lists.

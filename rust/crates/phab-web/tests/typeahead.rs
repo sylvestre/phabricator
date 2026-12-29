@@ -1188,6 +1188,58 @@ async fn build_and_document_type_typeaheads() {
     test_db.drop_databases().await;
 }
 
+/// `wip/herald-tail-4`: the build plan typeahead reads plans in pages of
+/// the limit plus one rather than every plan, and its results are the same:
+/// with more plans than the limit, a third of them hidden from Alice and
+/// some sharing a name, the first 101 plans she sees by name (then newest
+/// first), which the pages neither skip nor repeat.
+#[tokio::test]
+async fn build_plan_typeahead_pages_through_hidden_plans() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // 330 plans; every third hidden; names repeat in pairs so that the
+    // `id DESC` tiebreaker crosses page boundaries.
+    let rows: Vec<String> = (1..=330_u32)
+        .map(|id| {
+            let policy = if id % 3 == 0 { "no-one" } else { "users" };
+            format!(
+                "({id}, 'PHID-HMCP-p{id:04}', 'plan {:03}', 'active', 1, 1, NULL, '{policy}', \
+                 '{policy}', '{{}}')",
+                id.div_ceil(2)
+            )
+        })
+        .collect();
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildplan (id, phid, name, \
+               planStatus, dateCreated, dateModified, planAutoKey, viewPolicy, editPolicy, \
+               properties) VALUES {}",
+            rows.join(", ")
+        ))
+        .await;
+    let mut expected: Vec<(String, i64)> = (1..=330_i64)
+        .filter(|id| id % 3 != 0)
+        .map(|id| (format!("plan {:03}", (id + 1) / 2), id))
+        .collect();
+    expected.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let expected: Vec<String> = expected
+        .iter()
+        .take(101)
+        .map(|(_, id)| format!("PHID-HMCP-p{id:04}"))
+        .collect();
+    let plans = payload(&test_db, "HarbormasterBuildPlanDatasource", "__ajax__=1").await;
+    assert_eq!(phids(&plans), expected);
+    let typed = payload(
+        &test_db,
+        "HarbormasterBuildPlanDatasource",
+        "q=zz&raw=zz&__ajax__=1",
+    )
+    .await;
+    assert_eq!(phids(&typed), expected);
+    test_db.drop_databases().await;
+}
+
 /// The PHIDs of a payload's results, in order.
 fn phids(payload: &str) -> Vec<String> {
     let results: Vec<Vec<serde_json::Value>> = serde_json::from_str(payload).unwrap();
