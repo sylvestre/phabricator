@@ -1306,18 +1306,75 @@ impl<S: WebState> Run<'_, S> {
         // `getTypeName()`, PHID type, `getTypeIcon()`, application class
         // and name; sorted by type name.
         const TYPES: [(&str, &str, &str, &str, &str); 9] = [
-            ("Dashboard", "DSHB", "fa-dashboard", "PhabricatorDashboardApplication", "Dashboards"),
-            ("Differential Revision", "DREV", "fa-cog", "PhabricatorDifferentialApplication", "Differential"),
-            ("Diffusion Commit", "CMIT", "fa-code", "PhabricatorDiffusionApplication", "Diffusion"),
-            ("Event", "CEVT", "fa-calendar", "PhabricatorCalendarApplication", "Calendar"),
-            ("Panel", "DSHP", "fa-dashboard", "PhabricatorDashboardApplication", "Dashboards"),
-            ("Portal", "PRTL", "fa-dashboard", "PhabricatorDashboardApplication", "Dashboards"),
-            ("Project", "PROJ", "fa-briefcase bluegrey", "PhabricatorProjectApplication", "Projects"),
-            ("Repository", "REPO", "fa-code", "PhabricatorDiffusionApplication", "Diffusion"),
-            ("User", "USER", "fa-user bluegrey", "PhabricatorPeopleApplication", "People"),
+            (
+                "Dashboard",
+                "DSHB",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Differential Revision",
+                "DREV",
+                "fa-cog",
+                "PhabricatorDifferentialApplication",
+                "Differential",
+            ),
+            (
+                "Diffusion Commit",
+                "CMIT",
+                "fa-code",
+                "PhabricatorDiffusionApplication",
+                "Diffusion",
+            ),
+            (
+                "Event",
+                "CEVT",
+                "fa-calendar",
+                "PhabricatorCalendarApplication",
+                "Calendar",
+            ),
+            (
+                "Panel",
+                "DSHP",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Portal",
+                "PRTL",
+                "fa-dashboard",
+                "PhabricatorDashboardApplication",
+                "Dashboards",
+            ),
+            (
+                "Project",
+                "PROJ",
+                "fa-briefcase bluegrey",
+                "PhabricatorProjectApplication",
+                "Projects",
+            ),
+            (
+                "Repository",
+                "REPO",
+                "fa-code",
+                "PhabricatorDiffusionApplication",
+                "Diffusion",
+            ),
+            (
+                "User",
+                "USER",
+                "fa-user bluegrey",
+                "PhabricatorPeopleApplication",
+                "People",
+            ),
         ];
         let classes: Vec<&str> = TYPES.iter().map(|(_, _, _, class, _)| *class).collect();
-        let visible = self.viewer.can_see_applications(self.state, &classes).await?;
+        let visible = self
+            .viewer
+            .can_see_applications(self.state, &classes)
+            .await?;
         Ok(TYPES
             .iter()
             .zip(visible)

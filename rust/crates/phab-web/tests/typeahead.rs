@@ -1126,7 +1126,14 @@ async fn build_and_document_type_typeaheads() {
         "{statuses}"
     );
     assert_eq!(
-        phids(&payload(&test_db, "HarbormasterBuildStatusDatasource", "q=un&raw=un&__ajax__=1").await),
+        phids(
+            &payload(
+                &test_db,
+                "HarbormasterBuildStatusDatasource",
+                "q=un&raw=un&__ajax__=1"
+            )
+            .await
+        ),
         ["error"]
     );
     // The document types of installed applications, by name.
@@ -1168,7 +1175,14 @@ async fn build_and_document_type_typeaheads() {
     assert_eq!(phids(&plans), ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]);
     assert!(plans.contains(r#""Disabled""#), "{plans}");
     assert_eq!(
-        phids(&payload(&test_db, "HarbormasterBuildPlanDatasource", "q=zz&raw=zz&__ajax__=1").await),
+        phids(
+            &payload(
+                &test_db,
+                "HarbormasterBuildPlanDatasource",
+                "q=zz&raw=zz&__ajax__=1"
+            )
+            .await
+        ),
         ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]
     );
     test_db.drop_databases().await;

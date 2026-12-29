@@ -14224,26 +14224,90 @@ async fn list_pages_have_their_saved_queries_pages() {
 /// PHP's empty query (the key PHP gives it on the copies) and draw its
 /// form, or a builtin query's (`?query=<builtin>`), without results.
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one table of twelve engines")]
 async fn advanced_searches_save_phps_empty_queries() {
     let Some(test_db) = setup().await else {
         return;
     };
     for (path, engine, key, field) in [
-        ("/applications/query/advanced/", "PhabricatorAppSearchEngine", "tO5dGL2cP3.T", "name=\"launchable\""),
-        ("/conduit/query/advanced/", "PhabricatorConduitSearchEngine", "Is21EXsHiLuB", "name=\"isStable\""),
-        ("/daemon/bulk/query/advanced/", "PhabricatorWorkerBulkJobSearchEngine", "AG.ylH0dyZF6", "name=\"authorPHIDs\""),
-        ("/harbormaster/build/query/advanced/", "HarbormasterBuildSearchEngine", "ztErLN1wayrU", "name=\"initiators\""),
-        ("/harbormaster/plan/query/advanced/", "HarbormasterBuildPlanSearchEngine", "4fiVZXQXRRgc", "name=\"match\""),
-        ("/harbormaster/query/advanced/", "HarbormasterBuildableSearchEngine", "bkwOxVJM8_jh", "name=\"objectPHIDs\""),
-        ("/herald/query/advanced/", "HeraldRuleSearchEngine", "KAG3cncAfsfj", "name=\"ruleTypes[]\""),
-        ("/mail/query/advanced/", "PhabricatorMetaMTAMailSearchEngine", "unxjc2EZ.c74", "name=\"recipientPHIDs\""),
-        ("/feed/query/advanced/", "PhabricatorFeedSearchEngine", "gA1cyDx3dxMQ", "name=\"userPHIDs\""),
-        ("/flag/query/advanced/", "PhabricatorFlagSearchEngine", "v5siUtIXYzxE", "name=\"objectFilter\""),
-        ("/notification/query/advanced/", "PhabricatorNotificationSearchEngine", "XQKQ4RAT9XpZ", "name=\"unread\""),
-        ("/spaces/query/advanced/", "PhabricatorSpacesNamespaceSearchEngine", "lsVb7N5iWXpE", "name=\"active\""),
+        (
+            "/applications/query/advanced/",
+            "PhabricatorAppSearchEngine",
+            "tO5dGL2cP3.T",
+            "name=\"launchable\"",
+        ),
+        (
+            "/conduit/query/advanced/",
+            "PhabricatorConduitSearchEngine",
+            "Is21EXsHiLuB",
+            "name=\"isStable\"",
+        ),
+        (
+            "/daemon/bulk/query/advanced/",
+            "PhabricatorWorkerBulkJobSearchEngine",
+            "AG.ylH0dyZF6",
+            "name=\"authorPHIDs\"",
+        ),
+        (
+            "/harbormaster/build/query/advanced/",
+            "HarbormasterBuildSearchEngine",
+            "ztErLN1wayrU",
+            "name=\"initiators\"",
+        ),
+        (
+            "/harbormaster/plan/query/advanced/",
+            "HarbormasterBuildPlanSearchEngine",
+            "4fiVZXQXRRgc",
+            "name=\"match\"",
+        ),
+        (
+            "/harbormaster/query/advanced/",
+            "HarbormasterBuildableSearchEngine",
+            "bkwOxVJM8_jh",
+            "name=\"objectPHIDs\"",
+        ),
+        (
+            "/herald/query/advanced/",
+            "HeraldRuleSearchEngine",
+            "KAG3cncAfsfj",
+            "name=\"ruleTypes[]\"",
+        ),
+        (
+            "/mail/query/advanced/",
+            "PhabricatorMetaMTAMailSearchEngine",
+            "unxjc2EZ.c74",
+            "name=\"recipientPHIDs\"",
+        ),
+        (
+            "/feed/query/advanced/",
+            "PhabricatorFeedSearchEngine",
+            "gA1cyDx3dxMQ",
+            "name=\"userPHIDs\"",
+        ),
+        (
+            "/flag/query/advanced/",
+            "PhabricatorFlagSearchEngine",
+            "v5siUtIXYzxE",
+            "name=\"objectFilter\"",
+        ),
+        (
+            "/notification/query/advanced/",
+            "PhabricatorNotificationSearchEngine",
+            "XQKQ4RAT9XpZ",
+            "name=\"unread\"",
+        ),
+        (
+            "/spaces/query/advanced/",
+            "PhabricatorSpacesNamespaceSearchEngine",
+            "lsVb7N5iWXpE",
+            "name=\"active\"",
+        ),
     ] {
         let page = ok_text(get(&test_db, path, Some(ALICE)).await).await;
-        assert!(page.contains("Query: Advanced Search</title>"), "{path}: {page}");
+        assert!(
+            page.contains("Query: Advanced Search</title>"),
+            "{path}: {page}"
+        );
         assert!(page.contains(field), "{path}: {page}");
         // `$run_query` is false: "Search" alone, no "Save Query".
         assert!(!page.contains("Save Query"), "{path}: {page}");
@@ -14261,7 +14325,10 @@ async fn advanced_searches_save_phps_empty_queries() {
     assert!(page.contains(r#"name="recipientPHIDs[]" value="#), "{page}");
     // The empty query names no one.
     let page = ok_text(get(&test_db, "/mail/query/advanced/", Some(ALICE)).await).await;
-    assert!(!page.contains(r#"name="recipientPHIDs[]" value="#), "{page}");
+    assert!(
+        !page.contains(r#"name="recipientPHIDs[]" value="#),
+        "{page}"
+    );
     // Other parameters are PHP's.
     let response = get(&test_db, "/spaces/query/advanced/?active=true", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
@@ -14319,7 +14386,10 @@ async fn logged_out_visitors_get_saved_queries_pages_and_advanced_searches() {
         "/project/query/advanced/",
     ] {
         let page = ok_text(get_logged_out(&test_db, path, None).await).await;
-        assert!(page.contains("Query: Advanced Search</title>"), "{path}: {page}");
+        assert!(
+            page.contains("Query: Advanced Search</title>"),
+            "{path}: {page}"
+        );
     }
     let page = ok_text(get_logged_out(&test_db, "/herald/webhook/query/all/", None).await).await;
     assert!(page.contains("Query: All</title>"), "{page}");
@@ -15782,12 +15852,13 @@ async fn repository_searches_jump_to_the_one_repository_they_find() {
     );
     // One the viewer sees: its page, by short name, callsign or ID.
     test_db
-        .execute(
-            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'no-one' WHERE id = 1",
-        )
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'no-one' WHERE id = 1")
         .await;
     let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
-    assert!(location(&response).ends_with("/source/empty/"), "{response:?}");
+    assert!(
+        location(&response).ends_with("/source/empty/"),
+        "{response:?}"
+    );
     test_db
         .execute(
             "UPDATE `{ns}_repository`.repository SET repositorySlug = NULL, callsign = 'EMP' \
@@ -15795,12 +15866,18 @@ async fn repository_searches_jump_to_the_one_repository_they_find() {
         )
         .await;
     let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
-    assert!(location(&response).ends_with("/diffusion/EMP/"), "{response:?}");
+    assert!(
+        location(&response).ends_with("/diffusion/EMP/"),
+        "{response:?}"
+    );
     test_db
         .execute("UPDATE `{ns}_repository`.repository SET callsign = NULL WHERE id = 2")
         .await;
     let response = get(&test_db, "/search/?query=r%20%20", Some(ALICE)).await;
-    assert!(location(&response).ends_with("/diffusion/2/"), "{response:?}");
+    assert!(
+        location(&response).ends_with("/diffusion/2/"),
+        "{response:?}"
+    );
     test_db.drop_databases().await;
 }
 

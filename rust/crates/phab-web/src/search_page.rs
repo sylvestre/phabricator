@@ -1687,6 +1687,60 @@ pub(crate) async fn manage<S: WebState>(
     manage_with(state, viewer, headers, engine, (crumb_actions, Vec::new())).await
 }
 
+/// The default query of the "Saved Queries" page: a logged-out
+/// visitor's is the first builtin query PHP gives them, while no global
+/// query of the engine is named or pinned (the others are PHP's).
+async fn manage_default_key<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    engine: &Engine<'_>,
+    frame: &Frame,
+) -> Result<Option<String>, PageError> {
+    if !viewer.is_anonymous() {
+        return engine.default_key(state, viewer, &frame.named).await;
+    }
+    if frame.named.iter().any(|row| row.engine == engine.class)
+        || engine.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved search queries"));
+    }
+    Ok(engine
+        .builtins_of(true)
+        .first()
+        .map(|(key, _)| (*key).to_owned()))
+}
+
+/// The crumbs of the "Saved Queries" page.
+fn manage_crumbs(engine: &Engine<'_>, management_uri: String) -> Vec<Crumb> {
+    // `buildApplicationCrumbs()` of the delegating controller: the
+    // application's (or the controller's own first crumb, as the list
+    // pages draw it), then the engine's parents (Diffusion's "Commits").
+    let application = engine.application;
+    let mut crumbs = vec![match engine.application_crumb {
+        Some((name, href, icon)) => Crumb {
+            name: name.to_owned(),
+            href: Some(href.to_owned()),
+            icon: Some(icon.to_owned()),
+        },
+        None => Crumb {
+            name: application.name.to_owned(),
+            href: Some(engine.application_uri.to_owned()),
+            icon: Some(application.icon.to_owned()),
+        },
+    }];
+    crumbs.extend(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
+        name: (*name).to_owned(),
+        href: Some((*href).to_owned()),
+        icon: None,
+    }));
+    crumbs.push(Crumb {
+        name: "Saved Queries".to_owned(),
+        href: Some(management_uri),
+        icon: None,
+    });
+    crumbs
+}
+
 /// [`manage()`], with the controller's navigation items
 /// (`setNavigationItems()`) after the engine's.
 pub(crate) async fn manage_with<S: WebState>(
@@ -1705,19 +1759,7 @@ pub(crate) async fn manage_with<S: WebState>(
         .await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let default_key = if logged_out {
-        if frame.named.iter().any(|row| row.engine == engine.class)
-            || engine.has_pinned_queries(state, viewer).await?
-        {
-            return Err(PageError::Fallback("saved search queries"));
-        }
-        engine
-            .builtins_of(true)
-            .first()
-            .map(|(key, _)| (*key).to_owned())
-    } else {
-        engine.default_key(state, viewer, &frame.named).await?
-    };
+    let default_key = manage_default_key(state, viewer, engine, &frame).await?;
     let (global, personal): (Vec<ListedQuery>, Vec<ListedQuery>) =
         all_queries(engine.class, &engine.builtins_of(logged_out), &frame.named)
             .into_iter()
@@ -1765,31 +1807,7 @@ pub(crate) async fn manage_with<S: WebState>(
     application_menu.extend(engine.frame_navigation(&frame, None));
     application_menu.extend(navigation);
     let application = engine.application;
-    // `buildApplicationCrumbs()` of the delegating controller: the
-    // application's (or the controller's own first crumb, as the list
-    // pages draw it), then the engine's parents (Diffusion's "Commits").
-    let mut crumbs = vec![match engine.application_crumb {
-        Some((name, href, icon)) => Crumb {
-            name: name.to_owned(),
-            href: Some(href.to_owned()),
-            icon: Some(icon.to_owned()),
-        },
-        None => Crumb {
-            name: application.name.to_owned(),
-            href: Some(engine.application_uri.to_owned()),
-            icon: Some(application.icon.to_owned()),
-        },
-    }];
-    crumbs.extend(engine.parent_crumbs.iter().map(|(name, href)| Crumb {
-        name: (*name).to_owned(),
-        href: Some((*href).to_owned()),
-        icon: None,
-    }));
-    crumbs.push(Crumb {
-        name: "Saved Queries".to_owned(),
-        href: Some(management_uri),
-        icon: None,
-    });
+    let crumbs = manage_crumbs(engine, management_uri);
     let page = Page {
         title: "Saved Queries".to_owned(),
         application,

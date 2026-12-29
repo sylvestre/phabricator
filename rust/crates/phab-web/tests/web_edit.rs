@@ -1167,6 +1167,10 @@ async fn publish_states(test_db: &TestDatabase) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the subscriptions and mutes of files and rules share their fixtures"
+)]
 async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors() {
     let Some(test_db) = setup().await else {
         return;
@@ -1291,7 +1295,8 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
     assert_eq!(response.status(), StatusCode::FOUND);
     // Subscribing again has no effect: the rule is saved, with a publish
     // task of no transaction, as PHP does.
-    let rule_transactions = "SELECT transactionType AS line FROM `{ns}_herald`.herald_ruletransaction";
+    let rule_transactions =
+        "SELECT transactionType AS line FROM `{ns}_herald`.herald_ruletransaction";
     let before = lines(&test_db, rule_transactions).await.len();
     test_db
         .execute("UPDATE `{ns}_herald`.herald_rule SET dateModified = 1 WHERE id = 1")

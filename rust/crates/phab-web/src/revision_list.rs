@@ -642,6 +642,24 @@ enum Results {
     List(Vec<Revision>),
 }
 
+/// What a logged-out visitor gets of [`render()`]: the builtin query
+/// "all", the "Saved Queries" page and the empty advanced search; their
+/// other keys are PHP's.
+fn check_visitor(
+    viewer: &WebUser,
+    key: Option<&str>,
+    query: Option<&str>,
+) -> Result<(), PageError> {
+    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    if viewer.is_anonymous()
+        && key.is_some_and(|key| !matches!(key, "all" | "edit"))
+        && !plain_advanced
+    {
+        return Err(PageError::Fallback("logged out"));
+    }
+    Ok(())
+}
+
 /// `/differential/` (`key` is `None`) or `/differential/query/<key>/` in
 /// the Phabricator style.
 pub(crate) async fn render<S: WebState>(
@@ -654,22 +672,15 @@ pub(crate) async fn render<S: WebState>(
 ) -> Result<Response, PageError> {
     // A logged-out visitor: the builtin queries PHP gives them ("All
     // Revisions") and their pages, PHP's 404 for the builtin queries of
-    // logged-in viewers, and queries built from the parameters (which PHP
-    // saves for them too); saved queries and the forms but the empty
-    // advanced search are PHP's.
+    // logged-in viewers, queries built from the parameters (which PHP
+    // saves for them too), the "Saved Queries" page
+    // ([`search_page::manage()`]) and the advanced search without a query
+    // to edit (PHP saves its empty query for them as for users); saved
+    // queries and the other forms are PHP's.
     ENGINE
         .check_hidden_builtin(state, viewer, key, query)
         .await?;
-    // The advanced search without a query to edit is theirs too: PHP
-    // saves its empty query for them as for users.
-    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
-    // So is the "Saved Queries" page ([`search_page::manage()`]).
-    if viewer.is_anonymous()
-        && key.is_some_and(|key| !matches!(key, "all" | "edit"))
-        && !plain_advanced
-    {
-        return Err(PageError::Fallback("logged out"));
-    }
+    check_visitor(viewer, key, query)?;
     if let Some(saved) = key
         .filter(|key| ENGINE.builtin(Some(key)).is_none() && !matches!(*key, "advanced" | "edit"))
     {

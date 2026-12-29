@@ -278,6 +278,33 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
     ]
 }
 
+/// `/mail/query/advanced/[?query=<builtin>]`: the empty query's form, or
+/// a builtin query's ([`crate::diffusion::search::empty_advanced()`]).
+async fn advanced<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    headers: &HeaderMap,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    crate::diffusion::search::empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        &ENGINE,
+        crate::diffusion::search::Advanced {
+            empty: crate::diffusion::search::parameters(serde_json::json!({
+                "actorPHIDs": [], "recipientPHIDs": [], "ids": [], "phids": [],
+            })),
+            controls: controls(viewer, ""),
+            builtin_controls: Some(&|key| controls(viewer, key)),
+            crumb_actions: Vec::new(),
+            navigation: Vec::new(),
+        },
+    )
+    .await
+}
+
 /// `/mail/` (`key` is `None`) or `/mail/query/<key>/` in the Phabricator
 /// style, with its next pages.
 pub(crate) async fn render_list<S: WebState>(
@@ -293,22 +320,7 @@ pub(crate) async fn render_list<S: WebState>(
             .await;
     }
     if key == Some("advanced") {
-        return crate::diffusion::search::empty_advanced(
-            state,
-            viewer,
-            (headers, path, query),
-            &ENGINE,
-            crate::diffusion::search::Advanced {
-                empty: crate::diffusion::search::parameters(serde_json::json!({
-                    "actorPHIDs": [], "recipientPHIDs": [], "ids": [], "phids": [],
-                })),
-                controls: controls(viewer, ""),
-                builtin_controls: Some(&|key| controls(viewer, key)),
-                crumb_actions: Vec::new(),
-                navigation: Vec::new(),
-            },
-        )
-        .await;
+        return advanced(state, viewer, headers, path, query).await;
     }
     if let Some(reason) = page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));

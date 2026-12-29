@@ -1082,7 +1082,7 @@ mod tests {
         // transaction, as PHP's continues on no effect.
         let (planned, _) =
             plan(&mut state, Change::Subscribe(true), (actor, &mut followers)).unwrap();
-        assert!(planned.is_empty());
+        assert_eq!(planned.len(), 0, "{planned:?}");
         assert_eq!(followers.subscriptions.0, [actor]);
         let (planned, _) = plan(
             &mut state,
