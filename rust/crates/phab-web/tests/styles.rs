@@ -9635,6 +9635,40 @@ async fn the_authors_pages_render_in_the_phabricator_style() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // Bob's diff without a revision, which alice can't see: PHP's policy
+    // page, not the exception; a diff which doesn't exist: PHP's 404.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_diff (id, phid, revisionID, \
+               authorPHID, lintStatus, unitStatus, lineCount, dateCreated, dateModified, \
+               viewPolicy) VALUES \
+             (32, 'PHID-DIFF-thirtytwo', NULL, '{BOB_PHID}', 0, 0, 3, 1, 1, '{BOB_PHID}')"
+        ))
+        .await;
+    for path in [
+        "/differential/diff/32/changesets/",
+        "/differential/diff/32/changesets/query/all/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>You Shall Not Pass: Restricted Differential Diff</title>")
+                && page.contains("You do not have permission to view this object."),
+            "{path}: {page}"
+        );
+        assert!(
+            !page.contains("PhabricatorDataNotAttachedException"),
+            "{path}"
+        );
+    }
+    for path in [
+        "/differential/diff/999/changesets/",
+        "/differential/diff/999/changesets/query/all/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
     let response = get(&test_db, "/differential/diff/create/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
@@ -14090,6 +14124,31 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
             .unwrap()
         }
     };
+    // A visitor's view options are ephemeral: the same exception, nothing
+    // saved.
+    let response = get_logged_out(
+        &test_db,
+        "/differential/changeset/?ref=23&highlight=python",
+        None,
+    )
+    .await;
+    assert_ne!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert!(text(response).await.contains("TypeError"));
+    let response = post_logged_out_with(
+        &test_db,
+        "/differential/changeset/",
+        &[
+            ("ref", "23"),
+            ("renderer", "1up"),
+            ("__ajax__", "true"),
+            ("__metablock__", "1"),
+            ("__csrf__", token.as_str()),
+        ],
+        Some("phsid=A%2Fvisitor"),
+    )
+    .await;
+    assert_ne!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    assert!(text(response).await.contains("TypeError"));
     assert_eq!(stored_view_state(&test_db).await, Vec::<String>::new());
     let response = get(
         &test_db,
@@ -14132,11 +14191,24 @@ async fn logged_out_visitors_get_phps_404s_and_lists() {
         "{reason:?}"
     );
     assert!(text(response).await.contains("TypeError"));
+    // The post is alice's (`post()` sends her session; `None` is the CSRF
+    // header): her one row has both options.
     let stored = stored_view_state(&test_db).await;
+    assert_eq!(stored.len(), 1, "{stored:?}");
     assert!(
-        stored[0].contains("\"renderer\":{\"23\":{\"value\":\"1up\","),
+        stored[0].contains("\"renderer\":{\"23\":{\"value\":\"1up\",")
+            && stored[0].contains("\"highlight\":{\"23\":{\"value\":\"python\","),
         "{stored:?}"
     );
+    let database = test_db.database();
+    let viewers = phab_db::sqlx::query_scalar::<_, String>(&format!(
+        "SELECT CAST(viewerPHID AS CHAR) FROM {} WHERE objectPHID = 'PHID-DREV-two'",
+        database.table("differential", "differential_viewstate"),
+    ))
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(viewers, [ALICE_PHID]);
     // `wip/logged-out-8`: PHP's controller checks no token, and a
     // visitor's view state is ephemeral: the same answer without a
     // session cookie (a crawler's post; the answer sets PHP's anonymous

@@ -2177,3 +2177,10 @@ Fichiers : `rust/crates/phab-web/src/relationships.rs` et `rust/crates/phab-web/
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ ; Mercurial.
 
 Pas de question ouverte.
+
+### Relecture indépendante de `wip/differential-tail-7` (2026-12-29)
+
+Aucun problème élevé ni moyen. **Un problème faible, corrigé sur la branche** :
+
+- **L1, recherches Ferret sans limite SQL** : `document_query()` (recherche globale et sélecteurs de relations) relançait à chaque page la requête Ferret complète de chaque type (sans `LIMIT`, tronquée en Rust), et PHP pagine par `need - count` : avec 99 résultats visibles suivis de résultats cachés (révisions de sécurité), une seule requête Ajax pouvait lancer des centaines de parcours complets (déni de service peu coûteux pour un utilisateur connecté). Correction : les résultats de chaque type sont lus une fois par requête (`type_lists()`), puis paginés en mémoire avec exactement la logique de PHP (`setLimit($offset + $limit)` par type, tri `msortv()` stable, décalage), donc les mêmes résultats ; les poignées sont chargées par fenêtres qui doublent jusqu'à la limite de surchauffe (nombre de chargements logarithmique). Test `searches_past_hidden_revisions_run_the_engine_once` (`relationships.rs`) : 99 révisions visibles puis 51 cachées, un seul `SELECT` Ferret au lieu de 52 avant la correction.
+- Notes de tests ajoutées : la requête d'un visiteur avec options de vue sur le changeset de D9124 n'écrit aucune ligne `differential_viewstate` ; sur `/differential/diff/<id>/changesets/` et `query/all/`, un non-auteur reçoit la page de politique de PHP (pas l'exception) et un identifiant absent le 404 ; le post Ajax de l'état de vue est bien celui d'alice (une seule ligne, `viewerPHID` d'alice, les deux options).

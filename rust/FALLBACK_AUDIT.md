@@ -2526,6 +2526,8 @@ Ported:
 4. **Cached inline contexts** (`changeset_inlines.rs`, `inline_edit.rs`): the editor (`op=edit`) of a comment whose context PHP cached (`cache_general`, `inline(<PHID>).context(v1)`) shows the cached context, as PHP reads it (`newFromCacheData()`: the head, body and tail lines by their offsets); an entry which doesn't unserialize is a miss (PHP's `PhabricatorKeyValueSerializingCacheProxy`), unusual entries (a serialized `false`, which PHP's typed setters reject, lines which aren't lists) stay PHP's.
 5. **Tokenizers posted unchanged** (`web_edit.rs`, `revision_edit.rs`): `getValueForTransaction()` of an edge field whose value equals its initial value is an empty edge value, which PHP's editor finds without effect: the "Action Has No Effect" dialog, "Post as Comment" with a comment, the continue posts, as for other lists without effect.
 
+Review fix (independent security review, one low): `document_query()` ran each type's whole Ferret select again for every page PHP's `need - count` pager asks for, so a search whose first results are visible and the next hidden ran hundreds of full selects in one request. Each type's results are now read once per request (`type_lists()`) and paged in memory with PHP's exact logic (per type `LIMIT offset + limit`, the stable sort, the offset), the handles loaded in windows doubling up to the overheat limit: the same results, one select per type (`searches_past_hidden_revisions_run_the_engine_once`: 52 selects before, 1 after).
+
 What stays PHP's, and why:
 
 - The selectors' searches from a revision the viewer can't see (PHP's policy dialog as JSON; only hand-made requests reach it, browsers never draw the selector of a hidden revision); queries PHP's compiler rejects; commit selectors.

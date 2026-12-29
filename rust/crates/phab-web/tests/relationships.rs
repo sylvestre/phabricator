@@ -619,3 +619,85 @@ async fn edits_without_effect_save_the_revision() {
     }
     assert_eq!(edge_transactions(&test_db).await, Vec::<String>::new());
 }
+
+/// How many times the Ferret engine's ranked select ran on this test's
+/// revision documents: the executions of its prepared statements
+/// (`performance_schema.prepared_statements_instances`, while the pool's
+/// connections live; their text is cut at 1,024 bytes).
+async fn ranked_selects(test_db: &TestDatabase) -> i64 {
+    let pattern = format!(
+        "%AS _ft_rank%FROM `{}_differential`.`differential_revision_fdocument` ft_doc%",
+        test_db.database().namespace()
+    );
+    phab_db::sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(COALESCE(SUM(COUNT_EXECUTE), 0) AS SIGNED) FROM \
+         performance_schema.prepared_statements_instances WHERE SQL_TEXT LIKE ?",
+    )
+    .bind(pattern)
+    .fetch_one(test_db.database().pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn searches_past_hidden_revisions_run_the_engine_once() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // 99 revisions Bob sees, newest first, then 51 he doesn't: PHP pages
+    // past the hidden ones one at a time (`need - count`); each page used
+    // to run the engine's whole select again.
+    let mut values = Vec::new();
+    for id in 10..160 {
+        let policy = if id < 109 { "users" } else { "PHID-USER-alice" };
+        values.push(format!(
+            "({id}, 'Zebra {id}', 'PHID-DREV-z{id}', 'needs-review', '', '', 'PHID-USER-alice', \
+             1, 1, '{{}}', 'k', '{policy}', '{policy}', NULL, '{{}}', 'PHID-DIFF-z{id}')"
+        ));
+    }
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES {}",
+            values.join(", ")
+        ))
+        .await;
+    for id in 10..160 {
+        index(
+            &test_db,
+            &format!("PHID-DREV-z{id}"),
+            &format!("Zebra {id}"),
+            1000 - id,
+        )
+        .await;
+    }
+    let before = ranked_selects(&test_db).await;
+    let fields = [
+        ("__ajax__", "1"),
+        ("filter", "all"),
+        ("query", "zebra"),
+        ("exclude", "PHID-DREV-1"),
+    ];
+    let response = post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-1/",
+        &fields,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body(response).await;
+    let payload: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").unwrap()).unwrap();
+    let names: Vec<&str> = payload["payload"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 99, "{text}");
+    assert_eq!(names[0], "D10: Zebra 10");
+    assert_eq!(names[98], "D108: Zebra 108");
+    // Before: 52 selects, one for each page.
+    assert_eq!(ranked_selects(&test_db).await - before, 1);
+}
