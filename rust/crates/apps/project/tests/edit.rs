@@ -1204,7 +1204,12 @@ async fn creates_projects_with_policies_like_php() {
     ] {
         assert!(
             matches!(
-                call(&context, "project.edit", json!({"transactions": transactions})).await,
+                call(
+                    &context,
+                    "project.edit",
+                    json!({"transactions": transactions})
+                )
+                .await,
                 Response::Fallback(_)
             ),
             "{transactions}"

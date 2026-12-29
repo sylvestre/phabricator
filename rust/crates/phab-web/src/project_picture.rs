@@ -148,9 +148,8 @@ async fn pictures<S: WebState>(
         .iter()
         .map(|name| key(&format!("projects/v3/{name}")))
         .collect::<Result<Vec<_>, _>>()?;
-    let compose_icon = match icons.display_icon(project) {
-        Some(serde_json::Value::String(icon)) => icon,
-        _ => return Err(PageError::Fallback("a project icon which is not a string")),
+    let Some(serde_json::Value::String(compose_icon)) = icons.display_icon(project) else {
+        return Err(PageError::Fallback("a project icon which is not a string"));
     };
     let compose_color = compose_color(&project.color).to_owned();
     let compose_key = projects::compose_icon_file_key(&compose_icon, &compose_color)
@@ -209,6 +208,10 @@ async fn pictures<S: WebState>(
 }
 
 /// The page of the form, in the Phabricator style.
+#[expect(
+    clippy::too_many_lines,
+    reason = "PHP builds the page in one method, whose order the metadata and IDs follow"
+)]
 pub(crate) async fn form<S: WebState>(
     state: &S,
     viewer: &WebUser,

@@ -2071,3 +2071,20 @@ Relecture de `git diff df52d02950...e96865e8a5` : rien de grave ni de moyen. Le 
 
 - **Trois points faibles, corrigés sur la branche (`46cbfe852a`)** : la page « Extra Settings » (`page/extra/`) recevait une 404 de Rust (elle revient à PHP) ; les réglages globaux répondaient toujours « Unknown Object (VOID) » même quand la ligne existe (PHP répond alors) ; un POST multipart passait pour un clic de workflow nu (il revient à PHP). Chacun a un test qui échoue sans la correction.
 - À la fusion avec `wip/diffusion-tail-5`, la route nginx des typeaheads réunit les classes des deux branches.
+
+## Ajouts du 29 décembre, Projets, quatrième passe (`wip/projects-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/project_picture.rs` (nouveau), `rust/crates/phab-web/src/project_members.rs`, `rust/crates/phab-web/src/people_picture.rs` (deux fonctions rendues visibles), `rust/crates/phab-web/src/project_search.rs`, `rust/crates/phab-web/src/project_profile.rs`, `rust/crates/apps/project/src/{edit,editor,legacy_query,typeahead}.rs` ; corpus `parity/writes/projects-tail-4{,-alice}.json`, `parity/web-writes/projects-tail-4-alice.json`, `parity/web-writes-public/projects-tail-4-anonymous.json` ; listes `projects-tail-4` et `projects-tail-4-anonymous` de `page-compare.py`. Aucune route nginx nouvelle (toutes étaient déjà routées vers Rust).
+
+Choix de sécurité :
+
+- **Formulaire d'image d'un projet** (`GET /project/picture/<id>/`) : le contrôle de PHP (voir et modifier le projet) passe avant tout, comme pour les envois déjà portés : 404 pour un projet inexistant ou invisible, l'exception de politique de PHP pour un projet visible mais non modifiable ; les visiteurs gardent la page de connexion (`UsersOnly`). Le formulaire n'écrit rien : si une image intégrée n'existe pas encore, PHP répond (il l'écrit). L'image actuelle n'est montrée que si Rust sait que le lecteur voit le fichier (fichiers intégrés, images de profil, auteur, politiques ouvertes, originaux visibles des transformations) ; sinon PHP répond. Les images intégrées sont publiques dans PHP aussi.
+- **Lecture du répertoire des images intégrées** : Rust lit `resources/builtin/projects/v3/` dans l'arbre de PHP qu'il monte déjà en lecture seule (comme la carte de Celerity), à un chemin fixe dérivé de `PHAB_CONFIG_DIR` ; aucun paramètre de la requête n'entre dans le chemin. Seuls les noms de fichiers sont lus ; un sous-répertoire, un nom non UTF-8 ou un répertoire illisible renvoie à PHP. Les noms ne servent qu'à calculer la clé du fichier intégré, cherchée en base.
+- **Création d'un projet avec ses politiques** (`project.edit`, groupes de BMO) : la même vérification que PHP (`validatePolicyTransaction()`), sur un projet sans membres : une politique de vue ou de modification qui exclurait l'acteur donne les erreurs de PHP et rien n'est écrit ; la liste des membres de la requête ne donne pas la vue (elle n'est qu'un indice pour la politique objet des membres, qui reste à PHP). Politiques acceptées : globales (« public » seulement si l'installation l'autorise), utilisateurs et projets existants ; les politiques personnalisées, objets ou inconnues restent à PHP. Le droit de créer un projet est vérifié avant, comme avant.
+- **`project.query` avec `offset`** : le décalage compte seulement les projets visibles, après le filtre de politique, comme PHP ; un projet caché n'est ni renvoyé ni compté, donc pas d'oracle d'existence.
+- **Recherche avancée des projets pour les visiteurs** : le formulaire de la requête vide, que PHP enregistre aussi pour eux (écriture en GET identique à celle de PHP, sans utilisateur) ; ni résultat ni « Save Query » ; les requêtes nommées et intégrées restent à PHP.
+- **Politiques « Administrators » et « No One » sur les pages de projet** : seulement le nom et l'icône de la politique globale, sur des pages que le lecteur voit déjà ; aucune donnée nouvelle.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage des jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
+
+Pas de question ouverte.

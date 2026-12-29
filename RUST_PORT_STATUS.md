@@ -9888,3 +9888,42 @@ Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`).
   exception names them ("Unknown Object (VOID)" only without them); posts with a body Rust
   doesn't read (multipart) are no longer taken for bare workflow clicks and go to PHP. A
   visitor's `viewer()` selection: Rust answers the 404, PHP draws a visitor's Ajax error page.
+
+## 2026-12-29 (Projects, fourth pass: the picture form, new projects' policies, visitors' advanced search)
+
+Branch `wip/projects-tail-4`, from `rust-port` 1a0c5f19ae (`fabrique-20261229.1`).
+rust/FALLBACK_AUDIT.md ("Projects' tail 4") has the tables.
+
+- **The project picture form** (`GET /project/picture/<id>/`, `project_picture.rs`, Phabricator
+  style): the builtin images of PHP's `resources/builtin/projects/v3/`, read from the app volume
+  Rust mounts in `find`'s order (`readdir()`, which `read_dir()` gives on the same directory), the
+  current picture, the default picture, "Use Icon and Color" (the compose builtin's key), the icon
+  composer and the upload form; the project's menu without crumbs. Builtin images PHP must write
+  first (with GD for the icon and color one), milestones, directories Rust can't list as `find`,
+  the modern style and workflow requests stay PHP's.
+- **`project.edit` creating root projects with their policies** (BMO's group creation):
+  `validatePolicyTransaction()` against the project `initializeNewProject()` makes, which has no
+  members yet; its errors alone when the other transactions are valid; the policy transactions
+  without old values (`getTransactionOldValue()` of a new object).
+- **`project.query`'s `offset`**: the first visible projects skipped, then the page.
+- **Visitors' advanced project search** (`/project/query/advanced/`): the form of the empty query
+  PHP saves for them too.
+- **Project pages of the Administrators and No One policies** (the groups BMO creates): their
+  global names and icons.
+- **Census** (fresh copies): `--projects` users 147 → 0 of 6,698; visitors 2 → 0 of 1,846;
+  project pages users 0 of 1,312 (after the census writes; 5 before the global policies' names),
+  visitors 0 of 644. `fallback-sweep.py --projects` now has PHP draw the picture form of the first
+  project of each icon and color, as real installs have the builtin images.
+- **What stays PHP's**: uploads and pictures other than the default one (GD thumbnails), builtin
+  images PHP writes on first use, project creation whose policies exclude the actor along with
+  other errors, the members' object policy, custom policies, subprojects, milestones, spaces,
+  custom fields; MFA, passwords, OAuth, tokens and `conduit.connect` by rule.
+- New: `parity/writes/projects-tail-4-alice.json` (15), `parity/writes/projects-tail-4.json` (3),
+  `parity/web-writes/projects-tail-4-alice.json` (10),
+  `parity/web-writes-public/projects-tail-4-anonymous.json` (5); page-compare lists
+  `projects-tail-4` and `projects-tail-4-anonymous`; tests `styles.rs`
+  (`project_picture_forms_render_in_the_phabricator_style`,
+  `projects_of_administrators_render_in_the_phabricator_style`, the visitors' advanced search),
+  `project_picture` unit tests, `apps/project` `creates_projects_with_policies_like_php` and
+  `legacy_query.rs` offsets; each fails without its change.
+- **Checks**: CHECKS-PENDING

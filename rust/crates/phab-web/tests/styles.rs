@@ -489,8 +489,8 @@ async fn extended_and_space_rejections_render_in_the_phabricator_style() {
             r#"<li class="remarkup-list-item">Logged in users can take this action.</li>"#,
             r#"<li class="remarkup-list-item"></li>"#,
             r#"<li class="remarkup-list-item">The owner of a revision can always view and edit "#,
-            r#"it.If a revision belongs to a repository, other users must be able to view the "#,
-            r#"repository in order to view the revision.</li></ul>"#,
+            r"it.If a revision belongs to a repository, other users must be able to view the ",
+            r"repository in order to view the revision.</li></ul>",
         ),
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
@@ -516,7 +516,7 @@ async fn extended_and_space_rejections_render_in_the_phabricator_style() {
         page.contains(concat!(
             r#"<div class="aphront-dialog-body grouped">"#,
             r#"<div class="aphront-policy-rejection">This object is in a space you do not have "#,
-            r#"permission to access.</div></div>"#,
+            r"permission to access.</div></div>",
         )),
         "{page}"
     );
@@ -8221,6 +8221,10 @@ fn project_builtin_names() -> Vec<String> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture: the form, its current picture and its refusal"
+)]
 async fn project_picture_forms_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -8243,7 +8247,8 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
             id = 100 + index,
         ));
     }
-    let compose = phab_app_project::typeahead::compose_icon_file_key("fa-briefcase", "blue").unwrap();
+    let compose =
+        phab_app_project::typeahead::compose_icon_file_key("fa-briefcase", "blue").unwrap();
     rows.push(format!(
         "(99, 'PHID-FILE-compose', 'fa-briefcase-blue.png', 'image/png', 1, 'blob', 'raw', \
          '1', 1, 1, 'keycxxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', '{compose}')"
@@ -8281,9 +8286,7 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
     let mut expected = vec![
         "<title>Edit Project Picture</title>".to_owned(),
         r#"<span class="phui-header-header">Edit Project Picture</span>"#.to_owned(),
-        format!(
-            r#"<label class="aphront-form-label" for="UQ0_2">Use Picture</label><div class="aphront-form-input"><form class="profile-image-form" method="POST" action="/file/compose/"><input type="hidden" name="__csrf__" value="#
-        ),
+        r#"<label class="aphront-form-label" for="UQ0_2">Use Picture</label><div class="aphront-form-input"><form class="profile-image-form" method="POST" action="/file/compose/"><input type="hidden" name="__csrf__" value="#.to_owned(),
         format!(
             r#"<input type="hidden" name="projectPHID" value="PHID-PROJ-alpha" /><input type="hidden" name="icon" value="fa-briefcase" /><input type="hidden" name="color" value="blue" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="{compose_meta}"><img height="50" width="50" src="{BASE}file/data/keycxxxxxxxxxxxxxxxx/PHID-FILE-compose/fa-briefcase-blue.png" /></button></form>"#
         ),
@@ -8301,8 +8304,8 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
         r#"<div class="aphront-form-caption">Supported formats: jpg, png, gif</div>"#.to_owned(),
         r#"<a class="button button-grey has-text icon-last phui-button-default " href="/project/manage/1/" role="button"><div class="phui-button-text">Cancel</div></a>"#.to_owned(),
         r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/project/manage/1/""#.to_owned(),
-        r#"{&quot;tip&quot;:&quot;Use Icon and Color&quot;,&quot;size&quot;:300}"#.to_owned(),
-        r#"{&quot;launchID&quot;:&quot;UQ0_0&quot;,&quot;inputID&quot;:&quot;UQ0_1&quot;}"#.to_owned(),
+        r"{&quot;tip&quot;:&quot;Use Icon and Color&quot;,&quot;size&quot;:300}".to_owned(),
+        r"{&quot;launchID&quot;:&quot;UQ0_0&quot;,&quot;inputID&quot;:&quot;UQ0_1&quot;}".to_owned(),
     ];
     expected.extend(pairs);
     let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
@@ -8337,7 +8340,7 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
         &[
             r#"<label class="aphront-form-label" for="UQ0_2">Current Picture</label><div class="aphront-form-input"><form class="profile-image-form" method="POST">"#,
             r#"<input type="hidden" name="phid" value="PHID-FILE-mine" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="0_0"><img height="50" width="50" src="http://phab-rust-1.tail153c3.ts.net/file/data/keymxxxxxxxxxxxxxxxx/PHID-FILE-mine/mine.png" /></button></form></div></div><div class="aphront-form-control grouped aphront-form-control-markup"><label class="aphront-form-label" for="UQ0_3">Use Picture</label>"#,
-            r#"{&quot;tip&quot;:&quot;Current Picture&quot;,&quot;size&quot;:300}"#,
+            r"{&quot;tip&quot;:&quot;Current Picture&quot;,&quot;size&quot;:300}",
         ],
     )
     .await;
@@ -13766,20 +13769,23 @@ async fn logged_out_visitors_get_the_login_page() {
     let reason = response.headers().get(FALLBACK_HEADER).cloned();
     assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
     let page = text(response).await;
-    assert!(page.contains("<title>Query: Advanced Search</title>"), "{page}");
+    assert!(
+        page.contains("<title>Query: Advanced Search</title>"),
+        "{page}"
+    );
     assert!(
         page.contains(r#"<button type="submit" name="__submit__">Search</button>"#),
         "{page}"
     );
     assert!(!page.contains("Save Query"), "{page}");
-    assert!(
-        !rows(
+    assert_ne!(
+        rows(
             &test_db,
             "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
              WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
         )
-        .await
-        .is_empty()
+        .await,
+        Vec::<String>::new()
     );
     let response = get_logged_out(&test_db, "/project/query/advanced/?query=all", None).await;
     assert_eq!(

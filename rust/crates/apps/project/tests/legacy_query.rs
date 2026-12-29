@@ -170,8 +170,14 @@ async fn filters_by_name_order() {
     // hidden, isn't counted), then the page.
     assert_eq!(names(&context, json!({"offset": 1})).await, ["Mid", "Zeta"]);
     assert_eq!(names(&context, json!({"offset": "2"})).await, ["Zeta"]);
-    assert_eq!(names(&context, json!({"offset": 0})).await, ["Alpha", "Mid", "Zeta"]);
-    assert!(names(&context, json!({"offset": 5})).await.is_empty());
+    assert_eq!(
+        names(&context, json!({"offset": 0})).await,
+        ["Alpha", "Mid", "Zeta"]
+    );
+    assert_eq!(
+        names(&context, json!({"offset": 5})).await,
+        Vec::<String>::new()
+    );
     let page = answer(&context, json!({"offset": 1, "limit": 1})).await;
     assert_eq!(page["data"]["PHID-PROJ-4"]["name"], "Mid");
     assert_eq!(

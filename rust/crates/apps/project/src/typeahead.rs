@@ -209,8 +209,10 @@ pub fn builtin_file_key(name: &str) -> Result<String, hash::HashError> {
 /// `PhabricatorFilesComposeIconBuiltinFile::getBuiltinFileKey()`: the
 /// picture of an icon on a color.
 pub fn compose_icon_file_key(icon: &str, color: &str) -> Result<String, hash::HashError> {
-    let digest =
-        hash::digest_to_length(format!("compose(icon={icon}, color={color})").as_bytes(), 40)?;
+    let digest = hash::digest_to_length(
+        format!("compose(icon={icon}, color={color})").as_bytes(),
+        40,
+    )?;
     Ok(format!("builtin:{}", String::from_utf8_lossy(&digest)))
 }
 
