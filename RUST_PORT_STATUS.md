@@ -9843,4 +9843,6 @@ Branch `wip/people-tail-4`, from `rust-port` df52d02950 (`fabrique-20261228.2`).
   alice once the seed's feed stories were published (a first pass found `/feed/query/all/`
   different while they were, as people-tail-3 noted); on a public copy realdata-anonymous
   786 / 12 / 5 and people-tail-4-anonymous 16 / 0 / 0; every DIFFERENT is D9115's. nginx routing
-  544 ok / 0 other, fmt clean.
+  544 ok / 0 other, fmt clean. Workspace tests with MySQL 2315 passed / 0 failed; after the
+  clippy fixes (`select_panel()` extracted, tests split, no behaviour change) phab-web's 800
+  passed / 0 failed and `cargo clippy --workspace --all-targets -D warnings` is clean.
