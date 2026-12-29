@@ -463,14 +463,16 @@ pub(crate) fn list_change(
         value: json!(value),
         initial: json!(initial),
     };
-    let transaction = match web_edit::list_transaction(edit_type, &action) {
-        Ok(transaction) => transaction,
-        Err("list changes without effect") => return Ok(None),
-        Err(reason) => return Err(reason),
-    };
-    // A reviewer edit which adds and removes changes the list.
+    let transaction = web_edit::list_transaction(edit_type, &action)?;
+    // A reviewer edit which adds and removes changes the list; one which
+    // does neither has no effect.
     if transaction["type"] == "reviewers.edit" {
-        return Ok(Some(transaction));
+        let empty = |key: &str| {
+            transaction["value"][key]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+        };
+        return Ok((!(empty("+") && empty("-"))).then_some(transaction));
     }
     let items: Vec<&str> = transaction["value"]
         .as_array()
