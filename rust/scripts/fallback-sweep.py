@@ -2944,6 +2944,27 @@ def differential_conduit_calls():
     return calls
 
 
+def differential_source_queries():
+    """What the "Edit Parent Revisions" and "Edit Child Revisions" dialogs'
+    object selector posts as a user types (`/search/source/<key>/<phid>/`,
+    since `wip/differential-tail-7`): for the first 40 revisions, a
+    query of their monogram, of a word of their title and of their PHID,
+    with the filters "All Objects" and "All Open Objects", the revision
+    itself excluded; `(kind, path, fields)`."""
+    listed = []
+    for rev, phid, title in query(
+            "SELECT id, phid, title FROM phabricator_differential.differential_revision "
+            "ORDER BY id LIMIT 40"):
+        words = re.findall(r"[A-Za-z]{4,}", title)[:1]
+        for key in ("parent", "child"):
+            path = f"/search/source/revision.has-{key}/{phid}/"
+            for text in (f"D{rev}", *words, phid):
+                for selected in ("all", "open"):
+                    listed.append(("relationship source query", path,
+                                   {"query": text, "filter": selected, "exclude": phid}))
+    return listed
+
+
 def differential_writes(rows, jobs):
     """`differential.*` writes as moz-phab, Lando and reviewers make them
     on every real revision (a copy only): as a reviewer (a comment,
@@ -3105,6 +3126,7 @@ def ask_differential(viewers, minted, jobs, writes=True):
     """`--differential`: asks every viewer's Differential pages
     (`differential_pages()`), the `differential.*` Conduit reads of the
     clients (`differential_conduit_calls()`, as JSON and as form fields)
+    and the relationship dialogs' searches (`differential_source_queries()`)
     as each user, then their writes on the real revisions
     (`differential_writes()`, a copy only). Returns `(viewer, kind, url,
     status, reason)` rows."""
@@ -3126,11 +3148,20 @@ def ask_differential(viewers, minted, jobs, writes=True):
                               conduit_body(encoding, params, keys.get(viewer)), None))
                 shown.append((viewer, f"conduit {kind} {encoding}", f"{method} {encoding} "
                               + json.dumps(params, separators=(",", ":"))))
+    sources = differential_source_queries()
+    for viewer in users:
+        token = csrf_token(minted[viewer])
+        for kind, path, fields in sources:
+            asked.append((path, minted[viewer], urllib.parse.urlencode(
+                {"__ajax__": "true", "__metablock__": "1", **fields, "__csrf__": token}), token))
+            shown.append((viewer, kind, f"POST {path} query={fields['query']}"
+                          f"&filter={fields['filter']}"))
     print(f"{len(asked)} requests in all", file=sys.stderr)
     answers = ask_rust(asked, jobs)
     rows = []
     for (viewer, kind, url), (status, reason) in zip(shown, answers):
         path = "/api/" + url.split(" ")[0] if kind.startswith("conduit ") else url
+        path = path.removeprefix("POST ").split(" ")[0]
         if not routed(path.split("?")[0].split("#")[0], patterns):
             reason = "(not routed) " + (reason or "Rust's")
         rows.append((viewer, kind, url, status, reason))

@@ -228,6 +228,9 @@ struct Search {
     filter: DocumentFilter,
     /// The `types` parameter, in its order.
     types: Vec<String>,
+    /// `excludePHIDs`: the object selector's own object, which
+    /// `willFilterPage()` drops.
+    exclude: Option<String>,
 }
 
 impl Search {
@@ -276,6 +279,7 @@ impl Search {
                 ..DocumentFilter::default()
             },
             types: saved.list("types")?,
+            exclude: None,
         })
     }
 
@@ -514,6 +518,7 @@ fn fulltext_error(error: fulltext::Error) -> PageError {
 /// A result the viewer sees, as `PhabricatorSearchResultView` renders it.
 #[derive(Debug, Clone)]
 struct Item {
+    phid: String,
     type_name: &'static str,
     full_name: String,
     uri: String,
@@ -573,6 +578,7 @@ async fn visible_items<S: WebState>(
         items.insert(
             phid.to_string(),
             Item {
+                phid: phid.to_string(),
                 type_name,
                 full_name: handle.full_name,
                 uri: handle.uri,
@@ -714,6 +720,9 @@ async fn document_query<S: WebState>(
             let Some(item) = visible.remove(phid) else {
                 continue;
             };
+            if search.exclude.as_ref() == Some(phid) {
+                continue;
+            }
             count += 1;
             if count > offset {
                 results.push(item);
@@ -729,6 +738,34 @@ async fn document_query<S: WebState>(
             return Err(PageError::Fallback("an overheated fulltext search"));
         }
     }
+}
+
+/// The results of the object selector's source with a query
+/// (`PhabricatorSearchRelationshipSourceController`): the objects of
+/// `types` the Ferret engine finds for `query` and `filter`, as
+/// `PhabricatorSearchDocumentQuery` pages them (offset 0, `limit`), but
+/// `exclude`; `(phid, full name, uri)` of each handle. A query PHP's
+/// compiler rejects, or text Rust can't fold, is PHP's.
+pub(crate) async fn selector_results<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (query, filter): (&str, DocumentFilter),
+    types: &[&str],
+    exclude: Option<&str>,
+    limit: usize,
+) -> Result<Vec<(String, String, String)>, PageError> {
+    let constraint = Constraint::compile(query).map_err(fulltext_error)?;
+    let search = Search {
+        constraint,
+        filter,
+        types: types.iter().map(|key| (*key).to_owned()).collect(),
+        exclude: exclude.map(str::to_owned),
+    };
+    Ok(document_query(state, viewer, &search, 0, limit)
+        .await?
+        .into_iter()
+        .map(|item| (item.phid, item.full_name, item.uri))
+        .collect())
 }
 
 /// `preg_quote()`, without a delimiter.
