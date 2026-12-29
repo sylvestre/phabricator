@@ -1159,7 +1159,7 @@ async fn creates_projects_with_policies_like_php() {
     for (transactions, errors) in [
         (
             json!([
-                {"type": "name", "value": "Hidden"},
+                {"type": "name", "value": "Secret Group"},
                 {"type": "view", "value": "admin"},
                 {"type": "edit", "value": "admin"},
                 {"type": "members.set", "value": ["PHID-USER-alice"]},
@@ -1188,7 +1188,7 @@ async fn creates_projects_with_policies_like_php() {
     assert_eq!(
         lines(
             &test_db,
-            "SELECT name AS line FROM `{ns}_project`.project WHERE name IN ('Hidden', 'Locked')"
+            "SELECT name AS line FROM `{ns}_project`.project WHERE name IN ('Secret Group', 'Locked')"
         )
         .await,
         Vec::<String>::new()

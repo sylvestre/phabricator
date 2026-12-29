@@ -8340,12 +8340,17 @@ async fn project_picture_forms_render_in_the_phabricator_style() {
     )
     .await;
 
-    // A project the viewer can't edit: PHP's policy exception.
+    // A project the viewer can't edit: PHP's policy exception (its
+    // dialog, as a page).
     test_db
-        .execute("UPDATE `{ns}_project`.project SET editPolicy = 'admin' WHERE id = 1")
+        .execute("UPDATE `{ns}_project`.project SET editPolicy = 'no-one' WHERE id = 1")
         .await;
     let response = get(&test_db, "/project/picture/1/", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("aphront-access-dialog"), "{page}");
+    assert!(page.contains("You Shall Not Pass"), "{page}");
+    assert!(!page.contains("profile-image-form"), "{page}");
     test_db.drop_databases().await;
 }
 
