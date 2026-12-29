@@ -2496,6 +2496,48 @@ Evidence: `parity/web-writes/search-tail-5-alice.json` (5, all same) and `parity
 
 Checks: Branch release build (a5e5318889): full `parity-all.sh` on fresh fab70 and fab71: writes 1785 / 55 / 0 (1840), web-writes 3054 / 128 / 0 (3182: the 5 new scenarios all same, 3 older ones now Rust's), verdicts == scenarios. page-compare on the private copy: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`); search-tail-2 10 / 3 / 0, -3 16 / 0 / 0, -4 29 / 3 / 0, -5 50 / 0 / 0, as alice and as admin; on the public copy (session `none`): realdata-anonymous 786 / 12 / 5, search-tail-3-anonymous 27 / 1 / 0, -4-anonymous 11 / 0 / 0, -5-anonymous 39 / 0 / 0; every DIFFERENT is D9115's. `search-tail-5-anonymous.json` 6 / 0 / 0 and the typeaheads corpus 21 / 0 / 0 on the public copy. Workspace tests with MySQL 2327 passed / 0 failed (three older tests which expected the old fallbacks updated), nginx routing 564 ok / 0 non-ok, fmt and clippy clean.
 
+## Differential's tail 7: D9124's view options, diffs without a revision, the relationship selectors' searches, cached inline contexts, unchanged tokenizers (`wip/differential-tail-7`)
+
+From `rust-port` 4c9319fbfa (`fabrique-20261229.2`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before and after: a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --ajax`, then `--differential`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous --ajax`, then `--differential`). The census now also asks the parent and child selectors' searches (`differential_source_queries()`: the first 40 revisions, each selector, `D<id>`, a title word and a PHID, filters `all` and `open`, the revision excluded), which the tag's census didn't: they are counted apart below. emilio's reviewer write corpus (`--write-corpus emilio`, 1,420 scenarios on the real revisions) was run through `web-write-parity.py` on the tag build: 1,372 same, 47 left to PHP (all "list changes without effect": "add a subscriber" on revisions emilio already follows), 1 transient (a saved query of a concurrent request, same when run again).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| users `--ajax` | 32 of 12,429 | 0 of 12,429 |
+| users `--differential` (without the selectors' searches) | 27 of 34,545 | 2 of 34,545 (the census's concurrent Conduit writes) |
+| users, the selectors' searches | 1,920 of 1,920 | 300 of 1,920 |
+| visitors `--ajax` | 0 of 3,201 | 0 of 3,201 |
+| visitors `--differential` | 0 of 4,818 | 0 of 4,818 |
+| emilio's write corpus | 47 of 1,420 | 0 of 47 rerun (30 of them compared: same) |
+
+| Reason | before | after |
+|---|---|---|
+| fulltext queries (the selectors' searches) | 1,620 | 0 |
+| relationships which don't load (searches from a revision the viewer can't see) | 300 | 300 |
+| inline comments PHP can't read the context of (D9124's view options, Ajax and page) | 44 | 0 |
+| the changesets of a diff without a revision | 9 | 0 |
+| list changes without effect (write corpus) | 47 | 0 |
+| internal errors (the census's concurrent Conduit writes) | 6 | 2 |
+
+Ported:
+
+1. **D9124's view options** (`changeset_view.rs`): `DifferentialChangesetViewController` saves the view state (`newViewStateFromRequest()`) before it loads the inline comments' context, then fails with a `TypeError` (a comment on the new side of a deleted file). For a user, Rust now saves the same `differential_viewstate` row when that failure is the reason, then answers PHP's error (the page, the Ajax error or the workflow dialog, as before for requests without changes); any other fallback still writes nothing. Visitors' state stays ephemeral.
+2. **The changesets of a diff without a revision** (`diff_page.rs`, `error_pages.rs`): PHP's `DifferentialChangesetListController` fails twice (`PhabricatorDataNotAttachedException` while drawing, then while drawing the error), which `PhutilAggregateException` reports on the bare unhandled exception page: Rust draws it byte for byte for `/differential/diff/<id>/changesets/` and `query/all/` (only the diff's author sees such a diff); parameterized requests stay PHP's.
+3. **The relationship selectors' searches** (`relationships.rs`, `system/fulltext.rs`): with a query, `PhabricatorSearchRelationshipSourceController` lists the revision the query names (`queryObjectNames()`: `D123` or `d123` as `canLoadNamedObject()` reads it, `(int)` saturating; a revision PHID), which the exclusion doesn't drop, then `PhabricatorSearchDocumentQuery`'s results: the Ferret engine's documents of revisions the filter selects (`created` and `assigned` the viewer's open revisions, `open`), without the excluded one, visible ones only, 100 at most, as handles (`D<id>: <title>`, `/D<id>`). Queries PHP's compiler rejects stay PHP's.
+4. **Cached inline contexts** (`changeset_inlines.rs`, `inline_edit.rs`): the editor (`op=edit`) of a comment whose context PHP cached (`cache_general`, `inline(<PHID>).context(v1)`) shows the cached context, as PHP reads it (`newFromCacheData()`: the head, body and tail lines by their offsets); an entry which doesn't unserialize is a miss (PHP's `PhabricatorKeyValueSerializingCacheProxy`), unusual entries (a serialized `false`, which PHP's typed setters reject, lines which aren't lists) stay PHP's.
+5. **Tokenizers posted unchanged** (`web_edit.rs`, `revision_edit.rs`): `getValueForTransaction()` of an edge field whose value equals its initial value is an empty edge value, which PHP's editor finds without effect: the "Action Has No Effect" dialog, "Post as Comment" with a comment, the continue posts, as for other lists without effect.
+
+What stays PHP's, and why:
+
+- The selectors' searches from a revision the viewer can't see (PHP's policy dialog as JSON; only hand-made requests reach it, browsers never draw the selector of a hidden revision); queries PHP's compiler rejects; commit selectors.
+- A serialized `false` or other unusual cached contexts (PHP's `TypeError`).
+- The changesets list of a diff without a revision with parameters (saved queries, orders).
+- The census's concurrent Conduit writes (two requests of the census racing each other).
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial.
+
+Evidence: `parity/web-writes/differential-tail-7-alice.json` (31 scenarios: the selectors' searches by word, phrase, function, negation, monogram, lower case monogram, PHID, hidden and missing monograms, leading zero, filters and exclusion; D9124's view options, page and Ajax; alice's diff without a revision; the editor of a draft whose context PHP cached, whose cache differs from the file, whose cache is a serialized `false`; tokenizers posted unchanged, alone, with a comment, continued, with an accept: 29 same, 2 left to PHP, 0 different on the branch build), page-compare's `differential-tail-7` and `differential-tail-7-anonymous`; tests `styles.rs` (`the_authors_pages_render_in_the_phabricator_style`, `logged_out_visitors_get_phps_404s_and_lists`), `relationships.rs` (`the_source_lists_revisions_like_php`), `inline_edit.rs` (`the_editor_shows_phps_cached_context`), `web_edit.rs` (`lists_posted_unchanged_have_no_effect`), unit tests in `relationships.rs` and `web_edit.rs`; each new test fails on the tag's sources.
+
+CHECKS_PLACEHOLDER
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
