@@ -170,7 +170,10 @@ fn support(content_type: &str) -> Option<Support> {
         return Some(Support {
             fields: FIELDS.to_vec(),
             actions: ACTIONS.to_vec(),
-            repetition: REPETITION.iter().map(|(key, _)| (*key).to_owned()).collect(),
+            repetition: REPETITION
+                .iter()
+                .map(|(key, _)| (*key).to_owned())
+                .collect(),
         });
     }
     let adapter = rule_form::catalog()?.get(content_type)?;
@@ -275,11 +278,7 @@ pub(super) fn is_phid_list_action(key: &str) -> Option<bool> {
 /// `getEditorValue()` of a stored value: tokenizers get a map of the
 /// values to their names, which saving turns back into the list; `kind`
 /// is the field's, whose value map names values which aren't PHIDs.
-fn editor_value(
-    value: &Value,
-    tokens: Option<Kind>,
-    handles: &HashMap<Phid, Handle>,
-) -> Value {
+fn editor_value(value: &Value, tokens: Option<Kind>, handles: &HashMap<Phid, Handle>) -> Value {
     let Some(kind) = tokens else {
         return value.clone();
     };
@@ -1007,8 +1006,9 @@ mod tests {
     #[test]
     fn reads_posted_rules_like_php() {
         let revisions = support(REVISIONS).unwrap();
-        let (conditions, actions, errors) = posted_rule(Some(
-            r#"{"conditions": [null, ["cc", "any", {"PHID-USER-a": "a", "7": "x"}],
+        let (conditions, actions, errors) = posted_rule(
+            Some(
+                r#"{"conditions": [null, ["cc", "any", {"PHID-USER-a": "a", "7": "x"}],
                 ["differential.revision.title", "regexp", "nope"]],
                "actions": {"3": ["subscribers.add", {"PHID-USER-b": "b"}], "4": ["nothing"]}}"#,
             ),

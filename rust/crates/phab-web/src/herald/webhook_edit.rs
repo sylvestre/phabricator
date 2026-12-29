@@ -311,8 +311,7 @@ pub(crate) async fn create<S: WebState>(
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
     if !request.is_post()
-        && (Style::from_headers(request.headers()) != Style::Phabricator
-            || uri.query().is_some())
+        && (Style::from_headers(request.headers()) != Style::Phabricator || uri.query().is_some())
     {
         return Err(PageError::Fallback("the webhook creation form"));
     }

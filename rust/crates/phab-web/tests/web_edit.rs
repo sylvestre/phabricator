@@ -1331,7 +1331,12 @@ async fn files_and_herald_rules_are_subscribed_and_muted_through_their_editors()
         &bob_form,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::FOUND, "{:?}", response.headers());
+    assert_eq!(
+        response.status(),
+        StatusCode::FOUND,
+        "{:?}",
+        response.headers()
+    );
     assert_eq!(
         response.headers()[header::LOCATION],
         "http://phabricator.test/H1"

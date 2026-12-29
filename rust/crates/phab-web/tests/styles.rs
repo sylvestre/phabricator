@@ -8250,33 +8250,35 @@ async fn empty_rule_transcript(test_db: &TestDatabase) {
     // `wip/herald-tail-4`: the transactions a rule's save applied, titled
     // as on the rule's page (without "Show Details"), whatever ran.
     let applied = |phids: &[&str]| {
-        hex::encode(phab_db::phpser::serialize(&phab_db::phpser::Value::Object {
-            class: "HeraldObjectTranscript".to_owned(),
-            properties: vec![
-                (
-                    phab_db::phpser::protected("phid"),
-                    phab_db::phpser::Value::str("PHID-HRUL-one"),
-                ),
-                (
-                    phab_db::phpser::protected("type"),
-                    phab_db::phpser::Value::str("HeraldRuleAdapter"),
-                ),
-                (
-                    phab_db::phpser::protected("name"),
-                    phab_db::phpser::Value::str("H1"),
-                ),
-                (
-                    phab_db::phpser::protected("fields"),
-                    phab_db::phpser::Value::list([]),
-                ),
-                (
-                    phab_db::phpser::protected("appliedTransactionPHIDs"),
-                    phab_db::phpser::Value::list(
-                        phids.iter().map(|phid| phab_db::phpser::Value::str(phid)),
+        hex::encode(phab_db::phpser::serialize(
+            &phab_db::phpser::Value::Object {
+                class: "HeraldObjectTranscript".to_owned(),
+                properties: vec![
+                    (
+                        phab_db::phpser::protected("phid"),
+                        phab_db::phpser::Value::str("PHID-HRUL-one"),
                     ),
-                ),
-            ],
-        }))
+                    (
+                        phab_db::phpser::protected("type"),
+                        phab_db::phpser::Value::str("HeraldRuleAdapter"),
+                    ),
+                    (
+                        phab_db::phpser::protected("name"),
+                        phab_db::phpser::Value::str("H1"),
+                    ),
+                    (
+                        phab_db::phpser::protected("fields"),
+                        phab_db::phpser::Value::list([]),
+                    ),
+                    (
+                        phab_db::phpser::protected("appliedTransactionPHIDs"),
+                        phab_db::phpser::Value::list(
+                            phids.iter().map(|phid| phab_db::phpser::Value::str(phid)),
+                        ),
+                    ),
+                ],
+            },
+        ))
     };
     let object = applied(&["PHID-XACT-HRUL-1", "PHID-XACT-HRUL-2", "PHID-XACT-HRUL-3"]);
     test_db

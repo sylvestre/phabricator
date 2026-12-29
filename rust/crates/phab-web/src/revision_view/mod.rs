@@ -3391,7 +3391,6 @@ async fn broken_diffs<S: WebState>(
         .map_err(PageError::from)
 }
 
-
 /// `PhabricatorProjectsCurtainExtension`'s "Tags" panel of an object's
 /// projects (its edges, newest first, as `load_destination_phids()` reads
 /// them; the panel reverses them): a `PHUIHandleTagListView` with

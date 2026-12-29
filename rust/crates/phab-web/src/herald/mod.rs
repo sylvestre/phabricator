@@ -221,11 +221,27 @@ const OTHER_FIELDS: &[(&str, &str, Kind)] = &[
         "Repository projects",
         Kind::PhidList,
     ),
-    ("diffusion.commit.affected", "Affected files", Kind::TextList),
-    ("diffusion.commit.enormous", "Change is enormous", Kind::Bool),
+    (
+        "diffusion.commit.affected",
+        "Affected files",
+        Kind::TextList,
+    ),
+    (
+        "diffusion.commit.enormous",
+        "Change is enormous",
+        Kind::Bool,
+    ),
     ("diffusion.commit.diff", "Diff content", Kind::TextMap),
-    ("diffusion.commit.diff.new", "Diff content added", Kind::TextMap),
-    ("diffusion.commit.diff.old", "Diff content removed", Kind::TextMap),
+    (
+        "diffusion.commit.diff.new",
+        "Diff content added",
+        Kind::TextMap,
+    ),
+    (
+        "diffusion.commit.diff.old",
+        "Diff content removed",
+        Kind::TextMap,
+    ),
     (
         "diffusion.commit.revision.accepted",
         "Accepted Differential revision",
@@ -241,7 +257,11 @@ const OTHER_FIELDS: &[(&str, &str, Kind)] = &[
         "Differential reviewers",
         Kind::PhidList,
     ),
-    ("diffusion.commit.revision", "Differential revision", Kind::Bool),
+    (
+        "diffusion.commit.revision",
+        "Differential revision",
+        Kind::Bool,
+    ),
     (
         "diffusion.commit.revision.subscribers",
         "Differential subscribers",
@@ -257,7 +277,11 @@ const OTHER_FIELDS: &[(&str, &str, Kind)] = &[
         "Commit Autocloses (Deprecated)",
         Kind::Always,
     ),
-    ("diffusion.commit.reviewer", "Reviewer (Deprecated)", Kind::Phid),
+    (
+        "diffusion.commit.reviewer",
+        "Reviewer (Deprecated)",
+        Kind::Phid,
+    ),
     ("differential.diff.author", "Author", Kind::Phid),
     (
         "differential.diff.author.projects",
@@ -270,10 +294,22 @@ const OTHER_FIELDS: &[(&str, &str, Kind)] = &[
         "Repository projects",
         Kind::PhidList,
     ),
-    ("differential.diff.affected", "Affected files", Kind::TextList),
-    ("differential.diff.content", "Changed file content", Kind::TextMap),
+    (
+        "differential.diff.affected",
+        "Affected files",
+        Kind::TextList,
+    ),
+    (
+        "differential.diff.content",
+        "Changed file content",
+        Kind::TextMap,
+    ),
     ("differential.diff.new", "Added file content", Kind::TextMap),
-    ("differential.diff.old", "Removed file content", Kind::TextMap),
+    (
+        "differential.diff.old",
+        "Removed file content",
+        Kind::TextMap,
+    ),
     ("projects.exact", "Projects being edited", Kind::PhidList),
     (
         "herald.custom/std:project:internal:description",

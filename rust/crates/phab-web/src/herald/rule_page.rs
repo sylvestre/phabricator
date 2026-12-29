@@ -498,7 +498,10 @@ pub(crate) async fn load_rule_titles<S: WebState>(
                 .iter()
                 .filter(|transaction| phids.contains(&transaction.phid))
                 .collect();
-            let subjects: Vec<_> = listed.iter().map(|transaction| transaction.subject()).collect();
+            let subjects: Vec<_> = listed
+                .iter()
+                .map(|transaction| transaction.subject())
+                .collect();
             let visible = phab_app_differential::storage::visible_subjects(
                 state.database(),
                 state.config(),
@@ -517,7 +520,9 @@ pub(crate) async fn load_rule_titles<S: WebState>(
                 for piece in pieces {
                     converted.push(match piece {
                         // The edit's "(Show Details)" link isn't the title's.
-                        Piece::Html(html) if html.starts_with(" <a href=\"/transactions/detail/") => {
+                        Piece::Html(html)
+                            if html.starts_with(" <a href=\"/transactions/detail/") =>
+                        {
                             continue;
                         }
                         Piece::Html(html) => TitlePiece::Html(html),

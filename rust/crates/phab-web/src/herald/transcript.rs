@@ -23,8 +23,8 @@ use phab_core::Phid;
 use phab_db::phpser::{Key, Value as Php};
 
 use super::{
-    APPLICATION, PROJECTS, REVISIONS, RULES, as_list, condition_name, effect, effect_phids, field_name,
-    load_handles, phids_of, text, transcript_value_html, transcript_value_phids,
+    APPLICATION, PROJECTS, REVISIONS, RULES, as_list, condition_name, effect, effect_phids,
+    field_name, load_handles, phids_of, text, transcript_value_html, transcript_value_phids,
 };
 use crate::diff_html::escape;
 use crate::error::PageError;
