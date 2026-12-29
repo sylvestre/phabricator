@@ -489,8 +489,8 @@ async fn extended_and_space_rejections_render_in_the_phabricator_style() {
             r#"<li class="remarkup-list-item">Logged in users can take this action.</li>"#,
             r#"<li class="remarkup-list-item"></li>"#,
             r#"<li class="remarkup-list-item">The owner of a revision can always view and edit "#,
-            r#"it.If a revision belongs to a repository, other users must be able to view the "#,
-            r#"repository in order to view the revision.</li></ul>"#,
+            r"it.If a revision belongs to a repository, other users must be able to view the ",
+            r"repository in order to view the revision.</li></ul>",
         ),
     ] {
         assert!(page.contains(expected), "{expected}\n{page}");
@@ -516,7 +516,7 @@ async fn extended_and_space_rejections_render_in_the_phabricator_style() {
         page.contains(concat!(
             r#"<div class="aphront-dialog-body grouped">"#,
             r#"<div class="aphront-policy-rejection">This object is in a space you do not have "#,
-            r#"permission to access.</div></div>"#,
+            r"permission to access.</div></div>",
         )),
         "{page}"
     );
@@ -1420,7 +1420,9 @@ async fn project_members_render_in_both_styles() {
 
     // What the page can't draw like PHP goes to PHP.
     test_db
-        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'admin' WHERE id = 1")
+        .execute(&format!(
+            "UPDATE `{{ns}}_project`.project SET joinPolicy = '{BOB_PHID}' WHERE id = 1"
+        ))
         .await;
     let response = get(&test_db, "/project/members/1/", Some(ALICE)).await;
     assert_eq!(
@@ -8206,6 +8208,200 @@ async fn project_manage_pages_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// The builtin images of `resources/builtin/projects/v3/` in the order
+/// the file system lists them, as `find` does in PHP's form.
+fn project_builtin_names() -> Vec<String> {
+    std::fs::read_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../resources/builtin/projects/v3"
+    ))
+    .unwrap()
+    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+    .collect()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture: the form, its current picture and its refusal"
+)]
+async fn project_picture_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    // The builtin images PHP writes the first time it draws a form.
+    let response = get(&test_db, "/project/picture/1/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "builtin images PHP must write");
+    let names = project_builtin_names();
+    let mut rows = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        if name == "briefcase.png" {
+            continue;
+        }
+        let key =
+            phab_app_project::typeahead::builtin_file_key(&format!("projects/v3/{name}")).unwrap();
+        rows.push(format!(
+            "({id}, 'PHID-FILE-v3-{index}', 'projects_v3_{name}', 'image/png', 1, 'blob', \
+             'raw', '1', 1, 1, 'keyxxxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', '{key}')",
+            id = 100 + index,
+        ));
+    }
+    let compose =
+        phab_app_project::typeahead::compose_icon_file_key("fa-briefcase", "blue").unwrap();
+    rows.push(format!(
+        "(99, 'PHID-FILE-compose', 'fa-briefcase-blue.png', 'image/png', 1, 'blob', 'raw', \
+         '1', 1, 1, 'keycxxxxxxxxxxxxxxxx', '{{}}', 'k', 'public', '{compose}')"
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, builtinKey) VALUES {}",
+            rows.join(", ")
+        ))
+        .await;
+    let phid = |name: &str| {
+        let index = names.iter().position(|known| known == name).unwrap();
+        if name == "briefcase.png" {
+            "PHID-FILE-brief".to_owned()
+        } else {
+            format!("PHID-FILE-v3-{index}")
+        }
+    };
+    // The builtins in the directory's order, each its own form.
+    let pairs: Vec<String> = names
+        .windows(2)
+        .take(3)
+        .map(|pair| {
+            format!(
+                r#"<input type="hidden" name="phid" value="{}" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="0_{}"><img height="50" width="50" src="{BASE}file/data/"#,
+                phid(&pair[1]),
+                names.iter().position(|known| *known == pair[1]).unwrap(),
+            )
+        })
+        .collect();
+    let default_meta = format!("0_{}", names.len());
+    let compose_meta = format!("0_{}", names.len() + 1);
+    let mut expected = vec![
+        "<title>Edit Project Picture</title>".to_owned(),
+        r#"<span class="phui-header-header">Edit Project Picture</span>"#.to_owned(),
+        r#"<label class="aphront-form-label" for="UQ0_2">Use Picture</label><div class="aphront-form-input"><form class="profile-image-form" method="POST" action="/file/compose/"><input type="hidden" name="__csrf__" value="#.to_owned(),
+        format!(
+            r#"<input type="hidden" name="projectPHID" value="PHID-PROJ-alpha" /><input type="hidden" name="icon" value="fa-briefcase" /><input type="hidden" name="color" value="blue" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="{compose_meta}"><img height="50" width="50" src="{BASE}file/data/keycxxxxxxxxxxxxxxxx/PHID-FILE-compose/fa-briefcase-blue.png" /></button></form>"#
+        ),
+        format!(
+            r#"<input type="hidden" name="phid" value="{}" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="0_0">"#,
+            phid(&names[0])
+        ),
+        format!(
+            r#"<input type="hidden" name="phid" value="PHID-VOID-00000000000000000000" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="{default_meta}"><img height="50" width="50" src="{BASE}file/data/keybxxxxxxxxxxxxxxxx/PHID-FILE-brief/briefcase.png" /></button></form></div></div>"#
+        ),
+        r#"<label class="aphront-form-label" for="UQ0_3">Custom</label><div class="aphront-form-input"><form class="profile-image-form" method="POST">"#.to_owned(),
+        r#"<input type="hidden" id="UQ0_1" name="phid" /><button class="button-grey" id="UQ0_0" data-sigil="icon-composer">Choose Icon and Color...</button></form>"#.to_owned(),
+        r#"<span class="phui-header-header">Upload New Picture</span>"#.to_owned(),
+        r#"<form class="" method="POST" enctype="multipart/form-data">"#.to_owned(),
+        r#"<div class="aphront-form-caption">Supported formats: jpg, png, gif</div>"#.to_owned(),
+        r#"<a class="button button-grey has-text icon-last phui-button-default " href="/project/manage/1/" role="button"><div class="phui-button-text">Cancel</div></a>"#.to_owned(),
+        r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/project/manage/1/""#.to_owned(),
+        r"{&quot;tip&quot;:&quot;Use Icon and Color&quot;,&quot;size&quot;:300}".to_owned(),
+        r"{&quot;launchID&quot;:&quot;UQ0_0&quot;,&quot;inputID&quot;:&quot;UQ0_1&quot;}".to_owned(),
+    ];
+    expected.extend(pairs);
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_page_contains(&test_db, "/project/picture/1/", &expected).await;
+    // No crumbs: the navigation alone.
+    let page = text(get(&test_db, "/project/picture/1/", Some(ALICE)).await).await;
+    assert!(!page.contains("phui-crumbs-view"), "{page}");
+    assert!(!page.contains("Current Picture"), "{page}");
+
+    // Parameters, which PHP ignores, and the modern style are PHP's.
+    let response = get(&test_db, "/project/picture/1/?x=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = get(&test_db, "/project/picture/1/?__ajax__=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    let response = get(&test_db, "/project/picture/1/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "the project picture form");
+
+    // The current picture, a file the viewer sees, first.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, secretKey, metadata, \
+               mailKey, viewPolicy, builtinKey) VALUES \
+             (98, 'PHID-FILE-mine', 'mine.png', 'image/png', 1, 'blob', 'raw', '1', 1, 1, \
+               'keymxxxxxxxxxxxxxxxx', '{}', 'k', 'public', NULL); \
+             UPDATE `{ns}_project`.project SET profileImagePHID = 'PHID-FILE-mine' WHERE id = 1",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/picture/1/",
+        &[
+            r#"<label class="aphront-form-label" for="UQ0_2">Current Picture</label><div class="aphront-form-input"><form class="profile-image-form" method="POST">"#,
+            r#"<input type="hidden" name="phid" value="PHID-FILE-mine" /><button class="button-grey profile-image-button" data-sigil="has-tooltip" data-meta="0_0"><img height="50" width="50" src="http://phab-rust-1.tail153c3.ts.net/file/data/keymxxxxxxxxxxxxxxxx/PHID-FILE-mine/mine.png" /></button></form></div></div><div class="aphront-form-control grouped aphront-form-control-markup"><label class="aphront-form-label" for="UQ0_3">Use Picture</label>"#,
+            r"{&quot;tip&quot;:&quot;Current Picture&quot;,&quot;size&quot;:300}",
+        ],
+    )
+    .await;
+
+    // A current picture the viewer may not see (another user's file,
+    // not the viewer's own): PHP's, which filters it.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_file`.file SET viewPolicy = '{BOB_PHID}', authorPHID = '{BOB_PHID}' \
+             WHERE id = 98"
+        ))
+        .await;
+    let response = get(&test_db, "/project/picture/1/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "profile pictures Rust can't show"
+    );
+
+    // A project the viewer can't edit: PHP's policy exception (its
+    // dialog, as a page).
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET editPolicy = 'no-one' WHERE id = 1")
+        .await;
+    let response = get(&test_db, "/project/picture/1/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("aphront-access-dialog"), "{page}");
+    assert!(page.contains("You Shall Not Pass"), "{page}");
+    assert!(!page.contains("profile-image-form"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// Projects which only administrators join (BMO's groups), or no one:
+/// the global policies' names, as `getGlobalPolicyName()` gives them.
+#[tokio::test]
+async fn projects_of_administrators_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'admin' WHERE id = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/",
+        &[r#"<div class="phui-curtain-panel-header">Joinable By</div><div class="phui-curtain-panel-body"><a href="/policy/explain/PHID-PROJ-alpha/join/" data-sigil="workflow">Administrators</a></div>"#],
+    )
+    .await;
+    test_db
+        .execute("UPDATE `{ns}_project`.project SET joinPolicy = 'no-one' WHERE id = 1")
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/project/members/1/",
+        &[r#"data-sigil="workflow">No One</a></div>"#],
+    )
+    .await;
+    test_db.drop_databases().await;
+}
+
 #[tokio::test]
 async fn project_histories_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
@@ -13607,9 +13803,35 @@ async fn logged_out_visitors_get_the_login_page() {
         "{page}"
     );
     assert!(!page.contains("/project/view/1/"), "{page}");
-    // The advanced search form is drawn in the modern style only.
+    // The advanced search: the form of the empty query, which PHP saves
+    // for visitors too; builtin queries' forms stay PHP's.
     let response = get_logged_out(&test_db, "/project/query/advanced/", None).await;
-    assert_eq!(fallback_reason(&response), "logged out");
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Query: Advanced Search</title>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<button type="submit" name="__submit__">Search</button>"#),
+        "{page}"
+    );
+    assert!(!page.contains("Save Query"), "{page}");
+    assert_ne!(
+        rows(
+            &test_db,
+            "SELECT queryKey AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorProjectSearchEngine'",
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    let response = get_logged_out(&test_db, "/project/query/advanced/?query=all", None).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "the advanced search of a builtin query"
+    );
     for path in [
         "/settings/",
         "/notification/",

@@ -170,6 +170,94 @@ fn phids(result: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `validatePolicyTransaction()` checks each policy type of a new object
+/// without a transaction too: a default policy which excludes the actor
+/// (`project.default.edit` here) refuses the creation.
+#[tokio::test]
+async fn new_projects_check_their_default_policies_like_php() {
+    let Some((test_db, mut context)) = setup().await else {
+        return;
+    };
+    let mut config = Config::default();
+    if let Value::Object(map) = json!({
+        "phabricator.application-settings": {
+            "PHID-APPS-PhabricatorProjectApplication": {
+                "policy": {"project.default.edit": "admin"}
+            }
+        }
+    }) {
+        config.push_layer("test", map);
+    }
+    context.config = config;
+    let excludes = |capability: &str| {
+        format!(
+            "The selected {capability} policy excludes you. Choose a {capability} policy which \
+             allows you to {capability} the object."
+        )
+    };
+    let selected = |capability: &str| {
+        format!(
+            "You can not select this {capability} policy, because you would no longer be able \
+             to {capability} the object."
+        )
+    };
+    for (transactions, errors) in [
+        (
+            json!([{"type": "name", "value": "G"}, {"type": "view", "value": "users"}]),
+            vec![excludes("edit")],
+        ),
+        (
+            json!([{"type": "name", "value": "G"}]),
+            vec![excludes("edit")],
+        ),
+        (
+            json!([{"type": "name", "value": "G"}, {"type": "view", "value": "admin"}]),
+            vec![selected("view"), excludes("edit")],
+        ),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                json!({"transactions": transactions}),
+            )
+            .await,
+            format!("Validation errors:\n  - {}", errors.join("\n  - ")),
+            "{transactions}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_project`.project WHERE name = 'G'"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    // A policy the actor passes in place of the default: created.
+    let created = answer(
+        &context,
+        "project.edit",
+        json!({"transactions": [
+            {"type": "name", "value": "G"},
+            {"type": "edit", "value": "users"},
+        ]}),
+    )
+    .await;
+    assert!(created["object"]["phid"].is_string());
+    // With the name's own error: PHP's.
+    assert!(matches!(
+        call(
+            &context,
+            "project.edit",
+            json!({"transactions": [{"type": "name", "value": "Build Reviewers"}]})
+        )
+        .await,
+        Response::Fallback(_)
+    ));
+    test_db.drop_databases().await;
+}
+
 async fn setup() -> Option<(TestDatabase, Context)> {
     let test_db = TestDatabase::create(DATABASES).await?;
     test_db
@@ -616,8 +704,8 @@ async fn leaves_the_rest_to_php() {
         (
             "project.edit",
             json!({"transactions": [
-                {"type": "name", "value": "New"},
-                {"type": "view", "value": "users"},
+                {"type": "name", "value": ""},
+                {"type": "view", "value": "admin"},
             ]}),
         ),
         (
@@ -1097,4 +1185,123 @@ async fn refuses_policies_which_exclude_the_actor_like_php() {
         .await,
         ["PHID-USER-bob"]
     );
+}
+
+/// `project.edit` creating a root project with its policies, as BMO's
+/// sync creates groups: `validatePolicyTransaction()` against a project
+/// which has no members yet, the policy transactions without old values
+/// (`getTransactionOldValue()` of a new object).
+#[tokio::test]
+async fn creates_projects_with_policies_like_php() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let message = |capability: &str| {
+        format!(
+            "You can not select this {capability} policy, because you would no longer be able \
+             to {capability} the object."
+        )
+    };
+    let created = answer(
+        &context,
+        "project.edit",
+        json!({"transactions": [
+            {"type": "name", "value": "Group"},
+            {"type": "view", "value": "users"},
+            {"type": "edit", "value": "PHID-USER-alice"},
+            {"type": "join", "value": "admin"},
+            {"type": "members.set", "value": ["PHID-USER-bob"]},
+        ]}),
+    )
+    .await;
+    let phid = created["object"]["phid"].as_str().unwrap().to_owned();
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', viewPolicy, editPolicy, joinPolicy) AS line \
+                 FROM `{{ns}}_project`.project WHERE phid = '{phid}'"
+            )
+        )
+        .await,
+        ["users PHID-USER-alice admin"]
+    );
+    assert_eq!(
+        lines(
+            &test_db,
+            &format!(
+                "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue) AS line \
+                 FROM `{{ns}}_project`.project_transaction WHERE objectPHID = '{phid}' \
+                 AND transactionType LIKE 'core:%-policy' ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "core:view-policy null \"users\"",
+            "core:edit-policy null \"PHID-USER-alice\"",
+            "core:join-policy null \"admin\"",
+        ]
+    );
+    // Policies alice doesn't pass: a new project has no member yet, so
+    // the member list doesn't keep her view.
+    for (transactions, errors) in [
+        (
+            json!([
+                {"type": "name", "value": "Secret Group"},
+                {"type": "view", "value": "admin"},
+                {"type": "edit", "value": "admin"},
+                {"type": "members.set", "value": ["PHID-USER-alice"]},
+            ]),
+            vec![message("view"), message("edit")],
+        ),
+        (
+            json!([
+                {"type": "edit", "value": "no-one"},
+                {"type": "name", "value": "Locked"},
+            ]),
+            vec![message("edit")],
+        ),
+    ] {
+        assert_eq!(
+            error_info(
+                &context,
+                "project.edit",
+                json!({"transactions": transactions}),
+            )
+            .await,
+            format!("Validation errors:\n  - {}", errors.join("\n  - ")),
+            "{transactions}"
+        );
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT name AS line FROM `{ns}_project`.project WHERE name IN ('Secret Group', 'Locked')"
+        )
+        .await,
+        Vec::<String>::new()
+    );
+    // With the name's own error, or the members' object policy: PHP's.
+    for transactions in [
+        json!([{"type": "name", "value": "Group"}, {"type": "view", "value": "admin"}]),
+        json!([
+            {"type": "name", "value": "Members"},
+            {"type": "view", "value": "obj.project.members"},
+            {"type": "members.set", "value": ["PHID-USER-alice"]},
+        ]),
+    ] {
+        assert!(
+            matches!(
+                call(
+                    &context,
+                    "project.edit",
+                    json!({"transactions": transactions})
+                )
+                .await,
+                Response::Fallback(_)
+            ),
+            "{transactions}"
+        );
+    }
+    test_db.drop_databases().await;
 }

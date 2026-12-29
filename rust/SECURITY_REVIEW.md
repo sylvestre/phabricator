@@ -2098,3 +2098,39 @@ Notes (sans fuite) :
 1. Préexistante (`apps/harbormaster/src/web.rs`, `Lookup::Missing`) : quand la révision, le diff ou le commit du buildable est caché, Rust répond 404 alors que PHP lève probablement l'exception de politique de cet objet (403, ou page de connexion pour les visiteurs). Rust en dit moins que PHP ; le commentaire « PHP answers 404 » est sans doute faux. À aligner dans une passe suivante.
 2. Pas de test du POST Ajax (jeton CSRF valide) sur un fragment dont le plan est caché ; le contrôle est placé avant cette branche.
 3. Pas de test d'un visiteur d'une installation privée sur `log/render` ; le chemin est commun et testé ailleurs.
+
+## Ajouts du 29 décembre, Projets, quatrième passe (`wip/projects-tail-4`)
+
+Fichiers : `rust/crates/phab-web/src/project_picture.rs` (nouveau), `rust/crates/phab-web/src/project_members.rs`, `rust/crates/phab-web/src/people_picture.rs` (deux fonctions rendues visibles), `rust/crates/phab-web/src/project_search.rs`, `rust/crates/phab-web/src/project_profile.rs`, `rust/crates/apps/project/src/{edit,editor,legacy_query,typeahead}.rs` ; corpus `parity/writes/projects-tail-4{,-alice}.json`, `parity/web-writes/projects-tail-4-alice.json`, `parity/web-writes-public/projects-tail-4-anonymous.json` ; listes `projects-tail-4` et `projects-tail-4-anonymous` de `page-compare.py`. Aucune route nginx nouvelle (toutes étaient déjà routées vers Rust).
+
+Choix de sécurité :
+
+- **Formulaire d'image d'un projet** (`GET /project/picture/<id>/`) : le contrôle de PHP (voir et modifier le projet) passe avant tout, comme pour les envois déjà portés : 404 pour un projet inexistant ou invisible, l'exception de politique de PHP pour un projet visible mais non modifiable ; les visiteurs gardent la page de connexion (`UsersOnly`). Le formulaire n'écrit rien : si une image intégrée n'existe pas encore, PHP répond (il l'écrit). L'image actuelle n'est montrée que si Rust sait que le lecteur voit le fichier (fichiers intégrés, images de profil, auteur, politiques ouvertes, originaux visibles des transformations) ; sinon PHP répond. Les images intégrées sont publiques dans PHP aussi.
+- **Lecture du répertoire des images intégrées** : Rust lit `resources/builtin/projects/v3/` dans l'arbre de PHP qu'il monte déjà en lecture seule (comme la carte de Celerity), à un chemin fixe dérivé de `PHAB_CONFIG_DIR` ; aucun paramètre de la requête n'entre dans le chemin. Seuls les noms de fichiers sont lus ; un sous-répertoire, un nom non UTF-8 ou un répertoire illisible renvoie à PHP. Les noms ne servent qu'à calculer la clé du fichier intégré, cherchée en base.
+- **Création d'un projet avec ses politiques** (`project.edit`, groupes de BMO) : la même vérification que PHP (`validatePolicyTransaction()`), sur un projet sans membres : une politique de vue ou de modification qui exclurait l'acteur donne les erreurs de PHP et rien n'est écrit ; la liste des membres de la requête ne donne pas la vue (elle n'est qu'un indice pour la politique objet des membres, qui reste à PHP). Politiques acceptées : globales (« public » seulement si l'installation l'autorise), utilisateurs et projets existants ; les politiques personnalisées, objets ou inconnues restent à PHP. Le droit de créer un projet est vérifié avant, comme avant.
+- **`project.query` avec `offset`** : le décalage compte seulement les projets visibles, après le filtre de politique, comme PHP ; un projet caché n'est ni renvoyé ni compté, donc pas d'oracle d'existence.
+- **Recherche avancée des projets pour les visiteurs** : le formulaire de la requête vide, que PHP enregistre aussi pour eux (écriture en GET identique à celle de PHP, sans utilisateur) ; ni résultat ni « Save Query » ; les requêtes nommées et intégrées restent à PHP.
+- **Politiques « Administrators » et « No One » sur les pages de projet** : seulement le nom et l'icône de la politique globale, sur des pages que le lecteur voit déjà ; aucune donnée nouvelle.
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, création et affichage des jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ.
+
+Revue indépendante (corrections sur la branche) :
+
+- **L1 (faible), corrigé** : `validatePolicyTransaction()` de PHP vérifie aussi, pour un nouvel objet, chaque type de politique sans transaction : la politique par défaut (`project.default.view`, `project.default.edit`) qui exclurait l'acteur refuse la création (« The selected edit policy excludes you. Choose a edit policy which allows you to edit the object. »). Rust ne vérifiait que les politiques données : avec `project.default.edit` = admin, une utilisatrice non administratrice créait un projet que PHP refuse. `check_new_policies()` vérifie désormais les politiques par défaut des types sans transaction, avec le message de PHP, vue puis modification ; avec d'autres erreurs, PHP répond ; une politique par défaut personnalisée ou objet renvoie à PHP. Test : `new_projects_check_their_default_policies_like_php` (échoue sans la correction).
+- **N1** : le commentaire de `rust-web.conf` décrit le formulaire d'image ; `test-nginx-routing.sh` vérifie son `GET` (557 ok).
+- **N2** : le chemin de secours du répertoire des images intégrées (`CARGO_MANIFEST_DIR`, l'arbre de compilation) n'existe plus que dans les compilations de débogage et les tests ; une compilation de production ne lit que l'arbre installé.
+- **N4** : test d'une image actuelle que le lecteur ne peut pas voir (fichier d'un autre utilisateur) : PHP répond.
+
+Pas de question ouverte.
+
+### Relecture indépendante de `wip/projects-tail-4` (2026-12-29)
+
+Relecture en lecture seule de `git diff 1a0c5f19ae 62c7c3d4b3` par un agent distinct de celui qui a écrit la branche. Ni problème élevé ni moyen ; un problème faible et quatre notes, tous corrigés sur la branche (`1f47967b69`) :
+
+- **F1 (faible)** : `project.edit` ne vérifiait pas les politiques par défaut (`project.default.view`, `project.default.edit`) des types sans transaction à la création. PHP (`validatePolicyTransaction()`) les vérifie pour chaque type : avec `project.default.edit=admin`, une non-administratrice qui crée un projet avec seulement un nom (ou un nom et une vue) reçoit « The selected … policy excludes you », et rien n'est écrit ; Rust créait le projet (elle s'en excluait elle-même, sans gagner d'accès). Corrigé, avec le message et l'ordre de PHP (vue puis édition), repli si les autres transactions ne sont pas valides ou si la politique par défaut est personnalisée ; test qui échouait avant.
+- **N1** : commentaire nginx périmé sur le formulaire d'image ; corrigé, et vérification de routage ajoutée (557).
+- **N2** : le chemin de repli vers les images de la copie de travail (`CARGO_MANIFEST_DIR`) n'existe plus qu'en debug.
+- **N3** (non corrigé, parité seulement) : une boucle de liens symboliques dans le répertoire des images intégrées est ignorée par Rust alors que le `find -L` de PHP échoue ; aucun contenu ni nom n'est affiché.
+- **N4** : test ajouté pour une image courante que le lecteur ne peut pas voir (repli vers PHP).
+
+Points vérifiés sans problème : contrôles de vue et d'édition avant le formulaire d'image, `visible_file()` pour l'image courante, échappement, `offset` compté après le filtre de politiques (pas d'oracle), requête avancée des visiteurs (seule la requête vide est enregistrée), noms des politiques Administrators et No One.

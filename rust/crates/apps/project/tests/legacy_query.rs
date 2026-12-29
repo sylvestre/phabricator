@@ -166,7 +166,29 @@ async fn filters_by_name_order() {
         first["cursor"],
         json!({"limit": 1, "after": "2", "before": null})
     );
-    for params in [json!({"icons": ["project"]}), json!({"offset": 1})] {
+    // `setOffset()`: the first visible projects skipped (the secret one,
+    // hidden, isn't counted), then the page.
+    assert_eq!(names(&context, json!({"offset": 1})).await, ["Mid", "Zeta"]);
+    assert_eq!(names(&context, json!({"offset": "2"})).await, ["Zeta"]);
+    assert_eq!(
+        names(&context, json!({"offset": 0})).await,
+        ["Alpha", "Mid", "Zeta"]
+    );
+    assert_eq!(
+        names(&context, json!({"offset": 5})).await,
+        Vec::<String>::new()
+    );
+    let page = answer(&context, json!({"offset": 1, "limit": 1})).await;
+    assert_eq!(page["data"]["PHID-PROJ-4"]["name"], "Mid");
+    assert_eq!(
+        page["cursor"],
+        json!({"limit": 1, "after": "4", "before": null})
+    );
+    for params in [
+        json!({"icons": ["project"]}),
+        json!({"offset": "abc"}),
+        json!({"offset": -1}),
+    ] {
         assert!(
             matches!(query(&context, params.clone()).await, Response::Fallback(_)),
             "{params}"

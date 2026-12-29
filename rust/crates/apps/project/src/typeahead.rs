@@ -206,6 +206,16 @@ pub fn builtin_file_key(name: &str) -> Result<String, hash::HashError> {
     Ok(format!("builtin:{}", String::from_utf8_lossy(&digest)))
 }
 
+/// `PhabricatorFilesComposeIconBuiltinFile::getBuiltinFileKey()`: the
+/// picture of an icon on a color.
+pub fn compose_icon_file_key(icon: &str, color: &str) -> Result<String, hash::HashError> {
+    let digest = hash::digest_to_length(
+        format!("compose(icon={icon}, color={color})").as_bytes(),
+        40,
+    )?;
+    Ok(format!("builtin:{}", String::from_utf8_lossy(&digest)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +229,14 @@ mod tests {
             "{key}"
         );
         assert_eq!(key.len(), "builtin:".len() + 40);
+    }
+
+    // The key PHP gave the "Use Icon and Color" picture of a blue briefcase.
+    #[test]
+    fn compose_icon_keys_match_php() {
+        assert_eq!(
+            compose_icon_file_key("fa-briefcase", "blue").unwrap(),
+            "builtin:compose(icon=fa-briefcase, -tRGXVWcGSsG0"
+        );
     }
 }

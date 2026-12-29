@@ -1,0 +1,78 @@
+[
+ {
+  "name": "BMO creates a group with its policies and first member (what the census sends)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-bmo"
+    },
+    {
+     "type": "description",
+     "value": "A group."
+    },
+    {
+     "type": "view",
+     "value": "admin"
+    },
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "join",
+     "value": "admin"
+    },
+    {
+     "type": "members.set",
+     "value": [
+      "PHID-USER-smtgbo5evsea6efnaz7m"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "BMO creates a group visible to its first member only",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-bmo-user"
+    },
+    {
+     "type": "view",
+     "value": "PHID-USER-smtgbo5evsea6efnaz7m"
+    },
+    {
+     "type": "edit",
+     "value": "admin"
+    },
+    {
+     "type": "members.set",
+     "value": [
+      "PHID-USER-smtgbo5evsea6efnaz7m"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "BMO creates a group with a join policy which doesn't exist (PHP's)",
+  "method": "project.edit",
+  "params": {
+   "transactions": [
+    {
+     "type": "name",
+     "value": "parity-tail4-bmo-bad"
+    },
+    {
+     "type": "join",
+     "value": "PHID-USER-doesnotexistatall"
+    }
+   ]
+  }
+ }
+]

@@ -9920,3 +9920,43 @@ rust/FALLBACK_AUDIT.md has the tables ("Harbormaster's tail 5").
   `seed-harbormaster-tail-4.py` and the new `seed-harbormaster-tail-5.py`; the seeded logs' IDs
   are read from the copy), nginx routes and checks for the steps without an ID and `form/default/`.
 - **Checks**: parity-all on fresh fab70/fab71: writes 1785 / 55 / 0 (1840), web-writes 3046 / 131 / 0 (3177), verdicts == scenarios; the public corpus `harbormaster-tail-5-anonymous` 7 / 0 / 0. page-compare on fresh copies: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail 33 / 0 / 0, -2 29 / 0 / 0, -4 41 / 2 / 0, -5 15 / 0 / 0, as alice and as admin; on the public copy harbormaster-tail-3 13 / 0 / 0 (visitor, alice, admin), -4-anonymous 43 / 0 / 0, -5-anonymous 15 / 0 / 0 (visitor, alice, admin). nginx routing 560 ok / 0, fmt, clippy clean, workspace tests 2323 passed (the two tests that expected the old fallback updated, then the crates rerun).
+
+## 2026-12-29 (Projects, fourth pass: the picture form, new projects' policies, visitors' advanced search)
+
+Branch `wip/projects-tail-4`, from `rust-port` 1a0c5f19ae (`fabrique-20261229.1`).
+rust/FALLBACK_AUDIT.md ("Projects' tail 4") has the tables.
+
+- **The project picture form** (`GET /project/picture/<id>/`, `project_picture.rs`, Phabricator
+  style): the builtin images of PHP's `resources/builtin/projects/v3/`, read from the app volume
+  Rust mounts in `find`'s order (`readdir()`, which `read_dir()` gives on the same directory), the
+  current picture, the default picture, "Use Icon and Color" (the compose builtin's key), the icon
+  composer and the upload form; the project's menu without crumbs. Builtin images PHP must write
+  first (with GD for the icon and color one), milestones, directories Rust can't list as `find`,
+  the modern style and workflow requests stay PHP's.
+- **`project.edit` creating root projects with their policies** (BMO's group creation):
+  `validatePolicyTransaction()` against the project `initializeNewProject()` makes, which has no
+  members yet; its errors alone when the other transactions are valid; the policy transactions
+  without old values (`getTransactionOldValue()` of a new object).
+- **`project.query`'s `offset`**: the first visible projects skipped, then the page.
+- **Visitors' advanced project search** (`/project/query/advanced/`): the form of the empty query
+  PHP saves for them too.
+- **Project pages of the Administrators and No One policies** (the groups BMO creates): their
+  global names and icons.
+- **Census** (fresh copies): `--projects` users 147 → 0 of 6,698; visitors 2 → 0 of 1,846;
+  project pages users 0 of 1,312 (after the census writes; 5 before the global policies' names),
+  visitors 0 of 644. `fallback-sweep.py --projects` now has PHP draw the picture form of the first
+  project of each icon and color, as real installs have the builtin images.
+- **What stays PHP's**: uploads and pictures other than the default one (GD thumbnails), builtin
+  images PHP writes on first use, project creation whose policies exclude the actor along with
+  other errors, the members' object policy, custom policies, subprojects, milestones, spaces,
+  custom fields; MFA, passwords, OAuth, tokens and `conduit.connect` by rule.
+- New: `parity/writes/projects-tail-4-alice.json` (15), `parity/writes/projects-tail-4.json` (3),
+  `parity/web-writes/projects-tail-4-alice.json` (10),
+  `parity/web-writes-public/projects-tail-4-anonymous.json` (5); page-compare lists
+  `projects-tail-4` and `projects-tail-4-anonymous`; tests `styles.rs`
+  (`project_picture_forms_render_in_the_phabricator_style`,
+  `projects_of_administrators_render_in_the_phabricator_style`, the visitors' advanced search),
+  `project_picture` unit tests, `apps/project` `creates_projects_with_policies_like_php` and
+  `legacy_query.rs` offsets; each fails without its change.
+- **Security review fixes**: new projects check the default view and edit policies of types without a transaction, as `validatePolicyTransaction()` does ("The selected edit policy excludes you…"; L1, low); the picture form's `GET` route has its nginx check and comment; the checkout's builtin directory is a fallback of debug builds only; a test of a current picture the viewer can't see.
+- **Checks**: full run on fresh fab65, fab66 (cebu, 2026-12-29): writes 1799 / 59 / 0 (1858 = 1840 + 18), web-writes 3042 / 133 / 0 (3175 = 3165 + 10), verdicts == scenarios, 0 DIFFERENT; page lists on fresh copies: alice 865/1/4, admin 929/5/4, common 65/14/0, realdata 518/31/4, realdata-anonymous 786/12/5 (every DIFFERENT D9115's, unchanged), projects-tail 13/0/0, projects-tail-2 13/0/0, projects-tail-4 8/0/0 (alice and admin each), projects-tail-2-anonymous 26/0/0, projects-tail-4-anonymous 2/1/0; workspace tests 2325 passed, 0 failed; `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 556 ok, 0 non-ok.
