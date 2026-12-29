@@ -1563,18 +1563,17 @@ fn standalone_exceptions(
         .iter()
         .map(|css| format!("<style type=\"text/css\">{css}</style>"))
         .collect();
-    let boxes: String = exceptions
-        .iter()
-        .map(|(class, message)| {
-            format!(
-                "<div class=\"unhandled-exception-detail\"><h1 \
-                 class=\"unhandled-exception-title\">{}</h1><div \
-                 class=\"unhandled-exception-body\">{}</div></div>",
-                escape(class),
-                escape(message).replace('\n', "<br />\n"),
-            )
-        })
-        .collect();
+    let mut boxes = String::new();
+    for (class, message) in exceptions {
+        let _ = write!(
+            boxes,
+            "<div class=\"unhandled-exception-detail\"><h1 \
+             class=\"unhandled-exception-title\">{}</h1><div \
+             class=\"unhandled-exception-body\">{}</div></div>",
+            escape(class),
+            escape(message).replace('\n', "<br />\n"),
+        );
+    }
     let html = format!(
         "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"UTF-8\" />\n    \
          <title>Unhandled Exception</title>\n    {}\n  </head>\n  <body \

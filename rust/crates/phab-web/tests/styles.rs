@@ -9515,6 +9515,10 @@ async fn comment_dialogs_render_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each of the author's pages, then the changesets of a diff without a revision"
+)]
 async fn the_authors_pages_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;

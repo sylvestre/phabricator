@@ -206,9 +206,8 @@ pub(crate) enum CachedContext {
 pub(crate) fn context_from_cache(data: &[u8]) -> Result<CachedContext, PageError> {
     use phab_db::phpser::{Key, Value as Php};
     let unusual = || unsupported("unusual cached inline contexts");
-    let value = match phab_db::phpser::unserialize(data) {
-        Ok(value) => value,
-        Err(_) => return Ok(CachedContext::Miss),
+    let Ok(value) = phab_db::phpser::unserialize(data) else {
+        return Ok(CachedContext::Miss);
     };
     if !matches!(value, Php::Array(_)) {
         return Err(unusual());
