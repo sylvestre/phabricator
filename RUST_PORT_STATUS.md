@@ -9919,4 +9919,4 @@ rust/FALLBACK_AUDIT.md has the tables ("Harbormaster's tail 5").
   `harbormaster-tail-5` and `harbormaster-tail-5-anonymous` (15 pages, after
   `seed-harbormaster-tail-4.py` and the new `seed-harbormaster-tail-5.py`; the seeded logs' IDs
   are read from the copy), nginx routes and checks for the steps without an ID and `form/default/`.
-- **Checks**: CHECKS_PLACEHOLDER
+- **Checks**: parity-all on fresh fab70/fab71: writes 1785 / 55 / 0 (1840), web-writes 3046 / 131 / 0 (3177), verdicts == scenarios; the public corpus `harbormaster-tail-5-anonymous` 7 / 0 / 0. page-compare on fresh copies: alice 865 / 1 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail 33 / 0 / 0, -2 29 / 0 / 0, -4 41 / 2 / 0, -5 15 / 0 / 0, as alice and as admin; on the public copy harbormaster-tail-3 13 / 0 / 0 (visitor, alice, admin), -4-anonymous 43 / 0 / 0, -5-anonymous 15 / 0 / 0 (visitor, alice, admin). nginx routing 560 ok / 0, fmt, clippy clean, workspace tests 2323 passed (the two tests that expected the old fallback updated, then the crates rerun).
