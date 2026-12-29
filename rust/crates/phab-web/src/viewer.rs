@@ -298,12 +298,13 @@ impl WebUser {
         let path = uri.path();
         // `getPath()`, which `replaceQueryParam()` encodes: Rust writes
         // the paths whose only escaped characters are the slash, the colon
-        // (of commit monograms, `/R2:<hash>`) and the semicolon (of
-        // Diffusion's commits, `/diffusion/2/browse/master/;<hash>`),
+        // (of commit monograms, `/R2:<hash>`), the semicolon (of
+        // Diffusion's commits, `/diffusion/2/browse/master/;<hash>`) and
+        // the dollar sign (of line ranges, `/harbormaster/log/view/3/$2`),
         // which nginx passes to PHP as they are.
         viewer.login_next = path
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.:;".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.:;$".contains(&byte))
             .then(|| path.to_owned());
         Ok(viewer)
     }

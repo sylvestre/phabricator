@@ -16088,6 +16088,16 @@ async fn log_fragments_render_in_the_phabricator_style() {
     for needle in &expected[1..] {
         assert!(page.contains(needle), "{needle}: {page}");
     }
+    // A line range: the login link's `next` escapes the dollar sign as
+    // `phutil_escape_uri()` does.
+    let response = get_logged_out(&test_db, "/harbormaster/log/render/3/$2", None).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    assert!(
+        page.contains("/auth/start/?next=%2Fharbormaster%2Flog%2Frender%2F3%2F%242\""),
+        "{page}"
+    );
     let response = get_logged_out(&test_db, "/harbormaster/log/render/99/", None).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     // The plan hidden from visitors: PHP's login page.

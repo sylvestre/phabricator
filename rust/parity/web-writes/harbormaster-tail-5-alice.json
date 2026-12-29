@@ -1,0 +1,8 @@
+[
+ {"name": "web: harbormaster tail 5 (alice): post the creation form of plans she may not create", "path": "/harbormaster/plan/edit/", "fields": {"editEngine": "true", "name": "Mine", "policy.view": "users", "policy.edit": "admin"}},
+ {"name": "web: harbormaster tail 5 (alice): post the builtin form form/default/ she may not use", "path": "/harbormaster/plan/edit/form/default/", "fields": {"editEngine": "true", "name": "Mine", "policy.view": "users", "policy.edit": "admin"}},
+ {"name": "web: harbormaster tail 5 (alice): open the creation form of plans (workflow)", "path": "/harbormaster/plan/edit/", "fields": {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true},
+ {"name": "web: harbormaster tail 5 (alice): log 1's lines, as the log view's script asks them", "path": "/harbormaster/log/render/1/$2-3", "fields": {"__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true, "headers": ["X-Phabricator-Via: /harbormaster/log/view/1/"]},
+ {"name": "web: harbormaster tail 5 (alice): the lines of a log whose plan she can't see (the plan's policy exception)", "path": "/harbormaster/log/render/1/", "fields": {"__ajax__": "true", "__metablock__": "1"}, "omit": ["__form__", "__csrf__"], "csrf_header": true, "headers": ["X-Phabricator-Via: /harbormaster/log/view/1/"], "sql": ["UPDATE phabricator_harbormaster.harbormaster_buildplan SET viewPolicy = 'admin' WHERE id = 1"]},
+ {"name": "web: harbormaster tail 5 (alice): delete a step without an ID", "path": "/harbormaster/step/delete/", "fields": {"__dialog__": "1"}}
+]

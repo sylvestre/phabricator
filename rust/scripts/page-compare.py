@@ -2169,6 +2169,45 @@ HARBORMASTER_TAIL_4_PAGES = [
     "/D9150", "/D9151", "/D9152",
 ]
 
+# The pages of `wip/harbormaster-tail-5`, after `seed-harbormaster-tail-4.py`
+# and `seed-harbormaster-tail-5.py` (on a public copy for visitors), as
+# alice, admin and visitors: the standalone log fragments of the dump's
+# logs (plan 1, users only), of the logs of "Admin Build" (administrators
+# only: the plan's policy exception for alice, the login page for
+# visitors) and of "Open Build" (everyone on a public install), the steps
+# without an ID and the creation form of plans (the policy exception of
+# viewers without "Can Create Build Plans"). The seeded logs' IDs depend
+# on the seeds run before: they are read from the copy's database.
+def harbormaster_tail_5_pages():
+    logs = {}
+    out = subprocess.run(
+        ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+         "-ppassword", "-N"],
+        input="SELECT p.name, MIN(l.id) FROM phabricator_harbormaster.harbormaster_buildlog l "
+              "JOIN phabricator_harbormaster.harbormaster_buildtarget t "
+              "ON t.phid = l.buildTargetPHID "
+              "JOIN phabricator_harbormaster.harbormaster_build b ON b.phid = t.buildPHID "
+              "JOIN phabricator_harbormaster.harbormaster_buildplan p "
+              "ON p.phid = b.buildPlanPHID "
+              "WHERE p.name IN ('Admin Build', 'Open Build') GROUP BY p.name",
+        capture_output=True, text=True, check=True).stdout
+    for line in out.strip().splitlines():
+        name, log = line.split("\t")
+        logs[name] = log
+    if len(logs) != 2:
+        raise SystemExit("harbormaster-tail-5: run seed-harbormaster-tail-5.py first")
+    pages = [
+        "/harbormaster/log/render/1/", "/harbormaster/log/render/1/$2-4",
+        "/harbormaster/log/render/2/$3", "/harbormaster/log/render/99/",
+        "/harbormaster/step/add/", "/harbormaster/step/edit/", "/harbormaster/step/delete/",
+        "/harbormaster/plan/edit/", "/harbormaster/plan/edit/form/default/",
+    ]
+    for log in (logs["Admin Build"], logs["Open Build"]):
+        pages += [f"/harbormaster/log/render/{log}/", f"/harbormaster/log/render/{log}/$1",
+                  f"/harbormaster/log/view/{log}/"]
+    return pages
+
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -2499,6 +2538,13 @@ VIEWER_PAGES = {
     "harbormaster-tail-4": HARBORMASTER_TAIL_4_PAGES,
     # The same pages for a logged-out visitor of a public install.
     "harbormaster-tail-4-anonymous": HARBORMASTER_TAIL_4_PAGES,
+    # Not a viewer: standalone log fragments, steps without an ID and the
+    # creation form of plans, after `seed-harbormaster-tail-4.py` and
+    # `seed-harbormaster-tail-5.py`, as alice and admin (read from the
+    # copy when asked).
+    "harbormaster-tail-5": harbormaster_tail_5_pages,
+    # The same pages for a logged-out visitor of a public install.
+    "harbormaster-tail-5-anonymous": harbormaster_tail_5_pages,
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,
@@ -2771,7 +2817,9 @@ def listed_pages(args):
         if len(args) < 3 or args[1] not in VIEWER_PAGES:
             raise SystemExit(f"--viewer-pages takes one of {', '.join(VIEWER_PAGES)} "
                              "and a session")
-        return args[2], VIEWER_PAGES[args[1]]
+        pages = VIEWER_PAGES[args[1]]
+        # A list whose IDs are read from the copy.
+        return args[2], (pages() if callable(pages) else pages)
     if len(args) > 1:
         pages = [line.strip() for line in open(args[1]) if line.strip()]
     return args[0], pages
