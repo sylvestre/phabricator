@@ -224,9 +224,14 @@ pub(crate) async fn render<S: WebState>(
         .await;
     }
     // A logged-out visitor: the builtin queries PHP gives them ("Active",
-    // "All") and their pages, and queries built from the parameters (which
-    // PHP saves for them too); saved queries are PHP's.
-    if viewer.is_anonymous() && key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none()) {
+    // "All") and their pages, queries built from the parameters (which
+    // PHP saves for them too) and the advanced search of the empty query;
+    // saved queries are PHP's.
+    let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
+    if viewer.is_anonymous()
+        && !plain_advanced
+        && key.is_some_and(|key| ENGINE.builtin(Some(key)).is_none())
+    {
         return Err(PageError::Fallback("logged out"));
     }
     if key.is_none() && search_page::has_query_data(query) {

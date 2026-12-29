@@ -663,7 +663,11 @@ pub(crate) async fn render<S: WebState>(
     // The advanced search without a query to edit is theirs too: PHP
     // saves its empty query for them as for users.
     let plain_advanced = key == Some("advanced") && query.is_none_or(str::is_empty);
-    if viewer.is_anonymous() && key.is_some_and(|key| key != "all") && !plain_advanced {
+    // So is the "Saved Queries" page ([`search_page::manage()`]).
+    if viewer.is_anonymous()
+        && key.is_some_and(|key| !matches!(key, "all" | "edit"))
+        && !plain_advanced
+    {
         return Err(PageError::Fallback("logged out"));
     }
     if let Some(saved) = key

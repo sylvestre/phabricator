@@ -185,6 +185,27 @@ pub(crate) async fn applications<S: WebState>(
         )
         .await;
     }
+    if key == Some("advanced") {
+        // The empty query's form is the "all" query's: every select on
+        // its first option.
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &APPLICATION_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "name": null, "installed": null, "prototypes": null,
+                    "firstParty": null, "launchable": null,
+                })),
+                controls: application_controls(false),
+                builtin_controls: Some(&|key| application_controls(key == "launcher")),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let (key, title) = APPLICATION_ENGINE.check(state, viewer, key, query).await?;
     let groups = super::applications::listed(state, viewer, key).await?;
     let policies = ApplicationPolicies::from_config(state.config());
@@ -283,8 +304,9 @@ pub(super) const CONDUIT_ENGINE: Engine = Engine {
 };
 
 /// `buildSearchForm()` of `PhabricatorConduitSearchEngine` for a builtin
-/// query.
-fn method_controls(deprecated: bool) -> Vec<Control> {
+/// query (stable and unstable methods checked, deprecated ones too for
+/// "all"), or the empty query (nothing checked).
+fn method_controls(current: bool, deprecated: bool) -> Vec<Control> {
     use crate::phui::form::CheckboxLabel;
     let label = |name: &str, text: &str| {
         CheckboxLabel::Html(format!(
@@ -310,7 +332,7 @@ fn method_controls(deprecated: bool) -> Vec<Control> {
                         "Stable Methods",
                         "Show established API methods with stable interfaces.",
                     ),
-                    true,
+                    current,
                 ),
                 (
                     "isUnstable".to_owned(),
@@ -319,7 +341,7 @@ fn method_controls(deprecated: bool) -> Vec<Control> {
                         "Unstable Methods",
                         "Show new methods which are subject to change.",
                     ),
-                    true,
+                    current,
                 ),
                 (
                     "isDeprecated".to_owned(),
@@ -382,6 +404,26 @@ pub(crate) async fn methods<S: WebState>(
         )
         .await;
     }
+    if key == Some("advanced") {
+        // The empty query checks no stability.
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &CONDUIT_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "isStable": null, "isUnstable": null, "isDeprecated": null,
+                    "nameContains": null,
+                })),
+                controls: method_controls(false, false),
+                builtin_controls: Some(&|key| method_controls(true, key == "all")),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let (key, title) = CONDUIT_ENGINE.check(state, viewer, key, query).await?;
     let methods = super::conduit::visible_methods(state, viewer, key == "all").await?;
     // A list per run of methods of one application name.
@@ -402,7 +444,7 @@ pub(crate) async fn methods<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: method_controls(key == "all"),
+        controls: method_controls(true, key == "all"),
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,

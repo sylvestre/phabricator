@@ -88,6 +88,22 @@ pub(crate) async fn render<S: WebState>(
         return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
             .await;
     }
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({"unread": null})),
+                controls: controls(""),
+                builtin_controls: Some(&controls),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     // `?after=` and `?before=`: the pager's pages, by chronological key.
     let (cursor, base) = search_page::PageCursor::parse_key_on(path, key, query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;

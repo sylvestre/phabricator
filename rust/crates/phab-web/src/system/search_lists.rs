@@ -184,6 +184,24 @@ pub(crate) async fn spaces<S: WebState>(
         )
         .await;
     }
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &SPACE_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "active": null, "ids": [], "phids": [], "order": null,
+                })),
+                controls: space_controls(""),
+                builtin_controls: Some(&space_controls),
+                crumb_actions: vec![space_create_action(state, viewer).await?],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let default_page = key.is_none();
     // `?after=` and `?before=`: the pager's pages.
     let (cursor, base) = search_page::PageCursor::parse_on(path, key, query)?;
@@ -238,24 +256,10 @@ pub(crate) async fn spaces<S: WebState>(
         .collect();
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
-    let active = if key == "active" { "true" } else { "" };
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            Control::Select {
-                label: "Active".to_owned(),
-                name: "active".to_owned(),
-                value: Some(active.to_owned()),
-                options: options(&[
-                    ("", "(Show All)"),
-                    ("true", "Show Only Active Spaces"),
-                    ("false", "Hide Active Spaces"),
-                ]),
-            },
-            order(),
-            submit(),
-        ],
+        controls: space_controls(key),
         crumb_actions: vec![space_create_action(state, viewer).await?],
         result_actions: Vec::new(),
         table: false,
@@ -297,6 +301,66 @@ pub(crate) async fn spaces<S: WebState>(
     )
 }
 
+/// The search form of spaces for the builtin query `key` (`""`: the
+/// empty query).
+fn space_controls(key: &str) -> Vec<Control> {
+    let active = if key == "active" { "true" } else { "" };
+    vec![
+        Control::Select {
+            label: "Active".to_owned(),
+            name: "active".to_owned(),
+            value: Some(active.to_owned()),
+            options: options(&[
+                ("", "(Show All)"),
+                ("true", "Show Only Active Spaces"),
+                ("false", "Hide Active Spaces"),
+            ]),
+        },
+        order(),
+        submit(),
+    ]
+}
+
+/// The search form of bulk jobs for the builtin query `key` (`""`: the
+/// empty query) of `viewer`.
+fn bulk_controls(viewer: &WebUser, key: &str) -> Vec<Control> {
+    let user = &viewer.user;
+    let tokens = if key == "authored" {
+        vec![Token {
+            key: user.phid.as_str().to_owned(),
+            value: if user.real_name.is_empty() {
+                user.user_name.clone()
+            } else {
+                format!("{} ({})", user.user_name, user.real_name)
+            },
+            icon: Some("fa-user".to_owned()),
+            color: Some("blue".to_owned()),
+            kind: "object",
+        }]
+    } else {
+        Vec::new()
+    };
+    vec![
+        Control::Tokenizer {
+            label: "Authors".to_owned(),
+            name: "authorPHIDs".to_owned(),
+            datasource: "PhabricatorPeopleUserFunctionDatasource".to_owned(),
+            placeholder: "Type a username or function...".to_owned(),
+            tokens,
+        },
+        Control::Tokenizer {
+            label: "Subscribers".to_owned(),
+            name: "subscriberPHIDs".to_owned(),
+            datasource: "PhabricatorMetaMTAMailableFunctionDatasource".to_owned(),
+            placeholder: "Type a username, project, mailing list, package, or function..."
+                .to_owned(),
+            tokens: Vec::new(),
+        },
+        order(),
+        submit(),
+    ]
+}
+
 /// `/daemon/bulk/` (`key` is `None`) or `/daemon/bulk/query/<key>/` in
 /// the Phabricator style, when the query finds no job.
 pub(crate) async fn bulk_jobs<S: WebState>(
@@ -310,6 +374,25 @@ pub(crate) async fn bulk_jobs<S: WebState>(
     if key == Some("edit") {
         return search_page::manage_page(state, viewer, headers, &BULK_ENGINE, (query, Vec::new()))
             .await;
+    }
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &BULK_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "authorPHIDs": [], "ids": [], "phids": [], "subscriberPHIDs": [],
+                    "order": null,
+                })),
+                controls: bulk_controls(viewer, ""),
+                builtin_controls: Some(&|key| bulk_controls(viewer, key)),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
     }
     let (key, title) = BULK_ENGINE.check(state, viewer, key, query).await?;
     let database = state.database();
@@ -334,46 +417,12 @@ pub(crate) async fn bulk_jobs<S: WebState>(
     {
         return Err(PageError::Fallback("bulk jobs"));
     }
-    let user = &viewer.user;
-    let tokens = if key == "authored" {
-        vec![Token {
-            key: user.phid.as_str().to_owned(),
-            value: if user.real_name.is_empty() {
-                user.user_name.clone()
-            } else {
-                format!("{} ({})", user.user_name, user.real_name)
-            },
-            icon: Some("fa-user".to_owned()),
-            color: Some("blue".to_owned()),
-            kind: "object",
-        }]
-    } else {
-        Vec::new()
-    };
     let frame = Frame::load(state, viewer, headers).await?;
     let resources = Resources::new(0);
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            Control::Tokenizer {
-                label: "Authors".to_owned(),
-                name: "authorPHIDs".to_owned(),
-                datasource: "PhabricatorPeopleUserFunctionDatasource".to_owned(),
-                placeholder: "Type a username or function...".to_owned(),
-                tokens,
-            },
-            Control::Tokenizer {
-                label: "Subscribers".to_owned(),
-                name: "subscriberPHIDs".to_owned(),
-                datasource: "PhabricatorMetaMTAMailableFunctionDatasource".to_owned(),
-                placeholder: "Type a username, project, mailing list, package, or function..."
-                    .to_owned(),
-                tokens: Vec::new(),
-            },
-            order(),
-            submit(),
-        ],
+        controls: bulk_controls(viewer, key),
         crumb_actions: Vec::new(),
         result_actions: Vec::new(),
         table: false,

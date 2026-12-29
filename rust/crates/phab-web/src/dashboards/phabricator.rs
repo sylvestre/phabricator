@@ -468,8 +468,8 @@ impl SearchForms {
 /// `query/advanced/` (the form of the empty query, which PHP saves, as
 /// [`crate::diffusion::search::empty_advanced()`] draws it) and
 /// `query/edit/` (`processEditRequest()`, the "Saved Queries" page) of the
-/// dashboard, panel and portal engines, for users; `None` for other keys.
-/// A logged-out visitor's are PHP's, and so are installs without Projects
+/// dashboard, panel and portal engines, for users and logged-out
+/// visitors; `None` for other keys. Installs without Projects are PHP's
 /// for the engines with tags (whose empty query has other parameters).
 async fn search_forms<S: WebState>(
     state: &S,
@@ -481,7 +481,6 @@ async fn search_forms<S: WebState>(
     if !matches!(key, Some("advanced" | "edit")) {
         return Ok(None);
     }
-    viewer.require_logged_in()?;
     viewer
         .require_application(state, engine.application.class)
         .await?;

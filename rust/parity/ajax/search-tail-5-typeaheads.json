@@ -1,0 +1,185 @@
+[
+ {
+  "name": "HarbormasterBuildStatusDatasource results for ''",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'p'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "p",
+   "raw": "p"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'pa'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "pa",
+   "raw": "pa"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'fail'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "fail",
+   "raw": "fail"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'un'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "un",
+   "raw": "un"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'x'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "x",
+   "raw": "x"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'D1'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "D1",
+   "raw": "D1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildStatusDatasource results for 'Unexpected Error'",
+  "path": "/typeahead/class/HarbormasterBuildStatusDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Unexpected Error",
+   "raw": "Unexpected Error"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for ''",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for 'a'",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "a",
+   "raw": "a"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for 'D1'",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "D1",
+   "raw": "D1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for 'zz'",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "zz",
+   "raw": "zz"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for 'Parity'",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Parity",
+   "raw": "Parity"
+  }
+ },
+ {
+  "name": "HarbormasterBuildPlanDatasource results for 'pa'",
+  "path": "/typeahead/class/HarbormasterBuildPlanDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "pa",
+   "raw": "pa"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for ''",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'd'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "d",
+   "raw": "d"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'di'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "di",
+   "raw": "di"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'us'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "us",
+   "raw": "us"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'co'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "co",
+   "raw": "co"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'rev'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "rev",
+   "raw": "rev"
+  }
+ },
+ {
+  "name": "PhabricatorSearchDocumentTypeDatasource results for 'x'",
+  "path": "/typeahead/class/PhabricatorSearchDocumentTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "x",
+   "raw": "x"
+  }
+ }
+]

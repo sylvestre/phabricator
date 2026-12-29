@@ -220,7 +220,7 @@ pub(crate) async fn query<S: WebState>(
     RawQuery(query): RawQuery,
     uri: Uri,
 ) -> Result<Response, PageError> {
-    if style == Style::Phabricator && key != "advanced" {
+    if style == Style::Phabricator {
         return crate::notification_search::render(
             state.as_ref(),
             &viewer,

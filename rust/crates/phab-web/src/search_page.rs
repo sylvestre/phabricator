@@ -99,6 +99,7 @@ pub(crate) const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorEditEngineConfigurationSearchEngine", &[]),
     ("PhabricatorSpacesNamespaceSearchEngine", &[]),
     ("PhabricatorWorkerBulkJobSearchEngine", &["authored"]),
+    ("HeraldWebhookSearchEngine", &[]),
 ];
 
 /// The search engines whose list controllers only call
@@ -1665,7 +1666,6 @@ pub(crate) async fn manage_page<S: WebState>(
     engine: &Engine<'_>,
     (query, crumb_actions): (Option<&str>, Vec<CrumbAction>),
 ) -> Result<Response, PageError> {
-    viewer.require_logged_in()?;
     check_manage_request(query)?;
     manage(state, viewer, headers, engine, crumb_actions).await
 }
@@ -1673,7 +1673,10 @@ pub(crate) async fn manage_page<S: WebState>(
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"
 /// page, with the viewer's personal queries and the global ones
 /// (`loadAllNamedQueries()`), the default query's pin green
-/// (`getDefaultQueryKey()`).
+/// (`getDefaultQueryKey()`). A logged-out visitor of a public install
+/// gets the page of the builtin queries PHP gives them, for the engines
+/// whose pages Rust draws for them ([`LOGGED_OUT_ENGINES`]) and while no
+/// global query of the engine is named or pinned; the others are PHP's.
 pub(crate) async fn manage<S: WebState>(
     state: &S,
     viewer: &WebUser,
@@ -1693,14 +1696,30 @@ pub(crate) async fn manage_with<S: WebState>(
     engine: &Engine<'_>,
     (crumb_actions, navigation): (Vec<CrumbAction>, Vec<ListItem>),
 ) -> Result<Response, PageError> {
+    let logged_out = viewer.is_anonymous();
+    if logged_out && engine.logged_in_builtins().is_none() {
+        return Err(PageError::Fallback("logged out"));
+    }
     viewer
         .require_application(state, engine.application.class)
         .await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let default_key = engine.default_key(state, viewer, &frame.named).await?;
+    let default_key = if logged_out {
+        if frame.named.iter().any(|row| row.engine == engine.class)
+            || engine.has_pinned_queries(state, viewer).await?
+        {
+            return Err(PageError::Fallback("saved search queries"));
+        }
+        engine
+            .builtins_of(true)
+            .first()
+            .map(|(key, _)| (*key).to_owned())
+    } else {
+        engine.default_key(state, viewer, &frame.named).await?
+    };
     let (global, personal): (Vec<ListedQuery>, Vec<ListedQuery>) =
-        all_queries(engine.class, engine.builtins, &frame.named)
+        all_queries(engine.class, &engine.builtins_of(logged_out), &frame.named)
             .into_iter()
             .partition(|query| query.is_global);
     let personal = query_list_box(
