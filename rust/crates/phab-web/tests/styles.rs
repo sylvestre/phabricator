@@ -602,6 +602,20 @@ async fn visitor_csrf_token(test_db: &TestDatabase, token: &str) -> String {
     phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
 }
 
+tokio::task_local! {
+    /// The `Host` header [`post_as()`] sends, in [`post_on_host()`].
+    static HOST: &'static str;
+}
+
+/// [`post()`] with a `Host` header, which saves that set cookies need.
+async fn post_on_host(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    HOST.scope(
+        "phab-rust-1.tail153c3.ts.net",
+        post(test_db, path, pairs, None),
+    )
+    .await
+}
+
 /// Posts `pairs` to `path` as `cookie`, with the CSRF header `JX.Request`
 /// sends, in a form of `content_type`.
 async fn post_as(
@@ -637,6 +651,9 @@ async fn post_as(
         .header(header::CONTENT_TYPE, content_type);
     if let Some(token) = csrf_header {
         request = request.header("X-Phabricator-Csrf", token);
+    }
+    if let Ok(host) = HOST.try_with(|host| *host) {
+        request = request.header(header::HOST, host);
     }
     phab_web::router::<State>()
         .layer(axum::Extension(Arc::clone(&state)))
@@ -1557,14 +1574,85 @@ async fn people_searches_post_from_their_forms() {
         saved[0].contains(r#""usernames":["alice","bob"]"#),
         "{saved:?}"
     );
-    // Dates are PHP's, as are invalid tokens' exception pages drawn by Rust.
+    // `wip/people-tail-5`: a date (`YYYY-MM-DD` in the viewer's time zone,
+    // or an epoch) is a constraint: everybody was created in 1970. Dates
+    // `strtotime()` reads otherwise are PHP's.
     let mut form = search("", "2020-01-01").to_vec();
     form.push(("__csrf__", token.as_str()));
     let response = post(&test_db, "/people/", &form, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let target = response.headers()["location"].to_str().unwrap().to_owned();
+    let dated = target
+        .strip_prefix("http://phab-rust-1.tail153c3.ts.net")
+        .and_then(|rest| rest.strip_suffix("#R"))
+        .expect(&target)
+        .to_owned();
+    assert_page_contains(
+        &test_db,
+        &dated,
+        &[
+            r#"<input type="text" name="createdStart" value="2020-01-01""#,
+            "No accounts found.",
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, &dated, Some(ALICE)).await).await;
+    assert!(!page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let page = text(get(&test_db, "/people/?createdEnd=30000001", Some(ALICE)).await).await;
+    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let response = get(
+        &test_db,
+        "/people/?createdStart=7%20days%20ago",
+        Some(ALICE),
+    )
+    .await;
     assert_eq!(
         fallback_reason(&response),
-        "saved query parameters not ported"
+        "dates Rust doesn't parse like PHP"
     );
+    // A post which isn't a form post to the advanced search: PHP saves the
+    // query of its fields as a `GET`'s and shows the form; `query` names a
+    // saved query (PHP's).
+    let before = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    let response = post(
+        &test_db,
+        "/people/query/advanced/",
+        &[
+            ("usernames", "alice"),
+            ("order", "newest"),
+            ("__csrf__", "x"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(r#"<input type="text" name="usernames" value="alice""#),
+        "{page}"
+    );
+    let after = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    assert_ne!(before, after);
+    let response = post(
+        &test_db,
+        "/people/query/advanced/",
+        &[("query", "disabledppl1")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
+    // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
     let response = post(&test_db, "/people/query/all/", &form, None).await;
@@ -4088,6 +4176,109 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
     test_db.drop_databases().await;
 }
 
+/// `wip/people-tail-5`: the `search` page of the settings edit engine (a
+/// template panel outside users' menus): Date and Time selected in the
+/// menu, the Search Scope form, whose options are the global queries of
+/// the global search the viewer enabled; its dialog; saves of a global
+/// query, and PHP's refusal of a query of the viewer's own.
+#[tokio::test]
+async fn the_search_settings_page_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let path = "/settings/user/alice/page/search/";
+    assert_page_contains(
+        &test_db,
+        path,
+        &[
+            "<title>Search</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/settings/user/alice/page/datetime/" class="phui-list-item-href""#,
+            r#"<a href="/settings/user/alice/page/search/" class="phui-crumb-view"><span class="phui-crumb-name"> Personal Settings</span> </a>"#,
+            r#"<span class="phui-header-header">Edit Settings: alice</span>"#,
+            r#"<span class="phui-header-header">Search</span>"#,
+            r#"<form class="" action="/settings/user/alice/page/search/" method="POST">"#,
+            "<p>Choose the default behavior of the global search in the main menu.</p>",
+            r#"<label class="aphront-form-label" for="UQ0_0">Search Scope</label><div class="aphront-form-input"><select name="search-scope" id="UQ0_0"><option selected="selected" value="">Default (All Documents)</option><option value="all">All Documents</option><option value="application">Current Application</option><option value="open">Open Documents</option></select>"#,
+        ],
+    )
+    .await;
+    // A global query is offered, the viewer's own and a builtin she
+    // disabled aren't.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_search`.search_namedquery (userPHID, engineClassName, \
+               queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) \
+             VALUES ('scope.global', 'PhabricatorSearchApplicationSearchEngine', 'Zebra <b>', \
+               'zebra0000000', 1, 1, 0, 0, 0), \
+             ('{ALICE_PHID}', 'PhabricatorSearchApplicationSearchEngine', 'Mine', \
+               'mine00000000', 1, 1, 0, 0, 0), \
+             ('{ALICE_PHID}', 'PhabricatorSearchApplicationSearchEngine', 'Open Documents', \
+               'open', 1, 1, 1, 1, 0)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        path,
+        &[
+            r#"<option value="application">Current Application</option><option value="zebra0000000">Zebra &lt;b&gt;</option></select>"#,
+        ],
+    )
+    .await;
+    // Its dialog, as the edit engine answers a workflow click.
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    let response = post(&test_db, path, &workflow, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = ajax_dialog(response).await;
+    assert!(
+        dialog.contains(r#"<span class="phui-header-header">Search</span>"#),
+        "{dialog}"
+    );
+    assert!(dialog.contains("<select name=\"search-scope\""), "{dialog}");
+    // A save of a global query; a query of her own is PHP's refusal.
+    let save = |scope: &'static str| {
+        [
+            ("__form__", "1"),
+            (
+                "__csrf__",
+                Box::leak(token.clone().into_boxed_str()) as &str,
+            ),
+            ("editEngine", "true"),
+            ("search-scope", scope),
+        ]
+    };
+    let response = post_on_host(&test_db, path, &save("zebra0000000")).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}settings/user/alice/page/search/")
+    );
+    let stored = || async {
+        text_rows(
+            &test_db,
+            "SELECT CAST(preferences AS CHAR) FROM `{ns}_user`.user_preferences",
+        )
+        .await
+    };
+    let saved = stored().await;
+    assert!(
+        saved
+            .iter()
+            .any(|row| row.contains("\"search-scope\":\"zebra0000000\"")),
+        "{saved:?}"
+    );
+    let response = post_on_host(&test_db, path, &save("mine00000000")).await;
+    assert_eq!(fallback_reason(&response), "settings PHP refuses");
+    assert_eq!(stored().await, saved);
+    test_db.drop_databases().await;
+}
+
 /// Unknown panel keys (PHP's 404), the settings list's queries, the global
 /// defaults and the invites' list of users and administrators.
 #[tokio::test]
@@ -4118,7 +4309,7 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
                 .contains("<title>404 Not Found</title>")
         );
     }
-    let response = get(&test_db, "/settings/user/alice/page/search/", Some(ALICE)).await;
+    let response = get(&test_db, "/settings/user/alice/page/extra/", Some(ALICE)).await;
     assert_eq!(
         fallback_reason(&response),
         "a settings edit page outside the menu"

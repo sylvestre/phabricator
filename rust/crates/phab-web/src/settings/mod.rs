@@ -257,6 +257,8 @@ struct PanelRequest<'a, S> {
     panel: Panel,
     page: SettingsPage,
     style: Style,
+    /// The search scope's queries, loaded for the `search` page only.
+    search_scopes: Vec<(String, String)>,
 }
 
 impl<S: WebState> PanelRequest<'_, S> {
@@ -266,6 +268,7 @@ impl<S: WebState> PanelRequest<'_, S> {
             config: self.state.config(),
             viewer_name: &self.viewer.user.user_name,
             now: self.state.now(),
+            search_scopes: &self.search_scopes,
         }
     }
 
@@ -689,29 +692,41 @@ async fn load_target<S: WebState>(
     Ok(user)
 }
 
-/// The panel of `key`, or the first one (`selectFilter()`). For an
-/// unknown key PHP shows the first panel, Date and Time, whose edit engine
-/// reads the key as its page: the page of another panel of the edit engine
-/// (`search`, a template panel, or one the user's menu lacks) is drawn,
-/// which is PHP's; any other key is the engine's 404 (panels Mozilla's
-/// install doesn't have, such as `notifications`, `conpherence` and
-/// `vcspassword`, a password panel without a password provider, a panel of
-/// another user's menu).
+/// `PhabricatorSearchSettingsPanel`: a template panel (`isUserPanel()`
+/// is false), outside users' menus, whose edit engine page users still
+/// reach by its key.
+const SEARCH_PAGE: Panel = panel("search", "Search", "fa-search", Kind::Form);
+
+/// The panel of `key`, or the first one (`selectFilter()`), and the page
+/// drawn. For an unknown key PHP shows the first panel, Date and Time,
+/// whose edit engine reads the key as its page: the `search` page (a
+/// template panel) is drawn with Date and Time selected in the menu; the
+/// default page `extra` and the page of a panel the user's menu lacks are
+/// PHP's; any other key is the engine's 404 (panels Mozilla's install
+/// doesn't have, such as `notifications`, `conpherence` and
+/// `vcspassword`, a password panel without a password provider, a panel
+/// of another user's menu).
 fn select_panel(
     groups: &[(&'static str, Vec<Panel>)],
     key: Option<&str>,
-) -> Result<Panel, PageError> {
+) -> Result<(Panel, Panel), PageError> {
     let panels = || groups.iter().flat_map(|(_, panels)| panels);
+    let first_is_form = || {
+        panels()
+            .next()
+            .is_some_and(|first| first.kind == Kind::Form)
+    };
     let selected = match key {
         Some(key) => match panels().find(|panel| panel.key == key) {
             Some(panel) => panel,
+            None if key == SEARCH_PAGE.key && first_is_form() => {
+                let first = panels().next().ok_or(PageError::NotFound)?;
+                return Ok((*first, SEARCH_PAGE));
+            }
             None if EDIT_ENGINE_PAGES.contains(&key) => {
                 return Err(PageError::Fallback("a settings edit page outside the menu"));
             }
-            None if panels()
-                .next()
-                .is_some_and(|first| first.kind == Kind::Form) =>
-            {
+            None if first_is_form() => {
                 return Err(PageError::NotFound);
             }
             None => {
@@ -722,7 +737,28 @@ fn select_panel(
         },
         None => panels().next().ok_or(PageError::NotFound)?,
     };
-    Ok(*selected)
+    Ok((*selected, *selected))
+}
+
+/// The global queries of the global search the viewer has enabled, but
+/// "All", which the search scope setting offers
+/// (`getGlobalSearchScopeItems()` with `$global_only`: builtins and the
+/// global scope's queries, not the viewer's own).
+pub(crate) async fn global_search_scopes<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<(String, String)>, PageError> {
+    let named = crate::search_page::load_named_queries(state, viewer).await?;
+    Ok(crate::search_page::all_queries(
+        "PhabricatorSearchApplicationSearchEngine",
+        crate::search_engines::FULLTEXT,
+        &named,
+    )
+    .into_iter()
+    .filter(|query| !(query.is_builtin && query.is_disabled))
+    .filter(|query| query.key != "all" && query.is_global)
+    .map(|query| (query.key, query.name))
+    .collect())
 }
 
 async fn show<S: WebState>(
@@ -764,7 +800,11 @@ async fn show<S: WebState>(
         }
         groups.retain(|(_, panels)| !panels.is_empty());
     }
-    let selected = select_panel(&groups, key)?;
+    let (selected, page_panel) = select_panel(&groups, key)?;
+    if page_panel.key != selected.key && style != Style::Phabricator {
+        // The modern style's menu has no page outside it.
+        return Err(PageError::Fallback("a settings edit page outside the menu"));
+    }
     if selected.kind == Kind::Php {
         return Err(PageError::Fallback("this settings panel"));
     }
@@ -807,21 +847,27 @@ async fn show<S: WebState>(
         .map_or("/settings/", |path| path.as_str())
         .to_owned();
     let page = SettingsPage {
-        shell: Shell::for_user(state.config(), viewer, selected.name, &current),
+        shell: Shell::for_user(state.config(), viewer, page_panel.name, &current),
         user_name: user.user_name.clone(),
         nav,
         content: Content::default(),
+    };
+    let search_scopes = if page_panel.key == SEARCH_PAGE.key {
+        global_search_scopes(state, viewer).await?
+    } else {
+        Vec::new()
     };
     let panel_request = PanelRequest {
         state,
         viewer,
         user: &user,
         request,
-        panel: selected,
+        panel: page_panel,
         page,
         style,
+        search_scopes,
     };
-    match selected.kind {
+    match page_panel.kind {
         Kind::Form => Box::pin(form::handle(panel_request)).await,
         Kind::MailTags => mail::handle(panel_request).await,
         Kind::EmailAddresses => lists::email_addresses(panel_request).await,

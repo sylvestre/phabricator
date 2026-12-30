@@ -159,6 +159,14 @@ fn parse_epoch(text: &str) -> Option<i64> {
     text.parse().ok().filter(|value| *value > 30_000_000)
 }
 
+/// `PhabricatorSearchDateField::parseDateTime()` of the texts Rust reads
+/// like PHP: an epoch ([`parse_epoch()`]) or a `YYYY-MM-DD` date in the
+/// viewer's time zone `zone` ([`parse_ymd()`]); `None` for others (which
+/// are PHP's).
+pub(crate) fn parse_date_time(text: &str, zone: &jiff::tz::TimeZone) -> Option<i64> {
+    parse_epoch(text).or_else(|| parse_ymd(text, zone))
+}
+
 /// `strtotime()` of a `YYYY-MM-DD` date (two-digit month and day, a valid
 /// day of a year after 1970) in `zone`: its midnight.
 fn parse_ymd(text: &str, zone: &jiff::tz::TimeZone) -> Option<i64> {

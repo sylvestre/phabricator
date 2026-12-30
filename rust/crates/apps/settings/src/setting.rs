@@ -16,6 +16,11 @@ pub struct Context<'a> {
     pub viewer_name: &'a str,
     /// The current time, which time zone offsets depend on.
     pub now: i64,
+    /// The global queries of the global search the viewer has enabled
+    /// but "All" (keys and names, in their order), which the search scope
+    /// offers (`getGlobalSearchScopeItems($viewer, ..., $global_only)`);
+    /// empty where the search scope isn't read.
+    pub search_scopes: &'a [(String, String)],
 }
 
 /// Options of a select, under a label when they are an `<optgroup>`.
@@ -84,6 +89,8 @@ pub const TRANSLATION: &str = "translation";
 pub const EDITOR: &str = "editor";
 /// `PhabricatorEmailTagsSetting::SETTINGKEY`.
 pub const MAIL_TAGS: &str = "mailtags";
+/// `PhabricatorSearchScopeSetting::SETTINGKEY`.
+pub const SEARCH_SCOPE: &str = "search-scope";
 
 fn pairs(options: &[(&str, &str)]) -> Vec<(String, String)> {
     options
@@ -548,6 +555,24 @@ pub const SETTINGS: &[Setting] = &[
         default: |_| json!("header"),
     },
     Setting {
+        key: SEARCH_SCOPE,
+        name: "Search Scope",
+        panel: Some("search"),
+        order: 1000,
+        instructions: Some("Choose the default behavior of the global search in the main menu."),
+        // `getGlobalSearchScopeItems()`'s items with a value: "All
+        // Documents", "Current Application", then the global queries.
+        kind: Kind::Select(|context| {
+            let mut options = pairs(&[
+                ("all", "All Documents"),
+                ("application", "Current Application"),
+            ]);
+            options.extend(context.search_scopes.iter().cloned());
+            options
+        }),
+        default: |_| json!("all"),
+    },
+    Setting {
         key: MAIL_TAGS,
         name: "Mail Tags",
         panel: None,
@@ -712,6 +737,7 @@ mod tests {
             config,
             viewer_name: "alice",
             now: 1_700_000_000,
+            search_scopes: &[],
         }
     }
 
@@ -738,6 +764,43 @@ mod tests {
             ]
         );
         assert_eq!(keys("emaildelivery"), ["no-mail", "self-mail"]);
+        assert_eq!(keys("search"), ["search-scope"]);
+    }
+
+    /// The search scope offers the global queries of the context, and
+    /// refuses other keys (a query the viewer saved).
+    #[test]
+    fn the_search_scope_offers_global_queries() {
+        let config = Config::default();
+        let scopes = [("open".to_owned(), "Open Documents".to_owned())];
+        let context = Context {
+            search_scopes: &scopes,
+            ..context(&config)
+        };
+        let setting = find(SEARCH_SCOPE).unwrap();
+        let Some(Control::Select(groups)) = setting.control(&context, &json!("all")) else {
+            panic!("a select");
+        };
+        assert_eq!(
+            groups[0].options,
+            pairs(&[
+                ("", "Default (All Documents)"),
+                ("all", "All Documents"),
+                ("application", "Current Application"),
+                ("open", "Open Documents"),
+            ])
+        );
+        assert!(setting.validate(&context, &json!("open")).is_ok());
+        assert!(setting.validate(&context, &json!("")).is_ok());
+        assert_eq!(
+            setting.validate(&context, &json!("mine1234")),
+            Err("Value \"mine1234\" is not valid for setting \"Search Scope\".".to_owned())
+        );
+        assert!(
+            setting
+                .validate(&super::tests::context(&config), &json!("open"))
+                .is_err()
+        );
     }
 
     #[test]

@@ -4,9 +4,10 @@
 //! Ported: every constraint, the fulltext `query` with
 //! `phab_app_search::fulltext`, the `newest` and `oldest` orders, paging,
 //! the fields and the `external-accounts` attachment (moz-extensions),
-//! saved and builtin queries (saved `mfa` aside) and the vectors of the
-//! builtin orders. Left to PHP: the `relevance` order of fulltext
-//! queries and the `availability` attachment, which needs the calendar.
+//! saved and builtin queries (saved `mfa` aside), the vectors of the
+//! builtin orders and the `relevance` order of fulltext queries on their
+//! first page. Left to PHP: other pages of the `relevance` order, its
+//! vectors, and the `availability` attachment, which needs the calendar.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -486,12 +487,23 @@ impl Method for UserSearch {
             }
             let requested =
                 search::requested_attachments(request.value("attachments"), ATTACHMENTS)?;
-            let order = IdOrder::resolve(request, &saved, &ORDERS, filters.query.is_some())?;
+            let relevance =
+                IdOrder::names_relevance(request, &saved, &ORDERS, filters.query.is_some());
+            let order = if relevance {
+                IdOrder::Newest
+            } else {
+                IdOrder::resolve(request, &saved, &ORDERS, filters.query.is_some())?
+            };
             let paging = Paging::for_search(
                 request.value("limit"),
                 request.value("after"),
                 request.value("before"),
             )?;
+            if relevance && (paging.after.is_some() || paging.before.is_some()) {
+                // A cursor of the relevance order is the object's rank,
+                // modification date and ID, which PHP reads back.
+                return Err(MethodError::Unsupported("the relevance order"));
+            }
             if !can_browse(request).await? {
                 let Some(phid) = &request.viewer.phid else {
                     return Err(MethodError::Unsupported("a viewer without a PHID"));
@@ -508,7 +520,11 @@ impl Method for UserSearch {
                 filters,
                 order,
             };
-            let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;
+            let found = if relevance {
+                by_relevance(&query, paging.size.value + 1).await?
+            } else {
+                pager::execute(&query, start, direction, paging.size.value + 1).await?
+            };
             let page = paging.pager().slice(found);
             let mut attachments = load_attachments(request, &requested, &page.items).await?;
             let verification_required = request
@@ -545,6 +561,65 @@ impl Method for UserSearch {
                 |user| user.id.to_string(),
             ))
         })
+    }
+}
+
+/// The first `limit` users of the `relevance` order the viewer sees
+/// (`_ft_rank DESC, _ft_epochModified DESC, id DESC`): every user the
+/// constraints match, filtered by policy, ordered by the relevance and
+/// modification date of their document (`buildFerretSelectClause()`).
+async fn by_relevance(query: &Users<'_>, limit: usize) -> Result<Vec<UserRow>, MethodError> {
+    let request = query.request;
+    let database = &request.context.database;
+    let engine = phab_app_search::object::Kind::User.ferret();
+    let raw = query.filters.query.as_deref().unwrap_or_default();
+    let constraint = match phab_app_search::fulltext::Constraint::compile(raw) {
+        Ok(Some(constraint)) => constraint,
+        // Without tokens there is no rank to order by.
+        Ok(None) => return Err(MethodError::Unsupported("the relevance order")),
+        Err(error) => return Err(fulltext_error(error)),
+    };
+    let Some(sql) = phab_app_search::fulltext::build(database, engine, Some(&constraint), None)
+        .await
+        .map_err(fulltext_error)?
+    else {
+        return Ok(Vec::new());
+    };
+    let ranks: HashMap<String, (i64, i64)> = phab_app_search::fulltext::ranked(database, &sql)
+        .await
+        .map_err(fulltext_error)?
+        .into_iter()
+        .map(|document| (document.phid, (document.rank, document.modified)))
+        .collect();
+    let rows = query.load(None, None, Direction::Forward, None).await?;
+    let mut visible = Vec::with_capacity(rows.len());
+    for row in query.filter(rows).await? {
+        let (rank, modified) = *ranks
+            .get(row.phid.as_str())
+            .ok_or(MethodError::Unsupported(
+                "users without a fulltext document",
+            ))?;
+        visible.push((rank, modified, row));
+    }
+    visible.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.id.cmp(&a.2.id)));
+    Ok(visible
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, row)| row)
+        .collect())
+}
+
+/// The fulltext errors of [`by_relevance()`], as `search_condition()`
+/// maps them.
+fn fulltext_error(error: phab_app_search::fulltext::Error) -> MethodError {
+    match error {
+        phab_app_search::fulltext::Error::Syntax(_) => {
+            MethodError::Unsupported("a fulltext query PHP rejects")
+        }
+        phab_app_search::fulltext::Error::Unsupported(_) => {
+            MethodError::Unsupported("fulltext text Rust can't treat as PHP does")
+        }
+        phab_app_search::fulltext::Error::Db(error) => error.into(),
     }
 }
 

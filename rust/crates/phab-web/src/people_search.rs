@@ -484,7 +484,7 @@ pub(crate) async fn render<S: WebState>(
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
     if key == Some("advanced") {
-        return render_advanced(state, viewer, headers, query).await;
+        return render_advanced(state, viewer, headers, (query, None)).await;
     }
     if let Some(saved) = key
         .filter(|key| !matches!(*key, "advanced" | "edit") && engine.builtin(Some(key)).is_none())
@@ -599,7 +599,10 @@ async fn save_from_request<S: WebState>(
         key: String::new(),
         parameters: parameters.clone(),
     };
-    saved_params(&saved)?;
+    saved_params(
+        &saved,
+        &crate::hovercard::viewer_time_zone(state, viewer).await?,
+    )?;
     crate::saved_query_store::save(
         state.database(),
         ENGINE.class,
@@ -611,10 +614,15 @@ async fn save_from_request<S: WebState>(
 }
 
 /// `user.search`'s constraints and order of a saved query, as
-/// `buildQueryFromParameters()` reads its parameters; what Rust doesn't
-/// run (a fulltext query, IDs, PHIDs, dates, orders but the builtin ones,
-/// "Has MFA") is PHP's.
-fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Value>, PageError> {
+/// `buildQueryFromParameters()` reads its parameters, the creation dates
+/// as epochs read in the viewer's time zone `zone`
+/// (`PhabricatorSearchDateField::getValueForQuery()`); what Rust doesn't
+/// run (IDs, PHIDs, dates but epochs and `YYYY-MM-DD`, orders but the
+/// builtin ones, "Has MFA") is PHP's.
+fn saved_params(
+    saved: &crate::search_form::SavedQuery,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Map<String, Value>, PageError> {
     let mut known = vec![
         "usernames",
         "nameLike",
@@ -627,14 +635,24 @@ fn saved_params(saved: &crate::search_form::SavedQuery) -> Result<Map<String, Va
     known.extend(["createdStart", "createdEnd"]);
     known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
     saved.only(&known)?;
-    if !saved.list("ids")?.is_empty()
-        || !saved.list("phids")?.is_empty()
-        || !saved.text("createdStart")?.is_empty()
-        || !saved.text("createdEnd")?.is_empty()
-    {
+    if !saved.list("ids")?.is_empty() || !saved.list("phids")?.is_empty() {
         return Err(PageError::Fallback("saved query parameters not ported"));
     }
     let mut constraints = Map::new();
+    // `if ($map['createdStart'])`: a date is a constraint when its epoch
+    // is truthy; dates PHP's `strtotime()` would read otherwise (and the
+    // error of those it can't) are PHP's.
+    for key in ["createdStart", "createdEnd"] {
+        let text = saved.text(key)?;
+        if text.is_empty() {
+            continue;
+        }
+        let epoch = crate::revision_queries::parse_date_time(&text, zone)
+            .ok_or(PageError::Fallback("dates Rust doesn't parse like PHP"))?;
+        if epoch != 0 {
+            constraints.insert(key.to_owned(), json!(epoch));
+        }
+    }
     let usernames = saved.list("usernames")?;
     if !usernames.is_empty() {
         constraints.insert("usernames".to_owned(), json!(usernames));
@@ -741,7 +759,10 @@ async fn render_saved<S: WebState>(
     };
     let name = engine.check_saved(state, viewer, Some(key)).await?;
     let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, key).await?;
-    let params = saved_params(&saved)?;
+    let params = saved_params(
+        &saved,
+        &crate::hovercard::viewer_time_zone(state, viewer).await?,
+    )?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
             .await?;
@@ -811,15 +832,17 @@ fn crumb_actions(is_admin: bool) -> Vec<CrumbAction> {
 }
 
 /// `/people/query/advanced/[?query=<key>]`: the form alone, of the saved
-/// query `key`, or of the empty query PHP builds from the request and
-/// saves (`saveQuery()`, a GET write); no results, no "Save Query". The
+/// query `key`, or of the query PHP builds from the request (empty, or
+/// the fields `posted` by a post which isn't a form post) and saves
+/// (`saveQuery()`, a write without CSRF check); no results, no "Save
+/// Query". The
 /// forms of builtin and named queries (titled with their names, the box
 /// with "Edit Query") are PHP's.
 async fn render_advanced<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    query: Option<&str>,
+    (query, posted): (Option<&str>, Option<&crate::search_form::RequestQuery>),
 ) -> Result<Response, PageError> {
     let is_admin = viewer.user.is_admin;
     let engine = engine(is_admin);
@@ -842,12 +865,18 @@ async fn render_advanced<S: WebState>(
         }
         None => {
             engine.check_saved(state, viewer, None).await?;
-            save_from_get(state, viewer, None).await?
+            match posted {
+                Some(posted) => save_from_request(state, viewer, posted).await?,
+                None => save_from_get(state, viewer, None).await?,
+            }
         }
     };
     let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, &key).await?;
     // What Rust shows like PHP.
-    saved_params(&saved)?;
+    saved_params(
+        &saved,
+        &crate::hovercard::viewer_time_zone(state, viewer).await?,
+    )?;
     let mut controls = saved_controls(&saved, is_admin)?;
     // `$run_query` is false: the form's button is "Search" alone.
     if let Some(last) = controls.last_mut() {
@@ -884,6 +913,21 @@ async fn render_advanced<S: WebState>(
     )
 }
 
+/// The search fields of a post: the form's own inputs (`__csrf__`,
+/// `__form__`) aren't; any other parameter starting with `__` (a workflow
+/// or Quicksand request) is PHP's.
+fn posted_fields(body: &[u8]) -> Result<crate::search_form::RequestQuery, PageError> {
+    let body = std::str::from_utf8(body)
+        .map_err(|_| PageError::Fallback("parameters which aren't UTF-8"))?;
+    let fields: String = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(
+            form_urlencoded::parse(body.as_bytes())
+                .filter(|(key, _)| !matches!(key.as_ref(), "__csrf__" | "__form__")),
+        )
+        .finish();
+    crate::search_form::RequestQuery::parse(Some(&fields))
+}
+
 /// A form post of the search form to `/people/` or `/people/query/<key>/`
 /// (`processSearchRequest()`'s `isFormPost()`): PHP builds the query from
 /// the post, saves it and redirects to its results. Posts which aren't
@@ -894,11 +938,25 @@ pub(crate) async fn post<S: WebState>(
     request: crate::login::request::LoginRequest,
     body: &[u8],
 ) -> Result<Response, PageError> {
-    if !request.exists("__form__") {
-        return Err(PageError::Fallback("requests which aren't form posts"));
-    }
     if request.uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("a query string"));
+    }
+    if !request.exists("__form__") {
+        // Not a form post (`isFormPost()` is false, whatever its CSRF
+        // token): the advanced search reads the post as a `GET`'s
+        // parameters, and `query` as the key of a saved query.
+        if request.uri.path() != "/people/query/advanced/" {
+            return Err(PageError::Fallback("requests which aren't form posts"));
+        }
+        let posted = posted_fields(body)?;
+        if posted
+            .text(&["query"], Value::Null)
+            .as_str()
+            .is_some_and(|key| !key.is_empty())
+        {
+            return Err(PageError::Fallback("requests which aren't form posts"));
+        }
+        return render_advanced(state, viewer, request.headers(), (None, Some(&posted))).await;
     }
     let is_admin = viewer.user.is_admin;
     crate::web_edit::check_form_post_in(state, viewer, &request, || {
@@ -908,16 +966,7 @@ pub(crate) async fn post<S: WebState>(
             None => controller,
         }
     })?;
-    let body = std::str::from_utf8(body)
-        .map_err(|_| PageError::Fallback("parameters which aren't UTF-8"))?;
-    // The form's own inputs aren't search fields.
-    let fields: String = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(
-            form_urlencoded::parse(body.as_bytes())
-                .filter(|(key, _)| !matches!(key.as_ref(), "__csrf__" | "__form__")),
-        )
-        .finish();
-    let form = crate::search_form::RequestQuery::parse(Some(&fields))?;
+    let form = posted_fields(body)?;
     let key = save_from_request(state, viewer, &form).await?;
     Ok(request.redirect(state.config(), &format!("/people/query/{key}/#R")))
 }
