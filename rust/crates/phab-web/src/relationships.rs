@@ -281,6 +281,12 @@ async fn load<S: WebState>(
     if phid.phid_type() != PhidType::REVISION {
         return Err(PageError::Fallback("relationships of other objects"));
     }
+    // `PhabricatorPHIDType::loadObjects()` loads nothing when the viewer
+    // can't use the type's application (`canViewerUseQueryApplication()`):
+    // every revision PHID is then the same 404, hidden or not.
+    if !harbormaster::can_use(state, viewer, application::DIFFERENTIAL).await? {
+        return Err(PageError::NotFound);
+    }
     let database = state.database();
     let as_viewer = viewer.user.viewer();
     let revision = storage::load_revisions(database, std::slice::from_ref(&phid))
@@ -327,6 +333,11 @@ async fn load_commit<S: WebState>(
     key: &str,
     phid: Phid,
 ) -> Result<(Subject, Relationship), PageError> {
+    // As for revisions: no commit loads for a viewer who can't use
+    // Diffusion (`canViewerUseQueryApplication()`).
+    if !harbormaster::can_use(state, viewer, DIFFUSION).await? {
+        return Err(PageError::NotFound);
+    }
     let wanted = std::slice::from_ref(&phid);
     let Some(commit) = visible_commits(state, viewer, wanted).await?.remove(&phid) else {
         if existing_commits(state, wanted).await?.is_empty() {
