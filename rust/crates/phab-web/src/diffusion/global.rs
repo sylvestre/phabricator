@@ -372,6 +372,72 @@ async fn branch_lint_codes<S: WebState>(
     Ok((lint_commit, codes))
 }
 
+/// `<repository>/lint/<blob>` in the Phabricator style:
+/// `DiffusionLintController` formats its header with `pht('Lint: %s')`
+/// of `renderPathLinks()`, an array: PHP's `RuntimeException` ("Array to
+/// string conversion"), after `loadLintCodes()`. Rust raises it when the
+/// branch has no lint codes at the path (no branch row, or no messages),
+/// which the controller reads without failing on the way; codes, whose
+/// severities PHP names (and may throw on), stay PHP's.
+pub(crate) async fn phabricator_repository_lint<S: WebState>(
+    state: &S,
+    context: &super::Context,
+    query: Option<&str>,
+) -> Result<Response, PageError> {
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "lint" if value.is_empty() => {}
+            "lint" => return Err(PageError::Fallback("the details of a lint code")),
+            _ => return Err(PageError::Fallback("a query string the pages don't read")),
+        }
+    }
+    let database = state.database();
+    let sql = format!(
+        "SELECT id FROM {} WHERE repositoryID = ? AND name = ?",
+        database.table("repository", "repository_branch")
+    );
+    let branch = phab_db::sqlx::query(&sql)
+        .bind(context.repository.id)
+        .bind(&context.branch)
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?;
+    if let Some(branch) = branch {
+        let mut conditions = vec!["branchID = ?".to_owned()];
+        let mut values = vec![rows::int(&branch, "id")?.to_string()];
+        if !context.path.is_empty() {
+            let path = format!("/{}", context.path);
+            if path.ends_with('/') {
+                conditions.push("path LIKE ?".to_owned());
+                values.push(format!("{}%", phab_db::like_escape(&path)));
+            } else {
+                conditions.push("path = ?".to_owned());
+                values.push(path);
+            }
+        }
+        let sql = format!(
+            "SELECT 1 FROM {} WHERE {} LIMIT 1",
+            database.table("repository", "repository_lintmessage"),
+            conditions.join(" AND ")
+        );
+        let any = phab_db::bind_all(phab_db::sqlx::query(&sql), values)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        if any.is_some() {
+            return Err(PageError::Fallback("lint codes of a branch"));
+        }
+    }
+    let mut controller =
+        crate::error_pages::Controller::new(&super::dialogs::DIFFUSION_DIALOG, "/diffusion/");
+    controller.required = super::CONTEXT_RESOURCES;
+    Err(crate::error_pages::Unhandled::raised(
+        "RuntimeException",
+        "Array to string conversion",
+        controller,
+    ))
+}
+
 /// `GET <repository>/lint/<blob>`: the codes of the lint messages of the
 /// page's branch and path, most frequent first (`loadLintCodes()` with a
 /// `DiffusionRequest`). The details of a code (`?lint=<code>`) and

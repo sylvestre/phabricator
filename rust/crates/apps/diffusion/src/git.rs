@@ -185,9 +185,17 @@ impl WorkingCopy {
         let Some(root) = &self.root else {
             return false;
         };
+        // Paths as they are spelled: `components()` drops `.` and empty
+        // segments, so the text is checked too (one trailing `/` only).
         let plain = |path: &Path| {
-            path.components()
-                .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+            let text = path.to_string_lossy();
+            let text = text.strip_suffix('/').unwrap_or(&text);
+            text.split('/')
+                .skip(1)
+                .all(|segment| !matches!(segment, "" | "." | ".."))
+                && path
+                    .components()
+                    .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
         };
         if !self.path.is_absolute()
             || !root.is_absolute()
@@ -723,6 +731,7 @@ mod tests {
             "/nonexistent/repo/".to_owned(),
             at("2/../3/"),
             at("./3/"),
+            at("3//x/"),
             "3/".to_owned(),
             String::new(),
         ] {

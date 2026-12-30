@@ -1987,6 +1987,9 @@ DIFFUSION_TAIL_6_PAGES = [
     "/diffusion/2/browse/master/dir/a.txt;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
     "/diffusion/2/browse/master/dir/b.txt;v1", "/diffusion/2/browse/master/dir/b.txt;v2",
     "/diffusion/2/browse/master/dir;v1", "/diffusion/2/browse/master/link;v1",
+    # A repository's lint, which PHP's controller can't draw
+    # (RuntimeException), at the branch and at a path.
+    "/diffusion/2/lint/", "/diffusion/2/lint/master/dir/",
     "/source/fabrique-contract/clone/", "/source/fabrique-contract/",
     # Repository creation without "Can Create Repositories" (alice: the
     # application's policy exception; admin: PHP's form) and the
@@ -2000,7 +2003,7 @@ DIFFUSION_TAIL_6_PAGES = [
 ]
 # The same for a logged-out visitor of a public install (R2 is public
 # there). `--viewer-pages diffusion-tail-6-anonymous`.
-DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:13]
+DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:15]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.

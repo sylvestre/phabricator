@@ -5484,10 +5484,54 @@ World</p></div></div></div>"#;
     assert!(
         page.contains("<title>Unhandled Exception (&quot;CommandException&quot;)</title>")
             && page.contains("Command failed with error #128!\nCOMMAND\ngit cat-file -t -- ")
-            && page.contains(":nowhere\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: ")
+            && page.contains(":nowhere/\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: ")
             && page.contains("diffusion-repository.css"),
         "{page}"
     );
+    // A repository's lint: `pht('Lint: %s')` of the path links, an array,
+    // after the codes, which a branch without lint rows lacks.
+    let response = get(&test_db, "/diffusion/1/lint/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Unhandled Exception (&quot;RuntimeException&quot;)</title>")
+            && page.contains("Array to string conversion"),
+        "{page}"
+    );
+    let response = get(&test_db, "/diffusion/1/lint/?lint=X", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the details of a lint code");
+    // The same pages for a logged-out visitor of a public install, in the
+    // logged-out chrome.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 1; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for (path, class) in [
+        ("/diffusion/1/browse/master/nowhere/", "CommandException"),
+        ("/diffusion/1/lint/", "RuntimeException"),
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        assert_eq!(
+            (response.status(), response.headers().get(FALLBACK_HEADER)),
+            (StatusCode::INTERNAL_SERVER_ERROR, None),
+            "{path}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("Unhandled Exception (&quot;{class}&quot;)"))
+                && page.contains("Log In"),
+            "{page}"
+        );
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1; \
+             DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
+        )
+        .await;
     for (path, reason) in [
         // A file is stored with its integrity hash, keyed by PHP's HMAC
         // key, which the test database lacks (`diffusion/file_page.rs`).

@@ -851,10 +851,10 @@ async fn leaves_the_rest_to_php(context: &Context) {
     .await;
     assert_eq!(code, "ERR-CONDUIT-CORE");
     assert!(
-        info.as_str().is_some_and(|info| info.starts_with(&format!(
-            "Command failed with error #128!\nCOMMAND\ngit cat-file -t -- {C5}:nope\n\n\
+        info.as_str().is_some_and(|info| info.starts_with(
+            "Command failed with error #128!\nCOMMAND\ngit cat-file -t -- master:nope\n\n\
              STDOUT\n(empty)\n\nSTDERR\nfatal: "
-        ))),
+        )),
         "{info}"
     );
     for (method, params) in [

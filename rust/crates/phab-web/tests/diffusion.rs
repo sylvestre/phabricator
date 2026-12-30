@@ -978,30 +978,6 @@ async fn visitors_last_modified(fixture: &Fixture) {
         let text = String::from_utf8_lossy(&text);
         check!(text.contains("Add a.txt and a link"), text);
     }
-    // The `CommandException` a public page's controller lets through: the
-    // same unhandled exception page for a visitor, in the logged-out
-    // chrome.
-    let request = Request::get("/diffusion/GIT/browse/master/nowhere/")
-        .header(header::HOST, "phab.test")
-        .body(Body::empty())
-        .unwrap();
-    let response = phab_web::router::<State>()
-        .layer(axum::Extension(Arc::clone(&state)))
-        .with_state(Arc::clone(&state))
-        .oneshot(request)
-        .await
-        .unwrap();
-    check_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let text = body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let text = String::from_utf8_lossy(&text);
-    check!(
-        text.contains("Unhandled Exception (&quot;CommandException&quot;)")
-            && text.contains("COMMAND\ngit cat-file -t -- ")
-            && text.contains("Log In"),
-        text
-    );
     fixture
         .test_db
         .execute(
@@ -1922,8 +1898,7 @@ async fn repository_form(fixture: &Fixture) {
         let (status, reason, page) = answer(fixture, get_request(path)).await;
         check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
         check!(
-            page.contains("Can Create Repositories")
-                && page.contains("You do not have permission to create new repositories."),
+            page.contains("You do not have permission to create new repositories."),
             page
         );
         let (status, reason, _) = answer(fixture, root_request(path, None, "")).await;

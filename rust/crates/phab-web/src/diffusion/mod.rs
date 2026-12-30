@@ -1387,6 +1387,12 @@ async fn dispatch<S: WebState>(
                 Ok(context) => context,
                 Err(response) => return Ok(*response),
             };
+            if request.style == Style::Phabricator {
+                return crate::error_pages::raised_on_public_page(
+                    global::phabricator_repository_lint(&*state, &context, query).await,
+                    request.body.is_some(),
+                );
+            }
             return global::repository_lint(&*state, &viewer, context, query).await;
         }
         "lastmodified" => {
