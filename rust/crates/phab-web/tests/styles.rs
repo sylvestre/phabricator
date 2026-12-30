@@ -11206,6 +11206,10 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
 /// undefined `$custom_phid` under the portal's crumbs, and the login page
 /// of the "No Create Permission" dialogs.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, then the visitors' answers"
+)]
 async fn manage_portal_and_portal_menus_for_visitors() {
     let Some(test_db) = setup().await else {
         return;
@@ -11243,6 +11247,39 @@ async fn manage_portal_and_portal_menus_for_visitors() {
         assert!(page.contains(expected), "{expected}: {page}");
     }
     assert!(!page.contains("/flag/edit/"), "{page}");
+    // A viewer who can't edit the portal: "Edit Portal" disabled, as a
+    // workflow (`setDisabled(!$can_edit)->setWorkflow(!$can_edit)`).
+    test_db
+        .execute("UPDATE `{ns}_dashboard`.dashboard_portal SET editPolicy = 'admin'")
+        .await;
+    let page = ok_text(get(&test_db, "/portal/view/1/view/manage/", Some(ALICE)).await).await;
+    assert!(
+        page.contains(
+            r#"class="phabricator-action-view phabricator-action-view-disabled phabricator-action-view-href action-has-icon" style=""><a href="/portal/edit/1/" class="phabricator-action-view-item" data-sigil="workflow">"#
+        ),
+        "{page}"
+    );
+
+    // A portal visitors can't see: its policy exception (the login page),
+    // not the menu forms' answers, and not its name.
+    for path in ["/portal/view/1/configure/", "/portal/view/1/edit/5/"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let status = response.status();
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        let page = text(response).await;
+        assert_ne!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {reason:?}"
+        );
+        assert_ne!(status, StatusCode::NOT_FOUND, "{path}: {reason:?}");
+        assert!(!page.contains("Team Portal"), "{path}: {page}");
+        assert!(!page.contains("$custom_phid"), "{path}: {page}");
+        assert!(
+            status == StatusCode::MISDIRECTED_REQUEST || page.contains("<title>Login</title>"),
+            "{path}: {status} {reason:?} {page}"
+        );
+    }
 
     test_db
         .execute("UPDATE `{ns}_dashboard`.dashboard_portal SET viewPolicy = 'public'")
@@ -14702,6 +14739,39 @@ async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
         response.status() != StatusCode::MISDIRECTED_REQUEST
             || fallback_reason(&response) != "configured quick-create forms"
     );
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-3`: a saved builtin quick-create form whose view
+/// policy no one passes is still listed for editors of its application
+/// (`hasAutomaticCapability()`), under its saved name (escaped) and with
+/// the create URI of its ID; other users don't get it.
+#[tokio::test]
+async fn saved_quick_create_forms_follow_their_policies() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_search`.search_editengineconfiguration (id, phid, engineKey, \
+               builtinKey, name, viewPolicy, properties, isDisabled, isDefault, dateCreated, \
+               dateModified, isEdit, createOrder, editOrder, subtype) VALUES \
+             (7, 'PHID-FORM-7', 'projects.project', 'default', 'New <b>', 'no-one', '{}', 0, \
+               1, 1, 1, 0, 0, 0, 'default')",
+        )
+        .await;
+    let page = ok_text(get(&test_db, "/favorites/", Some(ALICE)).await).await;
+    assert!(!page.contains("/project/edit/form/7/"), "{page}");
+    assert!(!page.contains("New &lt;b&gt;"), "{page}");
+    assert!(!page.contains("/project/edit/form/default/"), "{page}");
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    let page = ok_text(get(&test_db, "/favorites/", Some(ALICE)).await).await;
+    assert!(page.contains("/project/edit/form/7/"), "{page}");
+    assert!(page.contains("New &lt;b&gt;"), "{page}");
+    assert!(!page.contains("New <b>"), "{page}");
     test_db.drop_databases().await;
 }
 

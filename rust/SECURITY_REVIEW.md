@@ -2290,3 +2290,7 @@ Fichiers : `rust/crates/phab-web/src/dashboards/{phabricator,phui_pages}.rs`, `r
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ. Restent à PHP par choix : la boîte « No Create Permission » des utilisateurs, les changements d'étiquettes mixtes, la page « Manage Portal » du style moderne, les formulaires de création configurés autres que `default`.
 
 Pas de question ouverte.
+
+### Relecture indépendante de `wip/dashboards-tail-3` (2026-12-30)
+
+Relecture de `8974206e79` par le coordinateur : **aucun problème élevé, moyen ni faible** ; la modification nginx couvre exactement les deux chemins `nocreate/`. Trois tests ajoutés à sa demande (tests seulement, aucun changement de code), chacun vérifié en échec quand le contrôle qu'il couvre est retiré : « Edit Portal » désactivé et en workflow pour un lecteur qui ne peut pas modifier le portail (`can_edit`) ; un portail invisible pour les visiteurs donne sa réponse de politique et non le 404 ni l'exception des formulaires, sans son nom ; un formulaire de création rapide que personne ne peut voir (`no-one`) n'est listé que pour un éditeur de l'application (`hasAutomaticCapability`), sous son nom enregistré échappé et avec l'URI `form/<id>/`.

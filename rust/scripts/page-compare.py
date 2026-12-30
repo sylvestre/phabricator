@@ -2395,7 +2395,10 @@ DASHBOARDS_TAIL_2_VISITOR_PAGES = [f"/dashboard/view/{id}/" for id in range(1, 1
 # tag changes: dashboards 1 and 16-18), the advanced search of builtin
 # queries, the portal's "Manage Portal" page, the saved builtin project and
 # repository forms in favorites, the main menu and form items, and the
-# "No Create Permission" dialogs (PHP's for users).
+# "No Create Permission" dialogs (PHP's for users). Compare `realdata`
+# before `seed-dashboards-tail-3.php`: once it stores its project and
+# repository forms, the project lists of `realdata` are PHP's ("configured
+# project forms").
 DASHBOARDS_TAIL_3_PAGES = [
     "/dashboard/", "/dashboard/query/all/", "/dashboard/query/authored/",
     "/dashboard/view/1/", "/dashboard/view/16/", "/dashboard/view/17/", "/dashboard/view/18/",
