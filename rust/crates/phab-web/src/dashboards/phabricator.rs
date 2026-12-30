@@ -6,8 +6,9 @@
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
 //! any query string but the pager's cursor, portal lists of more than a
 //! page, dashboard and panel lists of more than ten, configured forms of
-//! the edit engines (the crumbs' create actions), dashboards with tags,
-//! and authors who aren't users.
+//! the edit engines (the crumbs' create actions), tags of projects Rust
+//! can't show (hidden, archived, subprojects), and authors who aren't
+//! users.
 
 use std::collections::HashMap;
 
@@ -19,10 +20,10 @@ use phab_core::Phid;
 use super::lists::{visible_page, visible_page_of, visible_paged};
 use crate::error::PageError;
 use crate::hovercard::Handle;
-use crate::phui::Resources;
+use crate::phui::{Resources, TagView};
 use crate::phui::form::{CheckboxLabel, Control, Token};
 use crate::phui::page::Application;
-use crate::phui::views::{Attribute, CrumbAction, Icon, ObjectItem, ObjectList};
+use crate::phui::views::{Attribute, CrumbAction, DeferredPiece, Icon, ObjectItem, ObjectList, Tag};
 use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -94,9 +95,6 @@ const PORTAL_ENGINE: Engine = Engine {
 
 /// The page size of `PhabricatorApplicationSearchEngine`.
 const PAGE_SIZE: usize = 100;
-
-/// `PhabricatorProjectObjectHasProjectEdgeType::EDGECONST`.
-const OBJECT_HAS_PROJECT: i64 = 41;
 
 /// The "Query" field of the Ferret engines.
 fn fulltext() -> Control {
@@ -239,24 +237,88 @@ async fn author_handles<S: WebState>(
     Ok(handles)
 }
 
-/// Whether any of `objects` has tags.
-async fn has_tags<S: WebState>(state: &S, objects: &[Phid]) -> Result<bool, PageError> {
-    if objects.is_empty() {
-        return Ok(false);
+/// The tags of `objects`, newest first, as the list's edge query reads
+/// them (one query of every shown object).
+async fn object_tags<S: WebState>(
+    state: &S,
+    objects: &[Phid],
+) -> Result<HashMap<Phid, Vec<Phid>>, PageError> {
+    let mut tags: HashMap<Phid, Vec<Phid>> = HashMap::new();
+    for edge in phab_db::edges::load_edges(
+        state.database(),
+        objects,
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?
+    {
+        let list = tags.entry(edge.src).or_default();
+        if !list.contains(&edge.dst) {
+            list.push(edge.dst);
+        }
     }
-    let database = state.database();
-    let sql = format!(
-        "SELECT 1 FROM {} WHERE src IN ({}) AND type = ? LIMIT 1",
-        database.table("dashboard", "edge"),
-        phab_db::placeholders(objects.len()),
-    );
-    let query = phab_db::bind_all(phab_db::sqlx::query(&sql), objects.iter().map(Phid::as_str))
-        .bind(OBJECT_HAS_PROJECT);
-    Ok(query
-        .fetch_optional(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?
-        .is_some())
+    Ok(tags)
+}
+
+/// `PHUIHandleTagListView::setLimit()` of the dashboard list.
+const TAG_LIMIT: usize = 4;
+
+/// The slim `PHUIHandleTagListView` of an object's tags (limited to
+/// [`TAG_LIMIT`], then a placeholder "…" whose tooltip names them all), or
+/// its "No Tags" placeholder, rendered with the list (its icons have
+/// metadata). Tags of projects Rust can't show (archived, subprojects and
+/// milestones) are PHP's; those the viewer can't see are "Restricted
+/// Project", as PHP's handles name them.
+fn slim_tag_list(
+    handles: &crate::revision_view::Handles,
+    projects: &[Phid],
+) -> Result<Attribute, PageError> {
+    if projects.is_empty() {
+        return Ok(Attribute::Html(NO_TAGS.to_owned()));
+    }
+    let item_open = "<li class=\"phabricator-handle-tag-list-item\">";
+    let mut pieces = Vec::new();
+    // `getTagContent()` initializes the tooltips before its tags render.
+    if projects.len() > TAG_LIMIT {
+        pieces.push(DeferredPiece::Behavior("phabricator-tooltips"));
+    }
+    pieces.push(DeferredPiece::Html(
+        "<ul class=\"phabricator-handle-tag-list \">".to_owned(),
+    ));
+    for project in projects.iter().take(TAG_LIMIT) {
+        let (name, href, icon, color) = handles.project_tag(project)?;
+        pieces.push(DeferredPiece::Html(item_open.to_owned()));
+        pieces.push(DeferredPiece::Tag(Box::new(Tag {
+            name,
+            icon: Some(icon),
+            color: Some(color),
+            slim: true,
+            href,
+            ..Tag::default()
+        })));
+        pieces.push(DeferredPiece::Html("</li>".to_owned()));
+    }
+    if projects.len() > TAG_LIMIT {
+        let mut names = Vec::new();
+        for project in projects {
+            names.push(handles.project_tag(project)?.0);
+        }
+        pieces.push(DeferredPiece::Html(item_open.to_owned()));
+        pieces.push(DeferredPiece::Tag(Box::new(Tag {
+            name: "\u{2026}".to_owned(),
+            color: Some("placeholder".to_owned()),
+            slim: true,
+            view: TagView {
+                metadata: Some(serde_json::json!({"tip": names.join(", "), "size": 200})),
+                sigils: vec!["has-tooltip".to_owned()],
+                ..TagView::default()
+            },
+            ..Tag::default()
+        })));
+        pieces.push(DeferredPiece::Html("</li>".to_owned()));
+    }
+    pieces.push(DeferredPiece::Html("</ul>".to_owned()));
+    Ok(Attribute::Deferred(pieces))
 }
 
 /// `PHUIHandleTagListView` of an object without tags: its slim
@@ -336,9 +398,9 @@ pub(crate) async fn dashboards<S: WebState>(
         .iter()
         .map(|dashboard| dashboard.phid.clone())
         .collect();
-    if has_tags(state, &phids).await? {
-        return Err(PageError::Fallback("dashboards with tags"));
-    }
+    let tags = object_tags(state, &phids).await?;
+    let tag_phids: Vec<Phid> = tags.values().flatten().cloned().collect();
+    let tag_handles = crate::revision_view::load_handles(state, viewer, &tag_phids).await?;
     let author_phids: Vec<Phid> = shown
         .iter()
         .map(|dashboard| dashboard.author_phid.clone())
@@ -346,13 +408,13 @@ pub(crate) async fn dashboards<S: WebState>(
     let handles = author_handles(state, &author_phids).await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    let items: Vec<ObjectItem> = shown
+    let items = shown
         .iter()
-        .map(|dashboard| {
+        .map(|dashboard| -> Result<ObjectItem, PageError> {
             let archived = dashboard.is_archived();
             let background = if archived { "bg-grey" } else { "bg-dark" };
             let author = &handles[&dashboard.author_phid];
-            ObjectItem {
+            Ok(ObjectItem {
                 object_name: Some(format!("Dashboard {}", dashboard.id)),
                 header: dashboard.name.clone(),
                 href: Some(dashboard.uri()),
@@ -372,11 +434,14 @@ pub(crate) async fn dashboards<S: WebState>(
                     "Author: {}",
                     crate::hovercard::handle_link(&mut resources, author, false)
                 )],
-                attributes: vec![Attribute::Html(NO_TAGS.to_owned())],
+                attributes: vec![slim_tag_list(
+                    &tag_handles,
+                    tags.get(&dashboard.phid).map_or(&[][..], Vec::as_slice),
+                )?],
                 ..ObjectItem::default()
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<ObjectItem>, PageError>>()?;
     let query = search_page::Query {
         key,
         title,
@@ -509,13 +574,22 @@ async fn search_forms<S: WebState>(
         SearchForms::Panels => panel_controls(viewer, "all"),
         SearchForms::Portals => portal_controls(),
     };
+    // `?query=<builtin>`: the form of that builtin query.
+    let dashboard_builtin = |key: &str| dashboard_controls(viewer, key);
+    let panel_builtin = |key: &str| panel_controls(viewer, key);
+    let portal_builtin = |_: &str| portal_controls();
+    let builtin_controls: &crate::diffusion::search::BuiltinControls<'_> = match forms {
+        SearchForms::Dashboards => &dashboard_builtin,
+        SearchForms::Panels => &panel_builtin,
+        SearchForms::Portals => &portal_builtin,
+    };
     crate::diffusion::search::empty_advanced(
         state,
         viewer,
         (headers, path, query),
         engine,
         crate::diffusion::search::Advanced {
-            builtin_controls: None,
+            builtin_controls: Some(builtin_controls),
             empty: forms.empty_parameters(),
             controls,
             crumb_actions: vec![create],

@@ -179,8 +179,8 @@ fn curtain(
     action_list_id: &str,
     mut actions: Vec<Action>,
     (phid, logged_out): (&Phid, bool),
-    tags: bool,
-) -> String {
+    tags: Option<&dyn Fn(&mut Resources) -> Result<String, PageError>>,
+) -> Result<String, PageError> {
     resources.require("phui-curtain-view-css");
     actions.push(Action {
         icon: Some("fa-flag".to_owned()),
@@ -190,8 +190,8 @@ fn curtain(
     });
     let list = crate::phui::views::action_list_with_id(resources, &actions, Some(action_list_id));
     let mut panels = Vec::new();
-    if tags {
-        panels.push(("Tags", "<em>None</em>".to_owned()));
+    if let Some(tags) = tags {
+        panels.push(("Tags", tags(resources)?));
     }
     panels.push((
         "Referenced Files",
@@ -217,7 +217,7 @@ fn curtain(
         .push("phui-two-column-properties".to_owned());
     curtain_box.children = Box::new(move |_| format!("{list}{panels_html}"));
     let rendered = curtain_box.render(resources);
-    TagView::default().render(resources, "div", Attrs::new(), Some(&rendered))
+    Ok(TagView::default().render(resources, "div", Attrs::new(), Some(&rendered)))
 }
 
 /// `renderValue()` of a title.
@@ -254,6 +254,7 @@ fn title(
             icon: "fa-lock",
             color: None,
             discard_object: false,
+            links: Vec::new(),
         })
     };
     let edit = |text: String| TimelineTitle {
@@ -261,6 +262,7 @@ fn title(
         icon: "fa-pencil",
         color: None,
         discard_object: false,
+        links: Vec::new(),
     };
     let (old, new) = (&transaction.old_value, &transaction.new_value);
     let renamed = |what: &str| -> Result<TimelineTitle, PageError> {
@@ -273,6 +275,7 @@ fn title(
     Ok(Some(match transaction.transaction_type.as_str() {
         "core:create" => TimelineTitle {
             discard_object: true,
+            links: Vec::new(),
             ..edit(" created this object.".to_owned())
         },
         "dashboard:name" => renamed("dashboard")?,
@@ -296,6 +299,7 @@ fn title(
         "query.application" | "search.query" | "search.limit" | "text.text" | "tabs.tabs" => {
             edit(" edited this Panel.".to_owned())
         }
+        "core:edge" => project_edge_title(transaction)?,
         "core:view-policy" => policy("visibility")?,
         "core:edit-policy" => policy("edit policy")?,
         "dashboard:status" => match new.as_str() {
@@ -312,6 +316,113 @@ fn title(
         }
         _ => return Err(PageError::Fallback("a dashboard transaction not ported")),
     }))
+}
+
+/// The destinations an edge transaction adds and removes
+/// (`PhabricatorEdgeChangeRecord`): its values are lists of PHIDs (the
+/// modern storage, of the changes only) or older maps of edges (their
+/// `dst`).
+fn edge_changes(
+    transaction: &phab_app_harbormaster::web::Transaction,
+) -> Result<(Vec<Phid>, Vec<Phid>), PageError> {
+    let unreadable = || PageError::Fallback("edge values Rust can't read");
+    let destinations = |value: &Value| -> Result<Vec<String>, PageError> {
+        let items: Vec<&Value> = match value {
+            Value::Object(entries) => entries.values().collect(),
+            Value::Array(items) => items.iter().collect(),
+            Value::Null => Vec::new(),
+            _ => return Err(unreadable()),
+        };
+        let mut phids: Vec<String> = Vec::new();
+        for item in items {
+            let phid = match item {
+                Value::String(phid) => phid.clone(),
+                Value::Object(edge) => edge
+                    .get("dst")
+                    .and_then(Value::as_str)
+                    .ok_or_else(unreadable)?
+                    .to_owned(),
+                _ => return Err(unreadable()),
+            };
+            if !phids.contains(&phid) {
+                phids.push(phid);
+            }
+        }
+        Ok(phids)
+    };
+    let old = destinations(&transaction.old_value)?;
+    let new = destinations(&transaction.new_value)?;
+    Ok((
+        new.iter()
+            .filter(|phid| !old.contains(phid))
+            .map(Phid::new)
+            .collect(),
+        old.iter()
+            .filter(|phid| !new.contains(phid))
+            .map(Phid::new)
+            .collect(),
+    ))
+}
+
+/// The projects the edge transactions of a timeline name, for their
+/// handles.
+fn edge_projects(transactions: &[phab_app_harbormaster::web::Transaction]) -> Vec<Phid> {
+    let mut phids = Vec::new();
+    for transaction in transactions {
+        if transaction.transaction_type == "core:edge"
+            && let Ok((added, removed)) = edge_changes(transaction)
+        {
+            phids.extend(added);
+            phids.extend(removed);
+        }
+    }
+    phids.sort();
+    phids.dedup();
+    phids
+}
+
+/// `getTitle()` of a tag change (`PhabricatorProjectObjectHasProjectEdgeType`'s
+/// add and remove strings, as the US English translation words them): the
+/// projects' hovercard links, separated by commas. Other edges, and
+/// changes which both add and remove, are PHP's.
+fn project_edge_title(
+    transaction: &phab_app_harbormaster::web::Transaction,
+) -> Result<TimelineTitle, PageError> {
+    let edge_type = match transaction.metadata.get("edge:type") {
+        Some(Value::Number(number)) => number.as_i64(),
+        Some(Value::String(text)) => text.parse().ok(),
+        _ => None,
+    };
+    if edge_type != Some(phab_db::edges::OBJECT_HAS_PROJECT) {
+        return Err(PageError::Fallback("a dashboard transaction not ported"));
+    }
+    let (added, removed) = edge_changes(transaction)?;
+    let (verb, list) = match (added.is_empty(), removed.is_empty()) {
+        (false, true) => ("added", added),
+        (true, false) => ("removed", removed),
+        _ => return Err(PageError::Fallback("a dashboard transaction not ported")),
+    };
+    let what = if list.len() == 1 {
+        "a project"
+    } else {
+        "projects"
+    };
+    let count = list.len();
+    let links = list
+        .into_iter()
+        .enumerate()
+        .map(|(index, phid)| {
+            let after = if index + 1 == count { "." } else { ", " };
+            (phid, after.to_owned())
+        })
+        .collect();
+    Ok(TimelineTitle {
+        text: format!(" {verb} {what}: "),
+        icon: "fa-link",
+        color: None,
+        discard_object: false,
+        links,
+    })
 }
 
 /// The transactions of an object, as the timeline reads them.
@@ -716,8 +827,8 @@ pub(crate) async fn panel_page<S: WebState>(
         &action_list_id,
         actions,
         (&panel.phid, viewer.is_anonymous()),
-        false,
-    );
+        None,
+    )?;
     let status = if panel.is_archived {
         Tag {
             name: "Archived".to_owned(),
@@ -967,13 +1078,16 @@ pub(crate) async fn older_events<S: WebState>(
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, table, phid).await?;
     let users = policy_users(state, &[&view_policy], &transactions).await?;
+    let handles =
+        crate::revision_view::load_handles(state, viewer, &edge_projects(&transactions)).await?;
     let timeline = PhuiTimeline::load_page(
         state,
         (&scope, viewer),
         (&transactions, cursor),
         |transaction| title(transaction, &users),
     )
-    .await?;
+    .await?
+    .with_object_handles(handles);
     let chrome = Chrome::load(state, viewer, headers).await?;
     timeline.render_older(resources, &chrome, phid, quote)
 }
@@ -1032,22 +1146,27 @@ pub(crate) async fn dashboard_page<S: WebState>(
     .await
     .map_err(internal)?;
     check_curtain(state, viewer, &dashboard.phid).await?;
-    if storage::projects(state.database(), std::slice::from_ref(&dashboard.phid))
-        .await?
-        .values()
-        .any(|projects| !projects.is_empty())
-    {
-        return Err(PageError::Fallback("dashboards with tags"));
-    }
+    // `PhabricatorProjectsCurtainExtension`: the dashboard's tags.
+    let tags = phab_db::edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&dashboard.phid),
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
     let usage = dashboard_usage(state, viewer, &dashboard).await?;
     let scope = Scope::new(state, viewer);
     let transactions = transactions(state, "dashboard_transaction", &dashboard.phid).await?;
     let users = policy_users(state, &[&dashboard.view_policy], &transactions).await?;
     let policy = policy_name(&dashboard.view_policy, &users)?;
+    let mut handle_phids = edge_projects(&transactions);
+    handle_phids.extend(tags.iter().cloned());
+    let handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
     let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
         title(transaction, &users)
     })
-    .await?;
+    .await?
+    .with_object_handles(handles.clone());
     let chrome = Chrome::load(state, viewer, headers).await?;
 
     // The controller: the curtain's action list, then the dashboard.
@@ -1105,8 +1224,10 @@ pub(crate) async fn dashboard_page<S: WebState>(
         &action_list_id,
         actions,
         (&dashboard.phid, viewer.is_anonymous()),
-        true,
-    );
+        Some(&|resources: &mut Resources| {
+            crate::revision_view::tag_list(resources, &handles, &tags)
+        }),
+    )?;
     let status = if dashboard.is_archived() {
         // `setStatus()` shows "dark" as indigo.
         ("fa-ban", "indigo", "Archived")

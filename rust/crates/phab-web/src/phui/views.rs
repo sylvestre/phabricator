@@ -1557,6 +1557,9 @@ pub(crate) enum DeferredPiece {
     Restricted(phab_core::Phid, String),
     /// A tag.
     Tag(Box<Tag>),
+    /// A behavior the attribute initializes as it renders
+    /// (`Javelin::initBehavior()` in a view's `getTagContent()`).
+    Behavior(&'static str),
 }
 
 impl ObjectItem {
@@ -1708,6 +1711,10 @@ impl ObjectItem {
                                 crate::page_handles::restricted_link(resources, phid, name, true)
                             }
                             DeferredPiece::Tag(tag) => tag.render(resources),
+                            DeferredPiece::Behavior(name) => {
+                                resources.init_behavior(name);
+                                String::new()
+                            }
                         })
                         .collect(),
                 };
