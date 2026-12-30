@@ -10075,4 +10075,18 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 6").
   the picture form, identity edit actions, commit edits of other repositories; lint pages with
   codes; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
 - New: page-compare's `diffusion-tail-6` and `diffusion-tail-6-anonymous`; no new nginx route.
-- **Checks**: see the end of the section (filled in after the final run).
+- **Checks** (release build of acc825024c; later commits docs and page-compare lists only):
+  workspace tests with MySQL 2345 passed, 0 failed (2345 announced, 209 binaries);
+  `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 565 ok, 0 non-ok.
+  Full `parity-all.sh` on fresh fab65 and fab66: writes 1799 / 59 / 0 (1858, as at the tag),
+  web-writes 3105 / 133 / 0 (3238; the tag's 3104 / 134), verdicts == scenarios. Then
+  page-compare on those copies, seeds in the tag run's order: alice 866 / 0 / 4, admin 929 / 5 / 4,
+  common 65 / 14 / 0, diffusion-tail-3 8 / 0 / 0, -4 40 / 0 / 0, -5 4 / 0 / 0 (alice and admin),
+  diffusion-tail-6 alice 26 / 1 / 0 (R3's clone dialog), admin 16 / 11 / 0 (creation and form
+  pages, PHP's for administrators), after `seed-herald-tail.py` realdata 518 / 31 / 4, after
+  `seed-diffusion-files.sh` diffusion-files 150 / 4 / 0 (alice, admin); on the public copy
+  (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  diffusion-tail-3-anonymous 15 / 0 / 0, -4 37 / 0 / 0, -5 14 / 0 / 0, -6 15 / 0 / 0,
+  diffusion-files 142 / 12 / 0 (131 / 23 / 0 at `wip/diffusion-tail-2`'s run: the error pages now
+  Rust's); every DIFFERENT is D9115's. `test_page_compare.py` OK after removing
+  system-tail-3-anonymous's two duplicate menu items.
