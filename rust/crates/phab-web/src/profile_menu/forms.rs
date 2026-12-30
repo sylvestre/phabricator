@@ -1467,7 +1467,13 @@ pub(crate) async fn edit_portal<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     if viewer.is_anonymous() {
-        return visitor_edit(state.as_ref(), &viewer, style, (MenuRef::Portal(&id), &item)).await;
+        return visitor_edit(
+            state.as_ref(),
+            &viewer,
+            style,
+            (MenuRef::Portal(&id), &item),
+        )
+        .await;
     }
     let parts = (method, uri, headers, body);
     edit_item(

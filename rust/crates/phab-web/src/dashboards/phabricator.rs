@@ -20,10 +20,12 @@ use phab_core::Phid;
 use super::lists::{visible_page, visible_page_of, visible_paged};
 use crate::error::PageError;
 use crate::hovercard::Handle;
-use crate::phui::{Resources, TagView};
 use crate::phui::form::{CheckboxLabel, Control, Token};
 use crate::phui::page::Application;
-use crate::phui::views::{Attribute, CrumbAction, DeferredPiece, Icon, ObjectItem, ObjectList, Tag};
+use crate::phui::views::{
+    Attribute, CrumbAction, DeferredPiece, Icon, ObjectItem, ObjectList, Tag,
+};
+use crate::phui::{Resources, TagView};
 use crate::search_page::{self, Engine, Frame};
 use crate::state::WebState;
 use crate::viewer::WebUser;

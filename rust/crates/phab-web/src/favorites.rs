@@ -423,9 +423,8 @@ pub(crate) async fn menu_forms<S: WebState>(
         }
         let application = crate::system::catalog::application(form.application)
             .ok_or(PageError::Fallback("an application not ported"))?;
-        let visible = crate::system::policy::can_edit_application(state, viewer, application)
-            .await?
-            || {
+        let visible =
+            crate::system::policy::can_edit_application(state, viewer, application).await? || {
                 let as_viewer = viewer.user.viewer();
                 let subject = PolicySubject::new(Some(phid), ObjectKind::Other)
                     .with_policy(Capability::VIEW, view_policy);
@@ -439,20 +438,17 @@ pub(crate) async fn menu_forms<S: WebState>(
                 )
                 .await
                 .map_err(harbormaster::internal)?;
-                phab_policy::filter::has_capability(
-                    &as_viewer,
-                    &subject,
-                    Capability::VIEW,
-                    &facts,
-                )
-                .map_err(harbormaster::internal)?
+                phab_policy::filter::has_capability(&as_viewer, &subject, Capability::VIEW, &facts)
+                    .map_err(harbormaster::internal)?
             };
         if !visible {
             found.insert((*engine).to_owned(), MenuForm::Hidden);
             continue;
         }
         if name.is_empty() {
-            return Err(PageError::Fallback("saved quick-create forms without a name"));
+            return Err(PageError::Fallback(
+                "saved quick-create forms without a name",
+            ));
         }
         // `getEditURI(null, "form/<id>/")`; engines whose create URI
         // ignores the form (`DifferentialRevisionEditEngine`) keep theirs.
