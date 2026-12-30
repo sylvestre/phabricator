@@ -10170,3 +10170,30 @@ Branch `wip/files-tail-4`, from `rust-port` d8f94aff8c (`fabrique-20261230.2`). 
 - **What stays PHP's**: thumbnails not made yet, lightbox comments, other file transactions, other objects' policy exceptions for users, subscriber tokens other than existing users, other relative dates, empty raw diffs, CDN and alternate-domain data, S3 (the user's decision).
 - New: `parity/web-writes/files-tail-4.json` (12: 8 same, 4 left to PHP by design), `files-tail-4-alice.json` (3 same); page-compare `files-tail-4` and `files-tail-4-anonymous` (`seed-files-tail-4.py`); tests in `files.rs`, `styles.rs`, `apps/files`, `revision_queries`.
 - **Checks** (release build of ddb91c70c6, with the review fixes) `parity-all.sh` on fresh fab72 and fab73: writes 1809 / 60 / 0 (1869), web-writes 3128 / 145 / 0 (3273; the tag's 3117 / 141 / 0 plus `files-tail-4` 8 / 4 / 0 and `files-tail-4-alice` 3 / 0 / 0), verdicts == scenarios. page-compare on those copies: alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0; after `seed-herald-tail.py` realdata 518 / 31 / 4; after `seed-files-tail-4.py` files-tail-4 22 / 1 / 0 (alice, admin); after `seed-diffusion-files.sh` diffusion-files 150 / 4 / 0; fab73 made public: files-tail-4-anonymous 19 / 1 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2359 passed / 0 failed (2359 announced; then all phab-web and phab-app-files tests, 854, after the review fixes), nginx routing 565 ok / 0 other, fmt and clippy clean. Review (independent, of 7546b296b3): one low (quadratic token handling), one note (spaces), fixed; the shared spaces filter no longer queries `differential_revision.spacePHID`, a column this fork doesn't have.
+
+
+## 2026-12-30 (Differential, eighth pass: the relationship selectors' sources of revisions which don't load)
+
+Branch `wip/differential-tail-8`, from `rust-port` fcaf4fd3c3 (`fabrique-20261230.3`);
+rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 8").
+
+- **Ported**: the parent and child selectors' searches (`/search/source/revision.has-{parent,child}/<PHID>/`)
+  from a revision the viewer can't see, or sees and can't edit (`executeOne()`'s policy exception
+  with `CAN_VIEW` and `CAN_EDIT`), and from a revision or relationship which doesn't exist (PHP's
+  404): in the Phabricator style, Rust's error pages draw PHP's answer, byte for byte:
+  `PhabricatorAjaxRequestExceptionHandler`'s Ajax error for the selector's posts, the exception's
+  dialog for workflow requests, the policy page for a `GET`, the 404 page in the request's metadata
+  block.
+- **Fixed**: the Ajax policy error of an exception carrying a custom policy's rules (which PHP
+  renders as it raises the exception: hovercard metadata, a behavior and the policy views'
+  resources in the answer) now goes to PHP on every route; Rust drew it without them.
+- **Census** (fresh copies, same steps, tag binary then branch binary): users `--differential`
+  302 → 1 of 36,465 (300 selector searches from revisions which don't load → 0; the census's
+  concurrent writes, a MySQL deadlock between two of its own requests, 2 → 1); users `--ajax`
+  0 → 0 of 12,429; visitors `--ajax` 0 → 0 of 3,201 and `--differential` 0 → 0 of 4,818.
+- **Left to PHP**: Ajax policy errors with a custom policy's rules, the modern style, Quicksand,
+  commit sources, logged-out visitors' posts, developer mode; the census's concurrent writes;
+  MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: `parity/web-writes/differential-tail-8-alice.json` (15) and `differential-tail-8.json` (3),
+  page-compare lists `differential-tail-8` and `differential-tail-8-anonymous`; tests in
+  `relationships.rs`; no seed script, no new nginx route.

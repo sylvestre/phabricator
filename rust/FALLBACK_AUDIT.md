@@ -3008,3 +3008,32 @@ Sites (`fallback-sites.py`): 3,921 → 3,929, Files 231 → 239: the narrow guar
 Evidence: `parity/web-writes/files-tail-4.json` (12 scenarios as admin: subscribe, unsubscribe, swap with a rename, resubscribe after an unsubscription, self-subscription, the same form twice, policy changes; 4 left to PHP by design) and `files-tail-4-alice.json` (3); page-compare lists `files-tail-4` (alice, admin, after `seed-files-tail-4.py`) and `files-tail-4-anonymous`; tests `files.rs` (`edits`: subscribers, edges and their numbering, the publish task; `curtain_dialogs`: missing files, hidden revisions, build logs), `styles.rs` (view policy titles, strength order, relative dates), `apps/files` (`plans_the_forms_subscribers_like_get_phid_list`), `revision_queries` (`relative_days_read_as_strtotime_reads_them`).
 
 Review fixes (independent review of 7546b296b3: one low, one note): the edit form's tokens are capped at PHP's `max_input_vars` (1,000 per field; more go to PHP, "more tokens than PHP reads") and read with a hash index and hash sets, where a 2 MB post of `.initial[]` tokens cost quadratic work on a Tokio worker; the hidden objects of the curtain dialogs go through `drop_hidden_by_space()`, so a project or repository in a space the viewer can't see answers 404 as PHP does (not loaded) rather than the policy exception. That helper queried `differential_revision.spacePHID`, a column this fork doesn't have (`DifferentialRevision` isn't a `PhabricatorSpacesInterface`): every caller (handles, relationships) would have failed once a space existed; revisions are no longer checked there, which is PHP's behaviour (they have no space), and the reviewer's wider question of spaces in `/D` pages is moot for the same reason.
+
+## Differential's tail 8: the relationship selectors' sources of revisions which don't load (`wip/differential-tail-8`)
+
+From `rust-port` fcaf4fd3c3 (`fabrique-20261230.3`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before (the tag's binary) and after (the branch's, 7a34078668): a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --ajax`, then `--differential`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous --ajax`, then `--differential`).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| users `--ajax` | 0 of 12,429 | 0 of 12,429 |
+| users `--differential` | 302 of 36,465 | 1 of 36,465 |
+| visitors `--ajax` | 0 of 3,201 | 0 of 3,201 |
+| visitors `--differential` | 0 of 4,818 | 0 of 4,818 |
+
+| Reason (users `--differential`) | before | after |
+|---|---|---|
+| relationships which don't load (the parent and child selectors' searches from a revision the viewer can't see, or sees and can't edit: emilio and valentin 132 each, alice 24, admin 12) | 300 | 0 |
+| internal errors (MySQL deadlocks between the census's own concurrent `differential.revision.edit` calls on revisions of one stack) | 2 | 1 |
+
+Ported:
+
+1. **Sources which don't load** (`relationships.rs`): `PhabricatorSearchRelationshipSourceController` loads the source with `executeOne()` and `CAN_VIEW` and `CAN_EDIT`, so a revision the viewer can't see or edit raises its policy exception, and one which doesn't exist (or a relationship key which doesn't) answers `Aphront404Response`. In the Phabricator style, Rust now hands these to its error pages, which draw PHP's answer for the request's kind: the selector's post (`__ajax__`, no workflow) gets `PhabricatorAjaxRequestExceptionHandler`'s Ajax error (`{"code":"PhabricatorPolicyException","info":"[You Shall Not Pass: …] (Can View|Can Edit) … // …"}`), a workflow request the exception's dialog, a `GET` the policy page, and a missing revision the 404 page in the request's metadata block. Byte for byte on the corpus below.
+2. **Review fix of `rejected_ajax()`** (every route): when the exception carries a custom policy's rules, which `rejectObject()` renders as it raises it, PHP's Ajax error also has the rules' hovercard metadata, the `phui-hovercards` behavior and the policy views' resources; Rust's lacked them (found by the corpus, a revision with a custom edit policy). Those errors are now PHP's.
+
+What stays PHP's, and why:
+
+- Ajax policy errors with a custom policy's rules (above); the modern style (its error pages aren't PHP's answers to Ajax requests); Quicksand; commit sources; logged-out visitors' posts (no visitor opens the selector: it is drawn for users who can edit the revision); developer mode (stack traces).
+- The census's concurrent writes (a deadlock between two of its own requests).
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope; Mercurial.
+
+Evidence: `parity/web-writes/differential-tail-8-alice.json` (15 scenarios: the parent and child selectors of revisions alice can't see, by monogram, word, PHID, without a query, filtered, as a workflow and as a page; revisions and relationships which don't exist; D9112 with an edit policy of no one, of bob, of a project, of administrators (workflow) and a custom policy) and `differential-tail-8.json` (3, as admin, D51), page-compare's `differential-tail-8` and `differential-tail-8-anonymous`; tests `relationships.rs` (`the_source_of_revisions_which_dont_load_answers_like_php`, `ajax_policy_errors_with_a_custom_policys_rules_stay_phps`), which fail on the tag's sources. No seed script; no new nginx route (`/search/source/revision.has-(parent|child)/PHID-DREV-…/` was routed already).
