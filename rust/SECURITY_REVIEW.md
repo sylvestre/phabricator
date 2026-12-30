@@ -2228,3 +2228,14 @@ Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, s
 
 Pas de question ouverte.
 
+### Relecture indépendante de `wip/people-tail-5` (2026-12-30) et corrections
+
+Relecture de `7bc5f71fcf` par le coordinateur : aucun problème élevé ni moyen. Corrigés, chacun avec un test (vérifié en échec avant la correction pour les deux premiers) :
+
+- **Bas (parité)** : une publication sans `__form__` vers `/people/query/advanced/` dont le corps n'est pas urlencodé (multipart) était lue comme urlencodée ; elle va maintenant à PHP avant tout enregistrement (`has_unparsed_body()`), formulaire ou non.
+- **Bas (déni de service)** : l'ordre `relevance` de `user.search` chargeait et triait en mémoire toutes les correspondances ; au-delà de 1 000 correspondances Ferret (ou utilisateurs), l'appel va à PHP, qui trie en SQL (`LIMIT 1001` dans les deux requêtes).
+- **Note** : `form::handle` refuse l'enregistrement des réglages globaux (`check_save`), même si `show_global()` les envoie déjà à PHP : l'éditeur écrirait les préférences du lecteur.
+- **Note** : `cache::read` a un budget total par appel (64 Mio, toutes entrées confondues), en plus de la limite par entrée.
+- **Tests ajoutés pour des contrôles existants** : exception de politique des réglages globaux pour un non-administrateur (pages `search` et `display`), 403 de la recherche avancée des journaux et redirection de celle des réglages sans ligne `search_savedquery`, page `search` et enregistrement des réglages d'un autre utilisateur refusés sans écriture.
+- Cosmétique : le commentaire de `check_case` remis à sa place.
+

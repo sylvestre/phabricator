@@ -722,7 +722,6 @@ fn lowercases_like_php(character: char) -> bool {
     known || character.to_lowercase().eq(std::iter::once(character))
 }
 
-/// Whether `mb_strtolower()` and [`lowercase()`] agree on `text`.
 /// Keyset paging of a policy filtered list ordered by `(name ASC, id
 /// DESC)`: asks `fetch` for `limit + 1` rows after the last key read (none
 /// at first), each with its key and its item when the viewer sees it, until
@@ -759,6 +758,7 @@ where
     Ok(items)
 }
 
+/// Whether `mb_strtolower()` and [`lowercase()`] agree on `text`.
 fn check_case(text: &str) -> Result<(), PageError> {
     if !text.chars().all(lowercases_like_php) {
         return Err(PageError::Fallback(

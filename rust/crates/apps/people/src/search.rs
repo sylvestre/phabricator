@@ -564,6 +564,9 @@ impl Method for UserSearch {
     }
 }
 
+/// The most users [`by_relevance()`] ranks in memory.
+const MAX_RANKED: usize = 1000;
+
 /// The first `limit` users of the `relevance` order the viewer sees
 /// (`_ft_rank DESC, _ft_epochModified DESC, id DESC`): every user the
 /// constraints match, filtered by policy, ordered by the relevance and
@@ -585,13 +588,22 @@ async fn by_relevance(query: &Users<'_>, limit: usize) -> Result<Vec<UserRow>, M
     else {
         return Ok(Vec::new());
     };
-    let ranks: HashMap<String, (i64, i64)> = phab_app_search::fulltext::ranked(database, &sql)
-        .await
-        .map_err(fulltext_error)?
-        .into_iter()
-        .map(|document| (document.phid, (document.rank, document.modified)))
-        .collect();
-    let rows = query.load(None, None, Direction::Forward, None).await?;
+    // The order is ranked in memory: more matches than that are PHP's
+    // (which orders them in SQL).
+    let ranks: HashMap<String, (i64, i64)> =
+        phab_app_search::fulltext::ranked_at_most(database, &sql, MAX_RANKED)
+            .await
+            .map_err(fulltext_error)?
+            .ok_or(MethodError::Unsupported("the relevance order"))?
+            .into_iter()
+            .map(|document| (document.phid, (document.rank, document.modified)))
+            .collect();
+    let rows = query
+        .load(None, None, Direction::Forward, Some(MAX_RANKED + 1))
+        .await?;
+    if rows.len() > MAX_RANKED {
+        return Err(MethodError::Unsupported("the relevance order"));
+    }
     let mut visible = Vec::with_capacity(rows.len());
     for row in query.filter(rows).await? {
         let (rank, modified) = *ranks

@@ -165,3 +165,44 @@ async fn orders_by_relevance() {
     }
     test_db.drop_databases().await;
 }
+
+/// More matches than Rust ranks in memory (a thousand): PHP's, which
+/// orders them in SQL.
+#[tokio::test]
+async fn too_many_matches_are_phps() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    let ids: Vec<i64> = (100..1100).collect();
+    let values =
+        |row: &dyn Fn(i64) -> String| ids.iter().map(|id| row(*id)).collect::<Vec<_>>().join(", ");
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user (id, phid, userName, realName, dateCreated, \
+               dateModified, conduitCertificate, isSystemAgent, isDisabled, isAdmin, \
+               isEmailVerified, isApproved, accountSecret, isEnrolledInMultiFactor, \
+               isMailingList) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_user_fdocument (id, objectPHID, isClosed, \
+               authorPHID, ownerPHID, epochCreated, epochModified) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_user_ffield (documentID, fieldKey, rawCorpus, \
+               termCorpus, normalCorpus) VALUES {}; \
+             INSERT INTO `{{ns}}_user`.user_user_fngrams (documentID, ngram) VALUES {}",
+            values(&|id| format!(
+                "({id}, 'PHID-USER-u{id}', 'u{id}', 'u{id}', 1, 1, 'c', 0, 0, 0, 1, 1, 's', 0, 0)"
+            )),
+            values(&|id| format!("({id}, 'PHID-USER-u{id}', 0, NULL, NULL, 1, 1)")),
+            values(&|id| format!(
+                "({id}, 'titl', ' al ', ' al ', ' al '), ({id}, 'full', ' al ', ' al ', ' al ')"
+            )),
+            values(&|id| format!("({id}, ' al'), ({id}, 'al ')")),
+        ))
+        .await;
+    // 1,004 users have the term.
+    let params = json!({"constraints": {"query": "al"}, "order": "relevance", "limit": 1});
+    let answer = search(&context, params.clone()).await;
+    assert!(
+        matches!(answer, Response::Fallback(_)),
+        "{params}: {answer:?}"
+    );
+    test_db.drop_databases().await;
+}

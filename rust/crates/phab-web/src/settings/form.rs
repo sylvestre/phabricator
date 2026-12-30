@@ -254,6 +254,15 @@ async fn render<S: WebState>(
         .await
 }
 
+/// Whether Rust saves the form: the global defaults' saves are PHP's (the
+/// editor below writes the viewer's own preferences).
+fn check_save(global: bool) -> Result<(), PageError> {
+    if global {
+        return Err(PageError::Fallback("global default settings"));
+    }
+    Ok(())
+}
+
 /// `GET` shows the form, a post of it (`editEngine=true`) saves it and
 /// goes back to the panel.
 pub(super) async fn handle<S: WebState>(
@@ -269,6 +278,7 @@ pub(super) async fn handle<S: WebState>(
     if !is_save {
         return render(panel, &settings, (&preferences, global.as_ref()), None).await;
     }
+    check_save(panel.global)?;
     panel.require_csrf()?;
     panel.require_writable()?;
     let changes = settings
@@ -327,4 +337,20 @@ pub(super) async fn handle<S: WebState>(
     let uri = panel.uri();
     panel.request.set_submit_cookie(config, ENGINE_KEY, now);
     Ok(panel.request.redirect(config, &uri))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `wip/people-tail-5` review: a save of the global defaults never
+    /// reaches the editor, which writes the viewer's preferences.
+    #[test]
+    fn global_defaults_are_not_saved() {
+        assert!(matches!(
+            check_save(true),
+            Err(PageError::Fallback("global default settings"))
+        ));
+        assert!(check_save(false).is_ok());
+    }
 }

@@ -941,6 +941,11 @@ pub(crate) async fn post<S: WebState>(
     if request.uri.query().is_some_and(|query| !query.is_empty()) {
         return Err(PageError::Fallback("a query string"));
     }
+    // A body which isn't urlencoded (a multipart form): PHP reads fields
+    // Rust doesn't (`$_POST`, or none), so whether it is a form post.
+    if request.has_unparsed_body() {
+        return Err(PageError::Fallback("a body Rust doesn't read"));
+    }
     if !request.exists("__form__") {
         // Not a form post (`isFormPost()` is false, whatever its CSRF
         // token): the advanced search reads the post as a `GET`'s

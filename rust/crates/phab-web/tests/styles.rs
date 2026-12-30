@@ -1599,6 +1599,28 @@ async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str)
     )
     .await;
     assert_ne!(before, after);
+    // A multipart body (whose fields PHP reads, and Rust doesn't): PHP's,
+    // before anything is saved.
+    for fields in [
+        vec![("usernames", "bob")],
+        vec![("__form__", "1"), ("usernames", "bob"), ("__csrf__", token)],
+    ] {
+        let response = post_as(
+            test_db,
+            "/people/query/advanced/",
+            ALICE,
+            ("multipart/form-data; boundary=x", &fields),
+            None,
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "a body Rust doesn't read");
+    }
+    let unchanged = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    assert_eq!(after, unchanged);
     let response = post(
         test_db,
         "/people/query/advanced/",
@@ -4452,6 +4474,85 @@ async fn administrators_empty_advanced_searches(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+/// `wip/people-tail-5` review: what users who aren't administrators get
+/// of the new pages: the global defaults' policy exception (search and
+/// display), the activity logs' 403 and the settings list's redirect
+/// without saving any query, and another user's search page refused,
+/// page and save, nothing written.
+#[tokio::test]
+async fn users_get_the_refusals_of_the_new_settings_pages() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    for path in [
+        "/settings/builtin/global/page/search/",
+        "/settings/builtin/global/page/display/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>You Shall Not Pass: Unknown Object (VOID)</title>"),
+            "{path}: {page}"
+        );
+        assert!(!page.contains("Edit Global Settings"), "{path}");
+    }
+    let response = get(&test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = get(&test_db, "/settings/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}settings/user/alice/")
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+        )
+        .await,
+        ["0"]
+    );
+    let before = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_user`.user_preferences",
+    )
+    .await;
+    let response = get(&test_db, "/settings/user/bob/page/search/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains("<title>You Shall Not Pass: bob</title>")
+    );
+    let token = alice_csrf_token(&test_db).await;
+    let response = post_on_host(
+        &test_db,
+        "/settings/user/bob/page/search/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("search-scope", "application"),
+            ("__csrf__", token.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains("<title>You Shall Not Pass: bob</title>")
+    );
+    let after = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_user`.user_preferences",
+    )
+    .await;
+    assert_eq!(before, after);
+    test_db.drop_databases().await;
 }
 
 /// What the global defaults leave to PHP: Email Preferences, keys outside
