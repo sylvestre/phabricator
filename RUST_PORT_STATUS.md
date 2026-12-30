@@ -10131,3 +10131,29 @@ Branch `wip/people-tail-5`, from `rust-port` a529c83b4a (`fabrique-20261230.1`).
   2349 passed / 1 failed (an old assertion that `search-scope` adjustments are PHP's, updated),
   then the affected crates 1038 passed after the review fixes; nginx routing 565 ok / 0 other.
 
+
+## 2026-12-30 (Dashboards, panels, portals and menus, third pass)
+
+Branch `wip/dashboards-tail-3`, from `rust-port` d8f94aff8c (`fabrique-20261230.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, third pass").
+
+- **Ported**: dashboards with tags (the list's slim tags, four then "…" with the names as its
+  tooltip; the curtain's Tags; projects the viewer can't see as "Restricted Project", also on
+  revisions' and webhooks' tags; the timeline's tag additions and removals); the advanced search of
+  builtin dashboard, panel and portal queries; the portals' "Manage Portal" page (header, curtain,
+  timeline, "created this portal."); saved builtin quick-create forms (renamed, disabled, other view
+  policies, created from their ID) in favorites, the main menu and form items; the repository
+  engine's form token; portal menus for visitors ("Configure Menu"'s 404, the item forms' PHP 8
+  exception, the 404 of portals no one has); the login page of `nocreate/` dialogs for visitors
+  (nginx routes `/dashboard/edit/nocreate/` and `/portal/edit/nocreate/`).
+- **Census** (fresh copies, the tag's binary then the branch's, same seeds and steps):
+  `--dashboards` users on the dump 13 → DUMPAFTER of 3,561; after `seed-wide-dashboards.php`,
+  `seed-dashboards-tail-2.php` and `seed-dashboards-tail-3.php` 4,391 → 0 of 5,984 (17 of 5,916
+  with the two earlier seeds only, at the tag); visitors and alice on the seeded public copy
+  1,127 → 0 of 2,937.
+- **Left to PHP**: users' `nocreate/` dialogs, tag changes adding and removing at once, the modern
+  "Manage Portal", configured create forms other than `default`; MFA, passwords, OAuth, tokens,
+  `conduit.connect` by rule.
+- New: `rust/scripts/seed-dashboards-tail-3.php`, page-compare's `dashboards-tail-3` and
+  `dashboards-tail-3-anonymous`, tests in `styles.rs`; no write ported, no new parity scenario.
+- **Checks**: CHECKS

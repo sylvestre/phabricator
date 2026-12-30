@@ -2645,6 +2645,45 @@ What stays PHP's: the authentication panels, administrators' invites list (it sh
 
 Evidence: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP), `parity/web-writes/people-tail-5-alice.json` (17: 11 same, 6 left to PHP), `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's `people-tail-5` list (17 pages, all the same as alice and admin) and `people-tail-5-anonymous`.
 
+## Dashboards, panels, portals and menus, third pass (`wip/dashboards-tail-3`)
+
+From `rust-port` d8f94aff8c (`fabrique-20261230.2`), on fresh copies of the dump (`cebu-20261216.sql`), release builds (the tag's binary, then the branch's, on the same copies), the same steps before and after: a private copy, `--dashboards --viewers alice,admin,emilio,valentin` on the dump, then `seed-wide-dashboards.php`, `seed-dashboards-tail-2.php` and the new `seed-dashboards-tail-3.php` (tags on two existing dashboards with additions and removals, a dashboard with five tags, one with a members-only project, a tagged portal, the builtin project form saved as "New Project" and the repository form saved as "New Repository" for administrators) and `--dashboards` again; a public copy after `seed-public-install.sh`, a restart of its PHP and the three seeds, `--dashboards --viewers anonymous,nobody,alice`.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--dashboards`, users, dump (private copy) | 13 of 3,561 | DUMPAFTER |
+| `--dashboards`, users, after the two earlier seeds | 17 of 5,916 | (see the next row) |
+| `--dashboards`, users, after the three seeds | 4,391 of 5,984 | 0 of 5,984 |
+| `--dashboards`, visitors and alice, public copy, the three seeds | 1,127 of 2,937 | 0 of 2,937 |
+
+| Reason, the seeded runs (requests) | before | after |
+|---|---|---|
+| configured quick-create forms (every page of a user once a builtin form is saved: the seed's project and repository forms) | 4,347 users, 1,087 public | 0 |
+| dashboards with tags (lists, pages, home) | 28 users, 22 public | 0 |
+| the advanced search of a builtin query (`?query=all`, `authored`, `open`, `active` of the three engines) | 12 users, 7 public | 0 |
+| menu items other than dashboards (`/portal/view/1/view/manage/`) | 4 users, 1 public | 0 |
+| forms of edit engines (the builtin "Create Repository" item form, administrators; on the dump) | 1 | 0 |
+| logged out (visitors: the portal's "Configure Menu" and item forms) | 10 | 0 |
+| nginx sends it to PHP (visitors' `nocreate/` dialogs) | 4 | 0 |
+
+Ported:
+
+1. **Dashboards with tags** (`dashboards/phabricator.rs`, `dashboards/phui_pages.rs`, `revision_view/mod.rs`): the list's slim `PHUIHandleTagListView` (four tags, then the "…" placeholder whose tooltip names every tag, `phabricator-tooltips` initialized before the tags render; the tags render lazily so Javelin metadata follows PHP's order), the curtain's Tags panel (`PhabricatorProjectsCurtainExtension`: edges newest first, reversed, hovercards), a project the viewer can't see as "Restricted Project" (grey, the lock, no link; also on revisions' and webhooks' tags, which went to PHP), the timeline's tag changes (`core:edge` 41: "added a project:", "removed projects:", both edge value forms; a change adding and removing at once stays PHP's).
+2. **Advanced search of builtin queries** of dashboards, panels and portals (`?query=<builtin>`): the form of the builtin query, nothing written.
+3. **"Manage Portal"** (`PhabricatorDashboardPortalMenuItem::newPageContent()`): the header, the curtain ("Edit Portal", disabled for viewers who can't edit, the Tags and no flag action), the portal's timeline ("created this portal."). Phabricator style for users; the modern style's page stays PHP's.
+4. **Saved builtin quick-create forms** (`favorites.rs`, `profile_menu/mod.rs`): a stored `default` form replaces the builtin one, under its name; a disabled form or one whose view policy hides it from the viewer has no entry (application editors see every form, `hasAutomaticCapability`); the create URI names the form's ID (`form/<id>/`; Differential's stays `/differential/diff/create/`). In favorites, the main menu's quick create and form items of every menu ("(Restricted/Invalid Form)" when hidden).
+5. **The repository engine's form** (`edit_engines/mod.rs`): the builtin "Create Repository" favorites item's form token (the engine isn't configurable, but `PhabricatorEditEngineConfigurationQuery` still finds its forms).
+6. **Portal menus for visitors** (`profile_menu/configure.rs`, `profile_menu/forms.rs`): "Configure Menu" is PHP's 404 (no edit mode), the item forms PHP 8's `RuntimeException` ("Undefined variable $custom_phid") under the Portals and portal crumbs, `edit/0/` and portals no one has their 404, as for Home's menu since `wip/logged-out-8`.
+7. **`/dashboard/edit/nocreate/`, `/portal/edit/nocreate/`** (routed): PHP's login page for visitors (`UsersOnly`); users' "No Create Permission" dialog stays PHP's (421).
+
+Sites in `fallback-sites.py` (the tag's sources against the branch's): Dashboards and menus 238 → 240 ("dashboards with tags", "configured quick-create forms", the "forms of edit engines" of the repository item and the "Manage Portal" fallback of the Phabricator style went; "the no-create dialog" (2), "a dashboard transaction not ported" (2: the timeline's mixed and other tag changes), "saved quick-create forms without a name" came).
+
+What stays PHP's, and why: users' `nocreate/` dialogs; a tag change adding and removing at once; tag edges of other types (hashtags, milestones' parents); the modern style's "Manage Portal"; configured create forms of dashboards, panels and portals other than the builtin `default` (the crumbs' dropdown of several create forms); saved forms without a name; MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate` by rule; `/config/` out of scope.
+
+Evidence: page-compare's `dashboards-tail-3` (alice and admin, after the three seeds on a private copy) and `dashboards-tail-3-anonymous` (after `seed-public-install.sh`, a restart of PHP and the three seeds on a public copy); tests in `phab-web/tests/styles.rs` (`dashboards_with_tags_render_in_the_phabricator_style`, `manage_portal_and_portal_menus_for_visitors`, the quick-create form tests updated). No write is ported: no new parity scenario. `seed-dashboards-tail-3.php` is run with `docker exec -i <php container> php --`, after the two earlier seeds; it stops if its dashboards exist.
+
+CHECKS
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
