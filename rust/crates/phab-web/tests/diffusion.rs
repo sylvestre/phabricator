@@ -2369,6 +2369,98 @@ async fn commit_edits(fixture: &Fixture) {
     );
 }
 
+/// `wip/search-tail-6`: the curtain's subscription actions on a Git
+/// commit, through `PhabricatorAuditEditor` with a web content source:
+/// root subscribes to C5, unsubscribes, mutes it and unmutes it; Alice,
+/// the author of C2, is subscribed automatically (PHP's dialog, nothing
+/// written); the custom policy dialog of a commit has the subscribers
+/// rule; commits of Mercurial repositories are PHP's.
+async fn commit_follows(fixture: &Fixture) {
+    let token = csrf_token(fixture, "PHID-USER-root", "root-token").await;
+    let follows = "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, contentSource, \
+                   metadata LIKE '%\"edge:type\":68%') AS line FROM `{ns}_audit`.audit_transaction \
+                   WHERE objectPHID = 'PHID-CMIT-5' ORDER BY id";
+    let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_repository`.edge \
+                 WHERE src = 'PHID-CMIT-5' ORDER BY line";
+    let web = r#"{"source":"web","params":[]}"#;
+    let post = |path: &'static str| root_request(path, Some(&[]), &token);
+    let (status, reason, _) = answer(fixture, post("/subscriptions/add/PHID-CMIT-5/")).await;
+    check_eq!((status, reason), (StatusCode::FOUND, String::new()));
+    check_eq!(
+        lines(fixture, follows).await,
+        [format!(r#"core:subscribers [] ["PHID-USER-root"] {web} 0"#)]
+    );
+    check_eq!(
+        lines(fixture, edges).await,
+        ["PHID-CMIT-5 21 PHID-USER-root"]
+    );
+    let response = send_with_base(fixture, post("/subscriptions/delete/PHID-CMIT-5/")).await;
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        format!("http://phabricator.test/rGIT{C5}")
+    );
+    check_eq!(lines(fixture, edges).await, ["PHID-CMIT-5 23 PHID-USER-root"]);
+    let (status, _, dialog) = answer(
+        fixture,
+        root_request("/subscriptions/mute/PHID-CMIT-5/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(dialog.contains("Mute Notifications"), dialog);
+    let (status, reason, _) = answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/")).await;
+    check_eq!((status, reason), (StatusCode::FOUND, String::new()));
+    let written = lines(fixture, follows).await;
+    check_eq!(
+        written.get(2).cloned().unwrap_or_default(),
+        format!(r#"core:edge [] ["PHID-USER-root"] {web} 1"#)
+    );
+    check!(
+        lines(fixture, edges)
+            .await
+            .contains(&"PHID-CMIT-5 68 PHID-USER-root".to_owned()),
+        "muted"
+    );
+    let (status, _, _) = answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/")).await;
+    check_eq!(status, StatusCode::FOUND);
+    check_eq!(
+        lines(fixture, follows).await.get(3).cloned().unwrap_or_default(),
+        format!(r#"core:edge ["PHID-USER-root"] [] {web} 1"#)
+    );
+    // Alice wrote C2: PHP's "Automatically Subscribed" dialog.
+    let alice_token = csrf_token(fixture, "PHID-USER-alice", "alice-token").await;
+    let body = format!("__form__=1&__csrf__={alice_token}");
+    let request = Request::post("/subscriptions/add/PHID-CMIT-2/")
+        .header(header::COOKIE, ALICE)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let (status, reason, dialog) = answer(fixture, request).await;
+    check_eq!((status, reason), (StatusCode::OK, String::new()));
+    check!(dialog.contains("Automatically Subscribed"), dialog);
+    // The custom policy dialog of a commit.
+    let (status, _, dialog) = answer(
+        fixture,
+        root_request("/policy/edit/object/PHID-CMIT-5/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        dialog.contains("PhabricatorSubscriptionsSubscribersPolicyRule"),
+        dialog
+    );
+    let (status, ..) = answer(
+        fixture,
+        root_request("/policy/edit/object/PHID-CMIT-none/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::NOT_FOUND);
+}
+
 /// The identity edit form, as root: identities 1 (alice, guessed) and 2
 /// (explicitly unassigned) of [`identities()`].
 async fn identity_edits(fixture: &Fixture) {
@@ -2566,6 +2658,7 @@ async fn diffusion_pages() {
     repository_form(&fixture).await;
     repository_form_pages(&fixture).await;
     commit_edits(&fixture).await;
+    commit_follows(&fixture).await;
     identity_edits(&fixture).await;
     let Fixture {
         test_db,

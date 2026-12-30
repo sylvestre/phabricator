@@ -780,6 +780,13 @@ const USERS_ONLY_WORKFLOWS: &[&str] = &[
     "/policy/edit/object/PHID-DREV-1/",
     "/policy/edit/type/DIFF/",
     "/policy/edit/object/PHID-DREV-1/PHID-PLCY-1/",
+    // `wip/search-tail-6`: the saved queries' controllers.
+    "/search/default/all/PhabricatorFileSearchEngine/",
+    "/search/order/PhabricatorFileSearchEngine/",
+    "/search/edit/key/all/",
+    "/search/edit/id/1/",
+    "/search/delete/id/1/",
+    "/search/delete/key/all/PhabricatorFileSearchEngine/",
 ];
 
 /// `wip/logged-out-7`: the other controllers PHP shows only to users

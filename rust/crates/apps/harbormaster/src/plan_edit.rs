@@ -20,6 +20,13 @@
 //! (`HarbormasterPlanBehaviorController`) and the name and policies, from
 //! the edit form (`HarbormasterPlanEditController`; the caller validates
 //! the policies).
+//!
+//! The subscription controllers (`PhabricatorSubscriptionsEditController`,
+//! `PhabricatorSubscriptionsMuteController`) apply the actor's
+//! `core:subscribers` or "muted by" `core:edge` transaction with the same
+//! editor ([`follow_plan()`]), which needs only the view capability; a
+//! subscription without effect saves the plan and queues the publish task
+//! without a transaction, a mute without effect is left to PHP.
 
 use phab_conduit::edit::{self, Identifier, Planned, Publication, RawTransaction};
 use phab_conduit::{ApiRequest, Application, Method, MethodError, MethodFuture};
@@ -51,6 +58,15 @@ fn unsupported(what: &'static str) -> MethodError {
 
 /// `PhabricatorProjectObjectHasProjectEdgeType` and its inverse.
 const TAG_EDGE: (i64, i64) = (41, 42);
+
+/// What the subscription controllers do for the actor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    /// Subscribes (`true`) or unsubscribes the actor.
+    Subscribe(bool),
+    /// Mutes (`true`) or unmutes the plan for the actor.
+    Mute(bool),
+}
 
 /// The statuses of `HarbormasterBuildPlanStatusTransaction`.
 const STATUSES: &[&str] = &["disabled", "active"];
@@ -670,13 +686,33 @@ async fn write(
     publication.content_source = source;
     let now = request.now;
     let mut transaction = database.pool().begin().await?;
-    // Lisk saves every column; only these change. The properties were
-    // read as a dictionary, which a list (but an empty one) is not.
+    save_plan(&mut transaction, database, plan.id, &edited, now).await?;
+    let table = database.table("harbormaster", "harbormaster_buildplantransaction");
+    publication
+        .write_transactions(&mut transaction, &table, now)
+        .await?;
+    publication
+        .schedule(&mut transaction, database, now)
+        .await?;
+    transaction.commit().await?;
+    Ok(publication)
+}
+
+/// The plan's `save()`: Lisk saves every column; only these change. The
+/// properties were read as a dictionary, which a list (but an empty one)
+/// is not.
+async fn save_plan(
+    transaction: &mut phab_db::sqlx::MySqlConnection,
+    database: &phab_db::Database,
+    id: i64,
+    edited: &Plan,
+    now: i64,
+) -> Result<(), MethodError> {
     let table = database.table("harbormaster", "harbormaster_buildplan");
     let stored = phab_db::sqlx::query(&format!(
         "SELECT properties FROM {table} WHERE id = ? FOR UPDATE"
     ))
-    .bind(plan.id)
+    .bind(id)
     .fetch_one(&mut *transaction)
     .await?;
     let is_dictionary = match phab_db::rows::json(&stored, "properties")? {
@@ -699,18 +735,150 @@ async fn write(
         edited.properties.clone(),
     ))))
     .bind(now)
-    .bind(plan.id)
+    .bind(id)
     .execute(&mut *transaction)
     .await?;
+    Ok(())
+}
+
+/// The destinations of the plan's edges of a type, newest first.
+async fn destinations(
+    database: &phab_db::Database,
+    phid: &str,
+    edge_type: i64,
+) -> Result<Vec<String>, MethodError> {
+    Ok(phab_db::edges::load_edges(
+        database,
+        &[phab_core::Phid::new(phid)],
+        &[edge_type],
+        None,
+    )
+    .await?
+    .into_iter()
+    .map(|edge| edge.dst.as_str().to_owned())
+    .collect())
+}
+
+/// The transaction of `follow` by `actor`, given the plan's subscribers
+/// and who muted it (newest first), and the edges it adds and removes:
+/// `None` for a subscription without effect, which the controller's
+/// editor drops (`setContinueOnNoEffect(true)`).
+fn plan_follow(
+    follow: Follow,
+    actor: &str,
+    (subscribers, muted): (&[String], &[String]),
+) -> Result<Option<(Planned, (Vec<String>, Vec<String>))>, MethodError> {
+    let actor_list = vec![actor.to_owned()];
+    match follow {
+        Follow::Subscribe(subscribe) => {
+            // `getPHIDList()`: the old list, the actor added last or
+            // removed; a subscriber who subscribes again keeps their place.
+            let old = subscribers.to_vec();
+            let mut new: Vec<String> = old
+                .iter()
+                .filter(|phid| subscribe || *phid != actor)
+                .cloned()
+                .collect();
+            if subscribe && !new.iter().any(|phid| phid == actor) {
+                new.push(actor.to_owned());
+            }
+            if new == old {
+                return Ok(None);
+            }
+            let edges = if subscribe {
+                (actor_list, Vec::new())
+            } else {
+                (Vec::new(), actor_list)
+            };
+            let planned = Planned::new(PLAN, "core:subscribers", (json!(old), json!(new)));
+            Ok(Some((planned, edges)))
+        }
+        Follow::Mute(mute) => {
+            if muted.iter().any(|phid| phid == actor) == mute {
+                return Err(unsupported("mutes without effect"));
+            }
+            // The slim values of edge transactions: the removed and the
+            // added PHIDs (`getModernOldEdgeTransactionData()`).
+            let (values, edges) = if mute {
+                ((json!([]), json!([actor])), (actor_list, Vec::new()))
+            } else {
+                ((json!([actor]), json!([])), (Vec::new(), actor_list))
+            };
+            let mut planned = Planned::new(PLAN, "core:edge", values);
+            planned.metadata.insert(
+                "edge:type".to_owned(),
+                json!(phab_db::edges::MUTED_BY),
+            );
+            Ok(Some((planned, edges)))
+        }
+    }
+}
+
+/// `follow` of the plan `id` by the actor, as the subscription controllers
+/// apply it with `HarbormasterBuildPlanEditor` and a web content source:
+/// the plan saved, the transaction, its edges (`applyExternalEffects()`)
+/// and the publish task (no mail, no feed). The view capability is
+/// enough: subscribing or muting oneself needs no other
+/// (`getLegacyRequiredCapabilities()`). Plans the actor can't see and
+/// mutes without effect are [`MethodError::Unsupported`], before anything
+/// is written.
+pub async fn follow_plan(
+    request: &ApiRequest<'_>,
+    id: i64,
+    follow: Follow,
+) -> Result<(), MethodError> {
+    edit::require_writes(request)?;
+    let actor = crate::writes::actor(request)?;
+    let missing = || unsupported("plans the viewer can't see");
+    let plan = load_visible_plan(request, Identifier::Id(id), missing).await?;
+    let database = &request.context.database;
+    let phid = plan.phid.as_str();
+    let subscribers = destinations(database, phid, phab_db::edges::OBJECT_HAS_SUBSCRIBER).await?;
+    let muted = destinations(database, phid, phab_db::edges::MUTED_BY).await?;
+    let planned = plan_follow(follow, &actor, (&subscribers, &muted))?;
+    let (transactions, edges) = match planned {
+        Some((planned, edges)) => (vec![planned], Some(edges)),
+        None => (Vec::new(), None),
+    };
+    let mut publication =
+        Publication::new(database, actor, phid.to_owned(), transactions).await?;
+    publication.content_source = WEB_SOURCE;
+    let now = request.now;
+    let mut transaction = database.pool().begin().await?;
+    save_plan(&mut transaction, database, plan.id, &plan, now).await?;
     let table = database.table("harbormaster", "harbormaster_buildplantransaction");
     publication
         .write_transactions(&mut transaction, &table, now)
         .await?;
+    if let Some((added, removed)) = edges {
+        match follow {
+            Follow::Subscribe(_) => {
+                phab_db::editor::save_subscription_edges(
+                    &mut transaction,
+                    database,
+                    phid,
+                    (&added, &removed),
+                    now,
+                )
+                .await?;
+            }
+            Follow::Mute(_) => {
+                phab_db::editor::save_edges(
+                    &mut transaction,
+                    database,
+                    (phid, phab_db::edges::MUTED_BY, phab_db::edges::MUTED),
+                    (&removed, &added),
+                    now,
+                )
+                .await?;
+            }
+        }
+    }
     publication
         .schedule(&mut transaction, database, now)
         .await?;
     transaction.commit().await?;
-    Ok(publication)
+    Ok(())
 }
 
 impl Method for BuildPlanEdit {
@@ -750,6 +918,56 @@ mod tests {
             properties,
             dates: (1, 1),
         }
+    }
+
+    #[test]
+    fn plans_subscriptions_and_mutes_like_the_controllers() {
+        let list = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect::<Vec<_>>();
+        let subscribers = list(&["PHID-USER-b", "PHID-USER-a"]);
+        let muted = list(&["PHID-USER-a"]);
+        let follows = (subscribers.as_slice(), muted.as_slice());
+        // Subscribing appends the actor; again, nothing.
+        let (planned, edges) = plan_follow(Follow::Subscribe(true), "PHID-USER-c", follows)
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned.kind, "core:subscribers");
+        assert_eq!(planned.old, json!(["PHID-USER-b", "PHID-USER-a"]));
+        assert_eq!(
+            planned.new,
+            json!(["PHID-USER-b", "PHID-USER-a", "PHID-USER-c"])
+        );
+        assert_eq!(edges, (list(&["PHID-USER-c"]), Vec::new()));
+        assert!(
+            plan_follow(Follow::Subscribe(true), "PHID-USER-a", follows)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            plan_follow(Follow::Subscribe(false), "PHID-USER-c", follows)
+                .unwrap()
+                .is_none()
+        );
+        let (planned, edges) = plan_follow(Follow::Subscribe(false), "PHID-USER-b", follows)
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned.new, json!(["PHID-USER-a"]));
+        assert_eq!(edges, (Vec::new(), list(&["PHID-USER-b"])));
+        // Mutes: the slim edge values; without effect, PHP's.
+        let (planned, edges) = plan_follow(Follow::Mute(true), "PHID-USER-b", follows)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (planned.kind.as_str(), &planned.old, &planned.new),
+            ("core:edge", &json!([]), &json!(["PHID-USER-b"]))
+        );
+        assert_eq!(planned.metadata.get("edge:type"), Some(&json!(68)));
+        assert_eq!(edges, (list(&["PHID-USER-b"]), Vec::new()));
+        let (planned, _) = plan_follow(Follow::Mute(false), "PHID-USER-a", follows)
+            .unwrap()
+            .unwrap();
+        assert_eq!((&planned.old, &planned.new), (&json!(["PHID-USER-a"]), &json!([])));
+        assert!(plan_follow(Follow::Mute(true), "PHID-USER-a", follows).is_err());
+        assert!(plan_follow(Follow::Mute(false), "PHID-USER-b", follows).is_err());
     }
 
     #[test]

@@ -68,6 +68,7 @@ async fn setup() -> Option<TestDatabase> {
         "calendar",
         "repository",
         "harbormaster",
+        "herald",
     ])
     .await?;
     let briefcase =
@@ -1185,6 +1186,84 @@ async fn build_and_document_type_typeaheads() {
         ),
         ["PHID-HMCP-alpha", "PHID-HMCP-zeta"]
     );
+    test_db.drop_databases().await;
+}
+
+/// `wip/search-tail-6`: the people logs' log types (every type, in the
+/// class map's order, filtered by the typed words) and the build
+/// initiators: applications, users and their functions, then the Herald
+/// rules Alice sees, named by their handles, archived when disabled,
+/// found by name prefix or by monogram.
+#[tokio::test]
+async fn user_log_type_and_build_initiator_typeaheads() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let types = payload(&test_db, "PhabricatorUserLogTypeDatasource", "__ajax__=1").await;
+    assert_eq!(phids(&types).len(), 20, "{types}");
+    assert!(
+        types.starts_with(r#"[["Change Password",null,"change-password","#),
+        "{types}"
+    );
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "PhabricatorUserLogTypeDatasource",
+                "q=email+re&raw=email+re&__ajax__=1"
+            )
+            .await
+        ),
+        // By name, as the composite sorts its results.
+        ["email-reassign", "email-login", "email-remove"]
+    );
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, dateCreated, dateModified, repetitionPolicy, ruleType, phid, \
+               isDisabled) VALUES \
+             (1, 'Try builds', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', \
+               'global', 'PHID-HRUL-1', 0), \
+             (2, 'Trim', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', 'global', \
+               'PHID-HRUL-2', 1), \
+             (3, 'Tracked', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', \
+               'personal', 'PHID-HRUL-3', 0), \
+             (4, 'T%', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', 'global', \
+               'PHID-HRUL-4', 0)",
+        )
+        .await;
+    let rules = payload(
+        &test_db,
+        "HarbormasterBuildInitiatorDatasource",
+        "q=tr&raw=tr&__ajax__=1",
+    )
+    .await;
+    // Bob's personal rule is hidden; `%` matches itself only.
+    assert_eq!(phids(&rules), ["PHID-HRUL-1", "PHID-HRUL-2"], "{rules}");
+    assert!(
+        rules.contains(r#"["H2 Trim",null,"PHID-HRUL-2","#),
+        "{rules}"
+    );
+    assert!(rules.contains(r#""Archived""#), "{rules}");
+    assert!(rules.contains(r#""fa-bullhorn""#), "{rules}");
+    assert_eq!(
+        phids(
+            &payload(
+                &test_db,
+                "HarbormasterBuildInitiatorDatasource",
+                "q=h4&raw=H4&__ajax__=1"
+            )
+            .await
+        ),
+        ["PHID-HRUL-4"]
+    );
+    let everyone = payload(
+        &test_db,
+        "HarbormasterBuildInitiatorDatasource",
+        "q=al&raw=al&__ajax__=1",
+    )
+    .await;
+    assert!(everyone.contains("PHID-USER-alice"), "{everyone}");
     test_db.drop_databases().await;
 }
 

@@ -1,0 +1,268 @@
+[
+ {
+  "name": "web: alice subscribes to a Git commit (workflow)",
+  "path": "/subscriptions/add/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes to a Git commit (form post)",
+  "path": "/subscriptions/add/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice unsubscribes from a Git commit",
+  "path": "/subscriptions/delete/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'",
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-CMIT-paritygit0000002', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-CMIT-paritygit0000002', 1, 0)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes again to a Git commit (no effect: saved, a publish task)",
+  "path": "/subscriptions/add/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'",
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-CMIT-paritygit0000002', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-CMIT-paritygit0000002', 1, 0)"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice mutes a Git commit",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice mutes a Git commit (workflow)",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'"
+  ],
+  "fields": {
+   "__form__": "1",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice unmutes a Git commit",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000002/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000002' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000002'",
+   "INSERT INTO phabricator_repository.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-CMIT-paritygit0000002', 68, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, 'PHID-CMIT-paritygit0000002', 1, 0)"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice subscribes to a build plan (workflow)",
+  "path": "/subscriptions/add/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes to a build plan (form post)",
+  "path": "/subscriptions/add/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice unsubscribes from a build plan",
+  "path": "/subscriptions/delete/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'",
+   "INSERT INTO phabricator_harbormaster.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 1, 0)"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes again to a build plan (no effect: saved, a publish task)",
+  "path": "/subscriptions/add/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'",
+   "INSERT INTO phabricator_harbormaster.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 21, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 22, 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 1, 0)"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice mutes a build plan",
+  "path": "/subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice mutes a build plan (workflow)",
+  "path": "/subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'"
+  ],
+  "fields": {
+   "__form__": "1",
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice unmutes a build plan",
+  "path": "/subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "sql": [
+   "DELETE FROM phabricator_harbormaster.edge WHERE src = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk'",
+   "INSERT INTO phabricator_harbormaster.edge (src, type, dst, dateCreated, seq) VALUES ('PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 68, '{@alice}', 1, 0)",
+   "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq) VALUES ('{@alice}', 67, 'PHID-HMCP-o4d7wsnufwwlxwvd7zjk', 1, 0)"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice subscribes to a commit she wrote (Automatically Subscribed, nothing written)",
+  "path": "/subscriptions/add/PHID-CMIT-paritygit0000001/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice mutes a commit she wrote",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000001/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000001' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000001'"
+  ],
+  "fields": {}
+ },
+ {
+  "name": "web: alice unsubscribes from a Git commit she isn't subscribed to (no effect)",
+  "path": "/subscriptions/delete/PHID-CMIT-paritygit0000003/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-paritygit0000003' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-paritygit0000003'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice subscribes to a Mercurial commit (left to PHP: Mercurial)",
+  "path": "/subscriptions/add/PHID-CMIT-5c74hp4k2q2wuooxuvzs/",
+  "sql": [
+   "DELETE FROM phabricator_repository.edge WHERE src = 'PHID-CMIT-5c74hp4k2q2wuooxuvzs' AND dst = '{@alice}'",
+   "DELETE FROM phabricator_user.edge WHERE src = '{@alice}' AND dst = 'PHID-CMIT-5c74hp4k2q2wuooxuvzs'"
+  ],
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "csrf_header": true
+ },
+ {
+  "name": "web: alice saves a custom policy for a Git commit",
+  "path": "/policy/edit/object/PHID-CMIT-paritygit0000002/",
+  "fields": {
+   "rules": [
+    {
+     "action": "allow",
+     "rule": "PhabricatorSubscriptionsSubscribersPolicyRule"
+    },
+    {
+     "action": "allow",
+     "rule": "PhabricatorUsersPolicyRule",
+     "value": [
+      "{@alice}"
+     ]
+    }
+   ],
+   "default": "deny"
+  }
+ },
+ {
+  "name": "web: alice saves a custom policy for a build plan",
+  "path": "/policy/edit/object/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "fields": {
+   "rules": [
+    {
+     "action": "allow",
+     "rule": "PhabricatorAdministratorsPolicyRule"
+    }
+   ],
+   "default": "deny"
+  }
+ },
+ {
+  "name": "web: alice saves a custom policy for the dashboard type",
+  "path": "/policy/edit/type/DSHB/",
+  "fields": {
+   "rules": [
+    {
+     "action": "allow",
+     "rule": "PhabricatorUsersPolicyRule",
+     "value": [
+      "{@alice}"
+     ]
+    }
+   ],
+   "default": "deny"
+  }
+ }
+]

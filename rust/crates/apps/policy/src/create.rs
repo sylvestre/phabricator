@@ -44,7 +44,7 @@ const RULES: &[(&str, Storage, Option<&[&str]>)] = &[
     (
         "PhabricatorSubscriptionsSubscribersPolicyRule",
         Storage::AsGiven,
-        Some(&["DREV"]),
+        Some(&["DREV", "CEVT", "HRUL", "CMIT", "HMCP", "FILE"]),
     ),
     (
         "PhabricatorProjectMembersPolicyRule",
@@ -74,6 +74,9 @@ pub const OBJECT_TYPES: &[(&str, &str)] = &[
     ("PROJ", "PhabricatorProjectApplication"),
     ("USER", "PhabricatorPeopleApplication"),
     ("REPO", "PhabricatorDiffusionApplication"),
+    ("CMIT", "PhabricatorDiffusionApplication"),
+    ("HMCP", "PhabricatorHarbormasterApplication"),
+    ("DSHB", "PhabricatorDashboardApplication"),
 ];
 
 /// Every PHID type of the install (`PhabricatorPHIDType::getAllTypes()`,
@@ -449,6 +452,28 @@ mod tests {
                 "PhabricatorSubscriptionsSubscribersPolicyRule",
                 // Mozilla's extension, after Phabricator's library.
                 "PhabricatorDifferentialReviewersPolicyRule",
+            ]
+        );
+        // Subscribable objects; dashboards aren't.
+        for subscribable in ["CMIT", "HMCP"] {
+            assert_eq!(
+                classes(subscribable),
+                [
+                    "PhabricatorUsersPolicyRule",
+                    "PhabricatorProjectsPolicyRule",
+                    "PhabricatorProjectsAllPolicyRule",
+                    "PhabricatorAdministratorsPolicyRule",
+                    "PhabricatorSubscriptionsSubscribersPolicyRule",
+                ]
+            );
+        }
+        assert_eq!(
+            classes("DSHB"),
+            [
+                "PhabricatorUsersPolicyRule",
+                "PhabricatorProjectsPolicyRule",
+                "PhabricatorProjectsAllPolicyRule",
+                "PhabricatorAdministratorsPolicyRule",
             ]
         );
         assert_eq!(

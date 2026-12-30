@@ -92,6 +92,8 @@ pub struct RuleFilter<'a> {
     pub authors: Option<&'a [Phid]>,
     /// `withDisabled()`.
     pub disabled: Option<bool>,
+    /// `withDatasourceQuery()`: names starting with it (`LIKE`).
+    pub name_prefix: Option<&'a str>,
 }
 
 /// The rules matching `filter`, newest first.
@@ -134,6 +136,10 @@ pub async fn load_rules(
     }
     if let Some(disabled) = filter.disabled {
         clauses.push(format!("isDisabled = {}", i32::from(disabled)));
+    }
+    if let Some(prefix) = filter.name_prefix {
+        clauses.push("name LIKE ?".to_owned());
+        binds.push(format!("{}%", phab_db::like_escape(prefix)));
     }
     let mut sql = format!(
         "SELECT id, phid, name, authorPHID, contentType, mustMatchAll, repetitionPolicy, \

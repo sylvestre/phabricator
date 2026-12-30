@@ -1,0 +1,54 @@
+[
+ {
+  "name": "visitor: search tail 6: the order dialog of a saved query list (Login Required)",
+  "path": "/search/order/PhabricatorFileSearchEngine/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritysearchtail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 6: pinning a default query (Login Required dialog)",
+  "path": "/search/default/all/PhabricatorProjectSearchEngine/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritysearchtail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 6: pinning a default query (the login page)",
+  "path": "/search/default/all/PhabricatorFileSearchEngine/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 6: saving a query (the login page)",
+  "path": "/search/edit/key/all/",
+  "method": "GET",
+  "fields": {},
+  "cookies": "phsid=A/paritysearchtail6visitor",
+  "csrf_page": "/D9113"
+ },
+ {
+  "name": "visitor: search tail 6: deleting a builtin query (Login Required dialog)",
+  "path": "/search/delete/key/all/HeraldRuleSearchEngine/",
+  "method": "POST",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "cookies": "phsid=A/paritysearchtail6visitor",
+  "csrf_page": "/D9113"
+ }
+]

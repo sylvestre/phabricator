@@ -37,6 +37,10 @@
 //! with an action, several transactions of a type, the errors PHP raises (an action PHP refuses, auditors who are
 //! the author or unknown), packages, projects with watchers or which are
 //! subprojects or milestones, and Subversion commits.
+//!
+//! The web's mute dialog (`PhabricatorSubscriptionsMuteController`) sends
+//! a transaction Conduit can't: [`MUTE_TYPE`], the `core:edge` of the
+//! actor's "muted by" edge, alone (a mute without effect is left to PHP).
 
 mod audits;
 
@@ -65,6 +69,11 @@ const PROJECT_HAS_OBJECT: i64 = 42;
 const PROJECT_HAS_WATCHER: i64 = 47;
 /// The configuration letting authors accept their own commits.
 const CAN_AUTHOR_CLOSE: &str = "audit.can-author-close-audit";
+/// The web-only type of the mute dialog's `core:edge` transaction of
+/// `PhabricatorMutedByEdgeType` (true mutes, false unmutes the commit for
+/// the actor), which no Conduit call can send (`check_conduit_values()`
+/// refuses it first).
+pub const MUTE_TYPE: &str = "mute";
 /// A transaction without effect: PHP drops it (`setContinueOnNoEffect()`).
 const NO_EFFECT: &str = "edits without effect";
 /// The object references which mention nothing: projects, Herald rules,
@@ -95,6 +104,8 @@ enum Change {
     Auditors(ListEdit),
     Subscribers(ListEdit),
     Projects(ListEdit),
+    /// [`MUTE_TYPE`], a web edit's only.
+    Mute(bool),
 }
 
 /// `isEmptyComment()`.
@@ -236,6 +247,14 @@ fn changes(
                 return Err(unsupported("actions which are not true"));
             }
             Change::Action(action)
+        } else if kind == MUTE_TYPE && source == db_editor::WEB_SOURCE {
+            let Value::Bool(mute) = xaction.value else {
+                return Err(unsupported("transactions not ported"));
+            };
+            if raw.len() != 1 {
+                return Err(unsupported("mutes with other transactions"));
+            }
+            Change::Mute(mute)
         } else {
             let value = &xaction.value;
             match kind.split_once('.') {
@@ -757,6 +776,12 @@ enum Planned {
         old: Vec<(String, String)>,
         new: Vec<(String, String)>,
     },
+    /// `core:edge` of the "muted by" edge: the PHIDs removed and added.
+    Mute {
+        phid: String,
+        removed: Vec<String>,
+        added: Vec<String>,
+    },
     /// An audit action.
     Action { phid: String, action: Action },
     /// `core:comment`.
@@ -773,6 +798,7 @@ impl Planned {
             Self::Subscribers { phid, .. }
             | Self::Projects { phid, .. }
             | Self::Auditors { phid, .. }
+            | Self::Mute { phid, .. }
             | Self::Action { phid, .. }
             | Self::Comment { phid, .. } => phid,
         }
@@ -792,6 +818,8 @@ struct Plan {
     internal_status: String,
     subscribers: Vec<String>,
     projects: Vec<String>,
+    /// Who muted the commit after the edit, newest first.
+    muted: Vec<String>,
     /// `buildOldRecipientLists()`.
     old_recipients: (Vec<String>, Vec<String>),
     /// The content source of the rows.
@@ -1048,6 +1076,7 @@ async fn plan(
     let mut tail: Vec<Planned> = Vec::new();
     let mut subscribers = target.subscribers.clone();
     let mut projects = target.projects.clone();
+    let mut muted = target.muted.clone();
     let mut deleted_audits = Vec::new();
     let mut audit_writes = Vec::new();
     let mut internal_status = target.commit.audit_status.clone();
@@ -1088,6 +1117,26 @@ async fn plan(
                     head.push(planned);
                     projects = after;
                 }
+            }
+            Change::Mute(mute) => {
+                // The controller mutes or unmutes as the edge says: no
+                // effect only in a race, which PHP answers.
+                if muted.contains(&actor) == *mute {
+                    return Err(unsupported("mutes without effect"));
+                }
+                let actor_list = vec![actor.clone()];
+                let (removed, added) = if *mute {
+                    muted.insert(0, actor.clone());
+                    (Vec::new(), actor_list)
+                } else {
+                    muted.retain(|phid| *phid != actor);
+                    (actor_list, Vec::new())
+                };
+                head.push(Planned::Mute {
+                    phid: transaction_phid(),
+                    removed,
+                    added,
+                });
             }
             Change::Auditors(edit) => {
                 let planned = plan_auditors(request, target, edit, can_author_close).await;
@@ -1137,6 +1186,7 @@ async fn plan(
         internal_status,
         subscribers,
         projects,
+        muted,
         old_recipients,
         source,
         mentioned,
@@ -1312,7 +1362,8 @@ fn worker_state(target: &Target, plan: &Plan, audits: &[Audit], header: Option<&
     state["mailShouldSend"] = json!(true);
     state["mailStamps"] = json!(stamps);
     state["mailUnexpandablePHIDs"] = json!(unexpandable);
-    state["mailMutedPHIDs"] = json!(target.muted);
+    // Loaded after the edit's edges are written.
+    state["mailMutedPHIDs"] = json!(plan.muted);
     state
 }
 
@@ -1553,6 +1604,17 @@ async fn write_transactions(
                 let entry = (phid.as_str(), "core:edge", values.0, values.1, metadata);
                 write_transaction(connection, database, rows, entry, now).await?;
             }
+            Planned::Mute {
+                phid,
+                removed,
+                added,
+            } => {
+                let mut metadata = Map::new();
+                metadata.insert("edge:type".to_owned(), json!(edges::MUTED_BY));
+                let values = (&json!(removed), &json!(added));
+                let entry = (phid.as_str(), "core:edge", values.0, values.1, metadata);
+                write_transaction(connection, database, rows, entry, now).await?;
+            }
             Planned::Auditors { phid, old, new } => {
                 let values = (&map_value(old), &map_value(new));
                 let kind = "diffusion.commit.auditors";
@@ -1596,6 +1658,10 @@ async fn write_effects(
             }
             Planned::Projects { removed, added, .. } => {
                 let types = (commit, edges::OBJECT_HAS_PROJECT, PROJECT_HAS_OBJECT);
+                db_editor::save_edges(connection, database, types, (removed, added), now).await?;
+            }
+            Planned::Mute { removed, added, .. } => {
+                let types = (commit, edges::MUTED_BY, edges::MUTED);
                 db_editor::save_edges(connection, database, types, (removed, added), now).await?;
             }
             Planned::Auditors { .. } | Planned::Action { .. } => {
