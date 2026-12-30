@@ -166,7 +166,11 @@ fn about_repository_content(stderr: &str) -> bool {
     ]
     .iter()
     .any(|prefix| line.starts_with(prefix))
-        || (line.starts_with("fatal: path '") && line.contains("' does not exist in '"))
+        || (line.starts_with("fatal: path '")
+            && (line.contains("' does not exist in '")
+                // The working tree, which the repositories' volume shares
+                // with PHP's host.
+                || line.contains("' exists on disk, but not in '")))
 }
 
 /// The working copy of a Git repository (`getLocalPath()`).
@@ -870,6 +874,7 @@ mod tests {
         for stderr in [
             "error: no such commit 0123\n",
             "fatal: path 'nope' does not exist in 'master'\n",
+            "fatal: path 'dir' exists on disk, but not in 'd61f24fe'\n",
             "fatal: bad revision 'x'\n",
             "error: malformed object name x\n",
         ] {
