@@ -263,7 +263,7 @@ fn plan_subscription(
 /// continues on no effect and drops the transaction.
 fn plan_subscribers(
     subscribers: &mut Vec<String>,
-    (added, removed): &mut (Vec<String>, Vec<String>),
+    subscriptions: &mut (Vec<String>, Vec<String>),
     (add, remove): (&[String], &[String]),
 ) -> Option<(Value, Value)> {
     let old = subscribers.clone();
@@ -290,12 +290,13 @@ fn plan_subscribers(
     let mut after: Vec<String> = adds.iter().rev().cloned().collect();
     after.extend(old.iter().filter(|phid| !removes.contains(*phid)).cloned());
     *subscribers = after;
-    added.extend(adds);
-    removed.extend(removes);
+    subscriptions.0.extend(adds);
+    subscriptions.1.extend(removes);
     Some((json!(old), json!(new)))
 }
 
 /// Plans `changes` of the file `phid` by `actor`, who may edit it.
+#[expect(clippy::too_many_lines, reason = "one arm per transaction type")]
 pub async fn plan(
     database: &Database,
     phid: &Phid,
@@ -379,10 +380,12 @@ pub async fn plan(
                 }
             }
             Change::Subscribers { add, remove } => {
-                match plan_subscribers(&mut subscribers, &mut subscriptions, (add, remove)) {
-                    Some(values) => values,
-                    None => continue,
-                }
+                let Some(values) =
+                    plan_subscribers(&mut subscribers, &mut subscriptions, (add, remove))
+                else {
+                    continue;
+                };
+                values
             }
         };
         transactions.push(Planned {

@@ -980,7 +980,7 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
                summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
                viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
              (1, 'Secret', 'PHID-DREV-1', 'needs-review', '', '', 'PHID-USER-root', 1, 1, \
-               '{}', 'k', 'PHID-USER-root', 'PHID-USER-root', NULL, '{}', NULL)",
+               '{}', 'k', 'PHID-USER-root', 'PHID-USER-root', NULL, '{}', 'PHID-DIFF-1')",
         )
         .await;
     let response = get(
