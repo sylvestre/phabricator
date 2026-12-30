@@ -785,6 +785,41 @@ fn crumbs(
     ]
 }
 
+/// The panel's content under its header.
+fn footer<S: WebState>(
+    panel: &PanelRequest<'_, S>,
+    resources: &mut Resources,
+    chrome: &Chrome,
+    content: &Content,
+) -> Result<String, PageError> {
+    let viewer = panel.viewer;
+    let html = if let Some(form) = &content.form {
+        // `getEffectiveObjectEditCancelURI()`: the global defaults' form
+        // has a cancel button, the viewer's own none.
+        let cancel = panel.global.then_some("/settings/");
+        edit_form(resources, viewer, form, (panel.request.uri.path(), cancel))?
+    } else if let Some(mail) = &content.mail {
+        mail_form(resources, viewer, mail)
+    } else if let Some(emails) = &content.emails {
+        email_addresses(resources, emails)
+    } else if let Some(list) = &content.factors {
+        factors(resources, list)?
+    } else if let Some(keys) = &content.ssh_keys {
+        ssh_keys(resources, chrome, keys)
+    } else if let Some(tokens) = &content.tokens {
+        conduit_tokens(resources, chrome, tokens)
+    } else if let Some(list) = &content.sessions {
+        sessions(resources, chrome, list)
+    } else if let Some(list) = &content.temporary_tokens {
+        temporary_tokens(resources, chrome, list)
+    } else if let Some(logs) = &content.activity {
+        activity(resources, chrome, viewer, logs)?
+    } else {
+        return Err(PageError::Fallback("this settings panel"));
+    };
+    Ok(html)
+}
+
 /// The page of a panel whose content Rust built.
 pub(super) async fn render<S: WebState>(
     panel: PanelRequest<'_, S>,
@@ -837,35 +872,7 @@ pub(super) async fn render<S: WebState>(
     )?;
     let mut resources = Resources::new(block);
     let is_form = content.form.is_some();
-    let footer = if let Some(form) = &content.form {
-        // `getEffectiveObjectEditCancelURI()`: the global defaults' form
-        // has a cancel button, the viewer's own none.
-        let cancel = panel.global.then_some("/settings/");
-        edit_form(
-            &mut resources,
-            viewer,
-            form,
-            (panel.request.uri.path(), cancel),
-        )?
-    } else if let Some(mail) = &content.mail {
-        mail_form(&mut resources, viewer, mail)
-    } else if let Some(emails) = &content.emails {
-        email_addresses(&mut resources, emails)
-    } else if let Some(list) = &content.factors {
-        factors(&mut resources, list)?
-    } else if let Some(keys) = &content.ssh_keys {
-        ssh_keys(&mut resources, &chrome, keys)
-    } else if let Some(tokens) = &content.tokens {
-        conduit_tokens(&mut resources, &chrome, tokens)
-    } else if let Some(list) = &content.sessions {
-        sessions(&mut resources, &chrome, list)
-    } else if let Some(list) = &content.temporary_tokens {
-        temporary_tokens(&mut resources, &chrome, list)
-    } else if let Some(logs) = &content.activity {
-        activity(&mut resources, &chrome, viewer, logs)?
-    } else {
-        return Err(PageError::Fallback("this settings panel"));
-    };
+    let footer = footer(&panel, &mut resources, &chrome, &content)?;
     // `getPageHeader()`.
     let header = Header::new(if panel.global {
         "Edit Global Settings".to_owned()

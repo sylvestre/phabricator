@@ -736,6 +736,30 @@ async fn load_target<S: WebState>(
     Ok(user)
 }
 
+/// The menu of `groups`, `selected` marked, each panel linking to
+/// `uri(key)`.
+fn navigation(
+    groups: &[(&'static str, Vec<Panel>)],
+    selected: &str,
+    uri: impl Fn(&str) -> String,
+) -> Vec<NavGroup> {
+    groups
+        .iter()
+        .map(|(label, panels)| NavGroup {
+            label,
+            items: panels
+                .iter()
+                .map(|panel| NavItem {
+                    name: panel.name,
+                    icon: panel.icon,
+                    uri: uri(panel.key),
+                    selected: panel.key == selected,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The panels of the global defaults' menu: those of
 /// `getAllDisplayPanels()` which are template panels (`isTemplatePanel()`)
 /// and enabled, in their groups.
@@ -810,21 +834,7 @@ async fn show_global<S: WebState>(
     if selected.kind != Kind::Form {
         return Err(PageError::Fallback("global default settings"));
     }
-    let nav = groups
-        .iter()
-        .map(|(label, panels)| NavGroup {
-            label,
-            items: panels
-                .iter()
-                .map(|panel| NavItem {
-                    name: panel.name,
-                    icon: panel.icon,
-                    uri: global_panel_uri(panel.key),
-                    selected: panel.key == selected.key,
-                })
-                .collect(),
-        })
-        .collect();
+    let nav = navigation(&groups, selected.key, global_panel_uri);
     let current = request
         .uri
         .path_and_query()
@@ -989,21 +999,7 @@ async fn show<S: WebState>(
     if workflow && (managed || (selected.kind == Kind::Form && !request.exists("__ajax__"))) {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let nav = groups
-        .iter()
-        .map(|(label, panels)| NavGroup {
-            label,
-            items: panels
-                .iter()
-                .map(|panel| NavItem {
-                    name: panel.name,
-                    icon: panel.icon,
-                    uri: panel_uri(&user.user_name, panel.key),
-                    selected: panel.key == selected.key,
-                })
-                .collect(),
-        })
-        .collect();
+    let nav = navigation(&groups, selected.key, |key| panel_uri(&user.user_name, key));
     let current = request
         .uri
         .path_and_query()

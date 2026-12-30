@@ -2477,14 +2477,14 @@ mod tests {
 
         fn page(
             &self,
-            after: Option<(String, i64)>,
+            after: Option<&(String, i64)>,
             chunk: usize,
         ) -> Vec<((String, i64), Option<Item>)> {
             self.fetches.set(self.fetches.get() + 1);
             let mut rows = self.rows.borrow().clone();
             rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
             rows.into_iter()
-                .filter(|(name, id, _)| match &after {
+                .filter(|(name, id, _)| match after {
                     None => true,
                     Some((last, last_id)) => name > last || (name == last && id < last_id),
                 })
@@ -2521,7 +2521,7 @@ mod tests {
             .collect();
         let plans = FakePlans::new(rows);
         let items = block_on(keyset_pages(3, |after, chunk| {
-            let page = plans.page(after, chunk);
+            let page = plans.page(after.as_ref(), chunk);
             // After the first page: its hidden plan 1 deleted (an OFFSET
             // page would then skip plan 6) and its visible plan 2 renamed
             // past the cursor (read again by the second page).
