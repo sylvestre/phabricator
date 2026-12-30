@@ -19,6 +19,7 @@ use phab_db::rows;
 use serde_json::{Value, json};
 
 use crate::commit_search::{Commits, Filters, Order};
+use crate::drequest::DiffusionRequest;
 
 /// The constraint keys of the engine's fields: its repositories, then the
 /// engine extensions' fields of commits.
@@ -170,13 +171,47 @@ impl Method for InternalCommitSearch {
             )?;
             let (start, direction) = paging.start();
             let filters = Filters {
-                repositories: Some(vec![phid]),
+                repositories: Some(vec![phid.clone()]),
                 ..Filters::default()
             };
             let query = Commits::resolve(request, &filters, order).await?;
             let found = pager::execute(&query, start, direction, paging.size.value + 1).await?;
             let page = paging.pager().slice(found);
             if !page.items.is_empty() {
+                // getObjectWireFieldsForConduit(), commit by commit:
+                // `DiffusionLowLevelCommitQuery` reads each from Git, and the
+                // first which fails is PHP's answer (its `CommandException`).
+                // Pages whose commits Git all reads are left to PHP.
+                let identifier = json!(phid);
+                let drequest = DiffusionRequest::load(request, Some(&identifier), None)
+                    .await?
+                    .ok_or(MethodError::Unsupported("a repository which vanished"))?;
+                for commit in &page.items {
+                    let argv = vec![
+                        "log".to_owned(),
+                        "-n".to_owned(),
+                        "1".to_owned(),
+                        "-n".to_owned(),
+                        "1".to_owned(),
+                        "--encoding=UTF-8".to_owned(),
+                        "--format=%e%x00%cn%x00%ce%x00%an%x00%ae%x00%T%x00%at%x00%B%x00~"
+                            .to_owned(),
+                        crate::git::ref_selector(&commit.identifier)?,
+                        "--".to_owned(),
+                    ];
+                    let output = drequest
+                        .copy
+                        .exec(argv.clone(), None)
+                        .await
+                        .map_err(|error| drequest.php_error(error))?;
+                    if !output.success() {
+                        return Err(crate::git::command_exception(&argv, &output).unwrap_or(
+                            MethodError::Unsupported(
+                                "a Git command which fails (PHP quotes it in its error)",
+                            ),
+                        ));
+                    }
+                }
                 return Err(MethodError::Unsupported(
                     "commits, whose refs are read from the working copy",
                 ));

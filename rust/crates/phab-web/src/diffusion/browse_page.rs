@@ -521,8 +521,10 @@ pub(super) async fn render<S: WebState>(
             .ok_or(PageError::Fallback("an unusual offset"))?,
     };
     let stable = context.stable().await?;
+    // `DiffusionBrowseController` lets the method's `CommandException`
+    // through (a path Git can't read at the commit).
     let result = context
-        .call(
+        .call_uncaught(
             &Query(BrowseQuery),
             json!({
                 "path": context.path,
@@ -530,6 +532,7 @@ pub(super) async fn render<S: WebState>(
                 "offset": offset,
                 "limit": PAGE_SIZE + 1,
             }),
+            phab_auth::Writes::Skipped,
         )
         .await?;
     let reason = result

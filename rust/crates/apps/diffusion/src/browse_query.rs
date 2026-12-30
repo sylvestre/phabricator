@@ -137,17 +137,13 @@ async fn path_type(
     commit: &str,
     path: &str,
 ) -> Result<Result<String, ResultSet>, MethodError> {
-    let output = copy
-        .exec(
-            vec![
-                "cat-file".to_owned(),
-                "-t".to_owned(),
-                "--".to_owned(),
-                format!("{commit}:{path}"),
-            ],
-            None,
-        )
-        .await?;
+    let argv = vec![
+        "cat-file".to_owned(),
+        "-t".to_owned(),
+        "--".to_owned(),
+        format!("{commit}:{path}"),
+    ];
+    let output = copy.exec(argv.clone(), None).await?;
     if output.success() {
         Ok(Ok(php::trim(&php::text(output.stdout)?).to_owned()))
     } else {
@@ -171,7 +167,9 @@ async fn path_type(
             }
         }
         if !output.stderr.starts_with(b"fatal: Not a valid object name") {
-            return Err(MethodError::Unsupported("a Git failure PHP rethrows"));
+            // PHP rethrows the `CommandException` of `cat-file -t -- %s`.
+            return Err(git::command_exception(&argv, &output)
+                .unwrap_or(MethodError::Unsupported("a Git failure PHP rethrows")));
         }
         // The first commit is the one which deleted the path.
         let stdout = copy

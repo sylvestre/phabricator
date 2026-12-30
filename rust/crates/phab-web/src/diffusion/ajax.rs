@@ -148,10 +148,12 @@ pub(crate) async fn last_modified<S: WebState>(
 /// contain the commit.
 pub(crate) async fn commit_branches(context: &Context) -> Result<Response, PageError> {
     const LIMIT: usize = 10;
+    // `DiffusionCommitBranchesController` catches nothing.
     let found = context
-        .call(
+        .call_uncaught(
             &Query(BranchQuery),
             json!({"contains": context.commit, "limit": LIMIT + 1, "branch": null}),
+            phab_auth::Writes::Skipped,
         )
         .await?;
     let found = found.as_array().cloned().unwrap_or_default();

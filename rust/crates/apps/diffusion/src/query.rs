@@ -51,7 +51,10 @@ impl<T: QueryMethod> Method for Query<T> {
     fn execute<'a>(&'a self, request: &'a ApiRequest<'a>) -> MethodFuture<'a> {
         Box::pin(async move {
             let drequest = DiffusionRequest::from_query(request).await?;
-            self.0.git(request, &drequest).await
+            self.0
+                .git(request, &drequest)
+                .await
+                .map_err(|error| drequest.php_error(error))
         })
     }
 }

@@ -77,16 +77,161 @@ pub fn ref_selector(selector: &str) -> Result<String, MethodError> {
     Ok(selector.to_owned())
 }
 
+/// Why Rust leaves a command to PHP when the working copy isn't on this
+/// host and it can't tell whether PHP's host has it.
+pub const NOT_ON_THIS_HOST: &str = "a working copy this host doesn't have";
+
+/// Why a command fails when neither host has the working copy
+/// ([`WorkingCopy::missing_on_both_hosts()`]): PHP's `assertLocalExists()`
+/// raises its `FilesystemException`, which the callers answer as PHP does
+/// ([`WorkingCopy::missing_message()`]) or leave to PHP.
+pub const MISSING: &str = "a working copy neither host has";
+
+/// `PhutilCommandString::escapeLinux()` of an argument: as it is when it is
+/// made of `[a-zA-Z0-9:/@._+-]` alone, else `escapeshellarg()`'s single
+/// quotes (`'` written `'\''`). `None` for arguments outside printable
+/// ASCII, whose quoting depends on PHP's locale.
+pub fn escape_argument(argument: &str) -> Option<String> {
+    if !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b":/@._+-".contains(&byte))
+    {
+        return Some(argument.to_owned());
+    }
+    if !argument.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
+        return None;
+    }
+    Some(format!("'{}'", argument.replace('\'', "'\\''")))
+}
+
+/// `CommandException` of `resolvex()` on `git <argv>`, as Conduit reports
+/// it: the exit code, the command (its arguments quoted as
+/// `PhutilCommandString` quotes them), no standard output and the standard
+/// error. Only for a short standard error PHP's summary neither cuts nor
+/// censors (no `://`) and arguments [`escape_argument()`] quotes; `None`
+/// otherwise.
+pub fn command_exception(argv: &[String], output: &Output) -> Option<MethodError> {
+    let command = argv
+        .iter()
+        .map(|argument| escape_argument(argument))
+        .collect::<Option<Vec<_>>>()?
+        .join(" ");
+    command_exception_text(&command, output)
+}
+
+/// [`command_exception()`] of the command PHP's pattern writes as
+/// `command` (after `git `), its arguments already quoted with
+/// [`escape_argument()`].
+pub fn command_exception_text(command: &str, output: &Output) -> Option<MethodError> {
+    let code = output.status?;
+    let stderr = std::str::from_utf8(&output.stderr).ok()?;
+    if !output.stdout.is_empty()
+        || stderr.is_empty()
+        || stderr.len() > 1000
+        || stderr.contains("://")
+    {
+        return None;
+    }
+    if command.len() + 4 > 1000 || command.contains("://") {
+        return None;
+    }
+    Some(pager::core_error(format!(
+        "Command failed with error #{code}!\nCOMMAND\ngit {command}\n\nSTDOUT\n(empty)\n\nSTDERR\n{stderr}"
+    )))
+}
+
 /// The working copy of a Git repository (`getLocalPath()`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingCopy {
     path: PathBuf,
+    /// `repository.default-local-path`, where the repositories' volume is
+    /// mounted on both hosts: see [`Self::missing_on_both_hosts()`].
+    root: Option<PathBuf>,
 }
 
 impl WorkingCopy {
     /// The working copy at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            root: None,
+        }
+    }
+
+    /// The working copy at `path`, on a host which mounts the repositories
+    /// at `root` (`repository.default-local-path`) as PHP's host does.
+    pub fn with_root(path: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            root: Some(root.into()),
+        }
+    }
+
+    /// Whether PHP's `assertLocalExists()` (`Filesystem::assertExists()`)
+    /// raises "Filesystem path ... does not exist." for this working copy:
+    /// its path is inside the repositories' directory
+    /// (`repository.default-local-path`, the volume both hosts mount at the
+    /// path PHP uses), which this host has, nothing (no file, no link) is
+    /// at the path, and every parent of the path which exists is a
+    /// directory anyone may search, so PHP's process can't get its "+x"
+    /// message instead. Outside that directory each host has its own
+    /// filesystem, which Rust can't see for PHP: left to PHP, as are empty
+    /// and relative paths, `.` and `..` components, and a host without
+    /// the repositories' directory.
+    pub fn missing_on_both_hosts(&self) -> bool {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::path::Component;
+        let Some(root) = &self.root else {
+            return false;
+        };
+        let plain = |path: &Path| {
+            path.components()
+                .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
+        };
+        if !self.path.is_absolute()
+            || !root.is_absolute()
+            || !plain(&self.path)
+            || !plain(root)
+            || self.path == *root
+            || !self.path.starts_with(root)
+            || !root.is_dir()
+        {
+            return false;
+        }
+        match std::fs::symlink_metadata(&self.path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return false,
+        }
+        self.path.ancestors().skip(1).all(|parent| {
+            match std::fs::symlink_metadata(parent) {
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                // A link, a file: PHP's walk follows links; leave it to PHP.
+                Ok(metadata) => metadata.is_dir() && metadata.permissions().mode() & 0o001 != 0,
+            }
+        })
+    }
+
+    /// The message of PHP's `FilesystemException` for a working copy
+    /// [`Self::missing_on_both_hosts()`], with the path as stored.
+    pub fn missing_message(&self) -> String {
+        format!(
+            "Filesystem path \"{}\" does not exist.",
+            self.path.to_string_lossy()
+        )
+    }
+
+    /// `hasLocalWorkingCopy()`: `Ok(false)` when neither host has the
+    /// working copy, `Ok(true)` when this host has it as a directory;
+    /// anything else is left to PHP.
+    pub fn has_local(&self) -> Result<bool, MethodError> {
+        if self.path.is_dir() {
+            Ok(true)
+        } else if self.missing_on_both_hosts() {
+            Ok(false)
+        } else {
+            Err(MethodError::Unsupported(NOT_ON_THIS_HOST))
+        }
     }
 
     /// The working copy's path.
@@ -97,9 +242,11 @@ impl WorkingCopy {
     /// `assertLocalExists()`, then the command.
     fn command(&self, argv: &[String]) -> Result<Command, MethodError> {
         if !self.path.is_dir() {
-            return Err(MethodError::Unsupported(
-                "a working copy this host doesn't have",
-            ));
+            return Err(MethodError::Unsupported(if self.missing_on_both_hosts() {
+                MISSING
+            } else {
+                NOT_ON_THIS_HOST
+            }));
         }
         let mut command = Command::new("git");
         command
@@ -199,6 +346,19 @@ impl WorkingCopy {
         let output = self.exec(argv, stdin).await?;
         if !output.success() {
             return Err(MethodError::Unsupported("a Git command which fails"));
+        }
+        Ok(output.stdout)
+    }
+
+    /// [`Self::execx()`] of a command PHP runs with these arguments alone
+    /// (no `%Ls` of an empty list in its pattern), and doesn't catch the
+    /// failure of: PHP's `CommandException` ([`command_exception()`]) when
+    /// it fails.
+    pub async fn execx_as_php(&self, argv: Vec<String>) -> Result<Vec<u8>, MethodError> {
+        let output = self.exec(argv.clone(), None).await?;
+        if !output.success() {
+            return Err(command_exception(&argv, &output)
+                .unwrap_or(MethodError::Unsupported("a Git command which fails")));
         }
         Ok(output.stdout)
     }
@@ -539,6 +699,73 @@ mod tests {
             Err(MethodError::Conduit { info: Some(info), .. })
                 if info.starts_with("Git ref selector \"--all\" is not a valid selector")
         ));
+    }
+
+    #[test]
+    fn knows_missing_working_copies_inside_the_repositories_directory() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let root = root.path();
+        std::fs::create_dir(root.join("2")).expect("a working copy");
+        let copy = |path: String| WorkingCopy::with_root(path, root);
+        let at = |tail: &str| format!("{}/{tail}", root.display());
+        assert!(copy(at("3/")).missing_on_both_hosts());
+        assert!(copy(at("3/nested/")).missing_on_both_hosts());
+        assert_eq!(
+            copy(at("3/")).missing_message(),
+            format!("Filesystem path \"{}/3/\" does not exist.", root.display())
+        );
+        assert_eq!(copy(at("3/")).has_local(), Ok(false));
+        assert_eq!(copy(at("2/")).has_local(), Ok(true));
+        // Existing paths, paths outside the directory or which may leave
+        // it, relative ones, and a host without the directory.
+        for path in [
+            at("2/"),
+            "/nonexistent/repo/".to_owned(),
+            at("2/../3/"),
+            at("./3/"),
+            "3/".to_owned(),
+            String::new(),
+        ] {
+            assert!(!copy(path.clone()).missing_on_both_hosts(), "{path}");
+        }
+        assert!(!WorkingCopy::with_root(at("x/3/"), root.join("x")).missing_on_both_hosts());
+        assert!(!WorkingCopy::new(at("3/")).missing_on_both_hosts());
+        assert_eq!(
+            WorkingCopy::new(at("3/")).has_local(),
+            Err(MethodError::Unsupported(NOT_ON_THIS_HOST))
+        );
+    }
+
+    #[test]
+    fn quotes_commands_as_php() {
+        let output = Output {
+            status: Some(128),
+            stdout: Vec::new(),
+            stderr: b"fatal: bad object x\n".to_vec(),
+        };
+        let argv: Vec<String> = ["log", "-n", "1", "--format=%P", "it's", "--"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(
+            command_exception(&argv, &output),
+            Some(pager::core_error(
+                "Command failed with error #128!\nCOMMAND\ngit log -n 1 '--format=%P' 'it'\\''s' \
+                 --\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: bad object x\n"
+                    .to_owned()
+            ))
+        );
+        // Outside printable ASCII, standard output, credentials: PHP's.
+        assert_eq!(command_exception(&["\u{e9}".to_owned()], &output), None);
+        let printed = Output {
+            stdout: b"x".to_vec(),
+            ..output.clone()
+        };
+        assert_eq!(command_exception(&argv, &printed), None);
+        let censored = Output {
+            stderr: b"fatal: https://u:p@host/".to_vec(),
+            ..output
+        };
+        assert_eq!(command_exception(&argv, &censored), None);
     }
 
     #[tokio::test]

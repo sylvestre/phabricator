@@ -68,7 +68,7 @@ use axum::response::{IntoResponse, Response};
 use phab_app_differential::repository::{self, Repository};
 use phab_app_diffusion::drequest::DiffusionRequest;
 use phab_app_diffusion::refs::BRANCH;
-use phab_conduit::Method;
+use phab_conduit::{Method, MethodError};
 use serde_json::{Map, Value, json};
 
 pub(crate) use commit::{parse_monogram as parse_commit_monogram, show as commit};
@@ -212,6 +212,66 @@ impl Context {
         params: Value,
         writes: phab_auth::Writes,
     ) -> Result<Value, PageError> {
+        self.execute(method, params, writes)
+            .await?
+            .map_err(|error| self.page_error(error, false))
+    }
+
+    /// [`Self::call_as()`] in a controller which catches none of the
+    /// method's exceptions: a Git command's `CommandException` is PHP's
+    /// unhandled exception page.
+    async fn call_uncaught(
+        &self,
+        method: &dyn Method,
+        params: Value,
+        writes: phab_auth::Writes,
+    ) -> Result<Value, PageError> {
+        self.execute(method, params, writes)
+            .await?
+            .map_err(|error| self.page_error(error, true))
+    }
+
+    /// What the pages do with a method's `error`: a working copy neither
+    /// host has and the Git commands which fail (PHP's exception pages)
+    /// are PHP's, unless `uncaught` names a controller which lets
+    /// `CommandException` through.
+    fn page_error(&self, error: MethodError, uncaught: bool) -> PageError {
+        match error {
+            MethodError::Conduit {
+                info: Some(info), ..
+            } if self.drequest.copy.missing_on_both_hosts()
+                && info == self.drequest.copy.missing_message() =>
+            {
+                PageError::Fallback(phab_app_diffusion::git::NOT_ON_THIS_HOST)
+            }
+            MethodError::Conduit {
+                code,
+                info: Some(info),
+            } if code == "ERR-CONDUIT-CORE" && info.starts_with("Command failed with error #") => {
+                if uncaught {
+                    // `DiffusionController::handleRequest()` required the
+                    // repository's CSS before the controller raised it.
+                    let mut controller = crate::error_pages::Controller::new(
+                        &dialogs::DIFFUSION_DIALOG,
+                        "/diffusion/",
+                    );
+                    controller.required = CONTEXT_RESOURCES;
+                    crate::error_pages::Unhandled::raised("CommandException", &info, controller)
+                } else {
+                    PageError::Fallback("a Git command which fails")
+                }
+            }
+            other => method_error(other),
+        }
+    }
+
+    /// `method` with `params` and the page's repository and branch.
+    async fn execute(
+        &self,
+        method: &dyn Method,
+        params: Value,
+        writes: phab_auth::Writes,
+    ) -> Result<Result<Value, MethodError>, PageError> {
         let Value::Object(mut params) = params else {
             return Err(harbormaster::internal(std::io::Error::other(
                 "parameters which are not a map",
@@ -228,7 +288,7 @@ impl Context {
         }
         let mut request = self.scope.request_with(params);
         request.writes = writes;
-        method.execute(&request).await.map_err(method_error)
+        Ok(method.execute(&request).await)
     }
 
     /// `DiffusionCommitController::buildRawDiffResponse()`: the raw diff
@@ -264,14 +324,14 @@ impl Context {
             ),
         );
         let answer = self
-            .call_as(
+            .call_uncaught(
                 &method,
                 json!({"commit": commit, "path": null}),
                 phab_auth::Writes::Allowed,
             )
             .await
             .map_err(|error| match error {
-                PageError::Fallback(reason) => PageError::Fallback(reason),
+                error @ (PageError::Fallback(_) | PageError::Unhandled(_)) => error,
                 _ => PageError::Fallback("raw diffs the method refuses"),
             })?;
         let Some(phid) = answer.get("filePHID").and_then(Value::as_str) else {
@@ -333,16 +393,30 @@ impl Context {
     /// matches of the symbolic commit, or else of the branch, without the
     /// closed branches (unless every match is one).
     async fn ref_candidates(&self) -> Result<Vec<Value>, PageError> {
+        self.ref_candidates_of(true).await
+    }
+
+    /// [`Self::ref_candidates()`]; without `guarded`, the refs of a working
+    /// copy neither host has are resolved as PHP does (from the caches
+    /// alone) rather than left to PHP.
+    async fn ref_candidates_of(&self, guarded: bool) -> Result<Vec<Value>, PageError> {
         let (reference, types) = match self.commit.as_deref().filter(|commit| !commit.is_empty()) {
             Some(commit) => (commit.to_owned(), Vec::new()),
             None => (self.branch.clone(), vec![BRANCH.to_owned()]),
         };
-        let request = self.scope.request();
-        let mut resolved = self
-            .drequest
-            .resolve_refs(&request, std::slice::from_ref(&reference), &types)
-            .await
-            .map_err(method_error)?;
+        let mut resolved = if guarded {
+            self.resolve_refs(std::slice::from_ref(&reference), &types)
+                .await?
+        } else {
+            self.drequest
+                .resolve_refs(
+                    &self.scope.request(),
+                    std::slice::from_ref(&reference),
+                    &types,
+                )
+                .await
+                .map_err(method_error)?
+        };
         let matches: Vec<Value> = resolved
             .shift_remove(&phab_app_diffusion::php::Key::from_text(&reference))
             .unwrap_or_default()
@@ -360,6 +434,25 @@ impl Context {
         Ok(if open.is_empty() { matches } else { open })
     }
 
+    /// `DiffusionRequest::resolveRefs()` for the pages. A working copy
+    /// neither host has resolves nothing in PHP (`hasLocalWorkingCopy()`),
+    /// and its controllers then raise their own exceptions: left to PHP.
+    pub(crate) async fn resolve_refs(
+        &self,
+        references: &[String],
+        types: &[String],
+    ) -> Result<phab_app_diffusion::refs::Resolved, PageError> {
+        if !self.drequest.copy.has_local().map_err(method_error)? {
+            return Err(PageError::Fallback(
+                phab_app_diffusion::git::NOT_ON_THIS_HOST,
+            ));
+        }
+        self.drequest
+            .resolve_refs(&self.scope.request(), references, types)
+            .await
+            .map_err(method_error)
+    }
+
     /// `getRefAlternatives()`: the candidates of the page's ref when there
     /// are several (none for a full hash, or a ref which doesn't exist).
     async fn ref_alternatives(&self) -> Result<Vec<Value>, PageError> {
@@ -371,7 +464,11 @@ impl Context {
         {
             return Ok(Vec::new());
         }
-        let candidates = self.ref_candidates().await?;
+        // PHP's `getRefAlternatives()` swallows the
+        // `DiffusionRefNotFoundException` of a ref which resolves to
+        // nothing, as every ref not cached does in a working copy neither
+        // host has.
+        let candidates = self.ref_candidates_of(false).await?;
         Ok(if candidates.len() > 1 {
             candidates
         } else {
@@ -1100,7 +1197,10 @@ async fn dispatch<S: WebState>(
                 Err(response) => return Ok(*response),
             };
             return if fragment == "branches" {
-                ajax::commit_branches(&context).await
+                crate::error_pages::raised_on_public_page(
+                    ajax::commit_branches(&context).await,
+                    request.body.is_some(),
+                )
             } else {
                 ajax::commit_tags(&context).await
             };
@@ -1114,9 +1214,12 @@ async fn dispatch<S: WebState>(
             Err(response) => return Ok(*response),
         };
         if prefix != Prefix::Source && raw_diff {
-            return context
-                .raw_diff(&*state, &viewer, &request.headers, hash)
-                .await;
+            return crate::error_pages::raised_on_public_page(
+                context
+                    .raw_diff(&*state, &viewer, &request.headers, hash)
+                    .await,
+                request.body.is_some(),
+            );
         }
         if prefix == Prefix::Source {
             return Ok(redirect(
@@ -1314,7 +1417,10 @@ async fn dispatch<S: WebState>(
                 Ok(context) => context,
                 Err(response) => return Ok(*response),
             };
-            return browse_page::render(&*state, &viewer, &request.headers, context, query).await;
+            return crate::error_pages::raised_on_public_page(
+                browse_page::render(&*state, &viewer, &request.headers, context, query).await,
+                request.body.is_some(),
+            );
         }
         "change" if request.style == Style::Phabricator => {
             let context = match load(blob).await {

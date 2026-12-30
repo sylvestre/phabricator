@@ -127,42 +127,11 @@ pub async fn run_capped(
         }
     };
     if !output.success() {
-        return Err(
-            command_exception(&argv, &output).unwrap_or(MethodError::Unsupported(
-                "a Git command which fails (PHP quotes it in its error)",
-            )),
-        );
+        return Err(crate::git::command_exception(&argv, &output).unwrap_or(
+            MethodError::Unsupported("a Git command which fails (PHP quotes it in its error)"),
+        ));
     }
     Ok(output.stdout)
-}
-
-/// `CommandException` of `resolvex()`, as Conduit reports it: the exit
-/// code, the command (`git` and its arguments), no standard output and
-/// the standard error. Only for commands whose arguments
-/// `PhutilCommandString` doesn't quote (`[a-zA-Z0-9:/@._+-]+`), and a
-/// short standard error PHP's summary neither cuts nor censors (no
-/// `://`); `None` otherwise.
-fn command_exception(argv: &[String], output: &crate::git::Output) -> Option<MethodError> {
-    let plain = |argument: &String| {
-        !argument.is_empty()
-            && argument
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b":/@._+-".contains(&byte))
-    };
-    let code = output.status?;
-    let stderr = std::str::from_utf8(&output.stderr).ok()?;
-    if !argv.iter().all(plain)
-        || !output.stdout.is_empty()
-        || stderr.is_empty()
-        || stderr.len() > 1000
-        || stderr.contains("://")
-    {
-        return None;
-    }
-    Some(phab_conduit::pager::core_error(format!(
-        "Command failed with error #{code}!\nCOMMAND\ngit {}\n\nSTDOUT\n(empty)\n\nSTDERR\n{stderr}",
-        argv.join(" ")
-    )))
 }
 
 /// What `respondToConduitRequest()` stores, before it does: nothing

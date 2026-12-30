@@ -12,6 +12,7 @@ use phab_remarkup::preg::{self, Pattern};
 use serde_json::{Value, json};
 
 use crate::drequest::DiffusionRequest;
+use crate::git;
 use crate::php::{self, Array, Key};
 use crate::query::QueryMethod;
 use crate::refs::{self, BRANCH};
@@ -144,8 +145,27 @@ impl QueryMethod for BranchQuery {
                         contains,
                         "--".to_owned(),
                     ];
+                    // `branch --verbose --no-abbrev --contains %s -- %Ls`: an
+                    // empty list leaves the space before it.
+                    let quoted = |arguments: &[String]| {
+                        arguments
+                            .iter()
+                            .map(|argument| git::escape_argument(argument))
+                            .collect::<Option<Vec<_>>>()
+                            .map(|quoted| quoted.join(" "))
+                    };
+                    let command = quoted(&argv)
+                        .zip(quoted(&patterns))
+                        .map(|(head, patterns)| format!("{head} {patterns}"));
                     argv.extend(patterns);
-                    let stdout = php::text(drequest.copy.execx(argv, None).await?)?;
+                    let output = drequest.copy.exec(argv, None).await?;
+                    if !output.success() {
+                        // PHP's `CommandException`, which it doesn't catch.
+                        return Err(command
+                            .and_then(|command| git::command_exception_text(&command, &output))
+                            .unwrap_or(MethodError::Unsupported("a Git command which fails")));
+                    }
+                    let stdout = php::text(output.stdout)?;
                     parse_local_branches(&stdout)?
                         .iter()
                         .map(|(name, head)| {
