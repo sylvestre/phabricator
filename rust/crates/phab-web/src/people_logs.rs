@@ -301,6 +301,27 @@ async fn logs_phabricator<S: WebState>(
         None => "/people/logs/".to_owned(),
         Some(key) => format!("/people/logs/query/{key}/"),
     };
+    if key == Some("advanced") {
+        // `wip/people-tail-5`: the empty advanced search, which PHP saves.
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, &path, query),
+            &LOG_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "userPHIDs": [], "actorPHIDs": [], "actions": [], "ip": "",
+                    "sessions": [], "createdStart": null, "createdEnd": null,
+                    "ids": [], "phids": [], "order": null,
+                })),
+                controls: log_controls(),
+                builtin_controls: None,
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let (key, title) = LOG_ENGINE.check(state, viewer, key, query).await?;
     let logs = load_logs(state.database(), PAGE_SIZE + 1).await?;
     if logs.len() > PAGE_SIZE {

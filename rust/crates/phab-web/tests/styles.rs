@@ -4375,13 +4375,8 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
-    for (path, reason) in [
-        ("/people/invite/", "the invites of an install"),
-        ("/settings/query/advanced/", "a saved search query"),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
+    let response = get(&test_db, "/people/invite/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the invites of an install");
     test_db.drop_databases().await;
 }
 
@@ -4441,6 +4436,63 @@ async fn administrators_see_the_global_defaults_form() {
             assert!(!page.contains(absent), "{path}: {absent}");
         }
     }
+    // The settings list's empty advanced search, which PHP saves; a
+    // builtin's form is PHP's.
+    let response = get(&test_db, "/settings/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>Query: Advanced Search</title>",
+        r#"<span class="phui-crumbs-action-name">Create Global Defaults</span>"#,
+        r#"<form class="" action="/settings/query/advanced/" method="POST">"#,
+        r#"<select name="order""#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("Personal Account Settings"), "{page}");
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorUserPreferencesSearchEngine'",
+        )
+        .await,
+        [r#"{"ids":[],"phids":[],"order":null}"#]
+    );
+    let response = get(&test_db, "/settings/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The activity logs' empty advanced search, saved once; a builtin's
+    // form is PHP's.
+    for _ in 0..2 {
+        let response = get(&test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = text(response).await;
+        for expected in [
+            "<title>\u{265f} Query: Advanced Search</title>",
+            r#"<form class="" action="/people/logs/query/advanced/" method="POST">"#,
+            r#"<input name="userPHIDs" class="jx-tokenizer-input""#,
+        ] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+    }
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorPeopleLogSearchEngine'",
+        )
+        .await,
+        [
+            r#"{"userPHIDs":[],"actorPHIDs":[],"actions":[],"ip":"","sessions":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}"#
+        ]
+    );
+    let response = get(
+        &test_db,
+        "/people/logs/query/advanced/?query=all",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     // The stored values, under the settings' own defaults; alice's own
     // aren't the global ones.
     test_db

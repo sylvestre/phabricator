@@ -658,6 +658,11 @@ async fn activity_logs(test_db: &TestDatabase) {
         fallback_reason(&get(test_db, "/people/logs/query/abc/", ROOT).await),
         "a saved activity log query"
     );
+    // The advanced search is the Phabricator style's (`styles.rs`).
+    assert_eq!(
+        fallback_reason(&get(test_db, "/people/logs/query/advanced/", ROOT).await),
+        "a saved activity log query"
+    );
     assert_eq!(
         fallback_reason(&get(test_db, "/people/logs/?ip=10.0.0.1", ROOT).await),
         "a query string"

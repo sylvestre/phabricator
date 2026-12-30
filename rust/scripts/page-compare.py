@@ -2013,7 +2013,8 @@ PEOPLE_TAIL_4_VISITOR_PAGES = PEOPLE_TAIL_4_PAGES + [
 ]
 # `wip/people-tail-5`: the `search` page of the settings edit engine
 # (alice's and admin's own, and the other's policy exception), the global
-# defaults' form (administrators; users get its policy exception), people
+# defaults' form (administrators; users get its policy exception), the
+# empty advanced searches of the settings list and activity logs, people
 # searches by creation date (`YYYY-MM-DD` dates and epochs):
 # `--viewer-pages people-tail-5 <phsid>`, as alice and admin. Visitors get
 # the login page of each: `people-tail-5-anonymous`.
@@ -2027,6 +2028,7 @@ PEOPLE_TAIL_5_PAGES = [
     "/settings/builtin/global/page/search/",
     "/settings/builtin/global/page/emaildelivery/",
     "/settings/builtin/global/page/emailformat/",
+    "/settings/query/advanced/", "/people/logs/query/advanced/",
     "/people/?createdStart=2020-01-01", "/people/?createdEnd=2015-06-30",
     "/people/?createdStart=1500000000&order=oldest",
     "/people/?createdStart=2018-01-01&createdEnd=2019-01-01&isDisabled=false",

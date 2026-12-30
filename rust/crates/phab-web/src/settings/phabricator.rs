@@ -985,7 +985,6 @@ pub(super) async fn admin_list<S: WebState>(
     use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
     use crate::search_page::{self, Frame};
 
-    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, key, query).await?;
     let database = state.database();
     let global: i64 = phab_db::sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM {} WHERE userPHID IS NULL",
@@ -997,6 +996,45 @@ pub(super) async fn admin_list<S: WebState>(
     if global != 0 {
         return Err(PageError::Fallback("global default settings"));
     }
+    let order = || Control::Select {
+        label: "Order By".to_owned(),
+        name: "order".to_owned(),
+        value: None,
+        options: vec![
+            ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+            ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+        ],
+    };
+    let search = || Control::Submit {
+        value: "Search".to_owned(),
+    };
+    let create = || CrumbAction {
+        name: "Create Global Defaults".to_owned(),
+        href: "/settings/builtin/global/".to_owned(),
+        icon: Some("fa-plus".to_owned()),
+        workflow: false,
+        disabled: false,
+    };
+    if key == Some("advanced") {
+        // `wip/people-tail-5`: the empty advanced search, which PHP saves.
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &PREFERENCES_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "ids": [], "phids": [], "order": null,
+                })),
+                controls: vec![order(), search()],
+                builtin_controls: None,
+                crumb_actions: vec![create()],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
+    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, key, query).await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let list = ObjectList {
         items: vec![ObjectItem {
@@ -1013,27 +1051,8 @@ pub(super) async fn admin_list<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            Control::Select {
-                label: "Order By".to_owned(),
-                name: "order".to_owned(),
-                value: None,
-                options: vec![
-                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
-                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
-                ],
-            },
-            Control::Submit {
-                value: "Search".to_owned(),
-            },
-        ],
-        crumb_actions: vec![CrumbAction {
-            name: "Create Global Defaults".to_owned(),
-            href: "/settings/builtin/global/".to_owned(),
-            icon: Some("fa-plus".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        controls: vec![order(), search()],
+        crumb_actions: vec![create()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,
