@@ -1234,36 +1234,34 @@ pub(crate) async fn new_home<S: WebState>(
     new_item(state.as_ref(), &viewer, (MenuRef::Home, &mode, &key), parts).await
 }
 
-/// The controller of Home's menu, as PHP's unhandled exceptions name it:
-/// Home's crumb.
-fn home_controller() -> crate::error_pages::Controller {
-    crate::error_pages::Controller {
-        application: &super::writes::HOME_DIALOG,
-        crumbs: vec![crate::phui::views::Crumb {
-            name: crate::home_page::HOME.name.to_owned(),
-            href: Some("/home/".to_owned()),
-            icon: Some(crate::home_page::HOME.icon.to_owned()),
-        }],
-        required: &[],
-        crumb_actions: Vec::new(),
-    }
-}
-
 /// What PHP answers a logged-out visitor of a public install
-/// (`wip/logged-out-8`) on the forms of Home's menu: without an edit mode
+/// (`wip/logged-out-8`) on the forms of Home's menu and of portals
+/// (`wip/dashboards-tail-3`): without an edit mode
 /// (`getViewerEditModes()` is empty for them), `getEditModeCustomPHID()`
 /// reads an undefined variable, which PHP 8 raises as a `RuntimeException`
-/// PHP shows visitors as users. The modern style's is the login page.
-fn visitor_exception(viewer: &WebUser, style: Style) -> Result<Response, PageError> {
+/// PHP shows visitors as users, under the menu controller's crumbs. The
+/// modern style's is the login page.
+fn visitor_exception(
+    viewer: &WebUser,
+    style: Style,
+    engine: &Engine,
+) -> Result<Response, PageError> {
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
+    let (application, crumbs) = super::writes::chrome_and_crumbs(engine)?;
+    let controller = crate::error_pages::Controller {
+        application,
+        crumbs,
+        required: &[],
+        crumb_actions: Vec::new(),
+    };
     // Raised by the page, whatever the token
     // ([`crate::error_pages::RaisedOnPage`]).
     let mut response = crate::error_pages::Unhandled::raised(
         "RuntimeException",
         "Undefined variable $custom_phid",
-        home_controller(),
+        controller,
     )
     .into_response();
     response
@@ -1285,7 +1283,7 @@ async fn visitor_new<S: WebState>(
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    Engine::load(state, viewer, MenuRef::Home).await?;
+    let engine = Engine::load(state, viewer, MenuRef::Home).await?;
     match menu_item_key {
         menu::LINK
         | menu::DIVIDER
@@ -1294,7 +1292,7 @@ async fn visitor_new<S: WebState>(
         | "project"
         | "application"
         | "editengine"
-        | "motivator" => visitor_exception(viewer, style),
+        | "motivator" => visitor_exception(viewer, style, &engine),
         _ => crate::error_pages::shown_to_visitors(Err(PageError::NotFound)),
     }
 }
@@ -1328,14 +1326,14 @@ async fn visitor_builtin<S: WebState>(
     ))
 }
 
-/// `edit/<id>/` of Home's menu for a visitor: the 404 of `0`
-/// (`if (!$request->getURIData('id'))`), otherwise the exception, whether
-/// an item has the ID or not.
+/// `edit/<id>/` of Home's menu or a portal's for a visitor: the 404 of
+/// `0` (`if (!$request->getURIData('id'))`), otherwise the exception,
+/// whether an item has the ID or not.
 async fn visitor_edit<S: WebState>(
     state: &S,
     viewer: &WebUser,
     style: Style,
-    id: &str,
+    (menu, id): (MenuRef<'_>, &str),
 ) -> Result<Response, PageError> {
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(PageError::NotFound);
@@ -1343,11 +1341,18 @@ async fn visitor_edit<S: WebState>(
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    Engine::load(state, viewer, MenuRef::Home).await?;
+    // A portal no one has: its 404, which PHP shows visitors too.
+    let engine = match Engine::load(state, viewer, menu).await {
+        Ok(engine) => engine,
+        Err(PageError::NotFound) => {
+            return crate::error_pages::shown_to_visitors(Err(PageError::NotFound));
+        }
+        Err(error) => return Err(error),
+    };
     if id == "0" {
         return crate::error_pages::shown_to_visitors(Err(PageError::NotFound));
     }
-    visitor_exception(viewer, style)
+    visitor_exception(viewer, style, &engine)
 }
 
 /// `/favorites/menu/new/{mode}/{type}/`.
@@ -1447,15 +1452,29 @@ pub(crate) async fn builtin_favorites<S: WebState>(
 }
 
 /// `/portal/view/{id}/edit/{item}/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts and the viewer's style, as axum extracts them"
+)]
 pub(crate) async fn edit_portal<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path((id, item)): Path<(String, String)>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    style: Style,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_edit(
+            state.as_ref(),
+            &viewer,
+            style,
+            (MenuRef::Portal(&id), &item),
+        )
+        .await;
+    }
     let parts = (method, uri, headers, body);
     edit_item(
         state.as_ref(),
@@ -1502,7 +1521,7 @@ pub(crate) async fn edit_home<S: WebState>(
     body: Bytes,
 ) -> Result<Response, PageError> {
     if viewer.is_anonymous() {
-        return visitor_edit(state.as_ref(), &viewer, style, &item).await;
+        return visitor_edit(state.as_ref(), &viewer, style, (MenuRef::Home, &item)).await;
     }
     let parts = (method, uri, headers, body);
     edit_item(state.as_ref(), &viewer, (MenuRef::Home, &item), parts).await

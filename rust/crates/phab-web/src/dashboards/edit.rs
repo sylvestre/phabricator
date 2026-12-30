@@ -942,6 +942,12 @@ pub(crate) async fn portal_edit<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // `edit/nocreate/` (`buildNoCreateResponse()`), which the disabled
+    // create crumb opens: logged-out visitors got the login page from
+    // `UsersOnly`; users PHP's dialog.
+    if id == "nocreate" {
+        return Err(PageError::Fallback("the no-create dialog"));
+    }
     let state = state.as_ref();
     let id = parse_id(&id)?;
     let portals = storage::load_portals_by_ids(state.database(), &[id]).await?;
@@ -1155,6 +1161,12 @@ pub(crate) async fn dashboard_edit<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // `edit/nocreate/` (`buildNoCreateResponse()`), which the disabled
+    // create crumb opens: logged-out visitors got the login page from
+    // `UsersOnly`; users PHP's dialog.
+    if id == "nocreate" {
+        return Err(PageError::Fallback("the no-create dialog"));
+    }
     let state = state.as_ref();
     let id = parse_id(&id)?;
     let dashboards = storage::load_dashboards_by_ids(state.database(), &[id]).await?;

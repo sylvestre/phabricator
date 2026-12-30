@@ -10131,3 +10131,29 @@ Branch `wip/people-tail-5`, from `rust-port` a529c83b4a (`fabrique-20261230.1`).
   2349 passed / 1 failed (an old assertion that `search-scope` adjustments are PHP's, updated),
   then the affected crates 1038 passed after the review fixes; nginx routing 565 ok / 0 other.
 
+
+## 2026-12-30 (Dashboards, panels, portals and menus, third pass)
+
+Branch `wip/dashboards-tail-3`, from `rust-port` d8f94aff8c (`fabrique-20261230.2`);
+rust/FALLBACK_AUDIT.md has the tables ("Dashboards, panels, portals and menus, third pass").
+
+- **Ported**: dashboards with tags (the list's slim tags, four then "…" with the names as its
+  tooltip; the curtain's Tags; projects the viewer can't see as "Restricted Project", also on
+  revisions' and webhooks' tags; the timeline's tag additions and removals); the advanced search of
+  builtin dashboard, panel and portal queries; the portals' "Manage Portal" page (header, curtain,
+  timeline, "created this portal."); saved builtin quick-create forms (renamed, disabled, other view
+  policies, created from their ID) in favorites, the main menu and form items; the repository
+  engine's form token; portal menus for visitors ("Configure Menu"'s 404, the item forms' PHP 8
+  exception, the 404 of portals no one has); the login page of `nocreate/` dialogs for visitors
+  (nginx routes `/dashboard/edit/nocreate/` and `/portal/edit/nocreate/`).
+- **Census** (fresh copies, the tag's binary then the branch's, same seeds and steps):
+  `--dashboards` users on the dump 13 → 0 of 3,561; after `seed-wide-dashboards.php`,
+  `seed-dashboards-tail-2.php` and `seed-dashboards-tail-3.php` 4,391 → 0 of 5,984 (17 of 5,916
+  with the two earlier seeds only, at the tag); visitors and alice on the seeded public copy
+  1,127 → 0 of 2,937.
+- **Left to PHP**: users' `nocreate/` dialogs, tag changes adding and removing at once, the modern
+  "Manage Portal", configured create forms other than `default`; MFA, passwords, OAuth, tokens,
+  `conduit.connect` by rule.
+- New: `rust/scripts/seed-dashboards-tail-3.php`, page-compare's `dashboards-tail-3` and
+  `dashboards-tail-3-anonymous`, tests in `styles.rs`; no write ported, no new parity scenario.
+- **Checks** (branch release build 8974206e79; `rust-port` d8f94aff8c unchanged): full `parity-all.sh` on fresh fab65 and fab66 (118 minutes): writes 1809 / 60 / 0 (1869), web-writes 3117 / 141 / 0 (3258), as at the tag, verdicts == scenarios; on those copies afterwards, anonymous 61 / 0 / 0 (the other lists were stopped when the copies were handed back; they were run on fresh copies before the parity run, below). Page-compare on fresh fab65 (private) and fab66 (public, after `seed-public-install.sh` and a restart of PHP): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, dashboards-tail-2 9 / 0 / 0 as alice and as admin; after `seed-wide-dashboards.php` dashboards 202 / 6 / 0 as alice and 206 / 2 / 0 as admin; after `seed-dashboards-tail-2.php` and `seed-dashboards-tail-3.php` dashboards-tail-3 29 / 6 / 0 as alice and 32 / 3 / 0 as admin (the pages left to PHP: users' `nocreate/` dialogs and the redirects of "Configure Menu" pages); after `seed-herald-tail.py` realdata 506 / 43 / 4: 12 more left to PHP than the usual 518 / 31 / 4, project lists which the existing "configured project forms" fallback (`has_stored_forms()`, any stored project or repository form) leaves to PHP once `seed-dashboards-tail-3.php` has saved its forms, so realdata must be compared before that seed; anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5, then after the three seeds dashboards-tail-2-anonymous 195 / 0 / 0 (a first pass had `/dashboard/view/16/` DIFFERENT by one Javelin metadata index in the main menu, `0_54` against `0_55`, not reproduced by three reruns of the page nor by a rerun of the list: the counter HANDOFF.md notes) and dashboards-tail-3-anonymous 19 / 0 / 0; every DIFFERENT is D9115's. Workspace tests with MySQL (tmpfs, 13319) 2354 passed / 5 failed: four of this branch's tests in `styles.rs` (assertions fixed) and files' `uploads_chunks` (the test server's default 4 MB `max_allowed_packet`); then `-p phab-web -p phab-app-files` 854 passed / 0 failed with a 32 MB packet. nginx routing 568 ok / 0 non-ok (the 3 new checks), `test_page_compare.py` OK, `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.

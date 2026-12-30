@@ -2388,6 +2388,52 @@ DASHBOARDS_TAIL_2_VISITOR_PAGES = [f"/dashboard/view/{id}/" for id in range(1, 1
     # The install dialogs, for users only: PHP's login page.
     "/dashboard/install/1/", "/dashboard/install/16/"]
 
+# `wip/dashboards-tail-3`, as alice or admin, on a fresh copy after
+# `seed-wide-dashboards.php`, `seed-dashboards-tail-2.php` then
+# `seed-dashboards-tail-3.php`: dashboards with tags (the list's slim tags,
+# four then "…"; the curtain's Tags, a restricted project; the timeline's
+# tag changes: dashboards 1 and 16-18), the advanced search of builtin
+# queries, the portal's "Manage Portal" page, the saved builtin project and
+# repository forms in favorites, the main menu and form items, and the
+# "No Create Permission" dialogs (PHP's for users). Compare `realdata`
+# before `seed-dashboards-tail-3.php`: once it stores its project and
+# repository forms, the project lists of `realdata` are PHP's ("configured
+# project forms").
+DASHBOARDS_TAIL_3_PAGES = [
+    "/dashboard/", "/dashboard/query/all/", "/dashboard/query/authored/",
+    "/dashboard/view/1/", "/dashboard/view/16/", "/dashboard/view/17/", "/dashboard/view/18/",
+    "/portal/view/1/", "/portal/view/1/view/manage/", "/portal/", "/portal/query/all/",
+] + [f"/dashboard/query/advanced/?query={key}" for key in ("all", "authored", "open")] + [
+    f"/dashboard/panel/query/advanced/?query={key}" for key in ("all", "authored", "active")] + [
+    "/portal/query/advanced/?query=all",
+    "/", "/home/", "/favorites/", "/D1",
+    "/favorites/menu/configure/", "/favorites/menu/configure/global/",
+    "/favorites/menu/configure/custom/", "/favorites/menu/edit/25/",
+    "/home/menu/configure/global/",
+    "/favorites/menu/builtin/editengine.form(i5_VimI3wSkJ)/",
+    "/favorites/menu/builtin/editengine.form(yt2nsFOVQ8fb)/",
+    "/portal/view/1/configure/", "/portal/view/1/configure/global/",
+    "/portal/view/1/edit/26/", "/portal/view/99/configure/",
+    "/dashboard/edit/nocreate/", "/portal/edit/nocreate/",
+]
+
+# `wip/dashboards-tail-3`, for a logged-out visitor of a public install
+# after `seed-public-install.sh`, a restart of the copy's PHP, then the
+# three seeds: the tagged dashboards and their list, the portal and its
+# "Manage Portal" item (no view for visitors), the 404 of its "Configure
+# Menu" (and of a portal no one has), PHP 8's exception of its menu forms,
+# and the login page of the "No Create Permission" dialogs.
+DASHBOARDS_TAIL_3_VISITOR_PAGES = [
+    "/dashboard/", "/dashboard/query/all/", "/dashboard/view/1/", "/dashboard/view/16/",
+    "/dashboard/view/17/", "/dashboard/view/18/",
+    "/portal/view/1/", "/portal/view/1/view/manage/", "/portal/",
+    "/portal/view/1/configure/", "/portal/view/1/configure/global/",
+    "/portal/view/1/configure/custom/", "/portal/view/99/configure/",
+    "/portal/view/1/edit/0/", "/portal/view/1/edit/26/", "/portal/view/1/edit/999/",
+    "/portal/view/99/edit/26/",
+    "/dashboard/edit/nocreate/", "/portal/edit/nocreate/",
+]
+
 # The dump's home menu items left to PHP before `wip/dashboards-tail-2`
 # (as admin): the builtin home page item and the forms of the Diviner and
 # Pholio items.
@@ -2865,6 +2911,10 @@ VIEWER_PAGES = {
     # The dashboards, panels and portals of `wip/dashboards-tail-2`'s
     # second pass for a logged-out visitor.
     "dashboards-tail-2-anonymous": DASHBOARDS_TAIL_2_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/dashboards-tail-3`, as alice or admin.
+    "dashboards-tail-3": DASHBOARDS_TAIL_3_PAGES,
+    # The pages of `wip/dashboards-tail-3` for a logged-out visitor.
+    "dashboards-tail-3-anonymous": DASHBOARDS_TAIL_3_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/search-tail-3`, as alice and admin.
     "search-tail-3": SEARCH_TAIL_3_PAGES,
     "herald-tail-3": HERALD_TAIL_3_PAGES,

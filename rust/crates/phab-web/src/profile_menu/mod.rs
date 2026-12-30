@@ -20,9 +20,9 @@
 //! (`crate::workflow`), on every menu.
 //!
 //! Left to PHP: the forms of the other item types, items of
-//! types not ported (user profile items, forms other than the default
-//! project and repository ones, installs with configured forms), the
-//! "Manage Portal" page and the item forms' dialogs.
+//! types not ported (user profile items, forms other than the builtin
+//! `default` ones, saved builtin forms without a name) and the item
+//! forms' dialogs.
 
 mod configure;
 mod form_page;
@@ -504,8 +504,9 @@ struct Loaded {
     /// The applications the viewer sees (`PhabricatorApplicationQuery`),
     /// and those installed for them.
     applications: HashMap<String, bool>,
-    /// The quick-create forms the viewer may use, by form key.
-    forms: HashMap<String, bool>,
+    /// The builtin forms of `editengine` items, as the viewer finds them,
+    /// by form key.
+    forms: HashMap<String, favorites::MenuForm>,
     /// The motivators' fact of the day.
     fact: &'static str,
     /// A logged-out visitor, whose menus have no "Edit Menu"
@@ -582,20 +583,9 @@ impl Loaded {
                 .filter_map(|item| item.property("formKey"))
                 .filter_map(favorites::builtin_form)
                 .map(|form| form.engine)
-                .chain(favorites::QUICK_CREATE.iter().map(|form| form.engine))
                 .collect();
-            if favorites::has_configured_defaults(state, viewer, &engines).await? {
-                return Err(PageError::Fallback("configured quick-create forms"));
-            }
-            // The builtin forms are visible to everyone who can use their
-            // application (`initializeNewConfiguration()`), whether or not
-            // they may create objects, as the main menu's favorites list
-            // them.
-            for form in favorites::BUILTIN_FORMS {
-                if engines.contains(&form.engine) {
-                    let usable = harbormaster::can_use(state, viewer, form.application).await?;
-                    forms.insert(format!("{}/default", form.engine), usable);
-                }
+            for (engine, form) in favorites::menu_forms(state, viewer, &engines).await? {
+                forms.insert(format!("{engine}/default"), form);
             }
         }
         Ok(Self {
@@ -827,16 +817,16 @@ fn resolve_item(
                 return Err(PageError::Fallback("menu items of other forms"));
             };
             // A form the viewer can't see isn't attached (`getForm()`).
-            let usable = loaded.forms.get(form_key).copied().unwrap_or(false);
-            let name = if usable {
-                named(form.name)
-            } else {
-                "(Restricted/Invalid Form)".to_owned()
+            let (name, view) = match loaded.forms.get(form_key) {
+                Some(favorites::MenuForm::Shown { name, uri }) => {
+                    let name = named(name);
+                    let view = uri
+                        .as_deref()
+                        .map(|uri| MenuView::link(name.clone(), uri, form.icon));
+                    (name, view)
+                }
+                _ => ("(Restricted/Invalid Form)".to_owned(), None),
             };
-            let view = form
-                .uri
-                .filter(|_| usable)
-                .map(|uri| MenuView::link(name.clone(), uri, form.icon));
             simple("Form", Some("fa-plus"), name, view)
         }
         "project" => {

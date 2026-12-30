@@ -1508,6 +1508,11 @@ pub(crate) struct Title {
     /// Whether the title renders the object's hovercard link after the
     /// author's, and throws it away (`getCreateObjectTitle()`).
     pub(crate) discard_object: bool,
+    /// Hovercard links of objects after `text`, each followed by its HTML
+    /// (`renderHandleList()`: the separators, then the end of the
+    /// sentence), rendered with the timeline's object handles
+    /// ([`PhuiTimeline::with_object_handles()`]).
+    pub(crate) links: Vec<(Phid, String)>,
 }
 
 /// A shown transaction and its title.
@@ -1570,6 +1575,7 @@ pub(super) fn step_title(
         icon: "fa-pencil",
         color: None,
         discard_object: false,
+        links: Vec::new(),
     };
     Ok(Some(match transaction.transaction_type.as_str() {
         "harbormaster:step:create" => Title {
@@ -1577,6 +1583,7 @@ pub(super) fn step_title(
             icon: "fa-plus",
             color: Some("green"),
             discard_object: false,
+            links: Vec::new(),
         },
         "harbormaster:step:name"
         | "harbormaster:step:depends"
@@ -1650,6 +1657,8 @@ pub(crate) struct PhuiTimeline<'a> {
     images: std::collections::HashMap<Phid, (String, String)>,
     /// The next page's cursor, when the timeline is longer than a page.
     next_page: Option<i64>,
+    /// The handles of the objects the titles link to.
+    object_handles: Option<crate::revision_view::Handles>,
 }
 
 impl<'a> PhuiTimeline<'a> {
@@ -1746,7 +1755,14 @@ impl<'a> PhuiTimeline<'a> {
             handles,
             images,
             next_page,
+            object_handles: None,
         })
+    }
+
+    /// The handles the titles' links render with.
+    pub(crate) fn with_object_handles(mut self, handles: crate::revision_view::Handles) -> Self {
+        self.object_handles = Some(handles);
+        self
     }
 
     /// The titles render, then the timeline (`buildEvents()`), which
@@ -1854,8 +1870,17 @@ impl<'a> PhuiTimeline<'a> {
                     resources
                         .add_metadata(json!({"hovercardSpec": {"objectPHID": object.as_str()}}));
                 }
+                let mut html = format!("{author}{}", item.title.text);
+                for (phid, after) in &item.title.links {
+                    let handles = self
+                        .object_handles
+                        .as_ref()
+                        .ok_or(PageError::Fallback("handles Rust can't render"))?;
+                    html.push_str(&handles.hovercard(resources, phid, None)?);
+                    html.push_str(after);
+                }
                 titles.push(timeline::Title {
-                    html: format!("{author}{}", item.title.text),
+                    html,
                     icon: item.title.icon,
                     color: item.title.color,
                 });
@@ -2250,6 +2275,7 @@ fn build_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
         icon,
         color,
         discard_object: false,
+        links: Vec::new(),
     }))
 }
 
@@ -2273,6 +2299,7 @@ fn buildable_title(transaction: &Transaction) -> Result<Option<Title>, PageError
         icon,
         color,
         discard_object: false,
+        links: Vec::new(),
     }))
 }
 
@@ -2293,6 +2320,7 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
             icon: "fa-pencil",
             color: None,
             discard_object: true,
+            links: Vec::new(),
         })),
         // `HarbormasterBuildPlanNameTransaction`, its values quoted.
         "harbormaster:name" => {
@@ -2311,6 +2339,7 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
                 icon: "fa-pencil",
                 color: None,
                 discard_object: false,
+                links: Vec::new(),
             }))
         }
         // `HarbormasterBuildPlanStatusTransaction`.
@@ -2323,6 +2352,7 @@ fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
             icon: "fa-pencil",
             color: None,
             discard_object: false,
+            links: Vec::new(),
         })),
         // `HarbormasterBuildPlanBehaviorTransaction`: the behavior and its
         // options by name when they are known, as they are otherwise.
@@ -2378,6 +2408,7 @@ fn behavior_title(transaction: &Transaction) -> Result<Option<Title>, PageError>
         icon: "fa-pencil",
         color: None,
         discard_object: false,
+        links: Vec::new(),
     }))
 }
 
@@ -2406,6 +2437,7 @@ fn policy_title(kind: &str, transaction: &Transaction) -> Result<Option<Title>, 
         icon: "fa-lock",
         color: None,
         discard_object: false,
+        links: Vec::new(),
     }))
 }
 

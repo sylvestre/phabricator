@@ -507,6 +507,7 @@ pub(crate) struct UserFacts {
 
 /// The handles of the page: users with their pictures, projects with their
 /// icons and colors, and the other objects titles name.
+#[derive(Clone)]
 pub(crate) struct Handles {
     pub(crate) links: HashMap<Phid, Handle>,
     pub(crate) users: HashMap<Phid, UserFacts>,
@@ -575,6 +576,34 @@ impl Handles {
             resources,
             self.link(phid)?,
             false,
+        ))
+    }
+
+    /// What `renderTag()` shows of a project handle: its name, its link
+    /// (none for a project the viewer can't see, whose tag is
+    /// "Restricted Project", locked and disabled), icon and color.
+    pub(crate) fn project_tag(
+        &self,
+        phid: &Phid,
+    ) -> Result<(String, Option<String>, String, String), PageError> {
+        if let Some(name) = self.restricted_name(phid) {
+            return Ok((
+                name.to_owned(),
+                None,
+                "fa-lock".to_owned(),
+                "disabled".to_owned(),
+            ));
+        }
+        let handle = self.link(phid)?;
+        let (icon, color) = self
+            .projects
+            .get(phid)
+            .ok_or(PageError::Fallback("projects Rust can't show"))?;
+        Ok((
+            handle.name.clone(),
+            Some(handle.uri.clone()),
+            icon.clone(),
+            color.clone(),
         ))
     }
 
@@ -3405,25 +3434,24 @@ pub(crate) fn tag_list(
     } else {
         let mut items = String::new();
         for project in projects.iter().rev() {
-            let handle = handles.link(project)?;
-            let (icon, color) = handles
-                .projects
-                .get(project)
-                .ok_or(PageError::Fallback("projects Rust can't show"))?;
+            let (name, uri, icon, color) = handles.project_tag(project)?;
             // `PHUITagView::getTagContent()` renders the icon first.
             resources.require("phui-tag-view-css");
-            let icon = Icon::new(icon.clone()).render(resources);
+            let icon = Icon::new(icon).render(resources);
             let core = phutil_tag(
                 "span",
                 &Attrs::new().with("class", "phui-tag-core "),
-                Some(&format!("{icon}{}", escape(&handle.name))),
+                Some(&format!("{icon}{}", escape(&name))),
             );
             resources.init_behavior("phui-hovercards");
+            let mut attributes = Attrs::new();
+            if let Some(uri) = &uri {
+                attributes = attributes.with("href", uri);
+            }
             let tag = TagView::default().render(
                 resources,
-                "a",
-                Attrs::new()
-                    .with("href", &handle.uri)
+                if uri.is_some() { "a" } else { "span" },
+                attributes
                     .with(
                         "class",
                         format!(

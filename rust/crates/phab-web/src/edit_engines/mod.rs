@@ -114,6 +114,28 @@ pub(crate) const ENGINES: [Engine; 5] = [
     },
 ];
 
+/// Engines which aren't configurable (`isEngineConfigurable()` is false:
+/// no form pages), whose builtin forms the forms' datasource and the
+/// `editengine` menu items still find: `DiffusionRepositoryEditEngine`.
+const MENU_ENGINES: [Engine; 1] = [Engine {
+    key: "diffusion.repository",
+    name: "Repositories",
+    header: "Edit Repositories",
+    text: "Creates and edits repositories.",
+    application: "PhabricatorDiffusionApplication",
+    create_text: "Create Repository",
+    icon: "fa-code",
+}];
+
+/// The engine of `key` whose forms menu items and the forms' datasource
+/// find: a configurable one, or one of [`MENU_ENGINES`].
+fn menu_engine(key: &str) -> Option<&'static Engine> {
+    ENGINES
+        .iter()
+        .chain(MENU_ENGINES.iter())
+        .find(|engine| engine.key == key)
+}
+
 /// The query string must be empty: anything else is a search PHP builds.
 fn no_query(query: Option<&str>) -> Result<(), PageError> {
     match query {
@@ -785,7 +807,7 @@ pub(crate) async fn viewer_sees_form<S: WebState>(
     engine_key: &str,
     identifier: &str,
 ) -> Result<Option<bool>, PageError> {
-    let Some(engine) = ENGINES.iter().find(|engine| engine.key == engine_key) else {
+    let Some(engine) = menu_engine(engine_key) else {
         return Ok(None);
     };
     // `getQueryApplicationClass()`, then `PhabricatorEditEngineQuery`'s
@@ -817,7 +839,7 @@ pub(crate) async fn form_result<S: WebState>(
     engine_key: &str,
     identifier: &str,
 ) -> Result<Option<Option<(&'static Engine, Form)>>, PageError> {
-    let Some(engine) = ENGINES.iter().find(|engine| engine.key == engine_key) else {
+    let Some(engine) = menu_engine(engine_key) else {
         return Ok(None);
     };
     if !harbormaster::can_use(state, viewer, APPLICATION).await?
