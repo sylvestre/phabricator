@@ -1,0 +1,250 @@
+[
+ {
+  "name": "web: differential tail 8: the parent selector of a revision alice can't see, by monogram",
+  "path": "/search/source/revision.has-parent/{D4}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D4",
+   "filter": "all",
+   "exclude": "{D4}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the child selector of a revision alice can't see, a word, open revisions",
+  "path": "/search/source/revision.has-child/{D5}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "Bug",
+   "filter": "open",
+   "exclude": "{D5}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision alice can't see, by PHID",
+  "path": "/search/source/revision.has-parent/{D4}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "{D4}",
+   "filter": "all",
+   "exclude": "{D4}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the child selector of a revision alice can't see, without a query",
+  "path": "/search/source/revision.has-child/{D4}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "",
+   "filter": "all",
+   "exclude": "{D4}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision alice can't see, created by her",
+  "path": "/search/source/revision.has-parent/{D5}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D9111",
+   "filter": "created",
+   "exclude": "{D5}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision alice can't see, as a workflow",
+  "path": "/search/source/revision.has-parent/{D4}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D4",
+   "filter": "all",
+   "exclude": "{D4}",
+   "__wflow__": "true"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision which doesn't exist",
+  "path": "/search/source/revision.has-parent/PHID-DREV-doesnotexist0000/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "PHID-DREV-doesnotexist0000"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: a relationship which doesn't exist",
+  "path": "/search/source/revision.has-nothing/{D9111}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D9111}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: a commit relationship of a revision which doesn't exist",
+  "path": "/search/source/revision.has-commit/PHID-DREV-doesnotexist0000/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "",
+   "filter": "all"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision only no one edits",
+  "path": "/search/source/revision.has-parent/{D9112}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D9112}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET editPolicy = 'no-one' WHERE id = 9112"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the child selector of a revision bob edits",
+  "path": "/search/source/revision.has-child/{D9112}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "crash",
+   "filter": "open",
+   "exclude": "{D9112}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET editPolicy = '{@bob}' WHERE id = 9112"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision a project's members edit",
+  "path": "/search/source/revision.has-parent/{D9112}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D9112}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET editPolicy = 'PHID-PROJ-ny4vv46ou3q6czrebiig' WHERE id = 9112"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision with a custom edit policy",
+  "path": "/search/source/revision.has-parent/{D9112}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D9112}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET editPolicy = 'PHID-PLCY-ofzfbypnshhskeqnmwp4' WHERE id = 9112"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision administrators edit, as a workflow",
+  "path": "/search/source/revision.has-parent/{D9112}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D9112}",
+   "__wflow__": "true"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ],
+  "sql": [
+   "UPDATE phabricator_differential.differential_revision SET editPolicy = 'admin' WHERE id = 9112"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision alice can't see, as a page",
+  "path": "/search/source/revision.has-parent/{D4}/",
+  "method": "GET",
+  "fields": {
+   "query": "D4"
+  }
+ }
+]

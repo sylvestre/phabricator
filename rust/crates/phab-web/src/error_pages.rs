@@ -1422,6 +1422,14 @@ async fn rejected_ajax<S: WebState>(
     let message = rejection.message.as_deref().ok_or(PageError::Fallback(
         "policy exceptions of Ajax requests (an Ajax error)",
     ))?;
+    // `rejectObject()` renders a custom policy's rules as it raises the
+    // exception: their handles' hovercards add metadata, a behavior and
+    // the rules' resources to the Ajax error, which Rust doesn't draw.
+    if rejection.rules.is_some() {
+        return Err(PageError::Fallback(
+            "policy exceptions of Ajax requests with a custom policy's rules",
+        ));
+    }
     let mut resources = crate::workflow::resources(state, viewer, form).await?;
     for name in rejection.required {
         resources.require(name);

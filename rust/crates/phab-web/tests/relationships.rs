@@ -653,8 +653,8 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         json!({
             "code": "PhabricatorPolicyException",
             "info": "[You Shall Not Pass: Restricted Differential Revision] (Can View) You do not \
-                     have permission to view this object. // Only alice (Alice) can take this \
-                     action. The owner of a revision can always view and edit it. If a revision \
+                     have permission to view this object. // alice (Alice) can take this action. \
+                     The owner of a revision can always view and edit it. If a revision \
                      belongs to a repository, other users must be able to view the repository in \
                      order to view the revision.",
         })
@@ -669,6 +669,24 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         info.starts_with("[You Shall Not Pass: D5] (Can Edit) You do not have permission to edit \
                           this object. // "),
         "{info}"
+    );
+    // A custom edit policy, whose rules PHP renders with their handles'
+    // hovercards as it raises the exception: PHP's.
+    test_db
+        .execute(
+            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
+               dateModified) VALUES
+             ('PHID-PLCY-alice',
+               '[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-alice"]}]',
+               'deny', 1, 1);
+             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-alice'
+               WHERE id = 5"#,
+        )
+        .await;
+    let response = source_post(&test_db, "/search/source/revision.has-child/PHID-DREV-5/", &[]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policy exceptions of Ajax requests with a custom policy's rules"
     );
     // A revision which doesn't exist, and a relationship which doesn't:
     // PHP's 404 page, in the request's metadata block.

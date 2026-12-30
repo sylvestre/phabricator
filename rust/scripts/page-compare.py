@@ -1754,6 +1754,25 @@ DIFFERENTIAL_TAIL_7_VISITOR_PAGES = [
     "/differential/diff/8/changesets/",
 ]
 
+# `wip/differential-tail-8`: the parent and child selectors' sources of
+# revisions which don't load, as pages (PHP's policy page for D4 and D5,
+# which alice can't see; the 404 page of revisions which don't exist): `--viewer-pages differential-tail-8 <phsid>`, as
+# alice and admin. The selectors' own Ajax posts are
+# `parity/web-writes/differential-tail-8-alice.json` and `differential-tail-8.json`.
+DIFFERENTIAL_TAIL_8_PAGES = [
+    "/search/source/revision.has-parent/PHID-DREV-jdmyrhgge3owijdnl6yr/?query=D4",
+    "/search/source/revision.has-child/PHID-DREV-6n3cq3udqfedakzvnz6x/",
+    "/search/source/revision.has-parent/PHID-DREV-paritysecure00/?query=D51&filter=open",
+    "/search/source/revision.has-parent/PHID-DREV-doesnotexist0000/?query=D1",
+    "/search/source/revision.has-child/PHID-DREV-doesnotexist0000/?filter=open",
+]
+# The same for a logged-out visitor of a public install. After
+# `seed-public-install.sh`: `--viewer-pages differential-tail-8-anonymous`.
+DIFFERENTIAL_TAIL_8_VISITOR_PAGES = [
+    "/search/source/revision.has-parent/PHID-DREV-jdmyrhgge3owijdnl6yr/?query=D4",
+    "/search/source/revision.has-parent/PHID-DREV-doesnotexist0000/?query=D1",
+]
+
 # `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
 # F9401's timeline (view policies, subscribers, a name) through its source
 # and hexdump engines and its edit form; the detach dialogs of files which
@@ -2887,6 +2906,11 @@ VIEWER_PAGES = {
     "differential-tail-7": DIFFERENTIAL_TAIL_7_PAGES,
     # The pages of `wip/differential-tail-7` for a logged-out visitor.
     "differential-tail-7-anonymous": DIFFERENTIAL_TAIL_7_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/differential-tail-8`, as alice and
+    # admin.
+    "differential-tail-8": DIFFERENTIAL_TAIL_8_PAGES,
+    # The pages of `wip/differential-tail-8` for a logged-out visitor.
+    "differential-tail-8-anonymous": DIFFERENTIAL_TAIL_8_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/files-tail-4`, after
     # `seed-files-tail-4.py`, as alice and admin.
     "files-tail-4": FILES_TAIL_4_PAGES,
