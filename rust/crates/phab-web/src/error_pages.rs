@@ -1632,6 +1632,27 @@ mod tests {
     }
 
     #[test]
+    fn public_pages_raise_without_a_body_only() {
+        let raised = || {
+            Err(Unhandled::raised(
+                "CommandException",
+                "Command failed",
+                Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+            ))
+        };
+        // Without a body: marked for the page's renderer, which draws it
+        // without checking a CSRF token, for visitors too.
+        let response = raised_on_public_page(raised(), false).expect("a response");
+        assert!(response.extensions().get::<RaisedOnPage>().is_some());
+        assert!(response.extensions().get::<ShownToVisitors>().is_some());
+        // With a body: the error as it is, whose post keeps its checks.
+        assert!(matches!(
+            raised_on_public_page(raised(), true),
+            Err(PageError::Unhandled(_))
+        ));
+    }
+
+    #[test]
     fn workflow_errors_go_to_php_unless_drawn() {
         let reason = |workflow, error| match workflow_result(workflow, Err(error)) {
             Err(PageError::Fallback(reason)) => Some(reason),

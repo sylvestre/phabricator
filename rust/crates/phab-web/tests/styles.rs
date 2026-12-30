@@ -5489,15 +5489,11 @@ async fn raised_exceptions(test_db: &TestDatabase) {
     test_db
         .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1")
         .await;
-    // A request with a body keeps the CSRF check of posts: no exception
-    // page without a token.
+    // A request with a body never reaches them: PHP's (the error pages'
+    // `has_body` branch is tested in `error_pages.rs`).
     for path in paths {
         let response = post(test_db, path, &[("x", "1")], None).await;
-        assert_ne!(
-            response.status(),
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "{path}"
-        );
+        assert_eq!(fallback_reason(&response), "a form post", "{path}");
     }
 }
 
