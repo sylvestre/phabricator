@@ -2286,3 +2286,9 @@ Fichiers : `rust/crates/phab-web/src/files/{curtain,edit,page,search}.rs`, `rust
 - **Dates relatives des recherches de fichiers** (`7 days ago`, `2 weeks ago`) : seule la forme `<n> day(s)/week(s) ago` est lue, comme `strtotime()` dans le fuseau du lecteur (comparée à PHP 8.4) ; les heures ambiguës (changement d'heure) et tout autre texte vont à PHP avant écriture. La contrainte ne fait que restreindre la liste déjà filtrée par politique.
 
 Pas de question ouverte. Décision qui reste à l'utilisateur, inchangée : le stockage S3.
+
+### Relecture indépendante de `wip/files-tail-4` (2026-12-30) et corrections
+
+- **Faible** (coût, déni de service) : `php_array()` cherchait chaque clé linéairement et les différences `+`/`-` étaient quadratiques ; un envoi valide (jeton CSRF) de 2 Mo de jetons `subscriberPHIDs.initial[]` coûtait de l'ordre de 3e9 comparaisons sur un fil Tokio. Désormais : au-delà de 1 000 jetons par champ (`max_input_vars` de PHP), PHP ; index par table de hachage et ensembles pour les différences (test : 40 000 jetons, réponse immédiate « more tokens than PHP reads »).
+- **Note** : `hidden_object()` ignorait les espaces ; un projet ou un dépôt dans un espace invisible au lecteur donnait l'exception de politique là où PHP répond 404 (oracle d'existence). Corrigé par `drop_hidden_by_space()` (test). Ce faisant, cette fonction interrogeait `differential_revision.spacePHID`, colonne absente de ce fork (les révisions n'ont pas d'espace) : erreur SQL dès qu'un espace existait, pour tous ses appelants ; la ligne des révisions est retirée (test : révision cachée avec des espaces, toujours l'exception de PHP).
+- **Tests ajoutés** : fichier existant invisible mais référencé par un objet visible (PHP), titre et politique (« Logged in users can take this action. ») de l'exception « Unknown Object (VOID) », changement de politique vers un projet invisible (PHP, le projet n'est pas nommé).

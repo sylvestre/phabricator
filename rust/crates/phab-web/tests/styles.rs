@@ -6610,7 +6610,13 @@ async fn file_pages_render_in_both_styles() {
                '\"{BOB_PHID}\"', '{{\"source\":\"web\"}}', '{{}}', 3, 3), \
              ('PHID-XACT-FILE-o', '{ALICE_PHID}', 'PHID-FILE-text', 'public', \
                '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"users\"', \
-               '\"obj.subscriptions.subscribers\"', '{{\"source\":\"web\"}}', '{{}}', 1, 1)"
+               '\"PHID-PROJ-secret\"', '{{\"source\":\"web\"}}', '{{}}', 1, 1); \
+             INSERT INTO `{{ns}}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (93, 'Secret', 'PHID-PROJ-secret', 'x', 1, 1, '0', 'no-one', 'no-one', 'no-one', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k093', '{{}}', 'default', 'secret')"
         ))
         .await;
     let response = get(&test_db, "/F8", Some(ALICE)).await;
@@ -6663,6 +6669,7 @@ async fn file_pages_render_in_both_styles() {
     assert!(subscribed > last_policy, "{page}");
     for (path, reason) in [
         ("/F3", "files created by their edit form"),
+        // A project Alice can't see isn't named: PHP's.
         ("/F4", "view policies Rust can't describe"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
@@ -6675,6 +6682,31 @@ async fn file_pages_render_in_both_styles() {
     // PHP's 404 page.
     let response = get(&test_db, "/F99", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // The detach dialog of a file which no longer exists: the rejected
+    // attachment's exception, its policy the install's most open one
+    // (`getMostOpenPolicy()`: all users, the install not being public).
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('{ALICE_PHID}', 'PHID-FILE-missing', NULL, 'attach', 1, 1)"
+        ))
+        .await;
+    let response = get(
+        &test_db,
+        &format!("/file/ui/detach/{ALICE_PHID}/PHID-FILE-missing/"),
+        Some(ALICE),
+    )
+    .await;
+    // PHP draws its policy exceptions with a 200.
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = text(response).await;
+    for expected in [
+        "<title>You Shall Not Pass: Unknown Object (VOID)</title>",
+        "Logged in users can take this action.",
+    ] {
+        assert!(dialog.contains(expected), "{expected}: {dialog}");
+    }
     test_db.drop_databases().await;
 }
 

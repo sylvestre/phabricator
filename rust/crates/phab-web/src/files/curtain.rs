@@ -125,9 +125,23 @@ async fn hidden_object<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) ->
         return PageError::NotFound;
     }
     let database = state.database();
+    // An object in a space the viewer can't see isn't loaded at all
+    // (`buildSpacesWhereClause()`): a 404, as for one which doesn't exist.
     match phab_app_harbormaster::web::existing(database, std::slice::from_ref(phid)).await {
-        Ok(Some(found)) if !found.contains(phid) => return PageError::NotFound,
-        Ok(Some(_)) => {}
+        Ok(Some(mut found)) => {
+            if let Err(error) = crate::system::spaces::drop_hidden_by_space(
+                state,
+                &viewer.user.viewer(),
+                &mut found,
+            )
+            .await
+            {
+                return error;
+            }
+            if !found.contains(phid) {
+                return PageError::NotFound;
+            }
+        }
         Ok(None) => return unexplained,
         Err(error) => return error.into(),
     }

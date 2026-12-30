@@ -37,6 +37,7 @@
 //! validation errors in the modern style, and what the editor leaves to
 //! PHP.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use askama::Template;
@@ -91,32 +92,44 @@ fn field<'a>(request: &'a LoginRequest, key: &str) -> Result<&'a str, PageError>
 
 /// `getArr()`, else `getStrList()`, of a tokenizer, in the request's
 /// order.
-fn token_list(request: &LoginRequest, key: &str) -> Vec<String> {
-    let array = php_array(request, key);
-    if array.is_empty() {
-        request
-            .str(key)
-            .map(|text| {
-                text.split(|character: char| character == ',' || character.is_ascii_whitespace())
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        array
+fn token_list(request: &LoginRequest, key: &str) -> Result<Vec<String>, PageError> {
+    let array = php_array(request, key)?;
+    if !array.is_empty() {
+        return Ok(array);
     }
+    let tokens: Vec<String> = request
+        .str(key)
+        .map(|text| {
+            text.split(|character: char| character == ',' || character.is_ascii_whitespace())
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if tokens.len() > MAX_TOKENS {
+        return Err(PageError::Fallback("more tokens than PHP reads"));
+    }
+    Ok(tokens)
 }
 
-/// The values of `key[...]` as PHP's request parsing makes the array:
-/// `key[]` takes the next integer key, a key given twice keeps its place
-/// and its last value.
-fn php_array(request: &LoginRequest, key: &str) -> Vec<String> {
-    let mut entries: Vec<(String, String)> = Vec::new();
+/// `max_input_vars`: PHP reads at most 1,000 fields of a post, so more
+/// tokens than that are PHP's (and Rust's work stays bounded).
+const MAX_TOKENS: usize = 1000;
+
+/// The values of the field `key[...]` as PHP builds its array: `[]`
+/// appends at the next integer key, an explicit key given again keeps its
+/// place with the last value.
+fn php_array(request: &LoginRequest, key: &str) -> Result<Vec<String>, PageError> {
+    let posted = request.array(key);
+    if posted.len() > MAX_TOKENS {
+        return Err(PageError::Fallback("more tokens than PHP reads"));
+    }
+    let mut entries: Vec<String> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
     // `nNextFreeElement`: the largest integer key plus one (PHP 8.3 on,
     // negative keys too), 0 before any.
     let mut next: Option<i64> = None;
-    for (inner, value) in request.array(key) {
+    for (inner, value) in posted {
         let inner = if inner.is_empty() {
             let index = next.unwrap_or(0);
             next = Some(index.saturating_add(1));
@@ -130,12 +143,14 @@ fn php_array(request: &LoginRequest, key: &str) -> Vec<String> {
             }
             inner
         };
-        match entries.iter_mut().find(|(existing, _)| *existing == inner) {
-            Some(entry) => entry.1 = value,
-            None => entries.push((inner, value)),
+        if let Some(&place) = places.get(&inner) {
+            entries[place] = value;
+        } else {
+            places.insert(inner, entries.len());
+            entries.push(value);
         }
     }
-    entries.into_iter().map(|(_, value)| value).collect()
+    Ok(entries)
 }
 
 /// The file's subscribers, as the form starts with them.
@@ -168,24 +183,26 @@ fn changes(
     // The tokens the form started with (`getInitialValueFromSubmit()`:
     // `getArr()` alone): the subscribers as they are (an edit made
     // meanwhile, which PHP merges, is PHP's).
-    let initial = php_array(request, "subscriberPHIDs.initial");
-    let mut initial_set = initial.clone();
-    initial_set.sort();
-    initial_set.dedup();
-    if initial_set != current {
+    let initial = php_array(request, "subscriberPHIDs.initial")?;
+    let mut initial_sorted = initial.clone();
+    initial_sorted.sort();
+    initial_sorted.dedup();
+    if initial_sorted != current {
         return Err(PageError::Fallback("subscriber changes"));
     }
     // `getValueForTransaction()`: `array_diff()` both ways, the posted
     // order kept.
-    let posted = token_list(request, "subscriberPHIDs");
+    let posted = token_list(request, "subscriberPHIDs")?;
+    let (posted_set, initial_set): (HashSet<&String>, HashSet<&String>) =
+        (posted.iter().collect(), initial.iter().collect());
     let add: Vec<String> = posted
         .iter()
-        .filter(|phid| !initial.contains(*phid))
+        .filter(|phid| !initial_set.contains(phid))
         .cloned()
         .collect();
     let remove: Vec<String> = initial
         .iter()
-        .filter(|phid| !posted.contains(*phid))
+        .filter(|phid| !posted_set.contains(phid))
         .cloned()
         .collect();
     let mut changes = Vec::new();

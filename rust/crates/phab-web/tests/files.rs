@@ -991,6 +991,45 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
     .await;
     assert_eq!(header_value(&response, FALLBACK_HEADER), None);
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let dialog = String::from_utf8(bytes(response).await).unwrap();
+    assert!(dialog.contains("Unknown Object (VOID)"), "{dialog}");
+    // Its policy (`getMostOpenPolicy()`): `styles.rs`.
+    // A file which exists and which Alice can't see (Root's F6),
+    // referenced by a revision she sees: it may be visible through other
+    // objects, PHP's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-DREV-3', 'PHID-FILE-96', NULL, 'reference', 4, 4); \
+             INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy, isPartial, isDeleted, ttl, isExplicitUpload) \
+             VALUES (96, 'PHID-FILE-96', 'secret.txt', 'text/plain', 24, 'blob', 'raw', '1', 600, \
+               600, 'PHID-USER-root', 'key96xxxxxxxxxxxxxxx', '{}', 'k', 'no-one', 0, 0, NULL, 1); \
+             INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (3, 'Open', 'PHID-DREV-3', 'needs-review', '', '', 'PHID-USER-root', 1, 1, \
+               '{}', 'k', 'users', 'users', NULL, '{}', 'PHID-DIFF-3')",
+        )
+        .await;
+    assert_eq!(
+        fallback(
+            test_db,
+            "/file/ui/detach/PHID-DREV-3/PHID-FILE-96/",
+            &[("cookie", ALICE)]
+        )
+        .await,
+        "files visible through their objects"
+    );
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_file`.file_attachment WHERE filePHID = 'PHID-FILE-96'; \
+             DELETE FROM `{ns}_file`.file WHERE id = 96; \
+             DELETE FROM `{ns}_differential`.differential_revision WHERE id = 3",
+        )
+        .await;
     // An object the viewer can't see: its policy exception, as
     // `executeOne()` raises it; one which doesn't exist: 404.
     for path in [
@@ -1009,6 +1048,43 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Spaces: a project in one Alice can't see isn't loaded at all
+    // (`buildSpacesWhereClause()`): 404, not the policy exception.
+    // Revisions have no space in this fork: the hidden revision's
+    // exception stays (the spaces query once failed on them).
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, dateCreated, dateModified, description, \
+               isArchived) VALUES \
+             (1, 'PHID-SPCE-default', 'Default', 'users', 'users', 1, 1, 1, '', 0), \
+             (2, 'PHID-SPCE-secret', 'Secret', 'no-one', 'no-one', NULL, 1, 1, '', 0); \
+             INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug, spacePHID) VALUES \
+             (91, 'Spaced', 'PHID-PROJ-spaced', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'c', 0, 'k091', '{}', 'default', 'spaced', \
+               'PHID-SPCE-secret')",
+        )
+        .await;
+    for (path, status) in [
+        (
+            "/file/ui/curtain/list/PHID-PROJ-spaced/",
+            StatusCode::NOT_FOUND,
+        ),
+        ("/file/ui/curtain/list/PHID-DREV-1/", StatusCode::FORBIDDEN),
+    ] {
+        let response = get(test_db, path, &[("cookie", ALICE)]).await;
+        assert_eq!(header_value(&response, FALLBACK_HEADER), None, "{path}");
+        assert_eq!(response.status(), status, "{path}");
+    }
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_spaces`.spaces_namespace; \
+             DELETE FROM `{ns}_project`.project WHERE id = 91",
+        )
+        .await;
     // A build log of a target the viewer can't see is dropped, not
     // rejected: 404 too, the log existing or not.
     let response = get(
@@ -1299,6 +1375,22 @@ async fn edits(test_db: &TestDatabase) {
         let response = post(subscribers(phids, initial)).await;
         assert_eq!(header_value(&response, FALLBACK_HEADER), Some(reason));
     }
+    // More tokens than PHP's `max_input_vars` reads: PHP's, at once (40,000:
+    // the test router keeps axum's 2 MiB body limit, the server 32 MiB).
+    let started = std::time::Instant::now();
+    let many: Vec<String> = (0..40_000).map(|_| "PHID-USER-root".to_owned()).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let response = post(subscribers(&[], &many[..])).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("more tokens than PHP reads")
+    );
+    let response = post(subscribers(&many[..], &[])).await;
+    assert_eq!(
+        header_value(&response, FALLBACK_HEADER),
+        Some("more tokens than PHP reads")
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
     let subscriber_rows = || {
         rows_of(
             test_db,
