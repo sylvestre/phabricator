@@ -180,18 +180,25 @@ async fn index(test_db: &TestDatabase, phid: &str, title: &str, modified: i64) {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
+    send_in(test_db, request, true).await
+}
+
+/// Sends `request` in the modern style, or else in the Phabricator style
+/// (PHP's markup and error pages).
+async fn send_in(test_db: &TestDatabase, request: Request<Body>, modern: bool) -> Response {
     let config = config();
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    phab_web::router::<State>()
-        .layer(axum::middleware::map_request(modern_style))
-        .with_state(state)
-        .oneshot(request)
-        .await
-        .unwrap()
+    let router = phab_web::router::<State>();
+    let router = if modern {
+        router.layer(axum::middleware::map_request(modern_style))
+    } else {
+        router
+    };
+    router.with_state(state).oneshot(request).await.unwrap()
 }
 
 async fn body(response: Response) -> String {
@@ -582,9 +589,120 @@ async fn the_source_lists_revisions_like_php() {
     // A query PHP's compiler rejects is PHP's.
     let response = post(&test_db, source, &[("query", "\"crash")]).await;
     assert_eq!(fallback_reason(&response), "a query PHP's compiler rejects");
+    // The modern style leaves revisions which don't load to PHP.
     let hidden = "/search/source/revision.has-parent/PHID-DREV-4/";
     let response = post(&test_db, hidden, &[]).await;
     assert_eq!(fallback_reason(&response), "relationships which don't load");
+}
+
+/// The selector's post in the Phabricator style, as the dialog's
+/// `JX.Request` sends it: `__ajax__`, the metadata block, the CSRF token.
+async fn source_post(test_db: &TestDatabase, path: &str, extra: &[(&str, &str)]) -> Response {
+    let token = csrf_token(test_db).await;
+    let mut fields = vec![
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("query", "D2"),
+        ("filter", "all"),
+        ("__csrf__", token.as_str()),
+    ];
+    fields.extend_from_slice(extra);
+    let request = Request::post(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(&fields)
+                .finish(),
+        ))
+        .unwrap();
+    send_in(test_db, request, false).await
+}
+
+/// The Ajax error of an answer without payload, as JSON.
+fn ajax_error(text: &str) -> serde_json::Value {
+    let answer: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").expect("the shield")).unwrap();
+    assert!(answer["payload"].is_null(), "{answer}");
+    answer["error"].clone()
+}
+
+#[tokio::test]
+async fn the_source_of_revisions_which_dont_load_answers_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // D5, which Bob sees but only Alice edits.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Locked', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    // A revision Bob can't see: `executeOne()`'s policy exception, which
+    // `PhabricatorAjaxRequestExceptionHandler` answers with its message.
+    let response = source_post(&test_db, "/search/source/revision.has-parent/PHID-DREV-4/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = ajax_error(&body(response).await);
+    assert_eq!(
+        error,
+        json!({
+            "code": "PhabricatorPolicyException",
+            "info": "[You Shall Not Pass: Restricted Differential Revision] (Can View) You do not \
+                     have permission to view this object. // Only alice (Alice) can take this \
+                     action. The owner of a revision can always view and edit it. If a revision \
+                     belongs to a repository, other users must be able to view the repository in \
+                     order to view the revision.",
+        })
+    );
+    // One he sees but can't edit: the `CAN_EDIT` exception.
+    let response = source_post(&test_db, "/search/source/revision.has-child/PHID-DREV-5/", &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = ajax_error(&body(response).await);
+    assert_eq!(error["code"], "PhabricatorPolicyException");
+    let info = error["info"].as_str().unwrap();
+    assert!(
+        info.starts_with("[You Shall Not Pass: D5] (Can Edit) You do not have permission to edit \
+                          this object. // "),
+        "{info}"
+    );
+    // A revision which doesn't exist, and a relationship which doesn't:
+    // PHP's 404 page, in the request's metadata block.
+    for path in [
+        "/search/source/revision.has-parent/PHID-DREV-404/",
+        "/search/source/revision.has-nothing/PHID-DREV-1/",
+    ] {
+        let response = source_post(&test_db, path, &[]).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        let page = body(response).await;
+        assert!(page.contains("<title>404 Not Found</title>"), "{page}");
+    }
+    // A workflow request gets the exception's dialog.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[("__wflow__", "true")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body(response).await;
+    assert!(text.contains("You Shall Not Pass: Restricted Differential Revision"), "{text}");
+    assert!(text.contains(r#""dialog":"#), "{text}");
+    // A Quicksand request stays PHP's.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[("__quicksand__", "true")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "Quicksand requests");
+    // A commit PHP's query hides stays PHP's.
+    let response = source_post(&test_db, "/search/source/commit.has-revision/PHID-CMIT-x/", &[]).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator

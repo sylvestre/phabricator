@@ -1318,6 +1318,7 @@ async fn ferret_page<S: WebState>(
 pub(crate) async fn source<S: WebState>(
     State(state): State<Arc<S>>,
     viewer: WebUser,
+    style: Style,
     Path((key, phid)): Path<(String, String)>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
@@ -1334,7 +1335,19 @@ pub(crate) async fn source<S: WebState>(
             return Err(PageError::Fallback(COMMIT_RELATIONSHIPS));
         }
         Ok(_) => {}
-        // PHP's 404 and policy pages, which Rust doesn't answer as JSON.
+        // A revision which doesn't exist (`Aphront404Response`) or which
+        // the viewer can't see or edit (`executeOne()`'s policy
+        // exception), in the Phabricator style: the error pages draw PHP's
+        // answer for the request's kind, `PhabricatorAjaxRequestExceptionHandler`'s
+        // Ajax error for the selector's posts (`wip/differential-tail-8`).
+        // Commits, and the modern style (whose error pages aren't PHP's
+        // answers to Ajax requests), stay PHP's.
+        Err(error @ (PageError::NotFound | PageError::Rejected(_)))
+            if style == Style::Phabricator
+                && Phid::new(phid.as_str()).phid_type() == PhidType::REVISION =>
+        {
+            return Err(error);
+        }
         Err(
             PageError::NotFound
             | PageError::PolicyDenied
