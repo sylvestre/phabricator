@@ -1044,14 +1044,29 @@ async fn post_as_root_from(
     path: &str,
     pairs: &[(&str, &str)],
 ) -> Response {
+    let token = csrf_of(test_db, page).await;
+    post_as_root_with(test_db, &token, path, pairs).await
+}
+
+/// Root's CSRF token, from the form of `page`.
+async fn csrf_of(test_db: &TestDatabase, page: &str) -> String {
     let dialog = page_as(test_db, page, ROOT).await;
-    let token = dialog
+    dialog
         .split("name=\"__csrf__\" value=\"")
         .nth(1)
         .and_then(|rest| rest.split('"').next())
         .expect("a CSRF token")
-        .to_owned();
-    let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
+        .to_owned()
+}
+
+/// A form post as root with the CSRF token `token` (any value).
+async fn post_as_root_with(
+    test_db: &TestDatabase,
+    token: &str,
+    path: &str,
+    pairs: &[(&str, &str)],
+) -> Response {
+    let mut all = vec![("__form__", "1"), ("__csrf__", token)];
     all.extend_from_slice(pairs);
     let body = form_urlencoded::Serializer::new(String::new())
         .extend_pairs(&all)
@@ -1091,8 +1106,27 @@ async fn plan_follows(test_db: &TestDatabase) {
     let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_harbormaster`.edge \
                  WHERE src = 'PHID-HMCP-1' AND type IN (21, 23, 68) ORDER BY line";
     let web = r#"{"source":"web","params":[]}"#;
-    let response = post_as_root_from(test_db, page, "/subscriptions/add/PHID-HMCP-1/", &[]).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
+    // Without a valid CSRF token: nothing written.
+    let response = post_as_root_with(test_db, "B@x", "/subscriptions/add/PHID-HMCP-1/", &[]).await;
+    assert_ne!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(test_db, follows).await, Vec::<String>::new());
+    let response = post_as_root_with(test_db, "B@x", "/subscriptions/mute/PHID-HMCP-1/", &[]).await;
+    assert_ne!(response.status(), StatusCode::FOUND);
+    assert_eq!(lines(test_db, follows).await, Vec::<String>::new());
+    // Two subscriptions at once: the editor reads the subscribers under
+    // the plan's row lock, so one transaction.
+    let token = csrf_of(test_db, page).await;
+    let path = "/subscriptions/add/PHID-HMCP-1/";
+    let lock = "SELECT id FROM `{ns}_harbormaster`.harbormaster_buildplan WHERE id = 1 FOR UPDATE";
+    let (first, second) = while_locked(test_db, lock, async {
+        tokio::join!(
+            post_as_root_with(test_db, &token, path, &[]),
+            post_as_root_with(test_db, &token, path, &[])
+        )
+    })
+    .await;
+    assert_eq!(first.status(), StatusCode::FOUND);
+    assert_eq!(second.status(), StatusCode::FOUND);
     assert_eq!(
         lines(test_db, follows).await,
         [format!(r#"core:subscribers [] ["PHID-USER-root"] {web}"#)]
@@ -1154,6 +1188,67 @@ async fn plan_follows(test_db: &TestDatabase) {
         status(test_db, "/policy/edit/object/PHID-HMCP-99/", ROOT).await,
         StatusCode::NOT_FOUND
     );
+    // A viewer who can't use Harbormaster: PHP's, before anything is
+    // written.
+    let written = lines(test_db, follows).await;
+    let token = csrf_of(test_db, page).await;
+    for (method, path) in [
+        ("POST", "/subscriptions/add/PHID-HMCP-1/"),
+        ("POST", "/subscriptions/mute/PHID-HMCP-1/"),
+        ("GET", "/subscriptions/mute/PHID-HMCP-1/"),
+    ] {
+        assert_eq!(
+            without_harbormaster(test_db, method, path, &token).await,
+            "subscriptions to objects of applications the viewer can't use",
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        without_harbormaster(test_db, "GET", "/policy/edit/object/PHID-HMCP-1/", &token).await,
+        "policies of objects of applications the viewer can't use"
+    );
+    assert_eq!(lines(test_db, follows).await, written);
+}
+
+/// The fallback reason of a request as root when no one may use
+/// Harbormaster; a form post with `token` for `POST`.
+async fn without_harbormaster(
+    test_db: &TestDatabase,
+    method: &str,
+    path: &str,
+    token: &str,
+) -> String {
+    let mut config = Config::default();
+    if let serde_json::Value::Object(map) = serde_json::json!({
+        "phabricator.application-settings": {
+            "PHID-APPS-PhabricatorHarbormasterApplication": {"policy": {"view": "no-one"}}
+        }
+    }) {
+        config.push_layer("test", map);
+    }
+    let state = Arc::new(State {
+        database: test_db.database().clone(),
+        remarkup: phab_web::remarkup::new_engine(&config),
+        config,
+    });
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::COOKIE, ROOT)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("__form__=1&__csrf__={token}")))
+        .unwrap();
+    let response = phab_web::router::<State>()
+        .layer(axum::middleware::map_request(modern_style))
+        .with_state(state)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{path}");
+    response.headers()[FALLBACK_HEADER]
+        .to_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn commands(test_db: &TestDatabase) {
@@ -1245,6 +1340,54 @@ async fn commands(test_db: &TestDatabase) {
 }
 
 /// One text column of the rows a query returns, as lines.
+/// Runs `work` while a transaction holds the row lock of `lock` (a
+/// `SELECT ... FOR UPDATE`), released once two of the test's statements
+/// wait for a lock or `work` is done, so that concurrent posts read what
+/// they read before locking at the same time.
+async fn while_locked<F: std::future::Future>(
+    test_db: &TestDatabase,
+    lock: &str,
+    work: F,
+) -> F::Output {
+    let database = test_db.database();
+    let namespace = database.namespace().to_owned();
+    let mut holder = database.pool().begin().await.unwrap();
+    phab_db::sqlx::query(&lock.replace("{ns}", &namespace))
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let work = async {
+        let output = work.await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        output
+    };
+    let release = async {
+        let waiting = format!(
+            "SELECT COUNT(*) AS waiting FROM information_schema.INNODB_TRX \
+             WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE '%{namespace}%'"
+        );
+        for _ in 0..1500 {
+            if done.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            let row = phab_db::sqlx::query(&waiting)
+                .fetch_one(&mut *holder)
+                .await
+                .unwrap();
+            if phab_db::rows::int(&row, "waiting").unwrap() >= 2 {
+                break;
+            }
+            phab_db::sqlx::query("DO SLEEP(0.02)")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+        }
+        holder.commit().await.unwrap();
+    };
+    tokio::join!(work, release).0
+}
+
 async fn lines(test_db: &TestDatabase, sql: &str) -> Vec<String> {
     phab_db::sqlx::query(&sql.replace("{ns}", test_db.database().namespace()))
         .fetch_all(test_db.database().pool())

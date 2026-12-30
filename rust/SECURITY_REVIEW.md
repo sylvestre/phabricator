@@ -2337,3 +2337,8 @@ Fichiers : `rust/crates/phab-web/src/object_subscriptions.rs` (abonnements et so
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ.
 
 Pas de question ouverte.
+
+Corrections de la revue indépendante (e7e97a9d83 ; ni haute ni moyenne) :
+- **L1, course d'intégrité** : deux abonnements (ou sourdines) simultanés d'un plan de build lisaient les arêtes avant le verrou de ligne et écrivaient deux transactions. Les arêtes sont désormais lues après le `SELECT ... FOR UPDATE`, sur la même connexion (comme `beginReadLocking()` de PHP). L'éditeur des commits verrouille la ligne du commit et laisse à PHP, avant toute écriture, un commit dont le statut, les abonnés, les désabonnés ou les sourdines ont changé depuis la planification. Tests sous verrou tenu (deux requêtes concurrentes, une seule transaction), en échec sans la correction.
+- **L2** : l'échappement `%` et `_` du préfixe de nom des règles Herald est testé (le test précédent ne pouvait pas échouer).
+- **Notes** : tests ajoutés pour un commit invisible, un utilisateur sans accès à Diffusion, Harbormaster ou Herald, et des envois sans jeton CSRF valide : rien n'est écrit.

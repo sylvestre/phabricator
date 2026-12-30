@@ -113,7 +113,54 @@ pub async fn load_edges(
         return Ok(Vec::new());
     }
 
-    let mut by_database: Vec<&str> = Vec::new();
+    let by_database = edge_databases(sources)?;
+
+    let mut edges = Vec::new();
+    for name in by_database {
+        let sql = edge_sql(database, name, sources, edge_types, destinations);
+        let mut query = crate::bind_all(sqlx::query(&sql), sources.iter().map(Phid::as_str));
+        query = crate::bind_all(query, edge_types.iter().map(i64::to_string));
+        if let Some(destinations) = destinations {
+            query = crate::bind_all(query, destinations.iter().map(Phid::as_str));
+        }
+        for row in query.fetch_all(database.pool()).await? {
+            edges.push(edge_of(&row)?);
+        }
+    }
+    Ok(edges)
+}
+
+/// [`load_edges`] on `connection`: in an editor's transaction, after the
+/// object's row lock, the edges as they are under the lock (PHP's editors
+/// read the old values after `beginReadLocking()` and the reload).
+pub async fn load_edges_in(
+    connection: &mut sqlx::MySqlConnection,
+    database: &Database,
+    sources: &[Phid],
+    edge_types: &[i64],
+    destinations: Option<&[Phid]>,
+) -> Result<Vec<Edge>, DbError> {
+    if sources.is_empty() || edge_types.is_empty() || destinations.is_some_and(<[Phid]>::is_empty) {
+        return Ok(Vec::new());
+    }
+    let mut edges = Vec::new();
+    for name in edge_databases(sources)? {
+        let sql = edge_sql(database, name, sources, edge_types, destinations);
+        let mut query = crate::bind_all(sqlx::query(&sql), sources.iter().map(Phid::as_str));
+        query = crate::bind_all(query, edge_types.iter().map(i64::to_string));
+        if let Some(destinations) = destinations {
+            query = crate::bind_all(query, destinations.iter().map(Phid::as_str));
+        }
+        for row in query.fetch_all(&mut *connection).await? {
+            edges.push(edge_of(&row)?);
+        }
+    }
+    Ok(edges)
+}
+
+/// The edge databases of `sources`, in their order.
+fn edge_databases(sources: &[Phid]) -> Result<Vec<&'static str>, DbError> {
+    let mut by_database: Vec<&'static str> = Vec::new();
     for source in sources {
         let name = edge_database(source.phid_type())
             .ok_or_else(|| DbError::UnknownEdgeSource(source.phid_type().to_string()))?;
@@ -121,44 +168,44 @@ pub async fn load_edges(
             by_database.push(name);
         }
     }
+    Ok(by_database)
+}
 
-    let mut edges = Vec::new();
-    for name in by_database {
-        // PHP's query as `PhabricatorEdgeQuery` writes it: it selects every
-        // column, so MySQL can't read the edges from the `src` key alone and
-        // the order of edges created in the same second with the same `seq`
-        // is the order of PHP's plan (a scan and a filesort where the
-        // covering key would give them by `dst`), and the types are
-        // strings (`%Ls`).
-        let mut sql = format!(
-            "SELECT edge.* FROM {} edge WHERE edge.src IN ({}) AND edge.type IN ({})",
-            database.table(name, "edge"),
-            crate::placeholders(sources.len()),
-            crate::placeholders(edge_types.len()),
+/// PHP's query as `PhabricatorEdgeQuery` writes it: it selects every
+/// column, so MySQL can't read the edges from the `src` key alone and the
+/// order of edges created in the same second with the same `seq` is the
+/// order of PHP's plan (a scan and a filesort where the covering key
+/// would give them by `dst`), and the types are strings (`%Ls`).
+fn edge_sql(
+    database: &Database,
+    name: &str,
+    sources: &[Phid],
+    edge_types: &[i64],
+    destinations: Option<&[Phid]>,
+) -> String {
+    let mut sql = format!(
+        "SELECT edge.* FROM {} edge WHERE edge.src IN ({}) AND edge.type IN ({})",
+        database.table(name, "edge"),
+        crate::placeholders(sources.len()),
+        crate::placeholders(edge_types.len()),
+    );
+    if let Some(destinations) = destinations {
+        let _ = write!(
+            sql,
+            " AND edge.dst IN ({})",
+            crate::placeholders(destinations.len())
         );
-        if let Some(destinations) = destinations {
-            let _ = write!(
-                sql,
-                " AND edge.dst IN ({})",
-                crate::placeholders(destinations.len())
-            );
-        }
-        sql.push_str(" ORDER BY edge.dateCreated DESC, edge.seq DESC");
-
-        let mut query = crate::bind_all(sqlx::query(&sql), sources.iter().map(Phid::as_str));
-        query = crate::bind_all(query, edge_types.iter().map(i64::to_string));
-        if let Some(destinations) = destinations {
-            query = crate::bind_all(query, destinations.iter().map(Phid::as_str));
-        }
-        for row in query.fetch_all(database.pool()).await? {
-            edges.push(Edge {
-                src: Phid::new(rows::text(&row, "src")?),
-                edge_type: rows::int(&row, "type")?,
-                dst: Phid::new(rows::text(&row, "dst")?),
-            });
-        }
     }
-    Ok(edges)
+    sql.push_str(" ORDER BY edge.dateCreated DESC, edge.seq DESC");
+    sql
+}
+
+fn edge_of(row: &sqlx::mysql::MySqlRow) -> Result<Edge, DbError> {
+    Ok(Edge {
+        src: Phid::new(rows::text(row, "src")?),
+        edge_type: rows::int(row, "type")?,
+        dst: Phid::new(rows::text(row, "dst")?),
+    })
 }
 
 /// Destination PHIDs of the edges selected like [`load_edges`].

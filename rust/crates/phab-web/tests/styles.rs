@@ -12853,7 +12853,7 @@ async fn conduit_log_saved_queries(test_db: &TestDatabase) {
                 "Query: Advanced Search</title>",
                 r#"<form class="" action="/conduit/log/query/advanced/" method="POST">"#,
                 r#"<input name="callerPHIDs" class="jx-tokenizer-input""#,
-                r#"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs"#,
+                r"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs",
             ],
         )
         .await;
@@ -12880,7 +12880,7 @@ async fn conduit_log_saved_queries(test_db: &TestDatabase) {
         &[
             "Saved Queries</title>",
             r#"href="/conduit/log/query/viewer/""#,
-            r#"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs"#,
+            r"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs",
         ],
     )
     .await;

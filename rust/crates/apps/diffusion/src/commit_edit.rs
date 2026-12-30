@@ -1554,6 +1554,48 @@ async fn write_audits(
     Ok(())
 }
 
+/// PHP's editor reads the old values in its transaction, after the
+/// commit's row lock (`openTransaction()`, `beginReadLocking()`, the
+/// reload). The edit was planned from values read before: under the lock,
+/// a commit whose status, subscribers, unsubscribers or mutes changed in
+/// between (another edit at the same time) is left to PHP, before
+/// anything is written; two mutes at once write one transaction.
+async fn lock_commit(
+    connection: &mut MySqlConnection,
+    database: &Database,
+    target: &Target,
+) -> Result<(), MethodError> {
+    let changed = || unsupported("commits which changed during the edit");
+    let row = phab_db::sqlx::query(&format!(
+        "SELECT auditStatus FROM {} WHERE id = ? FOR UPDATE",
+        database.table("repository", "repository_commit")
+    ))
+    .bind(target.commit.id)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or_else(changed)?;
+    if phab_db::rows::text(&row, "auditStatus")? != target.commit.audit_status {
+        return Err(changed());
+    }
+    let sources = [Phid::new(target.commit.phid.as_str())];
+    for (edge_type, before) in [
+        (edges::OBJECT_HAS_SUBSCRIBER, &target.subscribers),
+        (edges::OBJECT_HAS_UNSUBSCRIBER, &target.unsubscribers),
+        (edges::MUTED_BY, &target.muted),
+    ] {
+        let now: Vec<String> =
+            edges::load_edges_in(connection, database, &sources, &[edge_type], None)
+                .await?
+                .into_iter()
+                .map(|edge| edge.dst.as_str().to_owned())
+                .collect();
+        if now != *before {
+            return Err(changed());
+        }
+    }
+    Ok(())
+}
+
 /// `save()` of the commit, whose status is the only column which changes.
 async fn save_status(
     connection: &mut MySqlConnection,
@@ -1683,6 +1725,7 @@ async fn write(request: &ApiRequest<'_>, target: &Target, plan: &Plan) -> Result
     let header = saved_header(database, commit).await?;
     let mut transaction = database.pool().begin().await?;
     let connection = &mut *transaction;
+    lock_commit(connection, database, target).await?;
 
     // The commit's own save() after the internal effects.
     if plan.internal_status != target.commit.audit_status {

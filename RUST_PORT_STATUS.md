@@ -10196,7 +10196,12 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, sixth p
 - **Shared code** (minimal; nothing in Differential's crates): `apps/diffusion/src/commit_edit.rs` (the web-only
   mute), `apps/herald/src/web.rs` (`RuleFilter::name_prefix`), `apps/policy/src/create.rs` (three types),
   `phab-web/src/datasource.rs` (two classes; the people functions' composite factored).
-- **Seeds**: none.
+- **Review** (independent, of e7e97a9d83): no high or medium; L1 (two concurrent plan subscriptions or commit mutes
+  wrote two transactions: edges now read under the row lock, commits changed during the edit go to PHP) and L2 (an
+  escaping test which couldn't fail) fixed with tests which failed before; the notes (hidden commits, applications
+  the viewer can't use, posts without a valid CSRF token) added as tests. `phab-db/src/edges.rs` gains
+  `load_edges_in` (shared, the query factored, `load_edges` unchanged).
+- **Seeds**: none; realdata is compared after `seed-herald-tail.py` (its transcripts 9001 to 9006).
 - New: `parity/web-writes/search-tail-6-alice.json` (23), `parity/web-writes-public/search-tail-6-anonymous.json` (5),
   `parity/ajax/search-tail-6-dialogs.json` (11), `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare lists
   `search-tail-6` and `search-tail-6-anonymous`, nginx routes and checks.

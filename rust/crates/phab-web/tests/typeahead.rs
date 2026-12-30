@@ -121,8 +121,22 @@ async fn post(test_db: &TestDatabase, class: &str, body: &str) -> Response {
 }
 
 async fn post_to(test_db: &TestDatabase, path: &str, body: &str) -> Response {
+    post_configured(test_db, path, body, json!({})).await
+}
+
+/// [`post_to()`] with the configuration values of `values` too.
+async fn post_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    body: &str,
+    values: serde_json::Value,
+) -> Response {
     let mut config = Config::default();
-    if let serde_json::Value::Object(map) = json!({"phabricator.base-uri": "http://phab.test/"}) {
+    if let serde_json::Value::Object(mut map) = json!({"phabricator.base-uri": "http://phab.test/"})
+    {
+        if let serde_json::Value::Object(values) = values {
+            map.extend(values);
+        }
         config.push_layer("test", map);
     }
     let state = Arc::new(State {
@@ -1229,7 +1243,9 @@ async fn user_log_type_and_build_initiator_typeaheads() {
              (3, 'Tracked', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', \
                'personal', 'PHID-HRUL-3', 0), \
              (4, 'T%', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', 'global', \
-               'PHID-HRUL-4', 0)",
+               'PHID-HRUL-4', 0), \
+             (5, 'T_x', 'PHID-USER-bob', 'differential.diff', 1, 1, 1, 'every', 'global', \
+               'PHID-HRUL-5', 0)",
         )
         .await;
     let rules = payload(
@@ -1251,6 +1267,32 @@ async fn user_log_type_and_build_initiator_typeaheads() {
     );
     assert!(rules.contains(r#""Archived""#), "{rules}");
     assert!(rules.contains(r#""fa-bullhorn""#), "{rules}");
+    // The name prefix is escaped (`like_escape()`): `%` and `_` match
+    // themselves only, not every rule whose name starts with "T".
+    for (body, expected) in [
+        ("q=t%25&raw=T%25&__ajax__=1", "PHID-HRUL-4"),
+        ("q=t_&raw=T_&__ajax__=1", "PHID-HRUL-5"),
+    ] {
+        let rules = payload(&test_db, "HarbormasterBuildInitiatorDatasource", body).await;
+        assert_eq!(phids(&rules), [expected], "{body}: {rules}");
+    }
+    // A viewer who can't use Herald: no rule names.
+    let response = post_configured(
+        &test_db,
+        "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+        "q=tr&raw=tr&__ajax__=1",
+        json!({"phabricator.application-settings": {
+            "PHID-APPS-PhabricatorHeraldApplication": {"policy": {"view": "no-one"}}
+        }}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(!text.contains("PHID-HRUL-"), "{text}");
+    assert!(text.contains("\"payload\":[]"), "{text}");
     assert_eq!(
         phids(
             &payload(

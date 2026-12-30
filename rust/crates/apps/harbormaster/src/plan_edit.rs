@@ -741,14 +741,17 @@ async fn save_plan(
     Ok(())
 }
 
-/// The destinations of the plan's edges of a type, newest first.
+/// The destinations of the plan's edges of a type, newest first, read on
+/// the editor's connection after the plan's row lock.
 async fn destinations(
+    connection: &mut phab_db::sqlx::MySqlConnection,
     database: &phab_db::Database,
     phid: &str,
     edge_type: i64,
 ) -> Result<Vec<String>, MethodError> {
+    let sources = [phab_core::Phid::new(phid)];
     Ok(
-        phab_db::edges::load_edges(database, &[phab_core::Phid::new(phid)], &[edge_type], None)
+        phab_db::edges::load_edges_in(connection, database, &sources, &[edge_type], None)
             .await?
             .into_iter()
             .map(|edge| edge.dst.as_str().to_owned())
@@ -820,7 +823,9 @@ fn plan_follow(
 /// enough: subscribing or muting oneself needs no other
 /// (`getLegacyRequiredCapabilities()`). Plans the actor can't see and
 /// mutes without effect are [`MethodError::Unsupported`], before anything
-/// is written.
+/// is written. As PHP's editor (`openTransaction()`,
+/// `beginReadLocking()`, the reload), the subscribers and mutes are read
+/// under the plan's row lock: two posts at once write one transaction.
 pub async fn follow_plan(
     request: &ApiRequest<'_>,
     id: i64,
@@ -832,8 +837,18 @@ pub async fn follow_plan(
     let plan = load_visible_plan(request, Identifier::Id(id), missing).await?;
     let database = &request.context.database;
     let phid = plan.phid.as_str();
-    let subscribers = destinations(database, phid, phab_db::edges::OBJECT_HAS_SUBSCRIBER).await?;
-    let muted = destinations(database, phid, phab_db::edges::MUTED_BY).await?;
+    let now = request.now;
+    let mut transaction = database.pool().begin().await?;
+    // The lock first (`SELECT ... FOR UPDATE`), then the edges.
+    save_plan(&mut transaction, database, plan.id, &plan, now).await?;
+    let subscribers = destinations(
+        &mut transaction,
+        database,
+        phid,
+        phab_db::edges::OBJECT_HAS_SUBSCRIBER,
+    )
+    .await?;
+    let muted = destinations(&mut transaction, database, phid, phab_db::edges::MUTED_BY).await?;
     let planned = plan_follow(follow, &actor, (&subscribers, &muted))?;
     let (transactions, edges) = match planned {
         Some((planned, edges)) => (vec![planned], Some(edges)),
@@ -841,9 +856,6 @@ pub async fn follow_plan(
     };
     let mut publication = Publication::new(database, actor, phid.to_owned(), transactions).await?;
     publication.content_source = WEB_SOURCE;
-    let now = request.now;
-    let mut transaction = database.pool().begin().await?;
-    save_plan(&mut transaction, database, plan.id, &plan, now).await?;
     let table = database.table("harbormaster", "harbormaster_buildplantransaction");
     publication
         .write_transactions(&mut transaction, &table, now)
