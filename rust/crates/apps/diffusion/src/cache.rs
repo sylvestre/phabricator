@@ -24,9 +24,17 @@ fn namespace(request: &ApiRequest<'_>) -> Result<String, MethodError> {
     )
 }
 
+/// The most bytes a deflated entry may inflate to. PHP inflates whatever
+/// it stored, but a row (a `longblob`) deflated from a run of the same byte
+/// may inflate a thousand times its size: past this size Rust doesn't
+/// inflate it in memory and leaves the request to PHP. The caches read
+/// here (blame, repository graph buckets, inline contexts) stay far below.
+pub const MAX_INFLATED_BYTES: u64 = 64 * 1024 * 1024;
+
 /// `readCacheData()`: the data of each of `keys` (without the namespace)
 /// which has a live entry, in the order of `keys`. Entries which don't
-/// inflate are misses, as in PHP.
+/// inflate are misses, as in PHP; entries which inflate past
+/// [`MAX_INFLATED_BYTES`] are PHP's.
 pub async fn read(
     request: &ApiRequest<'_>,
     keys: &[String],
@@ -70,17 +78,31 @@ pub async fn read(
             .map_err(MethodError::internal)?;
         cached.push(match rows::text(row, "cacheFormat")?.as_str() {
             "raw" => Some(data),
-            "deflate" => {
-                let mut inflated = Vec::new();
-                flate2::read::DeflateDecoder::new(data.as_slice())
-                    .read_to_end(&mut inflated)
-                    .is_ok()
-                    .then_some(inflated)
-            }
+            "deflate" => inflate(&data, MAX_INFLATED_BYTES)?,
             _ => None,
         });
     }
     Ok(cached)
+}
+
+/// Inflates a `deflate` entry: `None` when it doesn't inflate (PHP's
+/// miss), PHP's when it would inflate past `cap` bytes; at most `cap + 1`
+/// bytes are inflated.
+fn inflate(data: &[u8], cap: u64) -> Result<Option<Vec<u8>>, MethodError> {
+    let mut inflated = Vec::new();
+    if flate2::read::DeflateDecoder::new(data)
+        .take(cap + 1)
+        .read_to_end(&mut inflated)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    if inflated.len() as u64 > cap {
+        return Err(MethodError::Unsupported(
+            "a cache entry which inflates past the size Rust reads in memory",
+        ));
+    }
+    Ok(Some(inflated))
 }
 
 /// `setKeys()` of `PhabricatorKeyValueDatabaseCache` with a time to live:
@@ -127,4 +149,44 @@ pub async fn write(
     }
     query.execute(database.pool()).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use super::*;
+
+    fn deflate(data: &[u8]) -> Vec<u8> {
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// A small entry inflates; one which inflates past the cap (a megabyte
+    /// of zeros deflated to about a kilobyte) is PHP's, without inflating
+    /// more than the cap; bytes which aren't deflated are a miss.
+    #[test]
+    fn inflation_is_capped() {
+        assert_eq!(
+            inflate(&deflate(b"blame"), 1024).unwrap(),
+            Some(b"blame".to_vec())
+        );
+        assert_eq!(
+            inflate(&deflate(&[b'x'; 1024]), 1024).unwrap(),
+            Some(vec![b'x'; 1024])
+        );
+        let bomb = deflate(&vec![0; 1 << 20]);
+        assert!(bomb.len() < 4096, "{}", bomb.len());
+        assert!(matches!(
+            inflate(&bomb, 1024),
+            Err(MethodError::Unsupported(_))
+        ));
+        assert!(matches!(
+            inflate(&bomb, MAX_INFLATED_BYTES),
+            Ok(Some(data)) if data.len() == 1 << 20
+        ));
+        assert_eq!(inflate(b"\xff\xfe not deflate", 1024).unwrap(), None);
+    }
 }
