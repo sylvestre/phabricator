@@ -1348,6 +1348,26 @@ async fn edits(test_db: &TestDatabase) {
         .unwrap()
         .clone();
     assert_eq!(removed["value"], json!(["PHID-USER-root"]));
+    // Root back, then swapped for Alice: the edge editor numbers the new
+    // edges, the subscribed first (`PhabricatorSubscriptionsEditor::save()`).
+    for (phids, initial) in [
+        (&["PHID-USER-root"][..], &[][..]),
+        (&["PHID-USER-alice"][..], &["PHID-USER-root"][..]),
+    ] {
+        let response = post(subscribers(phids, initial)).await;
+        assert_eq!(response.status(), StatusCode::FOUND);
+    }
+    assert_eq!(
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', type, dst, seq) FROM `{ns}_file`.edge \
+             WHERE src = 'PHID-FILE-1' ORDER BY type",
+        )
+        .await,
+        ["21|PHID-USER-alice|0", "23|PHID-USER-root|1"]
+    );
+    let response = post(subscribers(&[], &["PHID-USER-alice"])).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     // An empty name: PHP's form again with its error, which the
     // Phabricator style draws (`tests/styles.rs`) and the modern style
     // leaves to PHP; nothing written.
