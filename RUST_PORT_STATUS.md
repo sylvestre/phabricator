@@ -10049,3 +10049,29 @@ rust/FALLBACK_AUDIT.md ("Herald's tail 4") has the tables.
   search-tail-5 50 / 0 / 0; public copy realdata-anonymous 786 / 12 / 5, search-tail-5-anonymous
   39 / 0 / 0; after `seed-herald-tail-4.py` herald-tail-4 alice 52 / 1 / 0, admin 53 / 0 / 0,
   herald-tail-4-anonymous 52 / 1 / 0 (same / PHP's / DIFFERENT; every DIFFERENT is D9115's).
+
+## 2026-12-30 (People and settings, fifth pass: the search page, global defaults, dates, relevance)
+
+Branch `wip/people-tail-5`, from `rust-port` a529c83b4a (`fabrique-20261230.1`). rust/FALLBACK_AUDIT.md
+("People and settings, fifth pass") has the tables.
+
+- **Settings**: the `search` page of the edit engine (Phabricator style) with the Search Scope
+  setting (All Documents, Current Application, enabled global queries; the viewer's own are
+  refused as by PHP), its saves, workflow dialog and `/settings/adjust/`; administrators' global
+  defaults forms (template panels, stored values, cancel button; saves stay PHP's); the empty
+  advanced searches of the settings list and the activity logs.
+- **People**: `createdStart`/`createdEnd` as `YYYY-MM-DD` or epochs (relative dates stay PHP's);
+  posts to the advanced search without `__form__`; `user.search`'s `relevance` order on its
+  first page (cursors stay PHP's).
+- **Review items**: keyset paging of `build_plans()`, a 64 MiB cap on the inflation of
+  Diffusion's cache entries, Herald tests (hidden transcript transaction, unusable webhook
+  search, refused saves of other adapters' rules).
+- **What stays PHP's**: authentication panels (by rule), administrators' invites list, saves of
+  the global defaults, relevance cursors, relative dates.
+- **Census** (`fallback-sweep.py --people`, fab70, 9,152 requests): 46 → 17 (16 by rule, 1 invites).
+- New: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP),
+  `parity/web-writes/people-tail-5-alice.json` (17: 12 same, 5 left to PHP),
+  `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's
+  `people-tail-5` and `people-tail-5-anonymous` lists; tests `apps/people/tests/search.rs` and
+  additions to `styles.rs`, `system.rs`, `setting.rs`, `datasource.rs`, `cache.rs`.
+
