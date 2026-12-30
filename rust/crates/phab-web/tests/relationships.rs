@@ -684,29 +684,6 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         ),
         "{info}"
     );
-    // A custom edit policy, whose rules PHP renders with their handles'
-    // hovercards as it raises the exception: PHP's.
-    test_db
-        .execute(
-            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
-               dateModified) VALUES
-             ('PHID-PLCY-admins',
-               '[{"action":"allow","rule":"PhabricatorAdministratorsPolicyRule","value":null}]',
-               'deny', 1, 1);
-             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-admins'
-               WHERE id = 5"#,
-        )
-        .await;
-    let response = source_post(
-        &test_db,
-        "/search/source/revision.has-child/PHID-DREV-5/",
-        &[],
-    )
-    .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "policy exceptions of Ajax requests with a custom policy's rules"
-    );
     // A revision which doesn't exist, and a relationship which doesn't:
     // PHP's 404 page, in the request's metadata block, which the error
     // pages draw (`parity/web-writes/differential-tail-8-alice.json`
@@ -871,4 +848,44 @@ async fn searches_past_hidden_revisions_run_the_engine_once() {
     assert_eq!(names[98], "D108: Zebra 108");
     // Before: 52 selects, one for each page.
     assert_eq!(ranked_selects(&test_db).await - before, 1);
+}
+
+#[tokio::test]
+async fn ajax_policy_errors_with_a_custom_policys_rules_stay_phps() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // D5, which Bob sees but only Alice edits.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Locked', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    // A custom edit policy, whose rules PHP renders with their handles'
+    // hovercards as it raises the exception: PHP's.
+    test_db
+        .execute(
+            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
+               dateModified) VALUES
+             ('PHID-PLCY-admins',
+               '[{"action":"allow","rule":"PhabricatorAdministratorsPolicyRule","value":null}]',
+               'deny', 1, 1);
+             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-admins'
+               WHERE id = 5"#,
+        )
+        .await;
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-child/PHID-DREV-5/",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policy exceptions of Ajax requests with a custom policy's rules"
+    );
 }
