@@ -827,6 +827,32 @@ async fn commits_git_cannot_read(context: &Context) {
         ),
         "{info}"
     );
+    // With `phd.user`, PHP runs Git through `sudo` and quotes that command
+    // line: PHP's.
+    let mut config = context.config.clone();
+    if let Value::Object(map) = json!({"phd.user": "phd"}) {
+        config.push_layer("sudo", map);
+    }
+    let sudo = Context {
+        database: context.database.clone(),
+        config,
+        hostname: context.hostname.clone(),
+    };
+    for (method, params) in [
+        (
+            "internal.commit.search",
+            json!({"constraints": {"repositoryPHIDs": ["PHID-REPO-git"]}}),
+        ),
+        (
+            "diffusion.browsequery",
+            json!({"repository": "GIT", "commit": "master", "path": "nope"}),
+        ),
+    ] {
+        assert!(
+            is_fallback(&sudo, method, params.clone()).await,
+            "{method} {params}"
+        );
+    }
 }
 
 async fn leaves_the_rest_to_php(context: &Context) {
@@ -941,5 +967,35 @@ async fn answers_from_the_working_copy() {
         )
         .await;
     commits_git_cannot_read(context).await;
+    // Ten newer commits Git reads (abbreviations of C1) before the one it
+    // can't: Rust reads only the first ten of a page, and leaves the page
+    // to PHP.
+    let readable: Vec<String> = (0..10)
+        .map(|index| {
+            format!(
+                "({id}, 1, 'PHID-CMIT-r{index}', '{abbreviation}', {epoch}, 'none', 'Read', \
+                 15, NULL)",
+                id = 12 + index,
+                abbreviation = &C1[..7 + index],
+                epoch = 1_794_600_300 + index,
+            )
+        })
+        .collect();
+    fixture
+        .test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES {}",
+            readable.join(", ")
+        ))
+        .await;
+    assert!(
+        is_fallback(
+            context,
+            "internal.commit.search",
+            json!({"constraints": {"repositoryPHIDs": ["PHID-REPO-git"]}}),
+        )
+        .await
+    );
     fixture.test_db.drop_databases().await;
 }

@@ -136,9 +136,37 @@ pub fn command_exception_text(command: &str, output: &Output) -> Option<MethodEr
     if command.len() + 4 > 1000 || command.contains("://") {
         return None;
     }
+    if !about_repository_content(stderr) {
+        return None;
+    }
     Some(pager::core_error(format!(
         "Command failed with error #{code}!\nCOMMAND\ngit {command}\n\nSTDOUT\n(empty)\n\nSTDERR\n{stderr}"
     )))
+}
+
+/// Whether Git's standard error is one line about the repository's
+/// content (an object, a revision or a path it doesn't have), which PHP's
+/// host reads as this host does: other failures (permissions on objects
+/// or packs, Git's version, the locale or `HOME`) may be this host's own,
+/// where PHP would go on.
+fn about_repository_content(stderr: &str) -> bool {
+    let Some(line) = stderr.strip_suffix('\n') else {
+        return false;
+    };
+    if line.contains('\n') || line.contains('\r') {
+        return false;
+    }
+    [
+        "fatal: bad object ",
+        "fatal: bad revision '",
+        "fatal: invalid object name '",
+        "fatal: Not a valid object name ",
+        "error: no such commit ",
+        "error: malformed object name ",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+        || (line.starts_with("fatal: path '") && line.contains("' does not exist in '"))
 }
 
 /// The working copy of a Git repository (`getLocalPath()`).
@@ -148,6 +176,10 @@ pub struct WorkingCopy {
     /// `repository.default-local-path`, where the repositories' volume is
     /// mounted on both hosts: see [`Self::missing_on_both_hosts()`].
     root: Option<PathBuf>,
+    /// Whether PHP runs Git through `sudo` (`phd.user` set:
+    /// `DiffusionGitCommandEngine::shouldAlwaysSudo()`), so that its
+    /// `CommandException` quotes another command line.
+    php_sudo: bool,
 }
 
 impl WorkingCopy {
@@ -156,6 +188,7 @@ impl WorkingCopy {
         Self {
             path: path.into(),
             root: None,
+            php_sudo: false,
         }
     }
 
@@ -165,7 +198,34 @@ impl WorkingCopy {
         Self {
             path: path.into(),
             root: Some(root.into()),
+            php_sudo: false,
         }
+    }
+
+    /// The same working copy, which PHP reads through `sudo` as
+    /// `phd.user` when `php_sudo`.
+    #[must_use]
+    pub fn with_php_sudo(mut self, php_sudo: bool) -> Self {
+        self.php_sudo = php_sudo;
+        self
+    }
+
+    /// PHP's `CommandException` of `git <argv>` ([`command_exception()`]),
+    /// unless PHP runs Git through `sudo`, whose command line it quotes.
+    pub fn command_exception(&self, argv: &[String], output: &Output) -> Option<MethodError> {
+        if self.php_sudo {
+            return None;
+        }
+        command_exception(argv, output)
+    }
+
+    /// [`Self::command_exception()`] of a command already quoted
+    /// ([`command_exception_text()`]).
+    pub fn command_exception_text(&self, command: &str, output: &Output) -> Option<MethodError> {
+        if self.php_sudo {
+            return None;
+        }
+        command_exception_text(command, output)
     }
 
     /// Whether PHP's `assertLocalExists()` (`Filesystem::assertExists()`)
@@ -365,7 +425,8 @@ impl WorkingCopy {
     pub async fn execx_as_php(&self, argv: Vec<String>) -> Result<Vec<u8>, MethodError> {
         let output = self.exec(argv.clone(), None).await?;
         if !output.success() {
-            return Err(command_exception(&argv, &output)
+            return Err(self
+                .command_exception(&argv, &output)
                 .unwrap_or(MethodError::Unsupported("a Git command which fails")));
         }
         Ok(output.stdout)
@@ -714,6 +775,16 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         let root = root.path();
         std::fs::create_dir(root.join("2")).expect("a working copy");
+        let mode = |path: &Path, mode: u32| {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("a mode");
+        };
+        mode(root, 0o755);
+        // A directory others can't search, and a file where a directory
+        // would be: PHP's process may get another message.
+        std::fs::create_dir(root.join("locked")).expect("a directory");
+        mode(&root.join("locked"), 0o750);
+        std::fs::write(root.join("file"), b"").expect("a file");
         let copy = |path: String| WorkingCopy::with_root(path, root);
         let at = |tail: &str| format!("{}/{tail}", root.display());
         assert!(copy(at("3/")).missing_on_both_hosts());
@@ -732,6 +803,8 @@ mod tests {
             at("2/../3/"),
             at("./3/"),
             at("3//x/"),
+            at("locked/3/"),
+            at("file/3/"),
             "3/".to_owned(),
             String::new(),
         ] {
@@ -771,10 +844,47 @@ mod tests {
         };
         assert_eq!(command_exception(&argv, &printed), None);
         let censored = Output {
-            stderr: b"fatal: https://u:p@host/".to_vec(),
-            ..output
+            stderr: b"fatal: bad object https://u:p@host/\n".to_vec(),
+            ..output.clone()
         };
         assert_eq!(command_exception(&argv, &censored), None);
+        let remote = ["fetch", "https://u:p@host/", "--"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(command_exception(&remote, &output), None);
+        // Failures which may be this host's own (permissions, Git's
+        // version, several lines): PHP's.
+        for stderr in [
+            "error: unable to open loose object 0123: Permission denied\n",
+            "fatal: detected dubious ownership in repository at '/var/repo/2'\n",
+            "fatal: bad object x\nfatal: bad object y\n",
+            "fatal: bad object x",
+        ] {
+            let failed = Output {
+                stderr: stderr.as_bytes().to_vec(),
+                ..output.clone()
+            };
+            assert_eq!(command_exception(&argv, &failed), None, "{stderr}");
+        }
+        // What Git says of the repository's content.
+        for stderr in [
+            "error: no such commit 0123\n",
+            "fatal: path 'nope' does not exist in 'master'\n",
+            "fatal: bad revision 'x'\n",
+            "error: malformed object name x\n",
+        ] {
+            let failed = Output {
+                stderr: stderr.as_bytes().to_vec(),
+                ..output.clone()
+            };
+            assert!(command_exception(&argv, &failed).is_some(), "{stderr}");
+        }
+        // PHP's `sudo` as `phd.user` quotes another command line.
+        let copy = WorkingCopy::new("/var/repo/2/");
+        assert!(copy.command_exception(&argv, &output).is_some());
+        let sudo = copy.with_php_sudo(true);
+        assert_eq!(sudo.command_exception(&argv, &output), None);
+        assert_eq!(sudo.command_exception_text("log", &output), None);
     }
 
     #[tokio::test]

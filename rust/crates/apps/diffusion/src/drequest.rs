@@ -146,6 +146,12 @@ impl DiffusionRequest {
                     .config
                     .string("repository.default-local-path")
                     .unwrap_or("/var/repo/"),
+            )
+            .with_php_sudo(
+                context
+                    .config
+                    .string("phd.user")
+                    .is_some_and(|user| !user.is_empty()),
             ),
             branch: request.value("branch").cloned(),
             path: path.cloned(),

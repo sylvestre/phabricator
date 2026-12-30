@@ -168,7 +168,8 @@ async fn path_type(
         }
         if !output.stderr.starts_with(b"fatal: Not a valid object name") {
             // PHP rethrows the `CommandException` of `cat-file -t -- %s`.
-            return Err(git::command_exception(&argv, &output)
+            return Err(copy
+                .command_exception(&argv, &output)
                 .unwrap_or(MethodError::Unsupported("a Git failure PHP rethrows")));
         }
         // The first commit is the one which deleted the path.

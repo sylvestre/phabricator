@@ -196,6 +196,10 @@ impl Method for InternalCommitSearch {
     }
 }
 
+/// How many commits of a page [`read_from_git()`] reads before it leaves
+/// the page to PHP.
+const READ_CHECK_LIMIT: usize = 10;
+
 /// `getObjectWireFieldsForConduit()`, commit by commit:
 /// `DiffusionLowLevelCommitQuery` reads each from Git, and the first which
 /// fails is PHP's answer (its `CommandException`).
@@ -208,7 +212,9 @@ async fn read_from_git(
     let drequest = DiffusionRequest::load(request, Some(&identifier), None)
         .await?
         .ok_or(MethodError::Unsupported("a repository which vanished"))?;
-    for commit in items {
+    // Only the first commits: when Git reads them all, PHP answers (and
+    // reads them again), so the check stays short.
+    for commit in items.iter().take(READ_CHECK_LIMIT) {
         let argv = vec![
             "log".to_owned(),
             "-n".to_owned(),
@@ -226,7 +232,7 @@ async fn read_from_git(
             .await
             .map_err(|error| drequest.php_error(error))?;
         if !output.success() {
-            return Err(crate::git::command_exception(&argv, &output).unwrap_or(
+            return Err(drequest.copy.command_exception(&argv, &output).unwrap_or(
                 MethodError::Unsupported("a Git command which fails (PHP quotes it in its error)"),
             ));
         }

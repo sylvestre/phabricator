@@ -162,7 +162,9 @@ impl QueryMethod for BranchQuery {
                     if !output.success() {
                         // PHP's `CommandException`, which it doesn't catch.
                         return Err(command
-                            .and_then(|command| git::command_exception_text(&command, &output))
+                            .and_then(|command| {
+                                drequest.copy.command_exception_text(&command, &output)
+                            })
                             .unwrap_or(MethodError::Unsupported("a Git command which fails")));
                     }
                     let stdout = php::text(output.stdout)?;

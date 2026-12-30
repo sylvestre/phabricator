@@ -190,7 +190,9 @@ pub(super) async fn editable<S: WebState>(
     let found = repository::load_by_identifiers(database, &[id.to_owned()])
         .await?
         .remove(id)
-        .ok_or(PageError::NotFound)?;
+        // PHP's 404, as for the repositories the viewer can't see: both
+        // are PHP's, so that the answers don't tell them apart.
+        .ok_or(PageError::Fallback("repositories the viewer can't see"))?;
     let found = repository::visible(database, config, &as_viewer, vec![found], state.now())
         .await
         .map_err(|error| PageError::Internal(Box::new(error)))?

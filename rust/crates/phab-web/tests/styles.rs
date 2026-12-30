@@ -5454,6 +5454,51 @@ async fn raised_exceptions(test_db: &TestDatabase) {
              DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
         )
         .await;
+    // Not for a visitor when the repository isn't public, nor for a user
+    // who can't see it (Bob's alone): their pages come before the commands.
+    let paths = ["/diffusion/1/browse/master/nowhere/", "/diffusion/1/lint/"];
+    for path in paths {
+        let response = get_logged_out(test_db, path, None).await;
+        assert_ne!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        assert!(
+            !text(response).await.contains("Unhandled Exception"),
+            "{path}"
+        );
+    }
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository SET viewPolicy = '{BOB_PHID}' WHERE id = 1"
+        ))
+        .await;
+    for path in paths {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_ne!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        assert!(
+            !text(response).await.contains("Unhandled Exception"),
+            "{path}"
+        );
+    }
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1")
+        .await;
+    // A request with a body keeps the CSRF check of posts: no exception
+    // page without a token.
+    for path in paths {
+        let response = post(test_db, path, &[("x", "1")], None).await;
+        assert_ne!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -127,7 +127,7 @@ pub async fn run_capped(
         }
     };
     if !output.success() {
-        return Err(crate::git::command_exception(&argv, &output).unwrap_or(
+        return Err(drequest.copy.command_exception(&argv, &output).unwrap_or(
             MethodError::Unsupported("a Git command which fails (PHP quotes it in its error)"),
         ));
     }

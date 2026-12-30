@@ -1942,13 +1942,36 @@ async fn repository_form(fixture: &Fixture) {
             (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
         );
     }
-    // PHP's 404 for a repository which doesn't exist.
-    let (status, _, _) = answer(
+    // PHP's 404 for a repository which doesn't exist, as for one the
+    // viewer can't see: PHP's, so that they look alike.
+    let (status, reason, _) = answer(
         fixture,
         root_request("/diffusion/edit/9/", Some(&fields), token),
     )
     .await;
-    check_eq!(status, StatusCode::NOT_FOUND);
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "repositories the viewer can't see".to_owned()
+        )
+    );
+    // The pages Rust doesn't draw: the same for a repository which
+    // doesn't exist and for one Alice can't see (R3).
+    for path in [
+        "/diffusion/edit/9/page/nowhere/",
+        "/diffusion/edit/3/page/nowhere/",
+    ] {
+        let (status, reason, _) = answer(fixture, get_request(path)).await;
+        check_eq!(
+            (path, status, reason),
+            (
+                path,
+                StatusCode::MISDIRECTED_REQUEST,
+                "repositories the viewer can't see".to_owned()
+            )
+        );
+    }
     let tagged = [&fields[..], &[("projectPHIDs[]", "PHID-PROJ-x")]].concat();
     let (status, why, _) = answer(
         fixture,
