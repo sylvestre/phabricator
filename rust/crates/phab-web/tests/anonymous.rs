@@ -665,6 +665,8 @@ async fn diffusion_login_routes_of_visitors() {
         "/diffusion/edit/nocreate/",
         "/diffusion/edit/form/default/",
         "/diffusion/synclog/",
+        "/diffusion/synclog/query/all/",
+        "/diffusion/synclog/query/advanced/",
         "/diffusion/symbol/main/",
         "/diffusion/identity/edit/form/default/",
     ] {
@@ -701,6 +703,32 @@ async fn diffusion_login_routes_of_visitors() {
             "{path}: {:?}",
             response.headers()
         );
+    }
+    test_db.drop_databases().await;
+}
+
+/// `wip/search-tail-6`: the query pages of Harbormaster's engines without
+/// pages, which PHP has no route for: a visitor's Ajax request gets the
+/// "Login Required" dialog, as PHP answers it; posts are PHP's.
+#[tokio::test]
+async fn harbormaster_engines_without_pages_of_visitors() {
+    const SESSION: &str = "phsid=A/visitortoken";
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    for path in [
+        "/harbormaster/artifact/query/all/",
+        "/harbormaster/log/query/advanced/",
+        "/harbormaster/step/query/edit/",
+        "/harbormaster/target/query/x/",
+    ] {
+        let response = get(&test_db, &format!("{path}?__ajax__=true"), Some(SESSION)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("Login Required"), "{path}: {body}");
     }
     test_db.drop_databases().await;
 }

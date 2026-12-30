@@ -480,6 +480,22 @@ fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
             routing::get(harbormaster::step::<S>),
         )
         .route(
+            "/harbormaster/artifact/query/{key}/",
+            routing::any(harbormaster::engine_without_pages),
+        )
+        .route(
+            "/harbormaster/log/query/{key}/",
+            routing::any(harbormaster::engine_without_pages),
+        )
+        .route(
+            "/harbormaster/step/query/{key}/",
+            routing::any(harbormaster::engine_without_pages),
+        )
+        .route(
+            "/harbormaster/target/query/{key}/",
+            routing::any(harbormaster::engine_without_pages),
+        )
+        .route(
             "/harbormaster/lint/{id}/",
             routing::get(harbormaster::lint_messages::<S>),
         )

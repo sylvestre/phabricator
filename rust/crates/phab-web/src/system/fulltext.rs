@@ -1196,6 +1196,21 @@ pub(crate) async fn query<S: WebState>(
         }
         return render_advanced(state.as_ref(), &viewer, &headers, raw.as_deref()).await;
     }
+    // `wip/search-tail-6`: the "Saved Queries" page (`processEditRequest()`),
+    // which Rust answered as a saved query no one has (a 404).
+    if key == "edit" {
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("the fulltext search's saved queries"));
+        }
+        return search_page::manage_page(
+            state.as_ref(),
+            &viewer,
+            &headers,
+            &ENGINE,
+            (raw.as_deref(), Vec::new()),
+        )
+        .await;
+    }
     if style != Style::Phabricator {
         return render_modern(state.as_ref(), &viewer, (&key, raw.as_deref()), &uri).await;
     }

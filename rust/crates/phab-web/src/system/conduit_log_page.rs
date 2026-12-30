@@ -5,6 +5,11 @@
 //! the cursor pager (`?after=`), with Conduit's queries and call logs as
 //! the application menu.
 //!
+//! `wip/search-tail-6`: the advanced search (`query/advanced/`, the empty
+//! query PHP saves, and the builtin queries' forms) and the "Saved
+//! Queries" page (`query/edit/`), with Conduit's application menu, while
+//! Conduit has no saved query.
+//!
 //! Left to PHP (`421`), on top of what [`crate::search_page`] leaves it:
 //! empty results (the engine's empty list), queries no method matches
 //! (`PhabricatorEmptyQueryException`), previous pages (`?before=`),
@@ -303,6 +308,21 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
     ]
 }
 
+/// The application menu lists Conduit's saved queries: PHP's.
+async fn check_conduit_queries<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
+    if phab_app_harbormaster::web::has_named_queries(
+        state.database(),
+        &viewer.user.phid,
+        CONDUIT_ENGINE.class,
+    )
+    .await?
+        || CONDUIT_ENGINE.has_pinned_queries(state, viewer).await?
+    {
+        return Err(PageError::Fallback("saved Conduit queries"));
+    }
+    Ok(())
+}
+
 /// `/conduit/log/` (`key` is `None`), `/conduit/log/view/<view>/` (the
 /// default query too) or `/conduit/log/query/<key>/` in the Phabricator
 /// style, with its next pages.
@@ -317,19 +337,35 @@ pub(crate) async fn render<S: WebState>(
     if let Some(reason) = crate::phui::page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
+    if matches!(key, Some("edit" | "advanced")) {
+        check_conduit_queries(state, viewer).await?;
+    }
+    if key == Some("edit") {
+        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
+            .await;
+    }
+    if key == Some("advanced") {
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "callerPHIDs": [], "methods": [], "statuses": [], "epochMin": null,
+                    "epochMax": null, "ids": [], "phids": [], "order": null,
+                })),
+                controls: controls(viewer, ""),
+                builtin_controls: Some(&|key| controls(viewer, key)),
+                crumb_actions: Vec::new(),
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
     let after = cursor(query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;
-    // The application menu lists Conduit's saved queries.
-    if phab_app_harbormaster::web::has_named_queries(
-        state.database(),
-        &viewer.user.phid,
-        CONDUIT_ENGINE.class,
-    )
-    .await?
-        || CONDUIT_ENGINE.has_pinned_queries(state, viewer).await?
-    {
-        return Err(PageError::Fallback("saved Conduit queries"));
-    }
+    check_conduit_queries(state, viewer).await?;
     let methods = methods_where(state, viewer, |_| true).await?;
     // An empty log is the table's "No data available." (the engine has no
     // new user view).

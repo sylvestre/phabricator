@@ -62,6 +62,22 @@ pub(crate) use phabricator::{
     PhuiTimeline, Title as TimelineTitle, buildable_page as buildable_phabricator, hidden_creation,
 };
 pub(crate) use plan::show as plan;
+
+/// `wip/search-tail-6`: `/harbormaster/<artifact|log|step|target>/query/<key>/`,
+/// the query pages of engines PHP has no route for
+/// (`Phabricator404Controller`): PHP's 404 page for a user's `GET`, the
+/// login page for a logged-out visitor of a public install (as PHP shows
+/// them). Other methods are PHP's.
+pub(crate) async fn engine_without_pages(
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    method: axum::http::Method,
+) -> Result<axum::response::Response, PageError> {
+    if method != axum::http::Method::GET {
+        return Err(PageError::Fallback("posts to routes PHP doesn't have"));
+    }
+    viewer.require_login()?;
+    Err(PageError::NotFound)
+}
 pub(crate) use results::{
     lint_page as lint_messages, unit_page as unit_messages, unit_view as unit_message,
 };

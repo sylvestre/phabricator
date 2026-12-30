@@ -1,0 +1,103 @@
+[
+ {
+  "name": "the dialog of /subscriptions/mute/PHID-CMIT-paritygit0000001/",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000001/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /subscriptions/mute/PHID-CMIT-paritygit0000002/",
+  "path": "/subscriptions/mute/PHID-CMIT-paritygit0000002/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "path": "/subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /subscriptions/mute/PHID-CMIT-5c74hp4k2q2wuooxuvzs/ (a Mercurial commit: left to PHP)",
+  "path": "/subscriptions/mute/PHID-CMIT-5c74hp4k2q2wuooxuvzs/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/object/PHID-CMIT-paritygit0000001/",
+  "path": "/policy/edit/object/PHID-CMIT-paritygit0000001/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/object/PHID-CMIT-paritygit0000003/",
+  "path": "/policy/edit/object/PHID-CMIT-paritygit0000003/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/object/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "path": "/policy/edit/object/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/type/CMIT/",
+  "path": "/policy/edit/type/CMIT/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/type/HMCP/",
+  "path": "/policy/edit/type/HMCP/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "the dialog of /policy/edit/type/DSHB/",
+  "path": "/policy/edit/type/DSHB/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  }
+ },
+ {
+  "name": "alice's own commit: the Automatically Subscribed dialog (posted with the session's token)",
+  "path": "/subscriptions/add/PHID-CMIT-paritygit0000001/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "__csrf__": "{csrf}",
+   "__form__": "1"
+  }
+ }
+]

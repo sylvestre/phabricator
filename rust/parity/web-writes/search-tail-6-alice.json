@@ -264,5 +264,17 @@
    ],
    "default": "deny"
   }
+ },
+ {
+  "name": "web: alice opens the Conduit call log's advanced search (its empty query saved)",
+  "path": "/conduit/log/query/advanced/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "web: alice opens the Conduit call log's advanced search again (the same row)",
+  "path": "/conduit/log/query/advanced/",
+  "method": "GET",
+  "fields": {}
  }
 ]

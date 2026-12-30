@@ -2648,24 +2648,26 @@ SEARCH_TAIL_4_PAGES = SEARCH_TAIL_4_POLICY_PAGES + [
 # The same policy dialogs for a logged-out visitor of a public install
 # (the build plan's: the login page).
 SEARCH_TAIL_4_VISITOR_PAGES = SEARCH_TAIL_4_POLICY_PAGES
-# The pages of `wip/search-tail-6`, as alice and admin: the mute dialogs
-# of Git commits and build plans, their custom policy dialogs (and the
-# dashboard type's), and the query pages of Harbormaster's engines without
-# pages (PHP's 404s). PHID-CMIT-paritygit0000001 is alice's commit.
+# The pages of `wip/search-tail-6`, as alice and admin: the query pages
+# of Harbormaster's engines without pages (PHP's 404s), the Conduit call
+# log's advanced search and "Saved Queries" page, the global search's,
+# and the administrators' (alice's are PHP's 403 and redirect). The mute
+# and policy dialogs are `parity/ajax/search-tail-6-dialogs.json`.
 SEARCH_TAIL_6_HARBORMASTER_PAGES = [
     f"/harbormaster/{engine}/query/{page}/"
     for engine in ("artifact", "log", "step", "target")
     for page in ("advanced", "all", "edit")]
 SEARCH_TAIL_6_PAGES = [
-    "/subscriptions/mute/PHID-CMIT-paritygit0000001/",
-    "/subscriptions/mute/PHID-CMIT-paritygit0000002/",
-    "/subscriptions/mute/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
-    "/policy/edit/object/PHID-CMIT-paritygit0000001/",
-    "/policy/edit/object/PHID-CMIT-paritygit0000003/",
-    "/policy/edit/object/PHID-HMCP-o4d7wsnufwwlxwvd7zjk/",
-    "/policy/edit/type/CMIT/",
-    "/policy/edit/type/HMCP/",
-    "/policy/edit/type/DSHB/",
+    # The Conduit call log's advanced search and "Saved Queries" page,
+    # the global search's, and the administrators' (alice's are PHP's
+    # 403 and redirect).
+    "/conduit/log/query/advanced/",
+    "/conduit/log/query/advanced/?query=viewer",
+    "/conduit/log/query/advanced/?query=deprecated",
+    "/conduit/log/query/edit/",
+    "/search/query/edit/",
+    "/people/logs/query/edit/",
+    "/settings/query/edit/",
 ] + SEARCH_TAIL_6_HARBORMASTER_PAGES
 # For a logged-out visitor of a public install: the saved queries'
 # controllers (the login page), and the same 404s.
@@ -2677,6 +2679,10 @@ SEARCH_TAIL_6_VISITOR_PAGES = [
     "/search/edit/id/1/",
     "/search/delete/id/1/",
     "/search/delete/key/all/PhabricatorFileSearchEngine/",
+    "/search/query/edit/",
+    "/diffusion/synclog/query/all/",
+    "/diffusion/synclog/query/advanced/",
+    "/diffusion/synclog/query/edit/",
 ] + SEARCH_TAIL_6_HARBORMASTER_PAGES
 # The pages of `wip/search-tail-5`, as alice and admin: the advanced
 # searches of twelve engines (the empty query PHP saves, and the builtin

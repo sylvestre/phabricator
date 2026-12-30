@@ -301,6 +301,17 @@ async fn logs_phabricator<S: WebState>(
         None => "/people/logs/".to_owned(),
         Some(key) => format!("/people/logs/query/{key}/"),
     };
+    if key == Some("edit") {
+        // `wip/search-tail-6`: the "Saved Queries" page.
+        return crate::search_page::manage_page(
+            state,
+            viewer,
+            headers,
+            &LOG_ENGINE,
+            (query, Vec::new()),
+        )
+        .await;
+    }
     if key == Some("advanced") {
         // `wip/people-tail-5`: the empty advanced search, which PHP saves.
         return crate::diffusion::search::empty_advanced(

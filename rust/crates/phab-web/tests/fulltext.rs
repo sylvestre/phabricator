@@ -362,6 +362,11 @@ async fn advanced_search_shows_the_form(test_db: &TestDatabase) {
     assert!(tab.contains(r#"name="query" value="tab""#), "{tab}");
     let response = get(test_db, "/search/query/advanced/?query=missing00001", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);
+    // `wip/search-tail-6`: the "Saved Queries" page, which Rust answered
+    // as a saved query no one has (a 404).
+    let saved = page(test_db, "/search/query/edit/", ALICE).await;
+    assert!(saved.contains("<title>Saved Queries</title>"), "{saved}");
+    assert!(saved.contains(r#"href="/search/query/open/""#), "{saved}");
 }
 
 async fn other_requests_go_to_php(test_db: &TestDatabase) {
