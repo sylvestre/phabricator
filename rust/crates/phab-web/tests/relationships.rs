@@ -40,6 +40,7 @@ const DATABASES: &[&str] = &[
     "draft",
     "search",
     "file",
+    "calendar",
 ];
 
 struct State {
@@ -196,7 +197,8 @@ async fn send_in(test_db: &TestDatabase, request: Request<Body>, modern: bool) -
     let router = if modern {
         router.layer(axum::middleware::map_request(modern_style))
     } else {
-        router
+        // The service's state, with which the error pages draw PHP's.
+        router.layer(axum::Extension(Arc::clone(&state)))
     };
     router.with_state(state).oneshot(request).await.unwrap()
 }
@@ -645,7 +647,12 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         .await;
     // A revision Bob can't see: `executeOne()`'s policy exception, which
     // `PhabricatorAjaxRequestExceptionHandler` answers with its message.
-    let response = source_post(&test_db, "/search/source/revision.has-parent/PHID-DREV-4/", &[]).await;
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[],
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let error = ajax_error(&body(response).await);
     assert_eq!(
@@ -660,14 +667,21 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         })
     );
     // One he sees but can't edit: the `CAN_EDIT` exception.
-    let response = source_post(&test_db, "/search/source/revision.has-child/PHID-DREV-5/", &[]).await;
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-child/PHID-DREV-5/",
+        &[],
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let error = ajax_error(&body(response).await);
     assert_eq!(error["code"], "PhabricatorPolicyException");
     let info = error["info"].as_str().unwrap();
     assert!(
-        info.starts_with("[You Shall Not Pass: D5] (Can Edit) You do not have permission to edit \
-                          this object. // "),
+        info.starts_with(
+            "[You Shall Not Pass: D5] (Can Edit) You do not have permission to edit \
+                          this object. // "
+        ),
         "{info}"
     );
     // A custom edit policy, whose rules PHP renders with their handles'
@@ -676,28 +690,41 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
         .execute(
             r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
                dateModified) VALUES
-             ('PHID-PLCY-alice',
-               '[{"action":"allow","rule":"PhabricatorUsersPolicyRule","value":["PHID-USER-alice"]}]',
+             ('PHID-PLCY-admins',
+               '[{"action":"allow","rule":"PhabricatorAdministratorsPolicyRule","value":null}]',
                'deny', 1, 1);
-             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-alice'
+             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-admins'
                WHERE id = 5"#,
         )
         .await;
-    let response = source_post(&test_db, "/search/source/revision.has-child/PHID-DREV-5/", &[]).await;
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-child/PHID-DREV-5/",
+        &[],
+    )
+    .await;
     assert_eq!(
         fallback_reason(&response),
         "policy exceptions of Ajax requests with a custom policy's rules"
     );
     // A revision which doesn't exist, and a relationship which doesn't:
-    // PHP's 404 page, in the request's metadata block.
+    // PHP's 404 page, in the request's metadata block, which the error
+    // pages draw (`parity/web-writes/differential-tail-8-alice.json`
+    // compares them; here, without the viewer's cached profile image, they
+    // leave the page's chrome to PHP), no longer the handler's fallback.
     for path in [
         "/search/source/revision.has-parent/PHID-DREV-404/",
         "/search/source/revision.has-nothing/PHID-DREV-1/",
     ] {
         let response = source_post(&test_db, path, &[]).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-        let page = body(response).await;
-        assert!(page.contains("<title>404 Not Found</title>"), "{page}");
+        assert_ne!(
+            response
+                .headers()
+                .get(FALLBACK_HEADER)
+                .map(|value| value.to_str().unwrap()),
+            Some("relationships which don't load"),
+            "{path}"
+        );
     }
     // A workflow request gets the exception's dialog.
     let response = source_post(
@@ -708,7 +735,10 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let text = body(response).await;
-    assert!(text.contains("You Shall Not Pass: Restricted Differential Revision"), "{text}");
+    assert!(
+        text.contains("You Shall Not Pass: Restricted Differential Revision"),
+        "{text}"
+    );
     assert!(text.contains(r#""dialog":"#), "{text}");
     // A Quicksand request stays PHP's.
     let response = source_post(
@@ -719,7 +749,12 @@ async fn the_source_of_revisions_which_dont_load_answers_like_php() {
     .await;
     assert_eq!(fallback_reason(&response), "Quicksand requests");
     // A commit PHP's query hides stays PHP's.
-    let response = source_post(&test_db, "/search/source/commit.has-revision/PHID-CMIT-x/", &[]).await;
+    let response = source_post(
+        &test_db,
+        "/search/source/commit.has-revision/PHID-CMIT-x/",
+        &[],
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }
 
