@@ -2236,3 +2236,41 @@ Deux constats faibles, corrigés sur la branche (`86bea17fd9`, `a7789cc506`, `31
 - **F2** : avec `phd.user`, PHP lance Git par `sudo -E -n -u <user> --` et sa ligne COMMAND diffère : ces cas vont à PHP.
 
 Notes reprises : `internal.commit.search` ne lit plus que les 10 premiers commits de la page avant de laisser la page à PHP ; un identifiant de dépôt inexistant va à PHP comme un dépôt caché (plus d'oracle entre les deux 404) ; la formulation « requêtes sans corps » corrigée ; tests ajoutés pour les contrôles que des tests ne couvraient pas (répertoire parent sans o+x, `://` dans la commande, visiteur et dépôt caché, page inconnue). La branche du corps dans `raised_on_public_page` est inaccessible aujourd'hui (les envois vont à PHP avant) et n'est testée qu'en unitaire.
+
+## Ajouts du 30 décembre, People et réglages, cinquième passe (`wip/people-tail-5`)
+
+Fichiers : `rust/crates/phab-web/src/settings/{mod,menus,form,phabricator}.rs`, `rust/crates/apps/settings/src/setting.rs`, `rust/crates/phab-web/src/people_search.rs`, `rust/crates/phab-web/src/people_logs.rs`, `rust/crates/phab-web/src/revision_queries.rs`, `rust/crates/apps/people/src/search.rs`, `rust/crates/phab-conduit/src/search.rs`, `rust/crates/phab-web/src/datasource.rs`, `rust/crates/apps/diffusion/src/cache.rs`.
+
+- **Page `search` des réglages et portée de recherche** : seul le lecteur édite ses propres réglages (contrôle inchangé de `load_target`) ; la page d'un autre utilisateur donne l'exception de politique de PHP. Les options de la portée sont celles de PHP : « All Documents », « Current Application » et les requêtes globales activées de la recherche globale (requêtes de base sauf `all`, lignes enregistrées pour `scope.global`) ; les requêtes personnelles du lecteur ne sont jamais proposées ni acceptées (PHP les refuse : Rust renvoie à PHP, rien n'est écrit, test à l'appui). Les noms des requêtes globales sont échappés (test avec `<b>`).
+- **Réglages globaux par défaut** : le formulaire n'est servi qu'aux administrateurs (contrôle avant tout chargement ; les autres gardent l'exception « Unknown Object (VOID) », et PHP quand des réglages globaux sont enregistrés) ; lecture seule : enregistrements, requêtes workflow, préférences de courriel, autres clés et style moderne vont à PHP (test : aucune ligne modifiée). L'avertissement du panneau d'éditeur lit le motif du lecteur lui-même, comme PHP, et non les valeurs globales.
+- **Recherches avancées vides** (liste des réglages, journaux d'activité) : après le contrôle administrateur existant ; elles écrivent la même ligne `search_savedquery` que PHP (une seule fois) ; le formulaire d'une requête de base ou d'une autre requête enregistrée va à PHP.
+- **Dates de création des recherches de personnes** : seuls `AAAA-MM-JJ` (fuseau du lecteur) et les époques au-delà de 30000000 sont lus ; tout autre texte (que `strtotime()` lirait peut-être autrement) va à PHP avant toute écriture. Pas de fuite : la contrainte ne fait que restreindre la liste déjà filtrée.
+- **Publication sans `__form__` de la recherche avancée** : mêmes champs que le formulaire (les clés `__…` autres que `__csrf__` et `__form__` sont refusées), même enregistrement que PHP ; `query=<clé>` et les autres chemins vont à PHP.
+- **Ordre `relevance` de `user.search`** : les mêmes contraintes et le même filtrage par politique qu'avant, appliqués avant la limite ; un utilisateur sans document plein texte ou une requête sans terme va à PHP ; les curseurs (`after`, `before`) vont à PHP, car le curseur de PHP porte le rang et Rust ne le reproduit pas.
+- **Points des relectures précédentes** : `build_plans()` pagine par clé `(name, id)` et dédoublonne par PHID (un plan renommé ou supprimé entre deux tranches n'est ni répété ni omis à tort ; test qui échoue avec l'ancienne pagination par OFFSET) ; `cache::read` borne la décompression à 64 Mio (au-delà : PHP), contre une bombe de décompression dans le cache ; tests Herald ajoutés (transaction de transcription invisible : PHID seul ; recherche de webhooks avec Herald inutilisable : 421 sans ligne ; refus d'enregistrer une règle globale de commits ou la règle de courriel personnelle d'autrui : rien d'écrit).
+
+Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, sessions, jetons d'API, génération de clés SSH, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ. Restent à PHP par choix : la liste des invitations des administrateurs (elle montre les adresses des invités), les enregistrements des réglages globaux, les curseurs de pertinence, les dates relatives.
+
+Pas de question ouverte.
+
+### Relecture indépendante de `wip/people-tail-5` (2026-12-30) et corrections
+
+Relecture de `7bc5f71fcf` par le coordinateur : aucun problème élevé ni moyen. Corrigés, chacun avec un test (vérifié en échec avant la correction pour les deux premiers) :
+
+- **Bas (parité)** : une publication sans `__form__` vers `/people/query/advanced/` dont le corps n'est pas urlencodé (multipart) était lue comme urlencodée ; elle va maintenant à PHP avant tout enregistrement (`has_unparsed_body()`), formulaire ou non.
+- **Bas (déni de service)** : l'ordre `relevance` de `user.search` chargeait et triait en mémoire toutes les correspondances ; au-delà de 1 000 correspondances Ferret (ou utilisateurs), l'appel va à PHP, qui trie en SQL (`LIMIT 1001` dans les deux requêtes).
+- **Note** : `form::handle` refuse l'enregistrement des réglages globaux (`check_save`), même si `show_global()` les envoie déjà à PHP : l'éditeur écrirait les préférences du lecteur.
+- **Note** : `cache::read` a un budget total par appel (64 Mio, toutes entrées confondues), en plus de la limite par entrée.
+- **Tests ajoutés pour des contrôles existants** : exception de politique des réglages globaux pour un non-administrateur (pages `search` et `display`), 403 de la recherche avancée des journaux et redirection de celle des réglages sans ligne `search_savedquery`, page `search` et enregistrement des réglages d'un autre utilisateur refusés sans écriture.
+- Cosmétique : le commentaire de `check_case` remis à sa place.
+
+
+### Relecture indépendante de `wip/people-tail-5` (2026-12-30)
+
+Relecture en lecture seule de `git diff a529c83b4a 7bc5f71fcf` par un agent distinct de celui qui a écrit la branche. **Aucun problème élevé ni moyen** : aucun moyen de lire ou d'écrire les réglages d'un autre utilisateur ni les valeurs globales par défaut (le contrôle `load_target` et celui des administrateurs passent avant toute lecture), rien n'atteint les données de MFA, mots de passe, OAuth, jetons, sessions, clés SSH ou adresses électroniques, pas d'injection SQL ; la pagination par clé de `build_plans()` correspond à l'ordre `name ASC, id DESC`, se termine et n'affiche aucun plan caché ; la limite de `cache::read` ne sert jamais de données tronquées ; nginx inchangé.
+
+Constats, corrigés sur la branche dans `de0f3fba67` :
+
+- **Faible** : les envois non urlencodés (multipart, JSON) à `/people/query/advanced/` étaient lus comme urlencodés là où le `$_POST` de PHP est vide ; ils vont désormais à PHP (test).
+- **Faible** (coût) : l'ordre `relevance` de `user.search` chargeait toutes les correspondances sans limite ; au-delà de 1 000 correspondances au terme recherché, la requête va à PHP (`LIMIT 1001`, test).
+- **Notes** : `form::handle` refuse désormais tout enregistrement des valeurs globales (garde `check_save`, testée en unitaire seulement) ; le budget de décompression du cache vaut pour tout l'appel `read()` (64 Mio, test) ; tests ajoutés des refus existants (valeurs globales, journaux, liste des réglages, page de réglages d'autrui) ; commentaire de `check_case` remis en place.

@@ -528,6 +528,7 @@ async fn select_project<S: WebState>(
         config: state.config(),
         viewer_name: &viewer.user.user_name,
         now: state.now(),
+        search_scopes: &[],
     };
     let user = &viewer.user.phid;
     let change = phab_app_settings::editor::Change {

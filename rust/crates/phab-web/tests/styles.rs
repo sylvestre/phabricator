@@ -602,6 +602,20 @@ async fn visitor_csrf_token(test_db: &TestDatabase, token: &str) -> String {
     phab_auth::csrf::new_token(&secret, &key, NOW).unwrap()
 }
 
+tokio::task_local! {
+    /// The `Host` header [`post_as()`] sends, in [`post_on_host()`].
+    static HOST: &'static str;
+}
+
+/// [`post()`] with a `Host` header, which saves that set cookies need.
+async fn post_on_host(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    HOST.scope(
+        "phab-rust-1.tail153c3.ts.net",
+        post(test_db, path, pairs, None),
+    )
+    .await
+}
+
 /// Posts `pairs` to `path` as `cookie`, with the CSRF header `JX.Request`
 /// sends, in a form of `content_type`.
 async fn post_as(
@@ -637,6 +651,9 @@ async fn post_as(
         .header(header::CONTENT_TYPE, content_type);
     if let Some(token) = csrf_header {
         request = request.header("X-Phabricator-Csrf", token);
+    }
+    if let Ok(host) = HOST.try_with(|host| *host) {
+        request = request.header(header::HOST, host);
     }
     phab_web::router::<State>()
         .layer(axum::Extension(Arc::clone(&state)))
@@ -1506,6 +1523,117 @@ async fn insert_people_and_projects(test_db: &TestDatabase) {
         .await;
 }
 
+/// `wip/people-tail-5`: people searches by creation date, and a post to
+/// the advanced search which isn't a form post.
+async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str) {
+    let search = |usernames: &'static str, created: &'static str| {
+        [
+            ("__form__", "1"),
+            ("query", ""),
+            ("usernames", usernames),
+            ("nameLike", ""),
+            ("isDisabled", "false"),
+            ("createdStart", created),
+            ("order", "oldest"),
+        ]
+    };
+    // `wip/people-tail-5`: a date (`YYYY-MM-DD` in the viewer's time zone,
+    // or an epoch) is a constraint: everybody was created in 1970. Dates
+    // `strtotime()` reads otherwise are PHP's.
+    let mut form = search("", "2020-01-01").to_vec();
+    form.push(("__csrf__", token));
+    let response = post(test_db, "/people/", &form, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let target = response.headers()["location"].to_str().unwrap().to_owned();
+    let dated = target
+        .strip_prefix("http://phab-rust-1.tail153c3.ts.net")
+        .and_then(|rest| rest.strip_suffix("#R"))
+        .expect(&target)
+        .to_owned();
+    assert_page_contains(
+        test_db,
+        &dated,
+        &[
+            r#"<input type="text" name="createdStart" value="2020-01-01""#,
+            "No accounts found.",
+        ],
+    )
+    .await;
+    let page = text(get(test_db, &dated, Some(ALICE)).await).await;
+    assert!(!page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let page = text(get(test_db, "/people/?createdEnd=30000001", Some(ALICE)).await).await;
+    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let response = get(test_db, "/people/?createdStart=7%20days%20ago", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "dates Rust doesn't parse like PHP"
+    );
+    // A post which isn't a form post to the advanced search: PHP saves the
+    // query of its fields as a `GET`'s and shows the form; `query` names a
+    // saved query (PHP's).
+    let before = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    let response = post(
+        test_db,
+        "/people/query/advanced/",
+        &[
+            ("usernames", "alice"),
+            ("order", "newest"),
+            ("__csrf__", "x"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(r#"<input type="text" name="usernames" value="alice""#),
+        "{page}"
+    );
+    let after = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    assert_ne!(before, after);
+    // A multipart body (whose fields PHP reads, and Rust doesn't): PHP's,
+    // before anything is saved.
+    for fields in [
+        vec![("usernames", "bob")],
+        vec![("__form__", "1"), ("usernames", "bob"), ("__csrf__", token)],
+    ] {
+        let response = post_as(
+            test_db,
+            "/people/query/advanced/",
+            ALICE,
+            ("multipart/form-data; boundary=x", &fields),
+            None,
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "a body Rust doesn't read");
+    }
+    let unchanged = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    assert_eq!(after, unchanged);
+    let response = post(
+        test_db,
+        "/people/query/advanced/",
+        &[("query", "disabledppl1")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
+}
+
 #[tokio::test]
 async fn people_searches_post_from_their_forms() {
     let Some(test_db) = setup().await else {
@@ -1557,14 +1685,8 @@ async fn people_searches_post_from_their_forms() {
         saved[0].contains(r#""usernames":["alice","bob"]"#),
         "{saved:?}"
     );
-    // Dates are PHP's, as are invalid tokens' exception pages drawn by Rust.
-    let mut form = search("", "2020-01-01").to_vec();
-    form.push(("__csrf__", token.as_str()));
-    let response = post(&test_db, "/people/", &form, None).await;
-    assert_eq!(
-        fallback_reason(&response),
-        "saved query parameters not ported"
-    );
+    dated_and_non_form_people_searches(&test_db, &token).await;
+    // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
     let response = post(&test_db, "/people/query/all/", &form, None).await;
@@ -4088,6 +4210,109 @@ async fn settings_workflows_unknown_panels_and_global_defaults_render_in_the_pha
     test_db.drop_databases().await;
 }
 
+/// `wip/people-tail-5`: the `search` page of the settings edit engine (a
+/// template panel outside users' menus): Date and Time selected in the
+/// menu, the Search Scope form, whose options are the global queries of
+/// the global search the viewer enabled; its dialog; saves of a global
+/// query, and PHP's refusal of a query of the viewer's own.
+#[tokio::test]
+async fn the_search_settings_page_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    let path = "/settings/user/alice/page/search/";
+    assert_page_contains(
+        &test_db,
+        path,
+        &[
+            "<title>Search</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-has-icon phui-list-item-selected"><a href="/settings/user/alice/page/datetime/" class="phui-list-item-href""#,
+            r#"<a href="/settings/user/alice/page/search/" class="phui-crumb-view"><span class="phui-crumb-name"> Personal Settings</span> </a>"#,
+            r#"<span class="phui-header-header">Edit Settings: alice</span>"#,
+            r#"<span class="phui-header-header">Search</span>"#,
+            r#"<form class="" action="/settings/user/alice/page/search/" method="POST">"#,
+            "<p>Choose the default behavior of the global search in the main menu.</p>",
+            r#"<label class="aphront-form-label" for="UQ0_0">Search Scope</label><div class="aphront-form-input"><select name="search-scope" id="UQ0_0"><option selected="selected" value="">Default (All Documents)</option><option value="all">All Documents</option><option value="application">Current Application</option><option value="open">Open Documents</option></select>"#,
+        ],
+    )
+    .await;
+    // A global query is offered, the viewer's own and a builtin she
+    // disabled aren't.
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_search`.search_namedquery (userPHID, engineClassName, \
+               queryName, queryKey, dateCreated, dateModified, isBuiltin, isDisabled, sequence) \
+             VALUES ('scope.global', 'PhabricatorSearchApplicationSearchEngine', 'Zebra <b>', \
+               'zebra0000000', 1, 1, 0, 0, 0), \
+             ('{ALICE_PHID}', 'PhabricatorSearchApplicationSearchEngine', 'Mine', \
+               'mine00000000', 1, 1, 0, 0, 0), \
+             ('{ALICE_PHID}', 'PhabricatorSearchApplicationSearchEngine', 'Open Documents', \
+               'open', 1, 1, 1, 1, 0)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        path,
+        &[
+            r#"<option value="application">Current Application</option><option value="zebra0000000">Zebra &lt;b&gt;</option></select>"#,
+        ],
+    )
+    .await;
+    // Its dialog, as the edit engine answers a workflow click.
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("__csrf__", token.as_str()),
+    ];
+    let response = post(&test_db, path, &workflow, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let dialog = ajax_dialog(response).await;
+    assert!(
+        dialog.contains(r#"<span class="phui-header-header">Search</span>"#),
+        "{dialog}"
+    );
+    assert!(dialog.contains("<select name=\"search-scope\""), "{dialog}");
+    // A save of a global query; a query of her own is PHP's refusal.
+    let save = |scope: &'static str| {
+        [
+            ("__form__", "1"),
+            (
+                "__csrf__",
+                Box::leak(token.clone().into_boxed_str()) as &str,
+            ),
+            ("editEngine", "true"),
+            ("search-scope", scope),
+        ]
+    };
+    let response = post_on_host(&test_db, path, &save("zebra0000000")).await;
+    assert_eq!(response.status(), StatusCode::FOUND, "{response:?}");
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}settings/user/alice/page/search/")
+    );
+    let stored = || async {
+        text_rows(
+            &test_db,
+            "SELECT CAST(preferences AS CHAR) FROM `{ns}_user`.user_preferences",
+        )
+        .await
+    };
+    let saved = stored().await;
+    assert!(
+        saved
+            .iter()
+            .any(|row| row.contains("\"search-scope\":\"zebra0000000\"")),
+        "{saved:?}"
+    );
+    let response = post_on_host(&test_db, path, &save("mine00000000")).await;
+    assert_eq!(fallback_reason(&response), "settings PHP refuses");
+    assert_eq!(stored().await, saved);
+    test_db.drop_databases().await;
+}
+
 /// Unknown panel keys (PHP's 404), the settings list's queries, the global
 /// defaults and the invites' list of users and administrators.
 #[tokio::test]
@@ -4118,7 +4343,7 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
                 .contains("<title>404 Not Found</title>")
         );
     }
-    let response = get(&test_db, "/settings/user/alice/page/search/", Some(ALICE)).await;
+    let response = get(&test_db, "/settings/user/alice/page/extra/", Some(ALICE)).await;
     assert_eq!(
         fallback_reason(&response),
         "a settings edit page outside the menu"
@@ -4178,19 +4403,296 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    // Administrators: their list, the global defaults' form and the
-    // settings list's other queries are PHP's.
+    // Administrators: their list and the settings list's other queries are
+    // PHP's (the global defaults' form is Rust's since
+    // `wip/people-tail-5`).
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
-    for (path, reason) in [
-        ("/people/invite/", "the invites of an install"),
-        ("/settings/builtin/global/", "global default settings"),
-        ("/settings/query/advanced/", "a saved search query"),
+    let response = get(&test_db, "/people/invite/", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the invites of an install");
+    test_db.drop_databases().await;
+}
+
+/// `wip/people-tail-5`: the empty advanced searches of the settings list
+/// and of the activity logs, as an administrator (alice).
+async fn administrators_empty_advanced_searches(test_db: &TestDatabase) {
+    // The settings list's empty advanced search, which PHP saves; a
+    // builtin's form is PHP's.
+    let response = get(test_db, "/settings/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>Query: Advanced Search</title>",
+        r#"<span class="phui-crumbs-action-name">Create Global Defaults</span>"#,
+        r#"<form class="" action="/settings/query/advanced/" method="POST">"#,
+        r#"<select name="order""#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("Personal Account Settings"), "{page}");
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorUserPreferencesSearchEngine'",
+        )
+        .await,
+        [r#"{"ids":[],"phids":[],"order":null}"#]
+    );
+    let response = get(test_db, "/settings/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The activity logs' empty advanced search, saved once; a builtin's
+    // form is PHP's.
+    for _ in 0..2 {
+        let response = get(test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = text(response).await;
+        for expected in [
+            "<title>\u{265f} Query: Advanced Search</title>",
+            r#"<form class="" action="/people/logs/query/advanced/" method="POST">"#,
+            r#"<input name="userPHIDs" class="jx-tokenizer-input""#,
+        ] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+    }
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorPeopleLogSearchEngine'",
+        )
+        .await,
+        [
+            r#"{"userPHIDs":[],"actorPHIDs":[],"actions":[],"ip":"","sessions":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}"#
+        ]
+    );
+    let response = get(
+        test_db,
+        "/people/logs/query/advanced/?query=all",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+/// `wip/people-tail-5` review: what users who aren't administrators get
+/// of the new pages: the global defaults' policy exception (search and
+/// display), the activity logs' 403 and the settings list's redirect
+/// without saving any query, and another user's search page refused,
+/// page and save, nothing written.
+#[tokio::test]
+async fn users_get_the_refusals_of_the_new_settings_pages() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    for path in [
+        "/settings/builtin/global/page/search/",
+        "/settings/builtin/global/page/display/",
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>You Shall Not Pass: Unknown Object (VOID)</title>"),
+            "{path}: {page}"
+        );
+        assert!(!page.contains("Edit Global Settings"), "{path}");
+    }
+    let response = get(&test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = get(&test_db, "/settings/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        format!("{BASE}settings/user/alice/")
+    );
+    assert_eq!(
+        rows(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+        )
+        .await,
+        ["0"]
+    );
+    let before = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_user`.user_preferences",
+    )
+    .await;
+    let response = get(&test_db, "/settings/user/bob/page/search/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains("<title>You Shall Not Pass: bob</title>")
+    );
+    let token = alice_csrf_token(&test_db).await;
+    let response = post_on_host(
+        &test_db,
+        "/settings/user/bob/page/search/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("search-scope", "application"),
+            ("__csrf__", token.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        text(response)
+            .await
+            .contains("<title>You Shall Not Pass: bob</title>")
+    );
+    let after = rows(
+        &test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_user`.user_preferences",
+    )
+    .await;
+    assert_eq!(before, after);
+    test_db.drop_databases().await;
+}
+
+/// What the global defaults leave to PHP: Email Preferences, keys outside
+/// the template menu, the modern style, saves and workflow requests
+/// (nothing written).
+async fn global_defaults_left_to_php(test_db: &TestDatabase) {
+    for (path, reason) in [
+        (
+            "/settings/builtin/global/page/emailpreferences/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/ssh/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/extra/",
+            "global default settings",
+        ),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    let response = get(test_db, "/settings/builtin/global/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "global default settings");
+    let token = alice_csrf_token(test_db).await;
+    let before = rows(
+        test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    for fields in [
+        vec![
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("titles", "glyph"),
+            ("__csrf__", token.as_str()),
+        ],
+        vec![("__wflow__", "true"), ("__ajax__", "true")],
+    ] {
+        let response = post(
+            test_db,
+            "/settings/builtin/global/page/display/",
+            &fields,
+            None,
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "global default settings");
+    }
+    let after = rows(
+        test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    assert_eq!(before, after);
+}
+
+/// `wip/people-tail-5`: the administrators' form of the global defaults:
+/// the template panels' menu (no account panels, the search page), the
+/// edit engine's "Global Defaults" crumb and header, the stored global
+/// values (none before a save) with the settings' own defaults, and a
+/// cancel button. Saves, workflow requests, the modern style, Email
+/// Preferences and other keys are PHP's.
+#[tokio::test]
+async fn administrators_see_the_global_defaults_form() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    let cancel = r#"<a class="button button-grey has-text icon-last phui-button-default " href="/settings/" role="button"><div class="phui-button-text">Cancel</div></a>"#;
+    for (path, title) in [
+        ("/settings/builtin/global/", "Date and Time"),
+        ("/settings/builtin/global/page/datetime/", "Date and Time"),
+        (
+            "/settings/builtin/global/page/display/",
+            "Display Preferences",
+        ),
+        ("/settings/builtin/global/page/search/", "Search"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        assert_eq!(response.headers()["x-phab-style"], "phabricator");
+        let page = text(response).await;
+        let key = if path == "/settings/builtin/global/" {
+            "datetime"
+        } else {
+            path.trim_end_matches('/').rsplit('/').next().unwrap()
+        };
+        for expected in [
+            format!("<title>{title}</title>"),
+            format!(
+                r#"<a href="/settings/builtin/global/page/{key}/" class="phui-crumb-view"><span class="phui-crumb-name"> Global Defaults</span> </a>"#
+            ),
+            r#"<span class="phui-header-header">Edit Global Settings</span>"#.to_owned(),
+            format!(r#"<form class="" action="{path}" method="POST">"#),
+            cancel.to_owned(),
+            r#"<a href="/settings/builtin/global/page/search/" class="phui-list-item-href" data-sigil="">"#.to_owned(),
+        ] {
+            assert!(page.contains(&expected), "{path}: {expected}: {page}");
+        }
+        for absent in ["/settings/builtin/global/page/ssh/", "Edit Settings: alice"] {
+            assert!(!page.contains(absent), "{path}: {absent}");
+        }
+    }
+    administrators_empty_advanced_searches(&test_db).await;
+    // The stored values, under the settings' own defaults; alice's own
+    // aren't the global ones.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{\"titles\":\"text\"}', 1, 1, 'global'), \
+             ('PHID-PSET-alice', 'PHID-USER-alice', '{\"titles\":\"glyph\"}', 1, 1, NULL)",
+        )
+        .await;
+    let page = text(
+        get(
+            &test_db,
+            "/settings/builtin/global/page/display/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        page.contains(
+            r#"<option value="">Default (Use Unicode Glyphs: ⚙)</option><option value="glyph">Use Unicode Glyphs: ⚙</option><option selected="selected" value="text">"#
+        ),
+        "{page}"
+    );
+    global_defaults_left_to_php(&test_db).await;
     test_db.drop_databases().await;
 }
 
@@ -6287,6 +6789,38 @@ async fn webhook_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// Herald unusable (its view policy "no-one"): the webhooks' advanced
+/// search is PHP's, and nothing is saved.
+async fn unusable_herald_webhook_search(test_db: &TestDatabase) {
+    // Herald unusable (its view policy "no-one"): the advanced search is
+    // PHP's, and nothing is saved.
+    let hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorHeraldApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(
+        test_db,
+        "/herald/webhook/query/advanced/",
+        Some(ALICE),
+        &hidden,
+    )
+    .await;
+    assert_eq!(response.status().as_u16(), 421, "{response:?}");
+    assert!(
+        response.headers().contains_key(FALLBACK_HEADER),
+        "{response:?}"
+    );
+    assert_eq!(
+        text_rows(
+            test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'HeraldWebhookSearchEngine'"
+        )
+        .await,
+        ["0"]
+    );
+}
+
 /// `wip/herald-tail-4`: a tagged webhook's page shows its tags (newest
 /// last, with hovercards), the creation form is the Phabricator style's
 /// for viewers who may create webhooks, and the webhooks' advanced search
@@ -6369,6 +6903,8 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         .await,
         ["1"]
     );
+
+    unusable_herald_webhook_search(&test_db).await;
 
     // The advanced search saves PHP's empty query; the Saved Queries page.
     let body = ok_text(get(&test_db, "/herald/webhook/query/advanced/", Some(ALICE)).await).await;
@@ -7074,6 +7610,109 @@ async fn new_herald_rule_forms_of_other_adapters_render_in_the_phabricator_style
     let page = text(response).await;
     assert!(page.contains("Invalid Content Type"), "{page}");
     assert!(!page.contains("x<b>"), "{page}");
+    test_db.drop_databases().await;
+}
+
+/// `wip/people-tail-5`: saves of the newly ported adapters' rules which
+/// PHP refuses write nothing. Alice (not an administrator) posting bob's
+/// global commit rule with `save=1` gets PHP's policy exception naming the
+/// "Can Manage Global Rules" capability; posting bob's personal mail rule,
+/// the exception of personal rules. Neither the rules nor their
+/// conditions, actions and transactions change.
+#[tokio::test]
+async fn refused_saves_of_other_adapters_rules_write_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Commits', '{BOB_PHID}', 'commit', 1, 38, 1, \
+               1, 'every', 'global', 'PHID-HRUL-commits', 0, NULL), \
+             (2, 'Mail', '{BOB_PHID}', 'PhabricatorMailOutboundMailHeraldAdapter', 0, 38, 1, \
+               1, 'every', 'personal', 'PHID-HRUL-mail', 0, NULL); \
+             INSERT INTO `{{ns}}_herald`.herald_condition (id, ruleID, fieldName, \
+               fieldCondition, value) VALUES \
+             (1, 1, 'always', 'unconditionally', 'null'), \
+             (2, 2, 'mail.message.subject', 'contains', '\"[Updated]\"'); \
+             INSERT INTO `{{ns}}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (1, 1, 'nothing', 'null'), (2, 2, 'routing.self.email', 'null')"
+        ))
+        .await;
+    let snapshot = || async {
+        text_rows(
+            &test_db,
+            "SELECT CAST(CONCAT_WS(' ', id, name, contentType, mustMatchAll, \
+               repetitionPolicy, ruleType, isDisabled, dateModified) AS CHAR) \
+             FROM `{ns}_herald`.herald_rule \
+             UNION ALL SELECT CAST(CONCAT_WS(' ', ruleID, fieldName, fieldCondition, value) \
+               AS CHAR) FROM `{ns}_herald`.herald_condition \
+             UNION ALL SELECT CAST(CONCAT_WS(' ', ruleID, action, target) AS CHAR) \
+               FROM `{ns}_herald`.herald_action \
+             UNION ALL SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_herald`.herald_ruletransaction",
+        )
+        .await
+    };
+    let before = snapshot().await;
+    let rule = r#"{"conditions":[["always","unconditionally",null]],"actions":[["nothing",null]]}"#;
+    let response = post_as_alice(
+        &test_db,
+        "/herald/edit/1/",
+        &[
+            ("save", "1"),
+            ("name", "Renamed"),
+            ("must_match", "any"),
+            ("repetition_policy", "every"),
+            ("rule", rule),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    for expected in [
+        "You Shall Not Pass",
+        "Global Herald rules can be edited by users with the &quot;Can Manage Global Rules&quot; \
+         Herald application permission.",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert_eq!(snapshot().await, before);
+
+    let rule =
+        r#"{"conditions":[["mail.message.subject","contains","x"]],"actions":[["nothing",null]]}"#;
+    let response = post_as_alice(
+        &test_db,
+        "/herald/edit/2/",
+        &[
+            ("save", "1"),
+            ("name", "Renamed"),
+            ("repetition_policy", "every"),
+            ("rule", rule),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get(FALLBACK_HEADER)
+    );
+    let page = text(response).await;
+    for expected in [
+        "You Shall Not Pass",
+        "A personal rule can only be edited by its owner.",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("[Updated]"), "{page}");
+    assert_eq!(snapshot().await, before);
     test_db.drop_databases().await;
 }
 
@@ -8391,7 +9030,12 @@ async fn applied_rule_transcript(test_db: &TestDatabase) {
             },
         ))
     };
-    let object = applied(&["PHID-XACT-HRUL-1", "PHID-XACT-HRUL-2", "PHID-XACT-HRUL-3"]);
+    let object = applied(&[
+        "PHID-XACT-HRUL-1",
+        "PHID-XACT-HRUL-2",
+        "PHID-XACT-HRUL-3",
+        "PHID-XACT-HRUL-hidden",
+    ]);
     test_db
         .execute(&format!(
             "INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
@@ -8406,9 +9050,14 @@ async fn applied_rule_transcript(test_db: &TestDatabase) {
              (1, 'PHID-XACT-HRUL-1', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', \
                NULL, 0, 'core:create', 'null', 'null', '{{}}', '{{}}', {NOW}, {NOW}), \
              (2, 'PHID-XACT-HRUL-2', '{BOB_PHID}', 'PHID-HRUL-one', 'public', '{BOB_PHID}', \
-               NULL, 0, 'herald:name', 'null', '\"Tag <b>\"', '{{}}', '{{}}', {NOW}, {NOW})"
+               NULL, 0, 'herald:name', 'null', '\"Tag <b>\"', '{{}}', '{{}}', {NOW}, {NOW}), \
+             (40, 'PHID-XACT-HRUL-hidden', '{BOB_PHID}', 'PHID-HRUL-one', 'no-one', '{BOB_PHID}', \
+               NULL, 0, 'herald:name', '\"Tag <b>\"', '\"Secret name\"', '{{}}', '{{}}', \
+               {NOW}, {NOW})"
         ))
         .await;
+    // A transaction the viewer can't see (view policy "no-one"): its row
+    // shows only its PHID, as one which doesn't exist.
     assert_page_contains(
         test_db,
         "/herald/transcript/8/xactions/",
@@ -8416,11 +9065,13 @@ async fn applied_rule_transcript(test_db: &TestDatabase) {
             r"bob</a> created this object.</td>",
             r#"bob</a> renamed this rule from <span class="phui-timeline-value"></span> to <span class="phui-timeline-value">Tag &lt;b&gt;</span>.</td>"#,
             r#"<tr><td>PHID-XACT-HRUL-3</td><td class="wide"></td><td></td></tr>"#,
+            r#"<tr class="alt"><td>PHID-XACT-HRUL-hidden</td><td class="wide"></td><td></td></tr>"#,
         ],
     )
     .await;
     let page = text(get(test_db, "/herald/transcript/8/xactions/", Some(ALICE)).await).await;
     assert!(!page.contains("/transactions/detail/"), "{page}");
+    assert!(!page.contains("Secret name"), "{page}");
 }
 
 #[tokio::test]

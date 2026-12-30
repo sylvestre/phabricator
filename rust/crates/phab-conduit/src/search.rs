@@ -841,6 +841,23 @@ impl IdOrder {
         })
     }
 
+    /// Whether the order is the builtin `relevance` order of a query with
+    /// a Ferret constraint (`fulltext`), named by the request's `order`,
+    /// else by the saved query (order vectors aren't).
+    pub fn names_relevance(
+        request: &ApiRequest<'_>,
+        saved: &SavedQuery,
+        orders: &Orders,
+        fulltext: bool,
+    ) -> bool {
+        fulltext
+            && match request.value("order") {
+                None | Some(Value::Null) => saved.order(orders) == Some(RELEVANCE.key),
+                Some(Value::String(name)) => name == RELEVANCE.key,
+                Some(_) => false,
+            }
+    }
+
     /// Whether going forward means decreasing IDs.
     pub fn descending(self) -> bool {
         self == Self::Newest

@@ -257,6 +257,11 @@ struct PanelRequest<'a, S> {
     panel: Panel,
     page: SettingsPage,
     style: Style,
+    /// The search scope's queries, loaded for the `search` page only.
+    search_scopes: Vec<(String, String)>,
+    /// Whether these are the global defaults an administrator edits
+    /// (`builtin=global`) rather than `user`'s settings.
+    global: bool,
 }
 
 impl<S: WebState> PanelRequest<'_, S> {
@@ -266,11 +271,15 @@ impl<S: WebState> PanelRequest<'_, S> {
             config: self.state.config(),
             viewer_name: &self.viewer.user.user_name,
             now: self.state.now(),
+            search_scopes: &self.search_scopes,
         }
     }
 
     /// The URI of the panel.
     fn uri(&self) -> String {
+        if self.global {
+            return global_panel_uri(self.panel.key);
+        }
         panel_uri(&self.user.user_name, self.panel.key)
     }
 
@@ -280,9 +289,17 @@ impl<S: WebState> PanelRequest<'_, S> {
         self.user.phid != self.viewer.user.phid
     }
 
-    /// The preferences of the viewer and the global defaults.
+    /// The preferences of the viewer and the global defaults; of the
+    /// global defaults, the stored ones (none yet: PHP's new builtin) and
+    /// no defaults above them.
     async fn preferences(&self) -> Result<(Preferences, Option<Map<String, Value>>), PageError> {
         let database = self.state.database();
+        if self.global {
+            let values = preferences::load_global(database)
+                .await?
+                .unwrap_or_default();
+            return Ok((Preferences { row: None, values }, None));
+        }
         let user = preferences::load(database, &self.viewer.user.phid).await?;
         let global = preferences::load_global(database).await?;
         Ok((user, global))
@@ -501,29 +518,56 @@ async fn list_of<S: WebState>(
 /// administrators edit (`CAN_EDIT` of a builtin is `POLICY_ADMIN`). Others
 /// get the policy exception of the preferences, which the query (requiring
 /// `CAN_VIEW` and `CAN_EDIT`) didn't load: the new object PHP makes has no
-/// PHID, "Unknown Object (VOID)". The administrators' form is PHP's.
+/// PHID, "Unknown Object (VOID)". Administrators get the form of the first
+/// template panel ([`show_global()`]).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler: one extractor per part of the request"
+)]
 pub(crate) async fn builtin<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
+    style: Style,
     Path(builtin): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    refuse_global_defaults(state.as_ref(), &viewer, &builtin).await
+    let request = LoginRequest::new(method, uri, headers, &body);
+    global_defaults(state.as_ref(), &viewer, (style, &builtin, None), request).await
 }
 
-/// `/settings/builtin/global/page/{key}/`: as [`builtin()`], whatever the
-/// panel.
+/// `/settings/builtin/global/page/{key}/`: as [`builtin()`], of a panel.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler: one extractor per part of the request"
+)]
 pub(crate) async fn builtin_panel<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
-    Path((builtin, _key)): Path<(String, String)>,
+    style: Style,
+    Path((builtin, key)): Path<(String, String)>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    refuse_global_defaults(state.as_ref(), &viewer, &builtin).await
+    let request = LoginRequest::new(method, uri, headers, &body);
+    global_defaults(
+        state.as_ref(),
+        &viewer,
+        (style, &builtin, Some(&key)),
+        request,
+    )
+    .await
 }
 
-async fn refuse_global_defaults<S: WebState>(
+async fn global_defaults<S: WebState>(
     state: &S,
     viewer: &WebUser,
-    builtin: &str,
+    (style, builtin, key): (Style, &str, Option<&str>),
+    request: LoginRequest,
 ) -> Result<Response, PageError> {
     // The route's only builtin key.
     if builtin != "global" {
@@ -531,7 +575,10 @@ async fn refuse_global_defaults<S: WebState>(
     }
     viewer.require_application(state, APPLICATION).await?;
     if viewer.user.is_admin {
-        return Err(PageError::Fallback("global default settings"));
+        if style != Style::Phabricator {
+            return Err(PageError::Fallback("global default settings"));
+        }
+        return Box::pin(show_global(state, viewer, key, request)).await;
     }
     // `executeOne()` names the stored global defaults ("Settings N", with
     // its explanation) when they exist: PHP's.
@@ -689,29 +736,170 @@ async fn load_target<S: WebState>(
     Ok(user)
 }
 
-/// The panel of `key`, or the first one (`selectFilter()`). For an
-/// unknown key PHP shows the first panel, Date and Time, whose edit engine
-/// reads the key as its page: the page of another panel of the edit engine
-/// (`search`, a template panel, or one the user's menu lacks) is drawn,
-/// which is PHP's; any other key is the engine's 404 (panels Mozilla's
-/// install doesn't have, such as `notifications`, `conpherence` and
-/// `vcspassword`, a password panel without a password provider, a panel of
-/// another user's menu).
+/// The menu of `groups`, `selected` marked, each panel linking to
+/// `uri(key)`.
+fn navigation(
+    groups: &[(&'static str, Vec<Panel>)],
+    selected: &str,
+    uri: impl Fn(&str) -> String,
+) -> Vec<NavGroup> {
+    groups
+        .iter()
+        .map(|(label, panels)| NavGroup {
+            label,
+            items: panels
+                .iter()
+                .map(|panel| NavItem {
+                    name: panel.name,
+                    icon: panel.icon,
+                    uri: uri(panel.key),
+                    selected: panel.key == selected,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The panels of the global defaults' menu: those of
+/// `getAllDisplayPanels()` which are template panels (`isTemplatePanel()`)
+/// and enabled, in their groups.
+fn template_groups(facts: &PanelFacts) -> Vec<(&'static str, Vec<Panel>)> {
+    let mut email = vec![panel(
+        "emaildelivery",
+        "Email Delivery",
+        "fa-envelope-o",
+        Kind::Form,
+    )];
+    if facts.mails_each_recipient {
+        email.push(panel("emailformat", "Email Format", "fa-font", Kind::Form));
+    }
+    email.push(panel(
+        "emailpreferences",
+        "Email Preferences",
+        "fa-envelope-open-o",
+        Kind::MailTags,
+    ));
+    vec![
+        (
+            "Account",
+            vec![
+                panel("datetime", "Date and Time", "fa-calendar", Kind::Form),
+                panel("language", "Language", "fa-globe", Kind::Form),
+            ],
+        ),
+        (
+            "Applications",
+            vec![
+                panel("diff", "Diff Preferences", "fa-cog", Kind::Form),
+                panel("display", "Display Preferences", "fa-desktop", Kind::Form),
+                panel("editor", "External Editor", "fa-i-cursor", Kind::Form),
+                SEARCH_PAGE,
+            ],
+        ),
+        ("Email", email),
+    ]
+}
+
+/// The URI of a panel of the global defaults.
+fn global_panel_uri(key: &str) -> String {
+    format!("/settings/builtin/global/page/{}/", escape_uri(key))
+}
+
+/// An administrator's form of the global defaults
+/// (`PhabricatorSettingsMainController` with `builtin=global`): the menu
+/// of the template panels and the form of the selected one (the first by
+/// default), with the stored global values, none before an administrator
+/// saved some (PHP's new builtin). Saves, workflow requests, Email
+/// Preferences and keys outside the menu are PHP's.
+async fn show_global<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    key: Option<&str>,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
+    if request.is_post() || crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("global default settings"));
+    }
+    let facts = PanelFacts {
+        has_password_provider: false,
+        mails_each_recipient: state.config().truthy("metamta.one-mail-per-recipient"),
+    };
+    let groups = template_groups(&facts);
+    let selected = groups
+        .iter()
+        .flat_map(|(_, panels)| panels)
+        .find(|panel| key.is_none_or(|key| panel.key == key))
+        .copied()
+        .ok_or(PageError::Fallback("global default settings"))?;
+    if selected.kind != Kind::Form {
+        return Err(PageError::Fallback("global default settings"));
+    }
+    let nav = navigation(&groups, selected.key, global_panel_uri);
+    let current = request
+        .uri
+        .path_and_query()
+        .map_or("/settings/", |path| path.as_str())
+        .to_owned();
+    let page = SettingsPage {
+        shell: Shell::for_user(state.config(), viewer, selected.name, &current),
+        user_name: viewer.user.user_name.clone(),
+        nav,
+        content: Content::default(),
+    };
+    let search_scopes = if selected.key == SEARCH_PAGE.key {
+        global_search_scopes(state, viewer).await?
+    } else {
+        Vec::new()
+    };
+    let panel_request = PanelRequest {
+        state,
+        viewer,
+        user: &viewer.user,
+        request,
+        panel: selected,
+        page,
+        style: Style::Phabricator,
+        search_scopes,
+        global: true,
+    };
+    Box::pin(form::handle(panel_request)).await
+}
+
+/// `PhabricatorSearchSettingsPanel`: a template panel (`isUserPanel()`
+/// is false), outside users' menus, whose edit engine page users still
+/// reach by its key.
+const SEARCH_PAGE: Panel = panel("search", "Search", "fa-search", Kind::Form);
+
+/// The panel of `key`, or the first one (`selectFilter()`), and the page
+/// drawn. For an unknown key PHP shows the first panel, Date and Time,
+/// whose edit engine reads the key as its page: the `search` page (a
+/// template panel) is drawn with Date and Time selected in the menu; the
+/// default page `extra` and the page of a panel the user's menu lacks are
+/// PHP's; any other key is the engine's 404 (panels Mozilla's install
+/// doesn't have, such as `notifications`, `conpherence` and
+/// `vcspassword`, a password panel without a password provider, a panel
+/// of another user's menu).
 fn select_panel(
     groups: &[(&'static str, Vec<Panel>)],
     key: Option<&str>,
-) -> Result<Panel, PageError> {
+) -> Result<(Panel, Panel), PageError> {
     let panels = || groups.iter().flat_map(|(_, panels)| panels);
+    let first_is_form = || {
+        panels()
+            .next()
+            .is_some_and(|first| first.kind == Kind::Form)
+    };
     let selected = match key {
         Some(key) => match panels().find(|panel| panel.key == key) {
             Some(panel) => panel,
+            None if key == SEARCH_PAGE.key && first_is_form() => {
+                let first = panels().next().ok_or(PageError::NotFound)?;
+                return Ok((*first, SEARCH_PAGE));
+            }
             None if EDIT_ENGINE_PAGES.contains(&key) => {
                 return Err(PageError::Fallback("a settings edit page outside the menu"));
             }
-            None if panels()
-                .next()
-                .is_some_and(|first| first.kind == Kind::Form) =>
-            {
+            None if first_is_form() => {
                 return Err(PageError::NotFound);
             }
             None => {
@@ -722,7 +910,28 @@ fn select_panel(
         },
         None => panels().next().ok_or(PageError::NotFound)?,
     };
-    Ok(*selected)
+    Ok((*selected, *selected))
+}
+
+/// The global queries of the global search the viewer has enabled, but
+/// "All", which the search scope setting offers
+/// (`getGlobalSearchScopeItems()` with `$global_only`: builtins and the
+/// global scope's queries, not the viewer's own).
+pub(crate) async fn global_search_scopes<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+) -> Result<Vec<(String, String)>, PageError> {
+    let named = crate::search_page::load_named_queries(state, viewer).await?;
+    Ok(crate::search_page::all_queries(
+        "PhabricatorSearchApplicationSearchEngine",
+        crate::search_engines::FULLTEXT,
+        &named,
+    )
+    .into_iter()
+    .filter(|query| !(query.is_builtin && query.is_disabled))
+    .filter(|query| query.key != "all" && query.is_global)
+    .map(|query| (query.key, query.name))
+    .collect())
 }
 
 async fn show<S: WebState>(
@@ -764,7 +973,11 @@ async fn show<S: WebState>(
         }
         groups.retain(|(_, panels)| !panels.is_empty());
     }
-    let selected = select_panel(&groups, key)?;
+    let (selected, page_panel) = select_panel(&groups, key)?;
+    if page_panel.key != selected.key && style != Style::Phabricator {
+        // The modern style's menu has no page outside it.
+        return Err(PageError::Fallback("a settings edit page outside the menu"));
+    }
     if selected.kind == Kind::Php {
         return Err(PageError::Fallback("this settings panel"));
     }
@@ -786,42 +999,35 @@ async fn show<S: WebState>(
     if workflow && (managed || (selected.kind == Kind::Form && !request.exists("__ajax__"))) {
         return Err(PageError::Fallback("a workflow request"));
     }
-    let nav = groups
-        .iter()
-        .map(|(label, panels)| NavGroup {
-            label,
-            items: panels
-                .iter()
-                .map(|panel| NavItem {
-                    name: panel.name,
-                    icon: panel.icon,
-                    uri: panel_uri(&user.user_name, panel.key),
-                    selected: panel.key == selected.key,
-                })
-                .collect(),
-        })
-        .collect();
+    let nav = navigation(&groups, selected.key, |key| panel_uri(&user.user_name, key));
     let current = request
         .uri
         .path_and_query()
         .map_or("/settings/", |path| path.as_str())
         .to_owned();
     let page = SettingsPage {
-        shell: Shell::for_user(state.config(), viewer, selected.name, &current),
+        shell: Shell::for_user(state.config(), viewer, page_panel.name, &current),
         user_name: user.user_name.clone(),
         nav,
         content: Content::default(),
+    };
+    let search_scopes = if page_panel.key == SEARCH_PAGE.key {
+        global_search_scopes(state, viewer).await?
+    } else {
+        Vec::new()
     };
     let panel_request = PanelRequest {
         state,
         viewer,
         user: &user,
         request,
-        panel: selected,
+        panel: page_panel,
         page,
         style,
+        search_scopes,
+        global: false,
     };
-    match selected.kind {
+    match page_panel.kind {
         Kind::Form => Box::pin(form::handle(panel_request)).await,
         Kind::MailTags => mail::handle(panel_request).await,
         Kind::EmailAddresses => lists::email_addresses(panel_request).await,

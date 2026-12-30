@@ -153,6 +153,7 @@ fn setting_default(key: &str, config: &Config) -> Value {
         config,
         viewer_name: "",
         now: 0,
+        search_scopes: &[],
     };
     phab_app_settings::setting::find(key)
         .map_or(Value::Null, |setting| setting.default_value(&context))

@@ -2612,6 +2612,39 @@ What stays PHP's, and why:
 
 Evidence: page-compare lists `diffusion-tail-6` (R2's error pages, R3's clone dialog and page, creation and form pages, lint; same as alice, admin's creation and form pages PHP's) and `diffusion-tail-6-anonymous` (R2's error pages and lint on a public copy; same); Conduit compared against Rust directly (`X-Phab-Skip-Rust` for PHP).
 
+## People and settings, fifth pass (`wip/people-tail-5`)
+
+From `rust-port` a529c83b4a (`fabrique-20261230.1`). Authentication (MFA, passwords, OAuth, one-time tokens, sessions, API tokens, SSH key generation, `conduit.connect`/`getcertificate`) and its settings panels stay PHP's by rule; `/config/` is out of scope.
+
+Census: `fallback-sweep.py --people` as alice, admin, emilio and valentin on fab70, a fresh copy of `cebu-20261216.sql` (9,152 requests, 2,462 URLs), the tag's release build, then the branch's.
+
+| Reason (requests left to PHP) | before | after |
+|---|---|---|
+| this settings panel (password, external accounts: by rule) | 16 | 16 |
+| a settings edit page outside the menu (`search`: page, workflow, save) | 12 | 0 |
+| requests which aren't form posts (`POST /people/query/advanced/`) | 4 | 0 |
+| saved query parameters not ported (`createdStart`) | 4 | 0 |
+| the relevance order (`user.search`) | 4 | 0 |
+| global default settings (administrators) | 3 | 0 |
+| a saved search query (`/settings/query/advanced/`, `/people/logs/query/advanced/`) | 2 | 0 |
+| the invites of an install (administrators) | 1 | 1 |
+| total (URLs) | 46 (37) | 17 (17) |
+
+Ported:
+
+1. **The settings `search` page** (`settings/mod.rs`): PHP's `selectFilter()` keeps the first panel selected and the edit engine draws the Search page; the Search Scope setting (`setting.rs`) with PHP's options (`getGlobalSearchScopeItems()`: All Documents, Current Application, enabled global queries but `all`); saves and `/settings/adjust/`; the viewer's own queries are refused as by PHP (421).
+2. **Global default settings** for administrators: the template panels' forms, stored values, the cancel button. Saves stay PHP's.
+3. **People searches by creation date**: `YYYY-MM-DD` and epochs; relative dates stay PHP's.
+4. **Posts to the people's advanced search without `__form__`**: the query saved from the fields, the form shown.
+5. **`user.search`'s `relevance` order** on its first page (`apps/people/src/search.rs`); its cursors stay PHP's.
+6. **Empty advanced searches** of the settings list and the activity logs (administrators).
+
+Review items of the earlier passes: keyset paging of `build_plans()` (a test where a plan is renamed and another deleted between pages), a cap on the inflation of Diffusion's cache entries (64 MiB, beyond: 421), Herald tests (a hidden transcript transaction shows its PHID only; an unusable Herald's webhook search writes no saved query; refused saves of a global commit rule and of another user's personal mail rule write nothing).
+
+What stays PHP's: the authentication panels, administrators' invites list (it shows invitees' addresses), saves of the global defaults, relevance cursors, relative dates, posts naming a saved query.
+
+Evidence: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP), `parity/web-writes/people-tail-5-alice.json` (17: 11 same, 6 left to PHP), `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's `people-tail-5` list (17 pages, all the same as alice and admin) and `people-tail-5-anonymous`.
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.

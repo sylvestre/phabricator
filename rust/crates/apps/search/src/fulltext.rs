@@ -576,12 +576,32 @@ pub struct Ranked {
 /// The documents `sql` matches, with their relevance and modification
 /// date, in no order.
 pub async fn ranked(database: &Database, sql: &Sql) -> Result<Vec<Ranked>, Error> {
+    ranked_limited(database, sql, None).await
+}
+
+/// [`ranked()`], when at most `max` documents match; `None` otherwise
+/// (more than a caller ranks in memory).
+pub async fn ranked_at_most(
+    database: &Database,
+    sql: &Sql,
+    max: usize,
+) -> Result<Option<Vec<Ranked>>, Error> {
+    let found = ranked_limited(database, sql, Some(max + 1)).await?;
+    Ok((found.len() <= max).then_some(found))
+}
+
+async fn ranked_limited(
+    database: &Database,
+    sql: &Sql,
+    limit: Option<usize>,
+) -> Result<Vec<Ranked>, Error> {
     let statement = format!(
         "SELECT ft_doc.objectPHID AS phid, CAST(MAX({}) AS SIGNED) AS _ft_rank, \
-         ft_doc.epochModified AS _ft_epochModified FROM {}{} GROUP BY ft_doc.id",
+         ft_doc.epochModified AS _ft_epochModified FROM {}{} GROUP BY ft_doc.id{}",
         sql.rank,
         sql.from,
-        sql.where_clause()
+        sql.where_clause(),
+        limit.map_or_else(String::new, |limit| format!(" LIMIT {limit}"))
     );
     let binds = sql
         .rank_binds

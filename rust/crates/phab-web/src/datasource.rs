@@ -722,6 +722,42 @@ fn lowercases_like_php(character: char) -> bool {
     known || character.to_lowercase().eq(std::iter::once(character))
 }
 
+/// Keyset paging of a policy filtered list ordered by `(name ASC, id
+/// DESC)`: asks `fetch` for `limit + 1` rows after the last key read (none
+/// at first), each with its key and its item when the viewer sees it, until
+/// `limit` visible items are found or a page comes back short. Items are
+/// deduplicated by PHID, so a row moved behind the cursor between two pages
+/// (a rename) is listed once.
+async fn keyset_pages<F, Fut>(limit: usize, mut fetch: F) -> Result<Vec<Item>, PageError>
+where
+    F: FnMut(Option<(String, i64)>, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<((String, i64), Option<Item>)>, PageError>>,
+{
+    let chunk = limit + 1;
+    let mut items: Vec<Item> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut after: Option<(String, i64)> = None;
+    while items.len() < limit {
+        let page = fetch(after.clone(), chunk).await?;
+        let short = page.len() < chunk;
+        for (key, item) in page {
+            after = Some(key);
+            if items.len() >= limit {
+                continue;
+            }
+            if let Some(item) = item
+                && seen.insert(item.phid.clone())
+            {
+                items.push(item);
+            }
+        }
+        if short {
+            break;
+        }
+    }
+    Ok(items)
+}
+
 /// Whether `mb_strtolower()` and [`lowercase()`] agree on `text`.
 fn check_case(text: &str) -> Result<(), PageError> {
     if !text.chars().all(lowercases_like_php) {
@@ -1264,51 +1300,75 @@ impl<S: WebState> Run<'_, S> {
         // Read in pages of `limit + 1` plans, each filtered by policy, until
         // `limit` visible ones are found or the table ends, as the policy
         // aware query pages its raw results, rather than every plan on
-        // every keystroke. The order has a unique tiebreaker (`id`), so the
-        // pages neither skip nor repeat a plan.
-        let chunk = limit + 1;
+        // every keystroke. Each page starts after the last row of the one
+        // before (keyset paging on `(name, id)`, the cursor PHP's query
+        // pages with), so a plan created or renamed between two pages
+        // neither shifts nor repeats the others.
         let scope = crate::harbormaster::Scope::new(state, self.viewer);
-        let mut items = Vec::new();
-        let mut offset = 0usize;
-        while items.len() < limit {
-            let sql = format!(
-                "SELECT phid FROM {} {condition} ORDER BY name ASC, id DESC LIMIT {chunk} \
-                 OFFSET {offset}",
-                database.table("harbormaster", "harbormaster_buildplan"),
-            );
-            let phids: Vec<Phid> = phab_db::sqlx::query(&sql)
-                .fetch_all(database.pool())
-                .await
-                .map_err(phab_db::DbError::from)?
-                .iter()
-                .map(|row| phab_db::rows::text(row, "phid").map(Phid::new))
-                .collect::<Result<_, _>>()?;
-            let visible = phab_app_harbormaster::web::plans_by_phid(&scope.request(), &phids)
-                .await
-                .map_err(crate::harbormaster::method_error)?;
-            for phid in &phids {
-                if items.len() >= limit {
-                    break;
+        let table = database.table("harbormaster", "harbormaster_buildplan");
+        let filter = if condition.is_empty() { "WHERE" } else { "AND" };
+        keyset_pages(limit, |after, chunk| {
+            let scope = &scope;
+            let table = &table;
+            async move {
+                let rows = match &after {
+                    None => {
+                        let sql = format!(
+                            "SELECT phid, name, id FROM {table} {condition} \
+                             ORDER BY name ASC, id DESC LIMIT {chunk}"
+                        );
+                        phab_db::sqlx::query(&sql).fetch_all(database.pool()).await
+                    }
+                    Some((name, id)) => {
+                        let sql = format!(
+                            "SELECT phid, name, id FROM {table} {condition} {filter} \
+                             (name > ? OR (name = ? AND id < ?)) \
+                             ORDER BY name ASC, id DESC LIMIT {chunk}"
+                        );
+                        phab_db::sqlx::query(&sql)
+                            .bind(name)
+                            .bind(name)
+                            .bind(id)
+                            .fetch_all(database.pool())
+                            .await
+                    }
                 }
-                let Some(plan) = visible.get(phid) else {
-                    continue;
-                };
-                let item = Item {
-                    name: plan.name.clone(),
-                    phid: phid.as_str().to_owned(),
-                    closed: (plan.status == "disabled").then_some("Disabled"),
-                    default_icon: Some("fa-cubes"),
-                    ..Item::default()
-                };
-                check_case(&item.name)?;
-                items.push(item);
+                .map_err(phab_db::DbError::from)?;
+                let mut keyed = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let phid = Phid::new(phab_db::rows::text(row, "phid")?);
+                    let key = (
+                        phab_db::rows::text(row, "name")?,
+                        phab_db::rows::int(row, "id")?,
+                    );
+                    keyed.push((key, phid));
+                }
+                let phids: Vec<Phid> = keyed.iter().map(|(_, phid)| phid.clone()).collect();
+                let visible = phab_app_harbormaster::web::plans_by_phid(&scope.request(), &phids)
+                    .await
+                    .map_err(crate::harbormaster::method_error)?;
+                let mut page = Vec::with_capacity(keyed.len());
+                for (key, phid) in keyed {
+                    let item = match visible.get(&phid) {
+                        Some(plan) => {
+                            let item = Item {
+                                name: plan.name.clone(),
+                                phid: phid.as_str().to_owned(),
+                                closed: (plan.status == "disabled").then_some("Disabled"),
+                                default_icon: Some("fa-cubes"),
+                                ..Item::default()
+                            };
+                            check_case(&item.name)?;
+                            Some(item)
+                        }
+                        None => None,
+                    };
+                    page.push((key, item));
+                }
+                Ok(page)
             }
-            if phids.len() < chunk {
-                break;
-            }
-            offset += chunk;
-        }
-        Ok(items)
+        })
+        .await
     }
 
     /// `PhabricatorSearchDocumentTypeDatasource::buildResults()`: the PHID
@@ -2397,6 +2457,90 @@ pub(crate) fn ajax_response<S: WebState>(state: &S, request: &HeaderMap, body: S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An in-memory plan table for `keyset_pages()`: rows of (name, id,
+    /// visible), read as the SQL does (`ORDER BY name ASC, id DESC`, after
+    /// the cursor, `LIMIT chunk`), with a hook changing the table after
+    /// each page, as a concurrent edit would.
+    struct FakePlans {
+        rows: std::cell::RefCell<Vec<(String, i64, bool)>>,
+        fetches: std::cell::Cell<usize>,
+    }
+
+    impl FakePlans {
+        fn new(rows: Vec<(String, i64, bool)>) -> Self {
+            Self {
+                rows: std::cell::RefCell::new(rows),
+                fetches: std::cell::Cell::new(0),
+            }
+        }
+
+        fn page(
+            &self,
+            after: Option<&(String, i64)>,
+            chunk: usize,
+        ) -> Vec<((String, i64), Option<Item>)> {
+            self.fetches.set(self.fetches.get() + 1);
+            let mut rows = self.rows.borrow().clone();
+            rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+            rows.into_iter()
+                .filter(|(name, id, _)| match after {
+                    None => true,
+                    Some((last, last_id)) => name > last || (name == last && id < last_id),
+                })
+                .take(chunk)
+                .map(|(name, id, visible)| {
+                    let item = visible.then(|| Item {
+                        name: name.clone(),
+                        phid: format!("PHID-HMCP-{id}"),
+                        ..Item::default()
+                    });
+                    ((name, id), item)
+                })
+                .collect()
+        }
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// `build_plans()`' paging: a plan deleted before the cursor between
+    /// two pages shifts an OFFSET page (it would skip a plan) but not a
+    /// keyset page; a plan renamed past the cursor is listed once; and the
+    /// pages stop once `limit` plans are visible rather than reading the
+    /// whole table.
+    #[test]
+    fn build_plan_pages_are_keyset_pages() {
+        // 1,000 plans, one in two hidden.
+        let rows: Vec<(String, i64, bool)> = (1..=1000)
+            .map(|id| (format!("plan {:04}", (id + 1) / 2), id, id % 2 == 0))
+            .collect();
+        let plans = FakePlans::new(rows);
+        let items = block_on(keyset_pages(3, |after, chunk| {
+            let page = plans.page(after.as_ref(), chunk);
+            // After the first page: its hidden plan 1 deleted (an OFFSET
+            // page would then skip plan 6) and its visible plan 2 renamed
+            // past the cursor (read again by the second page).
+            if plans.fetches.get() == 1 {
+                let mut rows = plans.rows.borrow_mut();
+                rows.retain(|row| row.1 != 1);
+                if let Some(row) = rows.iter_mut().find(|row| row.1 == 2) {
+                    row.0 = "plan 0002z".to_owned();
+                }
+            }
+            std::future::ready(Ok(page))
+        }))
+        .unwrap();
+        let phids: Vec<&str> = items.iter().map(|item| item.phid.as_str()).collect();
+        assert_eq!(phids, ["PHID-HMCP-2", "PHID-HMCP-4", "PHID-HMCP-6"]);
+        // 3 visible plans in pages of 4 rows (2 visible each): two pages,
+        // not 250.
+        assert_eq!(plans.fetches.get(), 2);
+    }
 
     #[test]
     fn strings_are_tokenized_like_php() {

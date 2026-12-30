@@ -1,0 +1,128 @@
+[
+ {
+  "name": "people tail 5: user.search relevance, one match",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "alice"
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, several matches",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "bot"
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, a page of them",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "bot"
+   },
+   "order": "relevance",
+   "limit": 2
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, a short term",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "a"
+   },
+   "order": "relevance",
+   "limit": 3
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, two terms",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "test bot"
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, a substring",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "~dmi"
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, with other constraints",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "bot",
+    "isBot": true
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, no match",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "zzzqqqxx"
+   },
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, the next page (PHP)",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "bot"
+   },
+   "order": "relevance",
+   "limit": 1,
+   "after": "73"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, no query (PHP's error)",
+  "method": "user.search",
+  "params": {
+   "order": "relevance"
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 5: user.search relevance, with attachments",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "query": "bot"
+   },
+   "order": "relevance",
+   "attachments": {
+    "availability": true
+   }
+  },
+  "result": true
+ }
+]

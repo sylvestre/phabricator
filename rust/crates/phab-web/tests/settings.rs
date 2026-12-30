@@ -377,7 +377,8 @@ async fn bots_settings_and_unknown_panels() {
     // template panel) are PHP's.
     let response = get(&test_db, "/settings/user/alice/page/bogus/", ALICE).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    // `search`, and `extra`, the default page every edit engine has.
+    // `search` (in the modern style), and `extra`, the default page every
+    // edit engine has.
     for path in [
         "/settings/user/alice/page/search/",
         "/settings/user/alice/page/extra/",

@@ -268,7 +268,7 @@
   }
  },
  {
-  "name": "web: alice searches people who joined after a date (left to PHP)",
+  "name": "web: alice searches people who joined after a date",
   "path": "/people/query/advanced/",
   "fields": {
    "query": "",
@@ -285,7 +285,7 @@
   }
  },
  {
-  "name": "web: a people search without __form__ (left to PHP)",
+  "name": "web: a people search without __form__ (PHP saves it, shows the form)",
   "path": "/people/query/advanced/",
   "fields": {
    "query": "",

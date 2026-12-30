@@ -192,7 +192,7 @@ fn edit_form(
     resources: &mut Resources,
     viewer: &WebUser,
     form: &FormView,
-    action: &str,
+    (action, cancel): (&str, Option<&str>),
 ) -> Result<String, PageError> {
     if form
         .editor
@@ -218,8 +218,14 @@ fn edit_form(
             controls.push(crate::phui::edit_page::with_error(control, error));
         }
     }
-    controls.push(Control::Submit {
-        value: "Save Changes".to_owned(),
+    controls.push(match cancel {
+        Some(cancel_uri) => Control::SubmitCancel {
+            value: "Save Changes".to_owned(),
+            cancel_uri: cancel_uri.to_owned(),
+        },
+        None => Control::Submit {
+            value: "Save Changes".to_owned(),
+        },
     });
     let rendered = form::form_view_with(
         resources,
@@ -729,8 +735,14 @@ fn activity(
     Ok(html)
 }
 
-/// The edit engine's crumbs for a form of settings, or the controller's.
-fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str>) -> Vec<Crumb> {
+/// The edit engine's crumbs for a form of settings ("Personal Settings",
+/// "Global Defaults" for the global defaults), or the controller's.
+fn crumbs(
+    panel_name: &str,
+    (panel_uri, global): (&str, bool),
+    is_form: bool,
+    managed: Option<&str>,
+) -> Vec<Crumb> {
     let settings = Crumb {
         name: SETTINGS.name.to_owned(),
         href: Some("/settings/".to_owned()),
@@ -756,7 +768,12 @@ fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str
     vec![
         settings,
         Crumb {
-            name: "Personal Settings".to_owned(),
+            name: if global {
+                "Global Defaults"
+            } else {
+                "Personal Settings"
+            }
+            .to_owned(),
             href: Some(panel_uri.to_owned()),
             icon: None,
         },
@@ -766,6 +783,41 @@ fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str
             icon: None,
         },
     ]
+}
+
+/// The panel's content under its header.
+fn footer<S: WebState>(
+    panel: &PanelRequest<'_, S>,
+    resources: &mut Resources,
+    chrome: &Chrome,
+    content: &Content,
+) -> Result<String, PageError> {
+    let viewer = panel.viewer;
+    let html = if let Some(form) = &content.form {
+        // `getEffectiveObjectEditCancelURI()`: the global defaults' form
+        // has a cancel button, the viewer's own none.
+        let cancel = panel.global.then_some("/settings/");
+        edit_form(resources, viewer, form, (panel.request.uri.path(), cancel))?
+    } else if let Some(mail) = &content.mail {
+        mail_form(resources, viewer, mail)
+    } else if let Some(emails) = &content.emails {
+        email_addresses(resources, emails)
+    } else if let Some(list) = &content.factors {
+        factors(resources, list)?
+    } else if let Some(keys) = &content.ssh_keys {
+        ssh_keys(resources, chrome, keys)
+    } else if let Some(tokens) = &content.tokens {
+        conduit_tokens(resources, chrome, tokens)
+    } else if let Some(list) = &content.sessions {
+        sessions(resources, chrome, list)
+    } else if let Some(list) = &content.temporary_tokens {
+        temporary_tokens(resources, chrome, list)
+    } else if let Some(logs) = &content.activity {
+        activity(resources, chrome, viewer, logs)?
+    } else {
+        return Err(PageError::Fallback("this settings panel"));
+    };
+    Ok(html)
 }
 
 /// The page of a panel whose content Rust built.
@@ -820,34 +872,19 @@ pub(super) async fn render<S: WebState>(
     )?;
     let mut resources = Resources::new(block);
     let is_form = content.form.is_some();
-    let footer = if let Some(form) = &content.form {
-        edit_form(&mut resources, viewer, form, panel.request.uri.path())?
-    } else if let Some(mail) = &content.mail {
-        mail_form(&mut resources, viewer, mail)
-    } else if let Some(emails) = &content.emails {
-        email_addresses(&mut resources, emails)
-    } else if let Some(list) = &content.factors {
-        factors(&mut resources, list)?
-    } else if let Some(keys) = &content.ssh_keys {
-        ssh_keys(&mut resources, &chrome, keys)
-    } else if let Some(tokens) = &content.tokens {
-        conduit_tokens(&mut resources, &chrome, tokens)
-    } else if let Some(list) = &content.sessions {
-        sessions(&mut resources, &chrome, list)
-    } else if let Some(list) = &content.temporary_tokens {
-        temporary_tokens(&mut resources, &chrome, list)
-    } else if let Some(logs) = &content.activity {
-        activity(&mut resources, &chrome, viewer, logs)?
+    let footer = footer(&panel, &mut resources, &chrome, &content)?;
+    // `getPageHeader()`.
+    let header = Header::new(if panel.global {
+        "Edit Global Settings".to_owned()
     } else {
-        return Err(PageError::Fallback("this settings panel"));
-    };
-    let header =
-        Header::new(format!("Edit Settings: {}", panel.page.user_name)).render(&mut resources);
+        format!("Edit Settings: {}", panel.page.user_name)
+    })
+    .render(&mut resources);
     let body = two_column_footer(&mut resources, &header, &footer);
 
     let panel_name = panel.panel.name;
     let managed = panel.is_managed().then_some(panel.user.user_name.as_str());
-    let crumbs = crumbs(panel_name, &panel.uri(), is_form, managed);
+    let crumbs = crumbs(panel_name, (&panel.uri(), panel.global), is_form, managed);
     let page = Page {
         title: panel_name.to_owned(),
         application: &SETTINGS,
@@ -955,7 +992,6 @@ pub(super) async fn admin_list<S: WebState>(
     use crate::phui::views::{Attribute, CrumbAction, ObjectItem, ObjectList};
     use crate::search_page::{self, Frame};
 
-    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, key, query).await?;
     let database = state.database();
     let global: i64 = phab_db::sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM {} WHERE userPHID IS NULL",
@@ -967,6 +1003,45 @@ pub(super) async fn admin_list<S: WebState>(
     if global != 0 {
         return Err(PageError::Fallback("global default settings"));
     }
+    let order = || Control::Select {
+        label: "Order By".to_owned(),
+        name: "order".to_owned(),
+        value: None,
+        options: vec![
+            ("newest".to_owned(), "Creation (Newest First)".to_owned()),
+            ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
+        ],
+    };
+    let search = || Control::Submit {
+        value: "Search".to_owned(),
+    };
+    let create = || CrumbAction {
+        name: "Create Global Defaults".to_owned(),
+        href: "/settings/builtin/global/".to_owned(),
+        icon: Some("fa-plus".to_owned()),
+        workflow: false,
+        disabled: false,
+    };
+    if key == Some("advanced") {
+        // `wip/people-tail-5`: the empty advanced search, which PHP saves.
+        return crate::diffusion::search::empty_advanced(
+            state,
+            viewer,
+            (headers, path, query),
+            &PREFERENCES_ENGINE,
+            crate::diffusion::search::Advanced {
+                empty: crate::diffusion::search::parameters(serde_json::json!({
+                    "ids": [], "phids": [], "order": null,
+                })),
+                controls: vec![order(), search()],
+                builtin_controls: None,
+                crumb_actions: vec![create()],
+                navigation: Vec::new(),
+            },
+        )
+        .await;
+    }
+    let (key, title) = PREFERENCES_ENGINE.check(state, viewer, key, query).await?;
     let frame = Frame::load(state, viewer, headers).await?;
     let list = ObjectList {
         items: vec![ObjectItem {
@@ -983,27 +1058,8 @@ pub(super) async fn admin_list<S: WebState>(
     let query = search_page::Query {
         key,
         title,
-        controls: vec![
-            Control::Select {
-                label: "Order By".to_owned(),
-                name: "order".to_owned(),
-                value: None,
-                options: vec![
-                    ("newest".to_owned(), "Creation (Newest First)".to_owned()),
-                    ("oldest".to_owned(), "Creation (Oldest First)".to_owned()),
-                ],
-            },
-            Control::Submit {
-                value: "Search".to_owned(),
-            },
-        ],
-        crumb_actions: vec![CrumbAction {
-            name: "Create Global Defaults".to_owned(),
-            href: "/settings/builtin/global/".to_owned(),
-            icon: Some("fa-plus".to_owned()),
-            workflow: false,
-            disabled: false,
-        }],
+        controls: vec![order(), search()],
+        crumb_actions: vec![create()],
         result_actions: Vec::new(),
         table: false,
         new_user: false,

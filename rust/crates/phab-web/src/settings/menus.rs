@@ -60,10 +60,20 @@ async fn save<S: WebState>(
             })
         })
         .collect::<Result<Vec<_>, PageError>>()?;
+    // The search scope's options are the viewer's global queries.
+    let search_scopes = if changes
+        .iter()
+        .any(|change| change.key == setting::SEARCH_SCOPE)
+    {
+        super::global_search_scopes(state, viewer).await?
+    } else {
+        Vec::new()
+    };
     let context = Context {
         config: state.config(),
         viewer_name: &viewer.user.user_name,
         now: state.now(),
+        search_scopes: &search_scopes,
     };
     let user = &viewer.user.phid;
     let saved = editor::apply(

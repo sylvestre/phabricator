@@ -58,7 +58,7 @@ fn session_key(token: &str) -> String {
 /// alice, whose address is verified, and bob, whose isn't.
 async fn setup() -> Option<TestDatabase> {
     let test_db = TestDatabase::create(&[
-        "user", "auth", "worker", "spaces", "project", "policy", "herald",
+        "user", "auth", "worker", "spaces", "project", "policy", "herald", "search",
     ])
     .await?;
     test_db
@@ -427,16 +427,42 @@ async fn adjustments_read_the_token_of_the_header() {
         preferences(&test_db, "alice").await,
         json!({"time.offset.ignore": "60", "nav-collapsed": "1", "filetree.width": "312"})
     );
-    // The search scope's options are the main menu's: PHP's.
+    // `wip/people-tail-5`: the search scope, with PHP's options (All
+    // Documents, Current Application, global queries); other values are
+    // refused by PHP.
+    let body = text(
+        send(
+            &test_db,
+            adjust(
+                vec![
+                    ("__ajax__", "1"),
+                    ("key", "search-scope"),
+                    ("value", "application"),
+                ],
+                Some(csrf.clone()),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(body, r#"for (;;);{"error":null,"payload":[]}"#);
+    assert_eq!(
+        preferences(&test_db, "alice").await["search-scope"],
+        json!("application")
+    );
     let response = send(
         &test_db,
         adjust(
-            vec![("__ajax__", "1"), ("key", "search-scope"), ("value", "all")],
+            vec![
+                ("__ajax__", "1"),
+                ("key", "search-scope"),
+                ("value", "nope"),
+            ],
             Some(csrf.clone()),
         ),
     )
     .await;
-    assert_eq!(fallback(&response), Some("settings Rust doesn't know"));
+    assert_eq!(fallback(&response), Some("settings PHP refuses"));
 }
 
 #[tokio::test]
