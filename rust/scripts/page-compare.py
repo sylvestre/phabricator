@@ -2468,7 +2468,10 @@ SYSTEM_TAIL_3_VISITOR_PAGES = SYSTEM_TAIL_3_PAGES + [
     "/dashboard/console/", "/dashboard/edit/", "/dashboard/panel/edit/",
     "/dashboard/panel/edit/?panelType=text", "/dashboard/edit/1/",
     "/dashboard/panel/edit/1/", "/portal/edit/1/", "/dashboard/archive/1/",
-    "/dashboard/panel/archive/1/"] + [f"/home/menu/view/{item}/" for item in range(1, 21)]
+    "/dashboard/panel/archive/1/"] + [
+    # Every menu item, but those `SYSTEM_TAIL_3_PAGES` already holds.
+    f"/home/menu/view/{item}/" for item in range(1, 21)
+    if f"/home/menu/view/{item}/" not in SYSTEM_TAIL_3_PAGES]
 # `wip/logged-out-6`: what logged-out visitors of a public install load
 # besides the pages of the earlier lists, after `seed-public-install.sh`:
 # Diffusion's pages at a commit (their login link's `next` with an escaped
