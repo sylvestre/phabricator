@@ -1,0 +1,31 @@
+[
+ {
+  "name": "people tail 5: admin saves the global defaults (left to PHP)",
+  "path": "/settings/builtin/global/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "titles": "text"
+  }
+ },
+ {
+  "name": "people tail 5: a workflow click on the global defaults (left to PHP)",
+  "path": "/settings/builtin/global/page/display/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 5: admin saves admin's search page unchanged",
+  "path": "/settings/user/admin/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": ""
+  }
+ }
+]

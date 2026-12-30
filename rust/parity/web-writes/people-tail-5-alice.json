@@ -1,0 +1,208 @@
+[
+ {
+  "name": "people tail 5: alice saves her search page unchanged",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": ""
+  }
+ },
+ {
+  "name": "people tail 5: alice's default search scope: open documents",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "open"
+  }
+ },
+ {
+  "name": "people tail 5: alice's default search scope: the current application",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "application"
+  }
+ },
+ {
+  "name": "people tail 5: alice's default search scope: her own query (PHP refuses)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "ptail5own000"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'ptail5own000')",
+   "INSERT IGNORE INTO phabricator_search.search_namedquery (userPHID, engineClassName, queryName, queryKey, isBuiltin, isDisabled, sequence, dateCreated, dateModified) VALUES ('{@alice}', 'PhabricatorSearchApplicationSearchEngine', 'Mine', 'ptail5own000', 0, 0, 0, 1, 1)"
+  ]
+ },
+ {
+  "name": "people tail 5: alice's default search scope: a global query",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "ptail5own000"
+  },
+  "sql": [
+   "INSERT IGNORE INTO phabricator_search.search_savedquery (engineClassName, parameters, dateCreated, dateModified, queryKey) VALUES ('PhabricatorSearchApplicationSearchEngine', '{}', 1, 1, 'ptail5own000')",
+   "INSERT IGNORE INTO phabricator_search.search_namedquery (userPHID, engineClassName, queryName, queryKey, isBuiltin, isDisabled, sequence, dateCreated, dateModified) VALUES ('scope.global', 'PhabricatorSearchApplicationSearchEngine', 'Everybody <b>', 'ptail5own000', 0, 0, 0, 1, 1)"
+  ]
+ },
+ {
+  "name": "people tail 5: alice's default search scope: an unknown key (PHP refuses)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "nope"
+  }
+ },
+ {
+  "name": "people tail 5: a workflow click on alice's search page (the edit engine's dialog)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "__wflow__": "true",
+   "__ajax__": "true",
+   "__metablock__": "1"
+  },
+  "omit": [
+   "__form__"
+  ],
+  "csrf_header": true
+ },
+ {
+  "name": "people tail 5: alice's search page with a bad CSRF token (PHP's error)",
+  "path": "/settings/user/alice/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "open",
+   "__csrf__": "B@notatoken"
+  }
+ },
+ {
+  "name": "people tail 5: alice's search page of admin's settings (PHP's exception)",
+  "path": "/settings/user/admin/page/search/",
+  "fields": {
+   "editEngine": "true",
+   "search-scope": "open"
+  }
+ },
+ {
+  "name": "people tail 5: alice's browser adjusts the search scope",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "1",
+   "key": "search-scope",
+   "value": "application"
+  }
+ },
+ {
+  "name": "people tail 5: alice's browser adjusts the search scope to an unknown key (PHP refuses)",
+  "path": "/settings/adjust/",
+  "fields": {
+   "__ajax__": "1",
+   "key": "search-scope",
+   "value": "nope"
+  }
+ },
+ {
+  "name": "people tail 5: alice searches people created in a date range",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "2018-01-01",
+   "createdEnd": "2019-12-31",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "people tail 5: alice searches people created after an epoch",
+  "path": "/people/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "1500000000",
+   "createdEnd": "",
+   "order": "oldest"
+  }
+ },
+ {
+  "name": "people tail 5: alice searches people created after a relative date (left to PHP)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "7 days ago",
+   "createdEnd": "",
+   "order": "newest"
+  }
+ },
+ {
+  "name": "people tail 5: a people search without __form__ or CSRF token",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "",
+   "usernames": "alice",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  },
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "people tail 5: a people search without __form__ naming a saved query (left to PHP)",
+  "path": "/people/query/advanced/",
+  "fields": {
+   "query": "all"
+  },
+  "omit": [
+   "__form__"
+  ]
+ },
+ {
+  "name": "people tail 5: a people search without __form__ to the list (left to PHP)",
+  "path": "/people/",
+  "fields": {
+   "query": "",
+   "usernames": "alice",
+   "nameLike": "",
+   "isAdmin": "",
+   "isDisabled": "",
+   "isBot": "",
+   "isMailingList": "",
+   "needsApproval": "",
+   "createdStart": "",
+   "createdEnd": "",
+   "order": "newest"
+  },
+  "omit": [
+   "__form__"
+  ]
+ }
+]
