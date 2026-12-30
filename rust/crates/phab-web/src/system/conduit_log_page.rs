@@ -308,6 +308,37 @@ fn controls(viewer: &WebUser, key: &str) -> Vec<Control> {
     ]
 }
 
+/// `query/edit/` (the "Saved Queries" page) or `query/advanced/`.
+async fn saved_queries_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (headers, path, query): (&HeaderMap, &str, Option<&str>),
+    page: &str,
+) -> Result<Response, PageError> {
+    check_conduit_queries(state, viewer).await?;
+    if page == "edit" {
+        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
+            .await;
+    }
+    crate::diffusion::search::empty_advanced(
+        state,
+        viewer,
+        (headers, path, query),
+        &ENGINE,
+        crate::diffusion::search::Advanced {
+            empty: crate::diffusion::search::parameters(serde_json::json!({
+                "callerPHIDs": [], "methods": [], "statuses": [], "epochMin": null,
+                "epochMax": null, "ids": [], "phids": [], "order": null,
+            })),
+            controls: controls(viewer, ""),
+            builtin_controls: Some(&|key| controls(viewer, key)),
+            crumb_actions: Vec::new(),
+            navigation: Vec::new(),
+        },
+    )
+    .await
+}
+
 /// The application menu lists Conduit's saved queries: PHP's.
 async fn check_conduit_queries<S: WebState>(state: &S, viewer: &WebUser) -> Result<(), PageError> {
     if phab_app_harbormaster::web::has_named_queries(
@@ -337,31 +368,8 @@ pub(crate) async fn render<S: WebState>(
     if let Some(reason) = crate::phui::page::unsupported_request(query) {
         return Err(PageError::Fallback(reason));
     }
-    if matches!(key, Some("edit" | "advanced")) {
-        check_conduit_queries(state, viewer).await?;
-    }
-    if key == Some("edit") {
-        return search_page::manage_page(state, viewer, headers, &ENGINE, (query, Vec::new()))
-            .await;
-    }
-    if key == Some("advanced") {
-        return crate::diffusion::search::empty_advanced(
-            state,
-            viewer,
-            (headers, path, query),
-            &ENGINE,
-            crate::diffusion::search::Advanced {
-                empty: crate::diffusion::search::parameters(serde_json::json!({
-                    "callerPHIDs": [], "methods": [], "statuses": [], "epochMin": null,
-                    "epochMax": null, "ids": [], "phids": [], "order": null,
-                })),
-                controls: controls(viewer, ""),
-                builtin_controls: Some(&|key| controls(viewer, key)),
-                crumb_actions: Vec::new(),
-                navigation: Vec::new(),
-            },
-        )
-        .await;
+    if let Some(page @ ("edit" | "advanced")) = key {
+        return saved_queries_page(state, viewer, (headers, path, query), page).await;
     }
     let after = cursor(query)?;
     let (key, title) = ENGINE.check(state, viewer, key, None).await?;

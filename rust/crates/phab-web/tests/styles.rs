@@ -10119,8 +10119,7 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
              ('PHID-XACT-HMCP-five', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
                NULL, 0, 'core:edge', '[]', '[\"{ALICE_PHID}\"]', \
                '{{\"source\":\"web\",\"params\":[]}}', '{{\"edge:type\":68}}', 3600, 3600); \
-             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, \
-               phid = 'PHID-HMCS-two', \
+             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, phid = 'PHID-HMCS-two', \
                className = 'HarbormasterAbortOlderBuildsBuildStepImplementation', \
                details = '{{\"uri\":\"https://secret.example/\"}}'"
         ))
@@ -10142,8 +10141,7 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
             " disabled this build plan.",
             r#" changed the <span class="phui-timeline-value">Hold Drafts</span> behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
             r#" changed the edit policy from "All Users" to "Administrators"."#,
-            // `wip/search-tail-6`: a subscriber; the mute is hidden
-            // (other edges are PHP's).
+            // `wip/search-tail-6`: a subscriber (the mute is hidden).
             r#" added a subscriber: <a href="/p/bob/" "#,
         ],
     )
@@ -12843,6 +12841,51 @@ async fn application_panels_and_policy_edits(test_db: &TestDatabase) {
     .await;
 }
 
+/// `wip/search-tail-6`: the call log's advanced search (the empty query,
+/// saved once, and a builtin's form) and its "Saved Queries" page, with
+/// Conduit's application menu.
+async fn conduit_log_saved_queries(test_db: &TestDatabase) {
+    for _ in 0..2 {
+        assert_page_contains(
+            test_db,
+            "/conduit/log/query/advanced/",
+            &[
+                "<title>Query: Advanced Search</title>",
+                r#"<form class="" action="/conduit/log/query/advanced/" method="POST">"#,
+                r#"<input name="callerPHIDs" class="jx-tokenizer-input""#,
+                r#"href="/conduit/log/">Call Logs</a>"#,
+            ],
+        )
+        .await;
+    }
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorConduitLogSearchEngine'",
+        )
+        .await
+        .len(),
+        1
+    );
+    assert_page_contains(
+        test_db,
+        "/conduit/log/query/advanced/?query=viewerdeprecated",
+        &["<title>Query: My Deprecated Calls</title>"],
+    )
+    .await;
+    assert_page_contains(
+        test_db,
+        "/conduit/log/query/edit/",
+        &[
+            "<title>Saved Queries</title>",
+            r#"href="/conduit/log/query/viewer/""#,
+            r#"href="/conduit/log/">Call Logs</a>"#,
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn method_and_application_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
@@ -12915,48 +12958,7 @@ async fn method_and_application_pages_render_in_both_styles() {
     .await;
     let response = get(&test_db, "/conduit/log/?before=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
-    // `wip/search-tail-6`: the call log's advanced search (the empty query,
-    // saved once, and a builtin's form) and its "Saved Queries" page, with
-    // Conduit's application menu.
-    for _ in 0..2 {
-        assert_page_contains(
-            &test_db,
-            "/conduit/log/query/advanced/",
-            &[
-                "<title>Query: Advanced Search</title>",
-                r#"<form class="" action="/conduit/log/query/advanced/" method="POST">"#,
-                r#"<input name="callerPHIDs" class="jx-tokenizer-input""#,
-                r#"href="/conduit/log/">Call Logs</a>"#,
-            ],
-        )
-        .await;
-    }
-    assert_eq!(
-        rows(
-            &test_db,
-            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
-             WHERE engineClassName = 'PhabricatorConduitLogSearchEngine'",
-        )
-        .await
-        .len(),
-        1
-    );
-    assert_page_contains(
-        &test_db,
-        "/conduit/log/query/advanced/?query=viewerdeprecated",
-        &["<title>Query: My Deprecated Calls</title>"],
-    )
-    .await;
-    assert_page_contains(
-        &test_db,
-        "/conduit/log/query/edit/",
-        &[
-            "<title>Saved Queries</title>",
-            r#"href="/conduit/log/query/viewer/""#,
-            r#"href="/conduit/log/">Call Logs</a>"#,
-        ],
-    )
-    .await;
+    conduit_log_saved_queries(&test_db).await;
 
     assert_both_styles(
         &test_db,

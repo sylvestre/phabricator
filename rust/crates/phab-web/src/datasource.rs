@@ -515,6 +515,30 @@ impl Source {
     }
 
     /// The datasource of a class, with its parameters.
+    /// `HarbormasterBuildInitiatorDatasource`: applications, the people
+    /// function's (`PhabricatorPeopleUserFunctionDatasource`) and Herald
+    /// rules.
+    fn build_initiators() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Applications,
+                Self::people_functions(),
+                Self::HeraldRules,
+            ],
+        }
+    }
+
+    /// `PhabricatorPeopleUserFunctionDatasource`.
+    fn people_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![Self::Viewer, Self::people(), Self::members()],
+        }
+    }
+
     fn for_class(class: &str, parameters: &serde_json::Map<String, Value>) -> Option<Self> {
         let parameter = |name: &str| parameters.get(name).is_some_and(phab_core::php::is_truthy);
         Some(match class {
@@ -535,11 +559,7 @@ impl Source {
                 application: Some("PhabricatorMetaMTAApplication"),
                 children: vec![Self::people(), Self::projects()],
             },
-            PEOPLE_FUNCTIONS => Self::Composite {
-                transform: Transform::None,
-                application: None,
-                children: vec![Self::Viewer, Self::people(), Self::members()],
-            },
+            PEOPLE_FUNCTIONS => Self::people_functions(),
             MAILABLE_FUNCTIONS => Self::Composite {
                 transform: Transform::None,
                 application: Some("PhabricatorMetaMTAApplication"),
@@ -593,19 +613,7 @@ impl Source {
             BUILD_PLANS => Self::BuildPlans,
             USER_LOG_TYPES => Self::UserLogTypes,
             // A composite without an application of its own.
-            BUILD_INITIATORS => Self::Composite {
-                transform: Transform::None,
-                application: None,
-                children: vec![
-                    Self::Applications,
-                    Self::Composite {
-                        transform: Transform::None,
-                        application: None,
-                        children: vec![Self::Viewer, Self::people(), Self::members()],
-                    },
-                    Self::HeraldRules,
-                ],
-            },
+            BUILD_INITIATORS => Self::build_initiators(),
             DOCUMENT_TYPES => Self::DocumentTypes,
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {

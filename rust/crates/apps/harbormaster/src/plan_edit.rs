@@ -756,6 +756,9 @@ async fn destinations(
     )
 }
 
+/// A follow's transaction and the edges it adds and removes.
+type FollowChange = (Planned, (Vec<String>, Vec<String>));
+
 /// The transaction of `follow` by `actor`, given the plan's subscribers
 /// and who muted it (newest first), and the edges it adds and removes:
 /// `None` for a subscription without effect, which the controller's
@@ -764,7 +767,7 @@ fn plan_follow(
     follow: Follow,
     actor: &str,
     (subscribers, muted): (&[String], &[String]),
-) -> Result<Option<(Planned, (Vec<String>, Vec<String>))>, MethodError> {
+) -> Result<Option<FollowChange>, MethodError> {
     let actor_list = vec![actor.to_owned()];
     match follow {
         Follow::Subscribe(subscribe) => {

@@ -3008,3 +3008,51 @@ Sites (`fallback-sites.py`): 3,921 → 3,929, Files 231 → 239: the narrow guar
 Evidence: `parity/web-writes/files-tail-4.json` (12 scenarios as admin: subscribe, unsubscribe, swap with a rename, resubscribe after an unsubscription, self-subscription, the same form twice, policy changes; 4 left to PHP by design) and `files-tail-4-alice.json` (3); page-compare lists `files-tail-4` (alice, admin, after `seed-files-tail-4.py`) and `files-tail-4-anonymous`; tests `files.rs` (`edits`: subscribers, edges and their numbering, the publish task; `curtain_dialogs`: missing files, hidden revisions, build logs), `styles.rs` (view policy titles, strength order, relative dates), `apps/files` (`plans_the_forms_subscribers_like_get_phid_list`), `revision_queries` (`relative_days_read_as_strtotime_reads_them`).
 
 Review fixes (independent review of 7546b296b3: one low, one note): the edit form's tokens are capped at PHP's `max_input_vars` (1,000 per field; more go to PHP, "more tokens than PHP reads") and read with a hash index and hash sets, where a 2 MB post of `.initial[]` tokens cost quadratic work on a Tokio worker; the hidden objects of the curtain dialogs go through `drop_hidden_by_space()`, so a project or repository in a space the viewer can't see answers 404 as PHP does (not loaded) rather than the policy exception. That helper queried `differential_revision.spacePHID`, a column this fork doesn't have (`DifferentialRevision` isn't a `PhabricatorSpacesInterface`): every caller (handles, relationships) would have failed once a space existed; revisions are no longer checked there, which is PHP's behaviour (they have no space), and the reviewer's wider question of spaces in `/D` pages is moot for the same reason.
+
+## Search, flags and subscriptions, sixth pass (`wip/search-tail-6`)
+
+From `rust-port` fcaf4fd3c3 (`fabrique-20261230.3`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before and after: a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --search`, then `--search-forms`, then `--search-actions`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous,nobody`, the same three modes).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--search`, users | 12 of 11,101 | 7 of 11,101 |
+| `--search`, visitors | 0 of 5,340 | 0 of 5,340 |
+| `--search-forms`, users | 119 of 1,447 | 36 of 1,447 |
+| `--search-forms`, visitors | 54 of 688 | 12 of 688 |
+| `--search-actions`, users | 162 of 9,585 | 61 of 9,585 |
+| `--search-actions`, visitors | 44 of 4,250 | 0 of 4,250 |
+
+| Reason | before | after |
+|---|---|---|
+| muting other objects (Git and Mercurial commits, build plans; users) | 80 | 0 (40 Mercurial ones now "commits of other repositories") |
+| subscriptions to other objects (commits, build plans; users) | 40 | 0 (20 Mercurial ones now "commits of other repositories") |
+| commits of other repositories (Mercurial, by rule; users) | 0 | 60 |
+| policies of other objects (custom policy dialogs of commits and build plans; users) | 37 | 0 |
+| policies of other object types (`/policy/edit/type/DSHB/`; users) | 4 | 0 |
+| logged out (visitors: `/search/default/`, `/search/order/`, the global search's Saved Queries; the sync log's queries, not routed) | 44 + 2 + 6 | 0 |
+| a datasource not ported (build initiators, user log types; users / visitors) | 30 / 10 | 0 / 0 |
+| a saved search query (the Conduit log's advanced search and Saved Queries, people logs' and settings' Saved Queries; users) | 10 | 0 |
+| (not routed) Rust's (Harbormaster artifacts, logs, steps, targets: PHP's 404; `differential/diff`, `feed/transactions`; users / visitors) | 72 / 36 | 24 / 12 (`differential/diff`, `feed/transactions`) |
+| the sync log's queries (users) | 12 | 12 |
+| hovercards of other objects, handles Rust can't render (users) | 8 | 8 |
+
+Ported:
+
+1. **Subscriptions and mutes of Git commits and build plans** (`object_subscriptions.rs`): `PhabricatorSubscriptionsEditController` and `PhabricatorSubscriptionsMuteController` (dialog and post) through the objects' editors with a web content source. Commits go through `commit_edit::apply` (`PhabricatorAuditEditor`): `subscribers.add`/`.remove` of the viewer, and a web-only `mute` transaction (the `core:edge` of `PhabricatorMutedByEdgeType`, alone, never from Conduit; the publish task's `mailMutedPHIDs` as the edit leaves them); the author gets PHP's "Automatically Subscribed" dialog. Build plans go through `plan_edit::follow_plan` (`HarbormasterBuildPlanEditor`: the plan saved, the transaction, the edges and their inverses; no feed, no mail). Mutes without effect, Mercurial commits, commits and plans the viewer can't see stay PHP's; objects which don't exist are PHP's 400 / "Bad Object".
+2. **Build plan timelines** (`harbormaster/phabricator.rs`): `core:subscribers` titles (the subscribers' hovercard links) and hidden mutes (`shouldHide()`), so a plan someone subscribed to keeps its Rust page.
+3. **Custom policy dialogs** (`policy_edit.rs`, `apps/policy/src/create.rs`): objects and types `CMIT` and `HMCP` (with the subscribers rule), the type `DSHB`; `policy.create` takes these types too. Hidden objects and applications the viewer can't use stay PHP's; missing objects are PHP's 404.
+4. **Visitors and saved queries** (`saved_queries.rs`): the controllers PHP shows only to users (save, rename, delete, pin, delete builtin, order) give a visitor the login page or the "Login Required" dialog; the global search's Saved Queries page (`/search/query/edit/`, for users too: Rust answered it as a saved query no one has, a 404); the sync log's queries (`/diffusion/synclog/query/<key>/`: the login page, nginx routes them; users' stay PHP's).
+5. **Typeaheads** (`datasource.rs`): `PhabricatorUserLogTypeDatasource` (the 20 log types in PHP's class order) and `HarbormasterBuildInitiatorDatasource` (applications, the people functions and Herald rules: `H<id> <name>`, archived rules closed, by name prefix or `H<id>`); nginx routes them.
+6. **Saved queries of system lists**: the Conduit call log's advanced search (the empty query saved under PHP's key, the builtin queries' forms) and Saved Queries page, with Conduit's application menu (`controller_menu_of()`); the Saved Queries pages of the activity logs and the settings list for administrators.
+7. **Harbormaster's engines without pages** (`/harbormaster/<artifact|log|step|target>/query/<key>/`): PHP's 404 page for users, the login page for visitors (nginx routes them; deeper paths stay PHP's).
+
+What stays PHP's, and why:
+
+- Mercurial commits (by rule); mutes without effect; commits and build plans the viewer can't see.
+- The users' sync log (`DiffusionSyncLogSearchEngine`'s list), `differential/diff` queries (Differential, another branch's), `feed/transactions` (a real page Rust doesn't draw); the modern style's subscriber titles on build plans.
+- Revision handles in `/policy/explain/` and `RIDT` hovercards.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope.
+
+Shared code touched: `apps/diffusion/src/commit_edit.rs` (the web-only mute; Conduit unchanged), `apps/herald/src/web.rs` (`RuleFilter::name_prefix`), `apps/policy/src/create.rs` (types `CMIT`, `HMCP`, `DSHB`), `phab-web/src/datasource.rs` (two classes, two composites factored), `herald/rule_page.rs` (`hidden_edge`, `value_phids` made crate-visible). Nothing in Differential's crates.
+
+Evidence: `parity/web-writes/search-tail-6-alice.json` (23), `parity/web-writes-public/search-tail-6-anonymous.json` (5), `parity/ajax/search-tail-6-dialogs.json` (11) and `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare's `search-tail-6` and `search-tail-6-anonymous`; tests `harbormaster.rs` (`plan_follows`), `diffusion.rs` (`commit_follows`), `typeahead.rs` (`user_log_type_and_build_initiator_typeaheads`), `styles.rs` (plan subscriber titles, `conduit_log_saved_queries`, Saved Queries pages, Harbormaster's 404s), `fulltext.rs`, `anonymous.rs` (saved-query controllers, sync log queries, `harbormaster_engines_without_pages_of_visitors`), `web_edit.rs`, unit tests of `plan_edit` and `policy::create`; nginx routing checks.
