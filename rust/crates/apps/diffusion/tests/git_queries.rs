@@ -843,13 +843,13 @@ async fn leaves_the_rest_to_php(context: &Context) {
     }
     // Git doesn't say "Not a valid object name" any more: PHP rethrows
     // the `CommandException` of `cat-file`.
-    let (code, info) = error(
+    let (kind, info) = error(
         context,
         "diffusion.browsequery",
         json!({"repository": "GIT", "commit": "master", "path": "nope"}),
     )
     .await;
-    assert_eq!(code, "ERR-CONDUIT-CORE");
+    assert_eq!(kind, "ERR-CONDUIT-CORE");
     assert!(
         info.as_str().is_some_and(|info| info.starts_with(
             "Command failed with error #128!\nCOMMAND\ngit cat-file -t -- master:nope\n\n\
