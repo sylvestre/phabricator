@@ -2011,6 +2011,27 @@ PEOPLE_TAIL_4_VISITOR_PAGES = PEOPLE_TAIL_4_PAGES + [
     "/settings/user/alice/page/password/", "/settings/user/alice/page/external/",
     "/settings/user/alice/page/search/", "/settings/user/alice/page/datetime/",
 ]
+# `wip/people-tail-5`: the `search` page of the settings edit engine
+# (alice's and admin's own, and the other's policy exception), the global
+# defaults' form (administrators; users get its policy exception), people
+# searches by creation date (`YYYY-MM-DD` dates and epochs):
+# `--viewer-pages people-tail-5 <phsid>`, as alice and admin. Visitors get
+# the login page of each: `people-tail-5-anonymous`.
+PEOPLE_TAIL_5_PAGES = [
+    "/settings/user/alice/page/search/", "/settings/user/admin/page/search/",
+    "/settings/builtin/global/", "/settings/builtin/global/page/datetime/",
+    "/settings/builtin/global/page/language/",
+    "/settings/builtin/global/page/diff/",
+    "/settings/builtin/global/page/display/",
+    "/settings/builtin/global/page/editor/",
+    "/settings/builtin/global/page/search/",
+    "/settings/builtin/global/page/emaildelivery/",
+    "/settings/builtin/global/page/emailformat/",
+    "/people/?createdStart=2020-01-01", "/people/?createdEnd=2015-06-30",
+    "/people/?createdStart=1500000000&order=oldest",
+    "/people/?createdStart=2018-01-01&createdEnd=2019-01-01&isDisabled=false",
+]
+PEOPLE_TAIL_5_VISITOR_PAGES = PEOPLE_TAIL_5_PAGES
 # `wip/transactions-tail-2`: the form lists of every edit engine and their
 # builtin queries, the dialogs of saved forms and the sort pages (PHP's
 # policy exceptions for alice), and the Conduit console's pages of the
@@ -2770,6 +2791,9 @@ VIEWER_PAGES = {
     # `wip/people-tail-4`, as alice; visitors of a public install.
     "people-tail-4": PEOPLE_TAIL_4_PAGES,
     "people-tail-4-anonymous": PEOPLE_TAIL_4_VISITOR_PAGES,
+    # `wip/people-tail-5`, as alice and admin; visitors of a public install.
+    "people-tail-5": PEOPLE_TAIL_5_PAGES,
+    "people-tail-5-anonymous": PEOPLE_TAIL_5_VISITOR_PAGES,
     # Not a viewer: the dialogs of `wip/search-tail-2`, as alice and admin.
     "search-tail-2": SEARCH_TAIL_2_PAGES,
     # Not a viewer: the pages of `wip/system-tail`, as alice, admin and

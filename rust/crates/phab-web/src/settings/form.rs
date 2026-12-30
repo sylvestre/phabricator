@@ -214,7 +214,20 @@ async fn render<S: WebState>(
         })
         .collect();
     let editor = if panel.panel.key == "editor" {
-        // `getUserSetting()`: the viewer's value, or the global default.
+        // `getUserSetting()`: the viewer's value, or the global default;
+        // the viewer's own on the page of the global defaults too.
+        let own = if panel.global {
+            let database = panel.state.database();
+            Some((
+                phab_app_settings::preferences::load(database, &panel.viewer.user.phid).await?,
+                phab_app_settings::preferences::load_global(database).await?,
+            ))
+        } else {
+            None
+        };
+        let (preferences, global) = own.as_ref().map_or((preferences, global), |(own, global)| {
+            (own, global.as_ref())
+        });
         let current = match preferences.get(setting::EDITOR) {
             Value::Null => setting::find(setting::EDITOR)
                 .map(|editor| effective_default(editor, &context, global))

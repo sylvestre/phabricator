@@ -192,7 +192,7 @@ fn edit_form(
     resources: &mut Resources,
     viewer: &WebUser,
     form: &FormView,
-    action: &str,
+    (action, cancel): (&str, Option<&str>),
 ) -> Result<String, PageError> {
     if form
         .editor
@@ -218,8 +218,14 @@ fn edit_form(
             controls.push(crate::phui::edit_page::with_error(control, error));
         }
     }
-    controls.push(Control::Submit {
-        value: "Save Changes".to_owned(),
+    controls.push(match cancel {
+        Some(cancel_uri) => Control::SubmitCancel {
+            value: "Save Changes".to_owned(),
+            cancel_uri: cancel_uri.to_owned(),
+        },
+        None => Control::Submit {
+            value: "Save Changes".to_owned(),
+        },
     });
     let rendered = form::form_view_with(
         resources,
@@ -729,8 +735,14 @@ fn activity(
     Ok(html)
 }
 
-/// The edit engine's crumbs for a form of settings, or the controller's.
-fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str>) -> Vec<Crumb> {
+/// The edit engine's crumbs for a form of settings ("Personal Settings",
+/// "Global Defaults" for the global defaults), or the controller's.
+fn crumbs(
+    panel_name: &str,
+    (panel_uri, global): (&str, bool),
+    is_form: bool,
+    managed: Option<&str>,
+) -> Vec<Crumb> {
     let settings = Crumb {
         name: SETTINGS.name.to_owned(),
         href: Some("/settings/".to_owned()),
@@ -756,7 +768,12 @@ fn crumbs(panel_name: &str, panel_uri: &str, is_form: bool, managed: Option<&str
     vec![
         settings,
         Crumb {
-            name: "Personal Settings".to_owned(),
+            name: if global {
+                "Global Defaults"
+            } else {
+                "Personal Settings"
+            }
+            .to_owned(),
             href: Some(panel_uri.to_owned()),
             icon: None,
         },
@@ -821,7 +838,15 @@ pub(super) async fn render<S: WebState>(
     let mut resources = Resources::new(block);
     let is_form = content.form.is_some();
     let footer = if let Some(form) = &content.form {
-        edit_form(&mut resources, viewer, form, panel.request.uri.path())?
+        // `getEffectiveObjectEditCancelURI()`: the global defaults' form
+        // has a cancel button, the viewer's own none.
+        let cancel = panel.global.then_some("/settings/");
+        edit_form(
+            &mut resources,
+            viewer,
+            form,
+            (panel.request.uri.path(), cancel),
+        )?
     } else if let Some(mail) = &content.mail {
         mail_form(&mut resources, viewer, mail)
     } else if let Some(emails) = &content.emails {
@@ -841,13 +866,18 @@ pub(super) async fn render<S: WebState>(
     } else {
         return Err(PageError::Fallback("this settings panel"));
     };
-    let header =
-        Header::new(format!("Edit Settings: {}", panel.page.user_name)).render(&mut resources);
+    // `getPageHeader()`.
+    let header = Header::new(if panel.global {
+        "Edit Global Settings".to_owned()
+    } else {
+        format!("Edit Settings: {}", panel.page.user_name)
+    })
+    .render(&mut resources);
     let body = two_column_footer(&mut resources, &header, &footer);
 
     let panel_name = panel.panel.name;
     let managed = panel.is_managed().then_some(panel.user.user_name.as_str());
-    let crumbs = crumbs(panel_name, &panel.uri(), is_form, managed);
+    let crumbs = crumbs(panel_name, (&panel.uri(), panel.global), is_form, managed);
     let page = Page {
         title: panel_name.to_owned(),
         application: &SETTINGS,

@@ -4369,19 +4369,152 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    // Administrators: their list, the global defaults' form and the
-    // settings list's other queries are PHP's.
+    // Administrators: their list and the settings list's other queries are
+    // PHP's (the global defaults' form is Rust's since
+    // `wip/people-tail-5`).
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
     for (path, reason) in [
         ("/people/invite/", "the invites of an install"),
-        ("/settings/builtin/global/", "global default settings"),
         ("/settings/query/advanced/", "a saved search query"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    test_db.drop_databases().await;
+}
+
+/// `wip/people-tail-5`: the administrators' form of the global defaults:
+/// the template panels' menu (no account panels, the search page), the
+/// edit engine's "Global Defaults" crumb and header, the stored global
+/// values (none before a save) with the settings' own defaults, and a
+/// cancel button. Saves, workflow requests, the modern style, Email
+/// Preferences and other keys are PHP's.
+#[tokio::test]
+async fn administrators_see_the_global_defaults_form() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    let cancel = r#"<a class="button button-grey has-text icon-last phui-button-default " href="/settings/" role="button"><div class="phui-button-text">Cancel</div></a>"#;
+    for (path, title) in [
+        ("/settings/builtin/global/", "Date and Time"),
+        ("/settings/builtin/global/page/datetime/", "Date and Time"),
+        (
+            "/settings/builtin/global/page/display/",
+            "Display Preferences",
+        ),
+        ("/settings/builtin/global/page/search/", "Search"),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        assert_eq!(response.headers()["x-phab-style"], "phabricator");
+        let page = text(response).await;
+        let key = if path == "/settings/builtin/global/" {
+            "datetime"
+        } else {
+            path.trim_end_matches('/').rsplit('/').next().unwrap()
+        };
+        for expected in [
+            format!("<title>{title}</title>"),
+            format!(
+                r#"<a href="/settings/builtin/global/page/{key}/" class="phui-crumb-view"><span class="phui-crumb-name"> Global Defaults</span> </a>"#
+            ),
+            r#"<span class="phui-header-header">Edit Global Settings</span>"#.to_owned(),
+            format!(r#"<form class="" action="{path}" method="POST">"#),
+            cancel.to_owned(),
+            r#"<a href="/settings/builtin/global/page/search/" class="phui-list-item-href" data-sigil="">"#.to_owned(),
+        ] {
+            assert!(page.contains(&expected), "{path}: {expected}: {page}");
+        }
+        for absent in ["/settings/builtin/global/page/ssh/", "Edit Settings: alice"] {
+            assert!(!page.contains(absent), "{path}: {absent}");
+        }
+    }
+    // The stored values, under the settings' own defaults; alice's own
+    // aren't the global ones.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_user`.user_preferences (phid, userPHID, preferences, \
+               dateCreated, dateModified, builtinKey) VALUES \
+             ('PHID-PSET-global', NULL, '{\"titles\":\"text\"}', 1, 1, 'global'), \
+             ('PHID-PSET-alice', 'PHID-USER-alice', '{\"titles\":\"glyph\"}', 1, 1, NULL)",
+        )
+        .await;
+    let page = text(
+        get(
+            &test_db,
+            "/settings/builtin/global/page/display/",
+            Some(ALICE),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        page.contains(
+            r#"<option value="">Default (Use Unicode Glyphs: ⚙)</option><option value="glyph">Use Unicode Glyphs: ⚙</option><option selected="selected" value="text">"#
+        ),
+        "{page}"
+    );
+    for (path, reason) in [
+        (
+            "/settings/builtin/global/page/emailpreferences/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/ssh/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/extra/",
+            "global default settings",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(&test_db, "/settings/builtin/global/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "global default settings");
+    let token = alice_csrf_token(&test_db).await;
+    let before = rows(
+        &test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    for fields in [
+        vec![
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("titles", "glyph"),
+            ("__csrf__", token.as_str()),
+        ],
+        vec![("__wflow__", "true"), ("__ajax__", "true")],
+    ] {
+        let response = post(
+            &test_db,
+            "/settings/builtin/global/page/display/",
+            &fields,
+            None,
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "global default settings");
+    }
+    let after = rows(
+        &test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    assert_eq!(before, after);
     test_db.drop_databases().await;
 }
 
