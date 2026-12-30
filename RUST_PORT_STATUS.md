@@ -10131,3 +10131,16 @@ Branch `wip/people-tail-5`, from `rust-port` a529c83b4a (`fabrique-20261230.1`).
   2349 passed / 1 failed (an old assertion that `search-scope` adjustments are PHP's, updated),
   then the affected crates 1038 passed after the review fixes; nginx routing 565 ok / 0 other.
 
+
+## 2026-12-30 (Files, fourth pass: the edit form's subscribers, view policy timelines, hidden objects' dialogs, relative dates)
+
+Branch `wip/files-tail-4`, from `rust-port` d8f94aff8c (`fabrique-20261230.2`). rust/FALLBACK_AUDIT.md ("Files' tail 4") has the tables.
+
+- **Edit form**: subscriber changes (`+`/`-` against the posted `.initial` tokens, users who exist) written as PHP: `core:subscribers`, the subscription edges in `PhabricatorSubscriptionsEditor::save()`'s order (the shared helper fixed for Herald too), the publish task's removed recipients in Cc and the `removed` stamp. Other tokens, stale forms and changes with errors stay PHP's.
+- **File pages**: `core:view-policy` titles (global, custom, users, projects) and timeline groups sorted by `getActionStrength()`.
+- **Curtain dialogs**: hidden objects get `executeOne()`'s policy exception (revisions, diffs, projects; visitors' login page, repositories too; build logs 404) instead of Rust's 404; deleted files' attachments: "Unknown Object (File)" in the list, "Unknown Object (VOID)" in their dialogs.
+- **File searches**: `<n> days/weeks ago` read as `strtotime()`.
+- **Census** (`fallback-sweep.py --files`, fresh copies): 1,448 of 11,689 → 1,416 of 11,699 (the 10 new requests are the sweep's edit posts, all Rust's); visitors 674 → 666 of 1,848; what remains is thumbnails not made yet (GD). `fallback-sites.py`: 3,921 → 3,929 (Files 231 → 239).
+- **What stays PHP's**: thumbnails not made yet, lightbox comments, other file transactions, other objects' policy exceptions for users, subscriber tokens other than existing users, other relative dates, empty raw diffs, CDN and alternate-domain data, S3 (the user's decision).
+- New: `parity/web-writes/files-tail-4.json` (12: 8 same, 4 left to PHP by design), `files-tail-4-alice.json` (3 same); page-compare `files-tail-4` and `files-tail-4-anonymous` (`seed-files-tail-4.py`); tests in `files.rs`, `styles.rs`, `apps/files`, `revision_queries`.
+- **Checks**: CHECKS
