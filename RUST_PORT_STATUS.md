@@ -10070,8 +10070,24 @@ Branch `wip/people-tail-5`, from `rust-port` a529c83b4a (`fabrique-20261230.1`).
   the global defaults, relevance cursors, relative dates.
 - **Census** (`fallback-sweep.py --people`, fab70, 9,152 requests): 46 → 17 (16 by rule, 1 invites).
 - New: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP),
-  `parity/web-writes/people-tail-5-alice.json` (17: 12 same, 5 left to PHP),
+  `parity/web-writes/people-tail-5-alice.json` (17: 11 same, 6 left to PHP),
   `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's
   `people-tail-5` and `people-tail-5-anonymous` lists; tests `apps/people/tests/search.rs` and
   additions to `styles.rs`, `system.rs`, `setting.rs`, `datasource.rs`, `cache.rs`.
+- **Review fixes** (independent review of 7bc5f71fcf: no high or medium): multipart posts of the
+  people search go to PHP; `user.search`'s relevance ranks at most 1,000 matches (`load()` applies
+  the fulltext condition, so the cap counts the users matching the term, not the install's
+  users; past it, PHP); the global defaults are never saved by Rust; a 64 MiB inflation budget
+  per read of Diffusion's cache; tests of the users' refusals.
+- **Checks** (release build of de0f3fba67): `parity-all.sh` on fresh fab71 and fab72: writes
+  1809 / 60 / 0 (1869), web-writes 3120 / 138 / 0 (3258), verdicts == scenarios. page-compare
+  on fab71: alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, people-tail 13 / 0 / 0,
+  people-tail-4 12 / 0 / 0 (alice) and 10 / 2 / 0 (admin: the invites), people-tail-5 17 / 0 / 0
+  (alice, admin), herald-tail-3 33 / 0 / 0; after `seed-herald-tail.py` realdata 518 / 31 / 4;
+  after `seed-people-tail-3.py` people-tail-3 14 / 0 / 0; after `seed-herald-tail-4.py`
+  herald-tail-4 52 / 1 / 0 (alice) and 53 / 0 / 0 (admin); on fab72 made public
+  realdata-anonymous 786 / 12 / 5, people-tail-4-anonymous 16 / 0 / 0, people-tail-5-anonymous
+  17 / 0 / 0; every DIFFERENT is D9115's. fmt and clippy clean; workspace tests with MySQL
+  2349 passed / 1 failed (an old assertion that `search-scope` adjustments are PHP's, updated),
+  then the affected crates 1038 passed after the review fixes; nginx routing 565 ok / 0 other.
 

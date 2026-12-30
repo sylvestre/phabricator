@@ -2606,7 +2606,7 @@ Review items of the earlier passes: keyset paging of `build_plans()` (a test whe
 
 What stays PHP's: the authentication panels, administrators' invites list (it shows invitees' addresses), saves of the global defaults, relevance cursors, relative dates, posts naming a saved query.
 
-Evidence: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP), `parity/web-writes/people-tail-5-alice.json` (17: 12 same, 5 left to PHP), `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's `people-tail-5` list (17 pages, all the same as alice and admin) and `people-tail-5-anonymous`.
+Evidence: `parity/writes/people-tail-5.json` (11: 10 same, 1 left to PHP), `parity/web-writes/people-tail-5-alice.json` (17: 11 same, 6 left to PHP), `parity/web-writes/people-tail-5.json` (3: 1 same, 2 left to PHP), page-compare's `people-tail-5` list (17 pages, all the same as alice and admin) and `people-tail-5-anonymous`.
 
 ## Per area
 
