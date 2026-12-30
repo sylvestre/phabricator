@@ -10087,6 +10087,5 @@ rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 6").
   `seed-diffusion-files.sh` diffusion-files 150 / 4 / 0 (alice, admin); on the public copy
   (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
   diffusion-tail-3-anonymous 15 / 0 / 0, -4 37 / 0 / 0, -5 14 / 0 / 0, -6 15 / 0 / 0,
-  diffusion-files 142 / 12 / 0 (131 / 23 / 0 at `wip/diffusion-tail-2`'s run: the error pages now
-  Rust's); every DIFFERENT is D9115's. `test_page_compare.py` OK after removing
+  diffusion-files 142 / 12 / 0; every DIFFERENT is D9115's. `test_page_compare.py` OK after removing
   system-tail-3-anonymous's two duplicate menu items.
