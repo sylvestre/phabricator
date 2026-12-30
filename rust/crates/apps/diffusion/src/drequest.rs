@@ -14,7 +14,7 @@ use phab_core::php as core_php;
 use phab_db::rows;
 use serde_json::Value;
 
-use crate::git::WorkingCopy;
+use crate::git::{self, WorkingCopy};
 use crate::php::{self, Key};
 use crate::refs::{self, BRANCH};
 
@@ -140,11 +140,35 @@ impl DiffusionRequest {
         let local_path = rows::opt_text(&row, "localPath")?.unwrap_or_default();
         Ok(Some(Self {
             repository,
-            copy: WorkingCopy::new(local_path),
+            copy: WorkingCopy::with_root(
+                local_path,
+                context
+                    .config
+                    .string("repository.default-local-path")
+                    .unwrap_or("/var/repo/"),
+            )
+            .with_php_sudo(
+                context
+                    .config
+                    .string("phd.user")
+                    .is_some_and(|user| !user.is_empty()),
+            ),
             branch: request.value("branch").cloned(),
             path: path.cloned(),
             commit: request.value("commit").cloned(),
         }))
+    }
+
+    /// PHP's answer to `error` where it has one: the `FilesystemException`
+    /// of a working copy neither host has (`assertLocalExists()` before
+    /// the first command), as `ERR-CONDUIT-CORE`.
+    pub fn php_error(&self, error: MethodError) -> MethodError {
+        match error {
+            MethodError::Unsupported(git::MISSING) => {
+                pager::core_error(self.copy.missing_message())
+            }
+            other => other,
+        }
     }
 
     /// `DiffusionGitRequest::getBranch()`: the branch of the call, or the

@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use super::history::{self, Item};
 use super::{Context, Link, PAGE_SIZE, Pager};
 use crate::error::PageError;
-use crate::harbormaster::method_error;
 use crate::response::Page;
 use crate::state::WebState;
 use crate::viewer::WebUser;
@@ -95,11 +94,7 @@ pub(crate) async fn page<S: WebState>(
         .filter(|name| !name.is_empty())
         .cloned()
         .collect();
-    let mut resolved = context
-        .drequest
-        .resolve_refs(&context.scope.request(), &refs, &[])
-        .await
-        .map_err(method_error)?;
+    let mut resolved = context.resolve_refs(&refs, &[]).await?;
     let head_matches = resolved.shift_remove(&Key::from_text(&head));
     let against_matches = resolved.shift_remove(&Key::from_text(&against));
     let identical = head == against

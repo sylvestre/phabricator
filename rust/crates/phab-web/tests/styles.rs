@@ -5394,6 +5394,109 @@ async fn insert_branch_cursors(test_db: &TestDatabase) {
         .await;
 }
 
+/// The unhandled exceptions of the repository pages PHP raises, for a
+/// user and for a logged-out visitor of a public install.
+async fn raised_exceptions(test_db: &TestDatabase) {
+    // A path Git can't read at the commit: `DiffusionBrowseController`
+    // lets the `CommandException` of `cat-file` through, PHP's unhandled
+    // exception page (with the repository's CSS), for visitors too.
+    let response = get(test_db, "/diffusion/1/browse/master/nowhere/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Unhandled Exception (&quot;CommandException&quot;)</title>")
+            && page.contains("Command failed with error #128!\nCOMMAND\ngit cat-file -t -- ")
+            && page.contains(":nowhere/\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: ")
+            && page.contains("diffusion-repository.css"),
+        "{page}"
+    );
+    // A repository's lint: `pht('Lint: %s')` of the path links, an array,
+    // after the codes, which a branch without lint rows lacks.
+    let response = get(test_db, "/diffusion/1/lint/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Unhandled Exception (&quot;RuntimeException&quot;)</title>")
+            && page.contains("Array to string conversion"),
+        "{page}"
+    );
+    let response = get(test_db, "/diffusion/1/lint/?lint=X", Some(ALICE)).await;
+    assert_eq!(fallback_reason(&response), "the details of a lint code");
+    // The same pages for a logged-out visitor of a public install, in the
+    // logged-out chrome.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'public' WHERE id = 1; \
+             INSERT IGNORE INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for (path, class) in [
+        ("/diffusion/1/browse/master/nowhere/", "CommandException"),
+        ("/diffusion/1/lint/", "RuntimeException"),
+    ] {
+        let response = get_logged_out(test_db, path, None).await;
+        assert_eq!(
+            (response.status(), response.headers().get(FALLBACK_HEADER)),
+            (StatusCode::INTERNAL_SERVER_ERROR, None),
+            "{path}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("Unhandled Exception (&quot;{class}&quot;)"))
+                && page.contains("Log In"),
+            "{page}"
+        );
+    }
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1; \
+             DELETE FROM `{ns}_auth`.auth_hmackey WHERE keyName = 'csrf.alternate'",
+        )
+        .await;
+    // Not for a visitor when the repository isn't public, nor for a user
+    // who can't see it (Bob's alone): their pages come before the commands.
+    let paths = ["/diffusion/1/browse/master/nowhere/", "/diffusion/1/lint/"];
+    for path in paths {
+        let response = get_logged_out(test_db, path, None).await;
+        assert_ne!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        assert!(
+            !text(response).await.contains("Unhandled Exception"),
+            "{path}"
+        );
+    }
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_repository`.repository SET viewPolicy = '{BOB_PHID}' WHERE id = 1"
+        ))
+        .await;
+    for path in paths {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_ne!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}"
+        );
+        assert!(
+            !text(response).await.contains("Unhandled Exception"),
+            "{path}"
+        );
+    }
+    test_db
+        .execute("UPDATE `{ns}_repository`.repository SET viewPolicy = 'users' WHERE id = 1")
+        .await;
+    // A request with a body never reaches them: PHP's (the error pages'
+    // `has_body` branch is tested in `error_pages.rs`).
+    for path in paths {
+        let response = post(test_db, path, &[("x", "1")], None).await;
+        assert_eq!(fallback_reason(&response), "a form post", "{path}");
+    }
+}
+
 #[tokio::test]
 async fn repository_browse_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
@@ -5475,16 +5578,13 @@ World</p></div></div></div>"#;
         ) && !page.contains("Tag Content"),
         "{page}"
     );
+    raised_exceptions(&test_db).await;
     for (path, reason) in [
         // A file is stored with its integrity hash, keyed by PHP's HMAC
         // key, which the test database lacks (`diffusion/file_page.rs`).
         (
             "/diffusion/1/browse/master/README",
             "an HMAC key PHP has not made yet",
-        ),
-        (
-            "/diffusion/1/browse/master/nowhere/",
-            "a Git failure PHP rethrows",
         ),
         ("/diffusion/1/browse/master/?grep=x", "code searches (grep)"),
         // An offset is the pager's (an empty page here); with other

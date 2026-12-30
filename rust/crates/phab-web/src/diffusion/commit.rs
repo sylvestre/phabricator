@@ -130,7 +130,11 @@ pub(crate) async fn show<S: WebState>(
                 "raw diffs of a commit through another URI",
             ));
         }
-        return context.raw_diff(&*state, &viewer, &headers, &hash).await;
+        // A `GET` route: no token to check.
+        return crate::error_pages::raised_on_public_page(
+            context.raw_diff(&*state, &viewer, &headers, &hash).await,
+            false,
+        );
     }
     if style == crate::style::Style::Phabricator {
         let context =

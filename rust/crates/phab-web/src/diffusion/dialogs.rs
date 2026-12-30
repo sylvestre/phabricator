@@ -14,7 +14,6 @@ use phab_app_diffusion::php::Key;
 use super::search::DIFFUSION;
 use super::{Context, Link};
 use crate::error::PageError;
-use crate::harbormaster::method_error;
 use crate::phui::form::Control;
 use crate::phui::page::{self, Application};
 use crate::phui::views::{Crumb, Dialog, LazyHtml};
@@ -235,11 +234,7 @@ pub(crate) async fn compare<S: WebState>(
         .filter(|name| !name.is_empty())
         .cloned()
         .collect();
-    let mut resolved = context
-        .drequest
-        .resolve_refs(&context.scope.request(), &refs, &[])
-        .await
-        .map_err(method_error)?;
+    let mut resolved = context.resolve_refs(&refs, &[]).await?;
     let head_matches = resolved.shift_remove(&Key::from_text(&head));
     let against_matches = resolved.shift_remove(&Key::from_text(&against));
     let identical = head == against

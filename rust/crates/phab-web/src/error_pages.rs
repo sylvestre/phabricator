@@ -69,6 +69,27 @@ pub(crate) enum ErrorPage {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RaisedOnPage;
 
+/// The answer of a public page whose controller raised an [`Unhandled`]
+/// exception on a request without a body (no form post, so no token
+/// checked): [`RaisedOnPage`], and [`ShownToVisitors`] (PHP draws the same
+/// exception page for a logged-out visitor of a public install, in the
+/// logged-out chrome). Requests with a body keep the token check, and
+/// visitors' get PHP's page.
+pub(crate) fn raised_on_public_page(
+    result: Result<Response, PageError>,
+    has_body: bool,
+) -> Result<Response, PageError> {
+    match result {
+        Err(error @ PageError::Unhandled(_)) if !has_body => {
+            let mut response = error.into_response();
+            response.extensions_mut().insert(RaisedOnPage);
+            response.extensions_mut().insert(ShownToVisitors);
+            Ok(response)
+        }
+        other => other,
+    }
+}
+
 /// Marks the 404 or unhandled exception of a public page whose page PHP
 /// shows a logged-out visitor of a public install as it shows users
 /// (checked page by page): [`render()`] draws it for the visitor too, with
@@ -1608,6 +1629,27 @@ mod tests {
             opaque_explanation(policy, |_| Some("alice (Alice Liddell)".to_owned())).as_deref(),
             expected
         );
+    }
+
+    #[test]
+    fn public_pages_raise_without_a_body_only() {
+        let raised = || {
+            Err(Unhandled::raised(
+                "CommandException",
+                "Command failed",
+                Controller::new(&crate::people_search::PEOPLE_DIALOG, "/people/"),
+            ))
+        };
+        // Without a body: marked for the page's renderer, which draws it
+        // without checking a CSRF token, for visitors too.
+        let response = raised_on_public_page(raised(), false).expect("a response");
+        assert!(response.extensions().get::<RaisedOnPage>().is_some());
+        assert!(response.extensions().get::<ShownToVisitors>().is_some());
+        // With a body: the error as it is, whose post keeps its checks.
+        assert!(matches!(
+            raised_on_public_page(raised(), true),
+            Err(PageError::Unhandled(_))
+        ));
     }
 
     #[test]

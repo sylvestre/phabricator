@@ -63,7 +63,8 @@ impl Method for GetRecentCommitsByPath {
                 Some(&json!(0)),
                 Some(&limit),
             )
-            .await?;
+            .await
+            .map_err(|error| drequest.php_error(error))?;
             let callsign = core_php::string_cast(callsign.unwrap_or(&Value::Null)).into_owned();
             let names = result["pathChanges"]
                 .as_array()

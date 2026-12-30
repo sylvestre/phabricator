@@ -1876,6 +1876,48 @@ async fn repository_form(fixture: &Fixture) {
     );
     let (status, reason, _) = answer(fixture, get_request("/diffusion/edit/1/")).await;
     check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+    // The engine loads the repository with its edit capability before it
+    // selects the page: Alice's policy exception on the pages Rust doesn't
+    // draw too.
+    for path in [
+        "/diffusion/edit/1/page/policies/",
+        "/diffusion/edit/1/page/symbols/",
+    ] {
+        let (status, reason, _) = answer(fixture, get_request(path)).await;
+        check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+    }
+    // Creation: "Can Create Repositories" (administrators by default)
+    // before anything else; posts and the forms of those who may create
+    // repositories stay PHP's.
+    for path in [
+        "/diffusion/edit/",
+        "/diffusion/edit/?vcs=git",
+        "/diffusion/edit/form/default/",
+        "/diffusion/edit/nocreate/",
+    ] {
+        let (status, reason, page) = answer(fixture, get_request(path)).await;
+        check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+        check!(
+            page.contains("You do not have permission to create new repositories."),
+            page
+        );
+        let (status, reason, _) = answer(fixture, root_request(path, None, "")).await;
+        check_eq!(
+            (status, reason),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "Diffusion pages Rust doesn't draw".to_owned()
+            )
+        );
+    }
+    let (status, reason, _) = answer(fixture, ajax_request("/diffusion/edit/", "vcs=git")).await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "Diffusion pages Rust doesn't draw".to_owned()
+        )
+    );
     let fields = [
         ("editEngine", "true"),
         ("name", "Git"),
@@ -1900,13 +1942,36 @@ async fn repository_form(fixture: &Fixture) {
             (StatusCode::MISDIRECTED_REQUEST, reason.to_owned())
         );
     }
-    // PHP's 404 for a repository which doesn't exist.
-    let (status, _, _) = answer(
+    // PHP's 404 for a repository which doesn't exist, as for one the
+    // viewer can't see: PHP's, so that they look alike.
+    let (status, reason, _) = answer(
         fixture,
         root_request("/diffusion/edit/9/", Some(&fields), token),
     )
     .await;
-    check_eq!(status, StatusCode::NOT_FOUND);
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "repositories the viewer can't see".to_owned()
+        )
+    );
+    // The pages Rust doesn't draw: the same for a repository which
+    // doesn't exist and for one Alice can't see (R3).
+    for path in [
+        "/diffusion/edit/9/page/nowhere/",
+        "/diffusion/edit/3/page/nowhere/",
+    ] {
+        let (status, reason, _) = answer(fixture, get_request(path)).await;
+        check_eq!(
+            (path, status, reason),
+            (
+                path,
+                StatusCode::MISDIRECTED_REQUEST,
+                "repositories the viewer can't see".to_owned()
+            )
+        );
+    }
     let tagged = [&fields[..], &[("projectPHIDs[]", "PHID-PROJ-x")]].concat();
     let (status, why, _) = answer(
         fixture,

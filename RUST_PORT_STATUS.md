@@ -10049,3 +10049,43 @@ rust/FALLBACK_AUDIT.md ("Herald's tail 4") has the tables.
   search-tail-5 50 / 0 / 0; public copy realdata-anonymous 786 / 12 / 5, search-tail-5-anonymous
   39 / 0 / 0; after `seed-herald-tail-4.py` herald-tail-4 alice 52 / 1 / 0, admin 53 / 0 / 0,
   herald-tail-4-anonymous 52 / 1 / 0 (same / PHP's / DIFFERENT; every DIFFERENT is D9115's).
+
+## 2026-12-30 (Diffusion, sixth pass)
+
+Branch `wip/diffusion-tail-6`, from `rust-port` a529c83b4a (`fabrique-20261230.1`);
+rust/FALLBACK_AUDIT.md has the tables ("Diffusion's tail 6").
+
+- **Ported**: PHP's `CommandException` of the Git commands PHP doesn't catch, with PHP's command
+  line (`PhutilCommandString` quoting, `%Ls`'s trailing space): as Conduit errors
+  (`internal.commit.search` of commits Git can't read, `diffusion.browsequery`'s `cat-file`,
+  `diffusion.rawdiffquery`'s parents, `diffusion.branchquery` with `contains`) and as unhandled
+  exception pages (browse, raw diffs, a commit's branches), for visitors too; working copies
+  missing inside the repositories' directory (`repository.default-local-path`, which Rust's host
+  shares with PHP's): PHP's `FilesystemException` and `resolverefs`' empty answer; a repository's
+  lint without codes in the Phabricator style (PHP's `RuntimeException`, "Array to string
+  conversion"); repository creation's policy exception for users without "Can Create
+  Repositories" (`edit/`, `?vcs=`, `form/<key>/`, `nocreate/`) and the edit policy exception on
+  the repository form pages Rust doesn't draw.
+- **Census** (fresh copies of `cebu-20261216.sql`): `--diffusion --file-ajax` users 446 → 405 of
+  2,645, visitors 44 → 16 of 1,296.
+- **Left to PHP**: Mercurial (by rule); working copies outside the repositories' directory (R3's
+  `/repo/3/`: Rust can't know PHP's filesystem there); commits Git can't read, unpublished and
+  unimported commits on the commit page; users' creation forms (with the capability), the sync log,
+  symbols, identity forms; the repository form pages whose fields Rust doesn't write (for editors),
+  the picture form, identity edit actions, commit edits of other repositories; lint pages with
+  codes; MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- New: page-compare's `diffusion-tail-6` and `diffusion-tail-6-anonymous`; no new nginx route.
+- **Checks** (release build of acc825024c; later commits docs and page-compare lists only):
+  workspace tests with MySQL 2345 passed, 0 failed (2345 announced, 209 binaries);
+  `cargo +nightly fmt --check` and clippy `-D warnings` clean; nginx routing 565 ok, 0 non-ok.
+  Full `parity-all.sh` on fresh fab65 and fab66: writes 1799 / 59 / 0 (1858, as at the tag),
+  web-writes 3105 / 133 / 0 (3238; the tag's 3104 / 134), verdicts == scenarios. Then
+  page-compare on those copies, seeds in the tag run's order: alice 866 / 0 / 4, admin 929 / 5 / 4,
+  common 65 / 14 / 0, diffusion-tail-3 8 / 0 / 0, -4 40 / 0 / 0, -5 4 / 0 / 0 (alice and admin),
+  diffusion-tail-6 alice 26 / 1 / 0 (R3's clone dialog), admin 16 / 11 / 0 (creation and form
+  pages, PHP's for administrators), after `seed-herald-tail.py` realdata 518 / 31 / 4, after
+  `seed-diffusion-files.sh` diffusion-files 150 / 4 / 0 (alice, admin); on the public copy
+  (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5,
+  diffusion-tail-3-anonymous 15 / 0 / 0, -4 37 / 0 / 0, -5 14 / 0 / 0, -6 15 / 0 / 0,
+  diffusion-files 142 / 12 / 0; every DIFFERENT is D9115's. `test_page_compare.py` OK after removing
+  system-tail-3-anonymous's two duplicate menu items.

@@ -202,6 +202,9 @@ pub async fn resolve(
     if refs.is_empty() {
         return Ok(Resolved::new());
     }
+    if !copy.has_local()? {
+        return Ok(Resolved::new());
+    }
     // array_fuse().
     let mut unresolved: IndexMap<Key, String> = IndexMap::new();
     for reference in refs {

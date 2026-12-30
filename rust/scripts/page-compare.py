@@ -1969,6 +1969,41 @@ DIFFUSION_TAIL_5_VISITOR_PAGES = [
     "/diffusion/edit/form/default/", "/diffusion/synclog/", "/diffusion/symbol/main/",
     "/diffusion/identity/edit/form/default/",
 ]
+# `wip/diffusion-tail-6`: R2's commits and paths Git can't read, whose
+# `CommandException` PHP's controllers let through (the commit's branches,
+# its raw diff, browsing a path missing at a commit), and R3's pages, whose
+# working copy is outside the repositories' directory (PHP's, compared to
+# check that), repository creation and the repository form pages:
+# `--viewer-pages diffusion-tail-6 <phsid>`, as alice and admin.
+DIFFUSION_TAIL_6_PAGES = [
+    "/diffusion/2/commit/9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c/branches/",
+    "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/branches/",
+    "/diffusion/2/commit/b1c2d3e4f5a6071829304a5b6c7d8e9f00112244/branches/",
+    "/diffusion/2/commit/9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c/?diff=1",
+    "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/?diff=1",
+    "/diffusion/2/commit/b1c2d3e4f5a6071829304a5b6c7d8e9f00112244/?diff=1",
+    "/diffusion/2/browse/master/dir/;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+    "/diffusion/2/browse/master/dir;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+    "/diffusion/2/browse/master/dir/a.txt;20fb56cd8ff000f2f791dc647906b4c5a9bef267",
+    "/diffusion/2/browse/master/dir/b.txt;v1", "/diffusion/2/browse/master/dir/b.txt;v2",
+    "/diffusion/2/browse/master/dir;v1", "/diffusion/2/browse/master/link;v1",
+    # A repository's lint, which PHP's controller can't draw
+    # (RuntimeException), at the branch and at a path.
+    "/diffusion/2/lint/", "/diffusion/2/lint/master/dir/",
+    "/source/fabrique-contract/clone/", "/source/fabrique-contract/",
+    # Repository creation without "Can Create Repositories" (alice: the
+    # application's policy exception; admin: PHP's form) and the
+    # repository form pages Rust doesn't draw (alice: the edit policy
+    # exception).
+    "/diffusion/edit/", "/diffusion/edit/?vcs=git", "/diffusion/edit/?vcs=hg",
+    "/diffusion/edit/form/default/", "/diffusion/edit/form/default/?vcs=git",
+    "/diffusion/edit/nocreate/", "/diffusion/edit/1/page/policies/",
+    "/diffusion/edit/2/page/policies/", "/diffusion/edit/2/page/symbols/",
+    "/diffusion/edit/3/page/symbols/",
+]
+# The same for a logged-out visitor of a public install (R2 is public
+# there). `--viewer-pages diffusion-tail-6-anonymous`.
+DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:15]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.
@@ -2433,7 +2468,10 @@ SYSTEM_TAIL_3_VISITOR_PAGES = SYSTEM_TAIL_3_PAGES + [
     "/dashboard/console/", "/dashboard/edit/", "/dashboard/panel/edit/",
     "/dashboard/panel/edit/?panelType=text", "/dashboard/edit/1/",
     "/dashboard/panel/edit/1/", "/portal/edit/1/", "/dashboard/archive/1/",
-    "/dashboard/panel/archive/1/"] + [f"/home/menu/view/{item}/" for item in range(1, 21)]
+    "/dashboard/panel/archive/1/"] + [
+    # Every menu item, but those `SYSTEM_TAIL_3_PAGES` already holds.
+    f"/home/menu/view/{item}/" for item in range(1, 21)
+    if f"/home/menu/view/{item}/" not in SYSTEM_TAIL_3_PAGES]
 # `wip/logged-out-6`: what logged-out visitors of a public install load
 # besides the pages of the earlier lists, after `seed-public-install.sh`:
 # Diffusion's pages at a commit (their login link's `next` with an escaped
@@ -2762,6 +2800,10 @@ VIEWER_PAGES = {
     "diffusion-tail-5": DIFFUSION_TAIL_5_PAGES,
     # The pages of `wip/diffusion-tail-5` for a logged-out visitor.
     "diffusion-tail-5-anonymous": DIFFUSION_TAIL_5_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/diffusion-tail-6`, as alice and admin.
+    "diffusion-tail-6": DIFFUSION_TAIL_6_PAGES,
+    # The pages of `wip/diffusion-tail-6` for a logged-out visitor.
+    "diffusion-tail-6-anonymous": DIFFUSION_TAIL_6_VISITOR_PAGES,
     # Not a viewer: profile forms and people searches, as anyone.
     "people-tail": PEOPLE_TAIL_PAGES,
     # Not a viewer: Manage pages with transactions, after
@@ -2999,6 +3041,7 @@ def listed_pages(args):
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"],
+                                                      ["diffusion-tail-6-anonymous"],
                                                       ["herald-tail-4-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).

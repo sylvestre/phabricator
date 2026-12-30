@@ -41,19 +41,17 @@ impl RawDiff<'_> {
         let against = if let Some(against) = self.against {
             git::ref_selector(against)?
         } else {
+            // `log -n 1 %s %s --`, whose failure PHP doesn't catch.
             let parents = drequest
                 .copy
-                .execx(
-                    vec![
-                        "log".to_owned(),
-                        "-n".to_owned(),
-                        "1".to_owned(),
-                        "--format=%P".to_owned(),
-                        commit.clone(),
-                        "--".to_owned(),
-                    ],
-                    None,
-                )
+                .execx_as_php(vec![
+                    "log".to_owned(),
+                    "-n".to_owned(),
+                    "1".to_owned(),
+                    "--format=%P".to_owned(),
+                    commit.clone(),
+                    "--".to_owned(),
+                ])
                 .await?;
             if php::trim(&php::text(parents)?).is_empty() {
                 GIT_MAGIC_ROOT_COMMIT.to_owned()

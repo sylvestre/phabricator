@@ -33,7 +33,7 @@ const DATABASES: &[&str] = &[
 struct Fixture {
     test_db: TestDatabase,
     context: Context,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
 }
 
 async fn call_method(context: &Context, method: &str, params: Value) -> Response {
@@ -128,6 +128,8 @@ async fn setup() -> Option<Fixture> {
         format!("{base}/./."),
         format!("{base}/././"),
     );
+    // A working copy the repositories' directory doesn't have.
+    let gone = format!("{}/gone/", directory.path().display());
     let feature_hash = phab_core::hash::digest_for_index(b"feature");
     test_db
         .execute(&format!(
@@ -148,7 +150,7 @@ async fn setup() -> Option<Fixture> {
              (3, 'PHID-REPO-secret', 'Secret', 'SEC', 'git', '{{}}', 1, 1, 'admin', 'admin', \
                'admin', '{secret}', NULL), \
              (4, 'PHID-REPO-gone', 'Gone', 'GONE', 'git', '{{}}', 1, 1, 'users', 'admin', \
-               'admin', '/nonexistent/repo/', NULL), \
+               'admin', '{gone}', NULL), \
              (5, 'PHID-REPO-cluster', 'Cluster', 'CLU', 'git', '{{}}', 1, 1, 'users', 'admin', \
                'admin', '{cluster}', 'PHID-ALMS-x'), \
              (6, 'PHID-REPO-filtered', 'Filtered', 'FIL', 'git', \
@@ -174,7 +176,12 @@ async fn setup() -> Option<Fixture> {
         ))
         .await;
     let mut config = Config::default();
-    if let Value::Object(map) = json!({"phabricator.base-uri": "http://phabricator.test/"}) {
+    // The repositories' directory both hosts mount: the working copy of
+    // `GONE` is then known to be missing on PHP's host too.
+    if let Value::Object(map) = json!({
+        "phabricator.base-uri": "http://phabricator.test/",
+        "repository.default-local-path": directory.path().display().to_string(),
+    }) {
         config.push_layer("test", map);
     }
     let context = Context {
@@ -185,7 +192,7 @@ async fn setup() -> Option<Fixture> {
     Some(Fixture {
         test_db,
         context,
-        _directory: directory,
+        directory,
     })
 }
 
@@ -712,8 +719,144 @@ async fn filters_ancestors(context: &Context) {
     }
 }
 
+/// `GONE`'s working copy is on neither host: PHP's `assertLocalExists()`
+/// before the first command, refs which resolve to nothing
+/// (`hasLocalWorkingCopy()`); on a host without the repositories'
+/// directory, PHP's.
+async fn answers_for_missing_working_copies(context: &Context, root: &Path) {
+    let core = |message: &str| ("ERR-CONDUIT-CORE".to_owned(), json!(message));
+    let missing = core(&format!(
+        "Filesystem path \"{}/gone/\" does not exist.",
+        root.display()
+    ));
+    for (method, params) in [
+        ("diffusion.branchquery", json!({"repository": "GONE"})),
+        ("diffusion.tagsquery", json!({"repository": "GONE"})),
+        (
+            "diffusion.refsquery",
+            json!({"repository": "GONE", "commit": "master"}),
+        ),
+        (
+            "diffusion.historyquery",
+            json!({"repository": "GONE", "commit": "master", "path": "", "limit": 10}),
+        ),
+        (
+            "diffusion.browsequery",
+            json!({"repository": "GONE", "commit": "master", "path": ""}),
+        ),
+        (
+            "diffusion.existsquery",
+            json!({"repository": "GONE", "commit": "master"}),
+        ),
+    ] {
+        assert_eq!(
+            error(context, method, params.clone()).await,
+            missing,
+            "{method} {params}"
+        );
+    }
+    assert_eq!(
+        answer(
+            context,
+            "diffusion.resolverefs",
+            json!({"repository": "GONE", "refs": ["master", C1]}),
+        )
+        .await,
+        json!([])
+    );
+    assert_eq!(
+        error(
+            context,
+            "diffusion.searchquery",
+            json!({"repository": "GONE", "path": "", "commit": "master", "grep": "a"}),
+        )
+        .await,
+        core("Ref \"master\" does not exist in this repository.")
+    );
+    assert_eq!(
+        error(
+            context,
+            "diffusion.getrecentcommitsbypath",
+            json!({"callsign": "GONE", "path": "/"}),
+        )
+        .await,
+        core("Ref \"master\" does not exist in this repository.")
+    );
+
+    let mut config = context.config.clone();
+    if let Value::Object(map) =
+        json!({"repository.default-local-path": "/nonexistent/repositories/"})
+    {
+        config.push_layer("elsewhere", map);
+    }
+    let elsewhere = Context {
+        database: context.database.clone(),
+        config,
+        hostname: context.hostname.clone(),
+    };
+    for (method, params) in [
+        ("diffusion.branchquery", json!({"repository": "GONE"})),
+        (
+            "diffusion.resolverefs",
+            json!({"repository": "GONE", "refs": ["master"]}),
+        ),
+    ] {
+        assert!(
+            is_fallback(&elsewhere, method, params.clone()).await,
+            "{method} {params}"
+        );
+    }
+}
+
+/// `internal.commit.search` of commits Git can't read: the first one's
+/// `CommandException`.
+async fn commits_git_cannot_read(context: &Context) {
+    let (code, info) = error(
+        context,
+        "internal.commit.search",
+        json!({"constraints": {"repositoryPHIDs": ["PHID-REPO-git"]}}),
+    )
+    .await;
+    assert_eq!(code, "ERR-CONDUIT-CORE");
+    let info = info.as_str().expect("a message");
+    assert!(
+        info.starts_with(
+            "Command failed with error #128!\nCOMMAND\ngit log -n 1 -n 1 '--encoding=UTF-8' \
+             '--format=%e%x00%cn%x00%ce%x00%an%x00%ae%x00%T%x00%at%x00%B%x00~' \
+             0123456789012345678901234567890123456789 --\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: "
+        ),
+        "{info}"
+    );
+    // With `phd.user`, PHP runs Git through `sudo` and quotes that command
+    // line: PHP's.
+    let mut config = context.config.clone();
+    if let Value::Object(map) = json!({"phd.user": "phd"}) {
+        config.push_layer("sudo", map);
+    }
+    let sudo = Context {
+        database: context.database.clone(),
+        config,
+        hostname: context.hostname.clone(),
+    };
+    for (method, params) in [
+        (
+            "internal.commit.search",
+            json!({"constraints": {"repositoryPHIDs": ["PHID-REPO-git"]}}),
+        ),
+        (
+            "diffusion.browsequery",
+            json!({"repository": "GIT", "commit": "master", "path": "nope"}),
+        ),
+    ] {
+        assert!(
+            is_fallback(&sudo, method, params.clone()).await,
+            "{method} {params}"
+        );
+    }
+}
+
 async fn leaves_the_rest_to_php(context: &Context) {
-    for repository in ["HG", "SEC", "GONE", "CLU"] {
+    for repository in ["HG", "SEC", "CLU"] {
         assert!(
             is_fallback(
                 context,
@@ -724,12 +867,23 @@ async fn leaves_the_rest_to_php(context: &Context) {
             "{repository}"
         );
     }
+    // Git doesn't say "Not a valid object name" any more: PHP rethrows
+    // the `CommandException` of `cat-file`.
+    let (kind, info) = error(
+        context,
+        "diffusion.browsequery",
+        json!({"repository": "GIT", "commit": "master", "path": "nope"}),
+    )
+    .await;
+    assert_eq!(kind, "ERR-CONDUIT-CORE");
+    assert!(
+        info.as_str().is_some_and(|info| info.starts_with(
+            "Command failed with error #128!\nCOMMAND\ngit cat-file -t -- master:nope\n\n\
+             STDOUT\n(empty)\n\nSTDERR\nfatal: "
+        )),
+        "{info}"
+    );
     for (method, params) in [
-        // Git doesn't say "Not a valid object name" any more.
-        (
-            "diffusion.browsequery",
-            json!({"repository": "GIT", "commit": "master", "path": "nope"}),
-        ),
         // The command fails, which PHP reports with its command line.
         (
             "diffusion.historyquery",
@@ -802,5 +956,46 @@ async fn answers_from_the_working_copy() {
     searches(context).await;
     filters_ancestors(context).await;
     leaves_the_rest_to_php(context).await;
+    answers_for_missing_working_copies(context, fixture.directory.path()).await;
+    fixture
+        .test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES \
+             (11, 1, 'PHID-CMIT-gone', '0123456789012345678901234567890123456789', 1794600200, \
+               'none', 'Gone', 15, NULL)",
+        )
+        .await;
+    commits_git_cannot_read(context).await;
+    // Ten newer commits Git reads (abbreviations of C1) before the one it
+    // can't: Rust reads only the first ten of a page, and leaves the page
+    // to PHP.
+    let readable: Vec<String> = (0..10)
+        .map(|index| {
+            format!(
+                "({id}, 1, 'PHID-CMIT-r{index}', '{abbreviation}', {epoch}, 'none', 'Read', \
+                 15, NULL)",
+                id = 12 + index,
+                abbreviation = &C1[..7 + index],
+                epoch = 1_794_600_300 + index,
+            )
+        })
+        .collect();
+    fixture
+        .test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus, authorPHID) VALUES {}",
+            readable.join(", ")
+        ))
+        .await;
+    assert!(
+        is_fallback(
+            context,
+            "internal.commit.search",
+            json!({"constraints": {"repositoryPHIDs": ["PHID-REPO-git"]}}),
+        )
+        .await
+    );
     fixture.test_db.drop_databases().await;
 }

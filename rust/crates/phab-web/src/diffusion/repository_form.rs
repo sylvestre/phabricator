@@ -190,7 +190,9 @@ pub(super) async fn editable<S: WebState>(
     let found = repository::load_by_identifiers(database, &[id.to_owned()])
         .await?
         .remove(id)
-        .ok_or(PageError::NotFound)?;
+        // PHP's 404, as for the repositories the viewer can't see: both
+        // are PHP's, so that the answers don't tell them apart.
+        .ok_or(PageError::Fallback("repositories the viewer can't see"))?;
     let found = repository::visible(database, config, &as_viewer, vec![found], state.now())
         .await
         .map_err(|error| PageError::Internal(Box::new(error)))?
@@ -255,10 +257,8 @@ pub(crate) async fn edit_default<S: WebState>(
     // for visitors, before anything loads; so are its actions without an
     // ID (`edit/nocreate/`...), PHP's for users.
     if super::EDIT_ACTIONS.contains(&id.as_str()) {
-        viewer.require_login()?;
-        return Err(PageError::Fallback(
-            "repository edit routes Rust doesn't know",
-        ));
+        // Actions without an ID create repositories.
+        return super::creation(State(state), crate::viewer::PublicViewer(viewer), body).await;
     }
     super::require_login_at(&viewer, &id)?;
     respond(
@@ -289,6 +289,10 @@ pub(crate) async fn edit_page<S: WebState>(
     // for visitors, before anything loads.
     super::require_login_at(&viewer, &id)?;
     let Some(page) = FormPage::from_key(&page) else {
+        // The edit engine loads the repository with its view and edit
+        // capabilities before it selects the page: the policy exception of
+        // viewers who can't edit it, whatever the page.
+        editable(state.as_ref(), &viewer, &id).await?;
         return Err(PageError::Fallback(
             "the pages of the repository form whose fields Rust doesn't write",
         ));
