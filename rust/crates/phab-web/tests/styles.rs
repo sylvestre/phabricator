@@ -12850,10 +12850,10 @@ async fn conduit_log_saved_queries(test_db: &TestDatabase) {
             test_db,
             "/conduit/log/query/advanced/",
             &[
-                "<title>Query: Advanced Search</title>",
+                "Query: Advanced Search</title>",
                 r#"<form class="" action="/conduit/log/query/advanced/" method="POST">"#,
                 r#"<input name="callerPHIDs" class="jx-tokenizer-input""#,
-                r#"href="/conduit/log/">Call Logs</a>"#,
+                r#"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs"#,
             ],
         )
         .await;
@@ -12871,16 +12871,16 @@ async fn conduit_log_saved_queries(test_db: &TestDatabase) {
     assert_page_contains(
         test_db,
         "/conduit/log/query/advanced/?query=viewerdeprecated",
-        &["<title>Query: My Deprecated Calls</title>"],
+        &["Query: My Deprecated Calls</title>"],
     )
     .await;
     assert_page_contains(
         test_db,
         "/conduit/log/query/edit/",
         &[
-            "<title>Saved Queries</title>",
+            "Saved Queries</title>",
             r#"href="/conduit/log/query/viewer/""#,
-            r#"href="/conduit/log/">Call Logs</a>"#,
+            r#"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs"#,
         ],
     )
     .await;

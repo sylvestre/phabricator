@@ -10170,3 +10170,33 @@ Branch `wip/files-tail-4`, from `rust-port` d8f94aff8c (`fabrique-20261230.2`). 
 - **What stays PHP's**: thumbnails not made yet, lightbox comments, other file transactions, other objects' policy exceptions for users, subscriber tokens other than existing users, other relative dates, empty raw diffs, CDN and alternate-domain data, S3 (the user's decision).
 - New: `parity/web-writes/files-tail-4.json` (12: 8 same, 4 left to PHP by design), `files-tail-4-alice.json` (3 same); page-compare `files-tail-4` and `files-tail-4-anonymous` (`seed-files-tail-4.py`); tests in `files.rs`, `styles.rs`, `apps/files`, `revision_queries`.
 - **Checks** (release build of ddb91c70c6, with the review fixes) `parity-all.sh` on fresh fab72 and fab73: writes 1809 / 60 / 0 (1869), web-writes 3128 / 145 / 0 (3273; the tag's 3117 / 141 / 0 plus `files-tail-4` 8 / 4 / 0 and `files-tail-4-alice` 3 / 0 / 0), verdicts == scenarios. page-compare on those copies: alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0; after `seed-herald-tail.py` realdata 518 / 31 / 4; after `seed-files-tail-4.py` files-tail-4 22 / 1 / 0 (alice, admin); after `seed-diffusion-files.sh` diffusion-files 150 / 4 / 0; fab73 made public: files-tail-4-anonymous 19 / 1 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Workspace tests with MySQL 2359 passed / 0 failed (2359 announced; then all phab-web and phab-app-files tests, 854, after the review fixes), nginx routing 565 ok / 0 other, fmt and clippy clean. Review (independent, of 7546b296b3): one low (quadratic token handling), one note (spaces), fixed; the shared spaces filter no longer queries `differential_revision.spacePHID`, a column this fork doesn't have.
+
+## 2026-12-30 (search, flags and subscriptions, sixth pass)
+
+Branch `wip/search-tail-6`, from `fabrique-20261230.3` (fcaf4fd3c3);
+rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, sixth pass").
+
+- **Ported**: users' subscriptions and mutes of Git commits (`PhabricatorAuditEditor`: `subscribers.add`/`.remove`
+  and a web-only `mute` transaction, PHP's "Automatically Subscribed" dialog for the author) and of build plans
+  (`HarbormasterBuildPlanEditor`: the plan saved, no feed or mail), dialog and post; build plan timelines draw
+  subscriber titles and hide mutes; custom policy dialogs of commits and build plans (objects and types) and of the
+  dashboard type, `policy.create` for these types; the typeaheads `PhabricatorUserLogTypeDatasource` and
+  `HarbormasterBuildInitiatorDatasource` (Herald rules by name prefix or `H<id>`), nginx routes them; visitors' login
+  page or "Login Required" dialog for every saved-query controller and the sync log's queries; the global search's
+  Saved Queries page (Rust answered 404, users and visitors); the Conduit call log's advanced search and Saved Queries
+  page (Conduit's application menu); administrators' Saved Queries pages of the activity logs and the settings list;
+  Harbormaster's engines without pages (`artifact`, `log`, `step`, `target` query pages: PHP's 404, visitors' login).
+- **Census** (fresh copies, same steps): `--search` users 12 → 7 of 11,101 (visitors 0 of 5,340); `--search-forms`
+  users 119 → 36 of 1,447, visitors 54 → 12 of 688; `--search-actions` users 162 → 61 of 9,585 (60 Mercurial
+  commits, by rule), visitors 44 → 0 of 4,250.
+- **Left to PHP**: Mercurial commits (by rule); mutes without effect; hidden commits and plans; the users' sync log;
+  `differential/diff` (Differential) and `feed/transactions` queries; revision handles in `/policy/explain/`, `RIDT`
+  hovercards; the modern style's subscriber titles on build plans; MFA, passwords, OAuth, tokens, `conduit.connect`
+  by rule.
+- **Shared code** (minimal; nothing in Differential's crates): `apps/diffusion/src/commit_edit.rs` (the web-only
+  mute), `apps/herald/src/web.rs` (`RuleFilter::name_prefix`), `apps/policy/src/create.rs` (three types),
+  `phab-web/src/datasource.rs` (two classes; the people functions' composite factored).
+- **Seeds**: none.
+- New: `parity/web-writes/search-tail-6-alice.json` (23), `parity/web-writes-public/search-tail-6-anonymous.json` (5),
+  `parity/ajax/search-tail-6-dialogs.json` (11), `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare lists
+  `search-tail-6` and `search-tail-6-anonymous`, nginx routes and checks.
