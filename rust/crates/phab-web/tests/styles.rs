@@ -11067,21 +11067,215 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
     )
     .await;
 
-    // Tags, query strings and saved queries go to PHP.
-    test_db
-        .execute(
-            "INSERT INTO `{ns}_dashboard`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('PHID-DSHB-team', 41, 'PHID-PROJ-x', 1, 0)",
-        )
-        .await;
+    // Query strings and saved queries go to PHP.
     for (path, reason) in [
-        ("/dashboard/", "dashboards with tags"),
         ("/dashboard/panel/?status=active", "a search query"),
         ("/portal/query/nope/", "a saved search query"),
         ("/dashboard/console/?x=1", "a query string"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-3`: a dashboard's tags (the list's slim tags, four
+/// then "…" with the others' names as its tooltip; the curtain's Tags; a
+/// project the viewer can't see as "Restricted Project"), the timeline's
+/// tag changes, and the advanced search of builtin queries.
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "the list, the page, the timeline")]
+async fn dashboards_with_tags_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (1, 'Frontend', 'PHID-PROJ-front', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'a', 0, 'k001', '{}', 'default', 'frontend'), \
+             (2, 'Hidden', 'PHID-PROJ-hidden', 'x', 1, 1, '0', 'no-one', 'users', 'users', \
+               'tag', 'red', 'k', 0, 0, 0, 'b', 0, 'k002', '{}', 'default', 'hidden'), \
+             (3, 'Backend', 'PHID-PROJ-back', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'tag', 'red', 'k', 0, 0, 0, 'c', 0, 'k003', '{}', 'default', 'backend'), \
+             (4, 'Docs', 'PHID-PROJ-docs', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'tag', 'green', 'k', 0, 0, 0, 'd', 0, 'k004', '{}', 'default', 'docs'), \
+             (5, 'Infra', 'PHID-PROJ-infra', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'tag', 'orange', 'k', 0, 0, 0, 'e', 0, 'k005', '{}', 'default', 'infra'); \
+             INSERT INTO `{ns}_dashboard`.edge (src, type, dst, dateCreated, seq) VALUES \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-front', 1, 0), \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-hidden', 2, 0), \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-back', 3, 0), \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-docs', 4, 0), \
+             ('PHID-DSHB-team', 41, 'PHID-PROJ-infra', 5, 0); \
+             INSERT INTO `{ns}_dashboard`.dashboard_transaction (phid, authorPHID, objectPHID, \
+               viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
+               newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
+             ('PHID-XACT-DSHB-1', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DSHB-team', 'users', \
+               'users', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-front\"]', '{}', \
+               '{\"edge:type\":41}', 10, 10), \
+             ('PHID-XACT-DSHB-2', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DSHB-team', 'users', \
+               'users', NULL, 0, 'core:edge', \
+               '[\"PHID-PROJ-docs\",\"PHID-PROJ-hidden\"]', '[]', '{}', \
+               '{\"edge:type\":41}', 20, 20)",
+        )
+        .await;
+    // The list: the first four tags, then "…" (the tooltip behavior
+    // first), a restricted project in grey with the lock.
+    let page = text(get(&test_db, "/dashboard/query/all/", Some(ALICE)).await).await;
+    for expected in [
+        r#"<ul class="phabricator-handle-tag-list "><li class="phabricator-handle-tag-list-item"><a href="/tag/frontend/" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view phui-tag-slim ">"#,
+        r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-disabled phui-tag-shade phui-tag-icon-view phui-tag-slim ">"#,
+        "Restricted Project</span>",
+        r#"data-sigil="has-tooltip""#,
+        "Infra",
+        "\u{2026}</span>",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("Hidden"), "{page}");
+    assert!(!page.contains("/tag/infra/"), "{page}");
+    assert!(
+        page.find("phabricator-tooltips").unwrap() < page.find("reveal-content").unwrap(),
+        "{page}"
+    );
+
+    // The page: the curtain's Tags (with hovercards) and the timeline's
+    // tag changes.
+    let page = text(get(&test_db, "/dashboard/view/1/", Some(ALICE)).await).await;
+    for expected in [
+        r#"<div class="phui-curtain-panel-header">Tags</div>"#,
+        r#"<a href="/tag/frontend/" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view " data-sigil="hovercard""#,
+        "Restricted Project",
+        " added a project: ",
+        r#"class="phui-handle" data-sigil="hovercard""#,
+        " removed projects: ",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("Hidden"), "{page}");
+    // A change adding and removing tags at once is PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_dashboard`.dashboard_transaction SET oldValue = '[\"PHID-PROJ-docs\"]' \
+             WHERE phid = 'PHID-XACT-DSHB-1'",
+        )
+        .await;
+    let response = get(&test_db, "/dashboard/view/1/", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "a dashboard transaction not ported"
+    );
+
+    // The advanced search of builtin queries.
+    for (path, expected) in [
+        (
+            "/dashboard/query/advanced/?query=authored",
+            r#"<option selected="selected" value="active">Active</option>"#,
+        ),
+        (
+            "/dashboard/panel/query/advanced/?query=all",
+            "<title>Query: Advanced Search</title>",
+        ),
+        (
+            "/portal/query/advanced/?query=all",
+            "<title>Query: Advanced Search</title>",
+        ),
+    ] {
+        let page = text(get(&test_db, path, Some(ALICE)).await).await;
+        assert!(page.contains(expected), "{path}: {page}");
+    }
+    test_db.drop_databases().await;
+}
+
+/// `wip/dashboards-tail-3`: a portal's "Manage Portal" page (its header,
+/// the curtain's "Edit Portal" and Tags, the portal's timeline), and what
+/// visitors of a public install get on a portal's menu forms: the 404 of
+/// "Configure Menu" and of portals no one has, PHP 8's exception of the
+/// undefined `$custom_phid` under the portal's crumbs, and the login page
+/// of the "No Create Permission" dialogs.
+#[tokio::test]
+async fn manage_portal_and_portal_menus_for_visitors() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_dashboards(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_dashboard`.dashboard_portaltransaction (phid, authorPHID, \
+               objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             ('PHID-XACT-PRTL-1', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-PRTL-team', \
+               'users', 'users', NULL, 0, 'core:create', 'null', 'null', '{}', '{}', 10, 10); \
+             INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
+               profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
+               menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
+             (5, 'PHID-PANL-5', 'PHID-PRTL-team', 'menu.link', NULL, 1, 'visible', \
+               '{\"name\":\"Docs\",\"uri\":\"/w/\"}', 1, 1, NULL)",
+        )
+        .await;
+    let page = text(get(&test_db, "/portal/view/1/view/manage/", Some(ALICE)).await).await;
+    for expected in [
+        r#"<span class="phui-header-header">Manage Portal</span>"#,
+        r#"<a href="/portal/edit/1/" class="phabricator-action-view-item">"#,
+        "Edit Portal</span>",
+        r#"<div class="phui-curtain-panel-header">Tags</div><div class="phui-curtain-panel-body"><em>None</em></div>"#,
+        " created this portal.",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("/flag/edit/"), "{page}");
+
+    test_db
+        .execute("UPDATE `{ns}_dashboard`.dashboard_portal SET viewPolicy = 'public'")
+        .await;
+    for path in [
+        "/portal/view/1/configure/",
+        "/portal/view/1/configure/global/",
+        "/portal/view/1/edit/0/",
+        "/portal/view/99/configure/",
+        "/portal/view/99/edit/5/",
+    ] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        assert!(
+            page.contains("phabricator-core-login-button"),
+            "{path}: {page}"
+        );
+    }
+    for path in ["/portal/view/1/edit/5/", "/portal/view/1/edit/99/"] {
+        let response = get_logged_out(&test_db, path, None).await;
+        let reason = response.headers().get(FALLBACK_HEADER).cloned();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {reason:?}"
+        );
+        let page = text(response).await;
+        for expected in [
+            r#"<div class="exception-message">Undefined variable $custom_phid</div>"#,
+            r#"<a href="/portal/" class="phui-crumb-view phui-crumb-has-icon">"#,
+            r#"<a href="/portal/view/1/" class="phui-crumb-view">"#,
+        ] {
+            assert!(page.contains(expected), "{path}: {expected}: {page}");
+        }
+    }
+    for path in ["/dashboard/edit/nocreate/", "/portal/edit/nocreate/"] {
+        let page = text(get_logged_out(&test_db, path, None).await).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), "the no-create dialog", "{path}");
     }
     test_db.drop_databases().await;
 }

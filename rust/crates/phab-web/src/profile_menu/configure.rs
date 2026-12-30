@@ -309,13 +309,16 @@ async fn configure<S: WebState>(
 /// `GET /portal/view/{id}/configure/`.
 pub(crate) async fn portal<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path(id): Path<String>,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        return visitor_configure(state.as_ref(), &viewer, style, MenuRef::Portal(&id)).await;
+    }
     configure(
         state.as_ref(),
         &viewer,
@@ -328,13 +331,17 @@ pub(crate) async fn portal<S: WebState>(
 /// `GET /portal/view/{id}/configure/{mode}/`.
 pub(crate) async fn portal_mode<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
     Path((id, mode)): Path<(String, String)>,
     uri: Uri,
     style: Style,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
+    if viewer.is_anonymous() {
+        custom_or_global(&mode)?;
+        return visitor_configure(state.as_ref(), &viewer, style, MenuRef::Portal(&id)).await;
+    }
     configure(
         state.as_ref(),
         &viewer,
@@ -392,7 +399,7 @@ pub(crate) async fn home<S: WebState>(
     RawQuery(query): RawQuery,
 ) -> Result<Response, PageError> {
     if viewer.is_anonymous() {
-        return visitor_configure(state.as_ref(), &viewer, style).await;
+        return visitor_configure(state.as_ref(), &viewer, style, MenuRef::Home).await;
     }
     configure(
         state.as_ref(),
@@ -415,7 +422,7 @@ pub(crate) async fn home_mode<S: WebState>(
 ) -> Result<Response, PageError> {
     if viewer.is_anonymous() {
         custom_or_global(&mode)?;
-        return visitor_configure(state.as_ref(), &viewer, style).await;
+        return visitor_configure(state.as_ref(), &viewer, style, MenuRef::Home).await;
     }
     configure(
         state.as_ref(),
@@ -426,19 +433,25 @@ pub(crate) async fn home_mode<S: WebState>(
     .await
 }
 
-/// Home's "Configure Menu" for a logged-out visitor of a public install
-/// (`wip/logged-out-8`), who has no edit mode (`getViewerEditModes()`):
+/// The "Configure Menu" of Home (`wip/logged-out-8`) or a portal
+/// (`wip/dashboards-tail-3`) for a logged-out visitor of a public
+/// install, who has no edit mode (`getViewerEditModes()`):
 /// `buildMenuEditModeContent()`'s 404, whatever the route's mode, which
 /// PHP shows visitors as users. The modern style's is the login page.
 async fn visitor_configure<S: WebState>(
     state: &S,
     viewer: &WebUser,
     style: Style,
+    menu: MenuRef<'_>,
 ) -> Result<Response, PageError> {
     if style != Style::Phabricator {
         viewer.require_logged_in()?;
     }
-    Engine::load(state, viewer, MenuRef::Home).await?;
+    // A portal no one has: its 404, which PHP shows visitors too.
+    match Engine::load(state, viewer, menu).await {
+        Ok(_) | Err(PageError::NotFound) => {}
+        Err(error) => return Err(error),
+    }
     crate::error_pages::shown_to_visitors(Err(PageError::NotFound))
 }
 
