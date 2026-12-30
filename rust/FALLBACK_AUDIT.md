@@ -2973,3 +2973,38 @@ Since `wip/harbormaster-tail-4` (205 sites at its end): "logged out" (visitors),
 | not ported | 1 | fulltext text Rust can't treat as PHP does (1) |
 | visibility / policies | 1 | the retention of a collector with an automatic policy (1) |
 
+
+## Files' tail 4: the edit form's subscribers, view policy timelines, hidden objects' dialogs, relative dates (`wip/files-tail-4`)
+
+From `rust-port` d8f94aff8c (`fabrique-20261230.2`). `fallback-sweep.py --files` on fresh copies of `cebu-20261216.sql` (alice, admin, emilio, valentin), and visitors (`anonymous`, `nobody`) on a fresh copy after `seed-public-install.sh`:
+
+| Reason (requests left to PHP, `--files`) | before (fab70, `fabrique-20261230.2`) | after (fresh fab72, release build of 9647f64fed) |
+|---|---|---|
+| a transform not made yet (thumbnails: GD) | 1,416 | 1,416 |
+| files visible through their objects (detach dialogs of deleted files on repositories) | 28 | 0 |
+| saved query parameters not ported (`?createdStart=7 days ago`) | 4 | 0 |
+| total | 1,448 of 11,689 | 1,416 of 11,699 |
+
+| Viewer | Rust before | PHP before | Rust after | PHP after |
+|---|---|---|---|---|
+| alice | 2,873 | 362 | 2,886 | 354 |
+| admin | 2,832 | 362 | 2,845 | 354 |
+| emilio | 2,268 | 362 | 2,276 | 354 |
+| valentin | 2,268 | 362 | 2,276 | 354 |
+
+The 10 new requests are the edit form posts `files_edits()` adds to `--files` (view policy there and back, a subscriber added and removed, a rename, as alice and admin): all Rust's; before this branch, the policy edit's file page and the subscriber posts were PHP's. Visitors (`anonymous`, `nobody`, fab71 then fresh fab73, 1,848 requests): 674 → 666 (thumbnails 666; "logged out" 6 → 0: the curtain lists of two build logs and a repository visitors can't see; dates 2 → 0).
+
+Ported:
+
+1. **The edit form's subscribers** (`files/edit.rs`, `apps/files/src/editor.rs`): `subscriberPHIDs` against `subscriberPHIDs.initial` as PHP's edge transaction reads them (`getArr()`: the posted array rebuilt as PHP builds it, `[]` taking the next integer key), `+` the posted tokens not in the initial ones, `-` the reverse; `getPHIDList()` gives the new value (old, then the adds, less the removes), a change without effect is dropped. The `core:subscribers` transaction, the edges of `PhabricatorSubscriptionsEditor::save()` (subscribed then unsubscribed, the edge editor numbering them in that order: the shared `save_subscription_edges()` now adds in that order, which Herald's editor uses too) and the publish task with `applyOldRecipientLists()`: removed subscribers in `mailCCPHIDs` and the `removed` stamp (not the actor, nor anyone still in To or Cc). Left to PHP: tokens other than users, users who don't exist, initial tokens which aren't the subscribers any more (an edit since the form was drawn), subscriber changes with the form's errors.
+2. **View policy changes in file timelines** (`files/page.rs`): `core:view-policy` titles ("changed the visibility from … to …", `fa-lock`): global policies by name, users as `<a href="/p/…/">user (Real Name)</a>`, visible projects with " (Project)", custom policies as the workflow link to `/transactions/{old,new}/<xact>/`; policies Rust can't name and changes from no policy stay PHP's. The timeline's groups are sorted as `groupDisplayTransactions()` sorts them, by `getActionStrength()` then ID (subscriber changes 75, one's own subscription 25, comments 50, others 100).
+3. **Hidden and missing objects in the curtain dialogs** (`files/curtain.rs`): an object the viewer can't see got Rust's 404 where PHP raises `executeOne()`'s policy exception: now the "You Shall Not Pass" dialog of revisions, diffs and projects (their titles, policies and special rules), the login page for logged-out visitors (also for repositories), and a 404 for build logs (`HarbormasterBuildLogQuery::willFilterPage()` drops them without rejecting). Attachments of files which no longer exist (the collector's deleted temporary files, as on the dump's repositories): "Unknown Object (File)" in the list (no link, no lock), and the attachment query's rejection in the detach and attach dialogs ("You Shall Not Pass: Unknown Object (VOID)", the install's most open policy).
+4. **Relative dates in file searches** (`revision_queries.rs`, `files/search.rs`): `<n> day(s)/week(s) ago` (any case, the date field's placeholder) as `strtotime()` reads it in the viewer's time zone: calendar days back, the wall clock kept; local times skipped or repeated by a transition stay PHP's, as does any other text. Checked against PHP 8.4 (unit test).
+
+What stays PHP's, and why: thumbnails not made yet (GD's bytes), lightbox comments and files with comments, other transactions in file timelines, the policy exceptions of hidden objects other than revisions, diffs and projects for users (repositories, commits: Rust doesn't explain their policies here), files Rust doesn't show which are visible through their objects, subscriber tokens other than existing users, stale edit forms and subscriber changes with errors, relative dates other than days and weeks ago (and local times a transition makes ambiguous), empty raw diffs (PHP's 500), CDN and alternate-domain data, storage engines other than MySQL and local disk (S3: the user's decision).
+
+Sites (`fallback-sites.py`): 3,921 → 3,929, Files 231 → 239: the narrow guards of the subscribers (other tokens, users who don't exist, stale forms, errors), the timeline's unnamed policies, the hidden objects of other types.
+
+Evidence: `parity/web-writes/files-tail-4.json` (12 scenarios as admin: subscribe, unsubscribe, swap with a rename, resubscribe after an unsubscription, self-subscription, the same form twice, policy changes; 4 left to PHP by design) and `files-tail-4-alice.json` (3); page-compare lists `files-tail-4` (alice, admin, after `seed-files-tail-4.py`) and `files-tail-4-anonymous`; tests `files.rs` (`edits`: subscribers, edges and their numbering, the publish task; `curtain_dialogs`: missing files, hidden revisions, build logs), `styles.rs` (view policy titles, strength order, relative dates), `apps/files` (`plans_the_forms_subscribers_like_get_phid_list`), `revision_queries` (`relative_days_read_as_strtotime_reads_them`).
+
+Review fixes (independent review of 7546b296b3: one low, one note): the edit form's tokens are capped at PHP's `max_input_vars` (1,000 per field; more go to PHP, "more tokens than PHP reads") and read with a hash index and hash sets, where a 2 MB post of `.initial[]` tokens cost quadratic work on a Tokio worker; the hidden objects of the curtain dialogs go through `drop_hidden_by_space()`, so a project or repository in a space the viewer can't see answers 404 as PHP does (not loaded) rather than the policy exception. That helper queried `differential_revision.spacePHID`, a column this fork doesn't have (`DifferentialRevision` isn't a `PhabricatorSpacesInterface`): every caller (handles, relationships) would have failed once a space existed; revisions are no longer checked there, which is PHP's behaviour (they have no space), and the reviewer's wider question of spaces in `/D` pages is moot for the same reason.

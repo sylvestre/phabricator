@@ -388,7 +388,8 @@ async fn save_from_get<S: WebState>(
         key: String::new(),
         parameters: parameters.clone(),
     };
-    saved_params(&saved, viewer)?;
+    let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+    saved_params(&saved, viewer, (&zone, state.now()))?;
     save(state, &parameters).await
 }
 
@@ -501,6 +502,7 @@ pub(crate) async fn post<S: WebState>(
 fn saved_params(
     saved: &crate::search_form::SavedQuery,
     viewer: &WebUser,
+    (zone, now): (&jiff::tz::TimeZone, i64),
 ) -> Result<serde_json::Map<String, Value>, PageError> {
     let empty_only = ["ids", "phids", "subscriberPHIDs"];
     let mut known = vec![
@@ -519,10 +521,20 @@ fn saved_params(
             return Err(PageError::Fallback("saved query parameters not ported"));
         }
     }
-    if !saved.text("createdStart")?.is_empty() || !saved.text("createdEnd")?.is_empty() {
-        return Err(PageError::Fallback("saved query parameters not ported"));
-    }
     let mut constraints = serde_json::Map::new();
+    // `if ($map['createdStart'])`: a date is a constraint when
+    // `parseDateTime()` reads it (in the viewer's time zone, at `now`);
+    // dates Rust doesn't read like `strtotime()` (and the error of those
+    // PHP can't read) are PHP's.
+    for key in ["createdStart", "createdEnd"] {
+        let text = saved.text(key)?;
+        if text.is_empty() {
+            continue;
+        }
+        let epoch = crate::revision_queries::parse_date_time_at(&text, zone, now)
+            .ok_or(PageError::Fallback("dates Rust doesn't parse like PHP"))?;
+        constraints.insert(key.to_owned(), json!(epoch));
+    }
     let mut authors = Vec::new();
     for token in saved.list("authorPHIDs")? {
         if token == "viewer()" {
@@ -579,7 +591,8 @@ async fn render_saved<S: WebState>(
     };
     let name = ENGINE.check_saved(state, viewer, Some(key)).await?;
     let saved = crate::search_form::SavedQuery::load_any(state, ENGINE.class, key).await?;
-    let params = saved_params(&saved, viewer)?;
+    let zone = crate::hovercard::viewer_time_zone(state, viewer).await?;
+    let params = saved_params(&saved, viewer, (&zone, state.now()))?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("file", "file"), "PhabricatorFileQuery")
             .await?;

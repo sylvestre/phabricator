@@ -1753,6 +1753,44 @@ DIFFERENTIAL_TAIL_7_VISITOR_PAGES = [
     "/differential/changeset/?ref=91295&highlight=python",
     "/differential/diff/8/changesets/",
 ]
+
+# `wip/files-tail-4`, after `seed-files-tail-4.py`, as alice and admin:
+# F9401's timeline (view policies, subscribers, a name) through its source
+# and hexdump engines and its edit form; the detach dialogs of files which
+# no longer exist (R2's seeded rows, the dump's on the Mercurial
+# repository: the rejected attachment's exception); the files' dialogs of
+# objects the viewer can't see (a project hidden from alice, carol's
+# diff, the security revision, build logs: their policy exceptions or
+# 404s) or which don't exist; file searches by relative dates.
+FILES_TAIL_4_COMMON_PAGES = [
+    "/file/ui/detach/PHID-REPO-paritygit000000/PHID-FILE-tail4missing000001/",
+    "/file/ui/detach/PHID-REPO-paritygit000000/PHID-FILE-tail4missing000002/",
+    "/file/ui/curtain/attach/PHID-REPO-paritygit000000/PHID-FILE-tail4missing000001/",
+    "/file/ui/curtain/list/PHID-REPO-paritygit000000/",
+    "/file/ui/detach/PHID-REPO-tk2tekowvewl4wfqh24m/PHID-FILE-74fzfhxytohhewazmelv/",
+    "/file/ui/curtain/list/PHID-REPO-tk2tekowvewl4wfqh24m/",
+    "/file/ui/curtain/list/PHID-PROJ-j3yuddryzkdl7b777uln/",
+    "/file/ui/curtain/list/PHID-DIFF-hiddenparity00/",
+    "/file/ui/detach/PHID-DIFF-hiddenparity00/PHID-FILE-74fzfhxytohhewazmelv/",
+    "/file/ui/curtain/list/PHID-DREV-paritysecure00/",
+    "/file/ui/curtain/list/PHID-DREV-edjtusnk22iepdwjfktk/",
+    "/file/ui/curtain/list/PHID-HMCL-6qvliah5not4f3uih6sd/",
+    "/file/ui/curtain/list/PHID-HMCL-coavy4td7bx6eomxtkz7/",
+    "/file/ui/curtain/list/PHID-DREV-nosuchrevision00000/",
+    "/file/ui/curtain/list/PHID-HMCL-nosuchlog0000000000/",
+    "/file/?createdStart=7%20days%20ago",
+    "/file/?createdStart=2%20WEEKS%20ago&createdEnd=1%20day%20ago",
+    "/file/?createdStart=1%20day%20ago&order=oldest",
+    "/file/?createdEnd=3650%20days%20ago",
+    "/file/?createdStart=next%20monday",
+]
+FILES_TAIL_4_PAGES = FILES_TAIL_4_COMMON_PAGES + [
+    "/file/view/9401/source/", "/file/view/9401/hexdump/", "/file/edit/9401/",
+]
+# The same dialogs and searches for a logged-out visitor of a public
+# install (after `seed-public-install.sh`; the seed is optional): the
+# login page for the objects visitors can't see, PHP's 404s.
+FILES_TAIL_4_VISITOR_PAGES = FILES_TAIL_4_COMMON_PAGES
 # `wip/feed-tail-3`: feeds with stories about users (a rename, a
 # promotion, a demotion) and files (names, alternate texts, subscribers, a
 # file hidden from all but its author), the notifications of a subscriber
@@ -2849,6 +2887,11 @@ VIEWER_PAGES = {
     "differential-tail-7": DIFFERENTIAL_TAIL_7_PAGES,
     # The pages of `wip/differential-tail-7` for a logged-out visitor.
     "differential-tail-7-anonymous": DIFFERENTIAL_TAIL_7_VISITOR_PAGES,
+    # Not a viewer: the pages of `wip/files-tail-4`, after
+    # `seed-files-tail-4.py`, as alice and admin.
+    "files-tail-4": FILES_TAIL_4_PAGES,
+    # The pages of `wip/files-tail-4` for a logged-out visitor.
+    "files-tail-4-anonymous": FILES_TAIL_4_VISITOR_PAGES,
     # Not a viewer: stories about users and files, after
     # `seed-feed-tail-3.py`, as alice and admin.
     "feed-tail-3": FEED_TAIL_3_PAGES,

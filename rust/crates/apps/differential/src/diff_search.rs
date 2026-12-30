@@ -694,6 +694,16 @@ pub enum DiffLookup {
     },
 }
 
+/// The ID of the diff `phid`, whoever may see it; `None` when there is no
+/// such diff.
+pub async fn id_of(request: &ApiRequest<'_>, phid: &Phid) -> Result<Option<i64>, MethodError> {
+    Ok(
+        load_row(&request.context.database, ("phid", json!(phid.as_str())))
+            .await?
+            .map(|row| row.id),
+    )
+}
+
 /// [`execute_one()`] for the web pages, which answer a hidden diff
 /// without a revision with PHP's policy exception page.
 pub async fn lookup(request: &ApiRequest<'_>, id: i64) -> Result<DiffLookup, MethodError> {

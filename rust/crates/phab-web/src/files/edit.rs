@@ -5,7 +5,9 @@
 //! The form posts PHP's fields (`name`, `alt`, `policy.view` and
 //! `subscriberPHIDs` with their `.initial` values), so the replay of a post
 //! Rust leaves to PHP is PHP's own form post. Rust writes the name, the
-//! alternate text and the view policy (which must keep the capability of
+//! alternate text, the subscribers (users who exist, added and removed
+//! against the posted `.initial` tokens, as the edge transaction's `+` and
+//! `-` operations) and the view policy (which must keep the capability of
 //! a viewer who isn't the author, as `validatePolicyTransaction()`
 //! checks; PHP saves "public" on installs which don't allow it); PHP's
 //! other transactions have no effect when their
@@ -26,13 +28,16 @@
 //!
 //! Left to PHP (`421`, before writing): view policies which exclude a
 //! viewer other than the author, or would scramble the secrets of the
-//! files' transforms, policy changes with other errors, changes to the
-//! subscribers, a missing field, deleted files (which PHP's form edits),
+//! files' transforms, policy changes with other errors, subscribers other
+//! than users who exist, `.initial` tokens which aren't the subscribers
+//! any more (another edit since the form), subscriber changes with
+//! errors, a missing field, deleted files (which PHP's form edits),
 //! the form of new files (`/file/edit/`) and edit actions, workflow
 //! (Ajax) requests, invalid CSRF tokens, files the viewer can't edit,
 //! validation errors in the modern style, and what the editor leaves to
 //! PHP.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use askama::Template;
@@ -85,25 +90,67 @@ fn field<'a>(request: &'a LoginRequest, key: &str) -> Result<&'a str, PageError>
         .ok_or(PageError::Fallback("form posts without every field"))
 }
 
-/// `getArr()`, else `getStrList()`, of a tokenizer, sorted.
-fn token_set(request: &LoginRequest, key: &str) -> Vec<String> {
-    let array = request.array(key);
-    let mut tokens: Vec<String> = if array.is_empty() {
-        request
-            .str(key)
-            .map(|text| {
-                text.split(|character: char| character == ',' || character.is_ascii_whitespace())
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        array.into_iter().map(|(_, value)| value).collect()
-    };
-    tokens.sort();
-    tokens.dedup();
-    tokens
+/// `getArr()`, else `getStrList()`, of a tokenizer, in the request's
+/// order.
+fn token_list(request: &LoginRequest, key: &str) -> Result<Vec<String>, PageError> {
+    let array = php_array(request, key)?;
+    if !array.is_empty() {
+        return Ok(array);
+    }
+    let tokens: Vec<String> = request
+        .str(key)
+        .map(|text| {
+            text.split(|character: char| character == ',' || character.is_ascii_whitespace())
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if tokens.len() > MAX_TOKENS {
+        return Err(PageError::Fallback("more tokens than PHP reads"));
+    }
+    Ok(tokens)
+}
+
+/// `max_input_vars`: PHP reads at most 1,000 fields of a post, so more
+/// tokens than that are PHP's (and Rust's work stays bounded).
+const MAX_TOKENS: usize = 1000;
+
+/// The values of the field `key[...]` as PHP builds its array: `[]`
+/// appends at the next integer key, an explicit key given again keeps its
+/// place with the last value.
+fn php_array(request: &LoginRequest, key: &str) -> Result<Vec<String>, PageError> {
+    let posted = request.array(key);
+    if posted.len() > MAX_TOKENS {
+        return Err(PageError::Fallback("more tokens than PHP reads"));
+    }
+    let mut entries: Vec<String> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    // `nNextFreeElement`: the largest integer key plus one (PHP 8.3 on,
+    // negative keys too), 0 before any.
+    let mut next: Option<i64> = None;
+    for (inner, value) in posted {
+        let inner = if inner.is_empty() {
+            let index = next.unwrap_or(0);
+            next = Some(index.saturating_add(1));
+            index.to_string()
+        } else {
+            if let Ok(index) = inner.parse::<i64>()
+                && index.to_string() == inner
+                && next.is_none_or(|next| index >= next)
+            {
+                next = Some(index.saturating_add(1));
+            }
+            inner
+        };
+        if let Some(&place) = places.get(&inner) {
+            entries[place] = value;
+        } else {
+            places.insert(inner, entries.len());
+            entries.push(value);
+        }
+    }
+    Ok(entries)
 }
 
 /// The file's subscribers, as the form starts with them.
@@ -133,11 +180,31 @@ fn changes(
     let view_policy = field(request, "policy.view")?;
     let mut current: Vec<String> = subscriber_phids.to_vec();
     current.sort();
-    if token_set(request, "subscriberPHIDs") != current
-        || token_set(request, "subscriberPHIDs.initial") != current
-    {
+    // The tokens the form started with (`getInitialValueFromSubmit()`:
+    // `getArr()` alone): the subscribers as they are (an edit made
+    // meanwhile, which PHP merges, is PHP's).
+    let initial = php_array(request, "subscriberPHIDs.initial")?;
+    let mut initial_sorted = initial.clone();
+    initial_sorted.sort();
+    initial_sorted.dedup();
+    if initial_sorted != current {
         return Err(PageError::Fallback("subscriber changes"));
     }
+    // `getValueForTransaction()`: `array_diff()` both ways, the posted
+    // order kept.
+    let posted = token_list(request, "subscriberPHIDs")?;
+    let (posted_set, initial_set): (HashSet<&String>, HashSet<&String>) =
+        (posted.iter().collect(), initial.iter().collect());
+    let add: Vec<String> = posted
+        .iter()
+        .filter(|phid| !initial_set.contains(phid))
+        .cloned()
+        .collect();
+    let remove: Vec<String> = initial
+        .iter()
+        .filter(|phid| !posted_set.contains(phid))
+        .cloned()
+        .collect();
     let mut changes = Vec::new();
     if name != file.name {
         changes.push(Change::Name(name.to_owned()));
@@ -151,6 +218,11 @@ fn changes(
     // engine's; [`check_view_policy()`] checks it.
     if view_policy != file.view_policy {
         changes.push(Change::ViewPolicy(view_policy.to_owned()));
+    }
+    // `PhabricatorSubscriptionsEditEngineExtension`'s field comes after
+    // the policies'; [`check_subscribers()`] checks it.
+    if !add.is_empty() || !remove.is_empty() {
+        changes.push(Change::Subscribers { add, remove });
     }
     // None for an edit without effect: the editor still saves the file
     // and publishes the edit, as PHP's continues on no effect.
@@ -195,6 +267,31 @@ async fn check_view_policy<S: WebState>(
         return Err(PageError::Fallback(
             "view policy changes scrambling file secrets",
         ));
+    }
+    Ok(())
+}
+
+/// The subscribers the form adds: users who exist (the mailable
+/// datasource's other objects, projects, packages and lists, are PHP's).
+/// The form's viewer can edit the file, which subscribing others needs.
+async fn check_subscribers<S: WebState>(state: &S, changes: &[Change]) -> Result<(), PageError> {
+    for change in changes {
+        let Change::Subscribers { add, .. } = change else {
+            continue;
+        };
+        let mut wanted: Vec<Phid> = add.iter().map(Phid::new).collect();
+        wanted.sort();
+        wanted.dedup();
+        if wanted
+            .iter()
+            .any(|phid| phid.phid_type() != phab_core::PhidType::USER)
+        {
+            return Err(PageError::Fallback("subscribers other than users"));
+        }
+        let found = phab_auth::user::load_users_by_phid(state.database(), &wanted).await?;
+        if found.len() != wanted.len() {
+            return Err(PageError::Fallback("subscribers who don't exist"));
+        }
     }
     Ok(())
 }
@@ -286,6 +383,7 @@ pub(crate) async fn edit<S: WebState>(
     web_edit::check_form_post(state, &viewer, &request)?;
     let changes = changes(&request, &file, &subscriber_phids)?;
     check_view_policy(state, &viewer, &file, &changes).await?;
+    check_subscribers(state, &changes).await?;
     if state.config().is_read_only() {
         return Err(PageError::Fallback("writes on a read-only install"));
     }
@@ -301,6 +399,16 @@ pub(crate) async fn edit<S: WebState>(
             // The form would show the posted policy.
             return Err(PageError::Fallback("policy changes with the form's errors"));
         }
+        Err(EditError::Invalid(_))
+            if changes
+                .iter()
+                .any(|change| matches!(change, Change::Subscribers { .. })) =>
+        {
+            // The form would show the posted subscribers.
+            return Err(PageError::Fallback(
+                "subscriber changes with the form's errors",
+            ));
+        }
         Err(EditError::Invalid(errors))
             if Style::from_headers(request.headers()) == Style::Phabricator =>
         {
@@ -309,7 +417,7 @@ pub(crate) async fn edit<S: WebState>(
             let values = FormValues {
                 name: field(&request, "name")?.to_owned(),
                 alt: Some(field(&request, "alt")?.to_owned()),
-                // Unchanged, as [`changes()`] checked.
+                // Unchanged: changes to them went to PHP above.
                 subscribers: subscriber_phids.clone(),
                 initial: subscriber_phids,
                 errors,

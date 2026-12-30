@@ -3748,6 +3748,39 @@ def files_real_use(viewer, minted, token, csrf, results):
                         {"uploadchunk": "1", "phid": phid, "byteStart": start,
                          "__ajax__": "true"}), large[start:end], ajax, minted[viewer])
                 record("web write", f"POST /file/dropupload/ uploadchunk {start}", status, reason)
+        files_edits(viewer, minted, csrf, record)
+
+
+def files_edits(viewer, minted, csrf, record):
+    """What the owner of a file does with its edit form (as PHP's form posts
+    it, `.initial` tokens included): narrow its view policy and widen it
+    again, subscribe another user and unsubscribe them, rename it. The file
+    pages the census asks afterwards then have these transactions in their
+    timelines."""
+    rows = query(
+        "SELECT f.id, f.name, f.viewPolicy FROM phabricator_file.file f "
+        "JOIN phabricator_user.user u ON u.phid = f.authorPHID "
+        f"WHERE u.userName = '{viewer}' AND f.name = 'notes.txt' ORDER BY f.id DESC LIMIT 1")
+    others = query("SELECT phid FROM phabricator_user.user WHERE userName = 'bob'")
+    if not rows or not others:
+        return
+    fid, name, policy = rows[0]
+    bob = others[0][0]
+    form = ["Content-Type: application/x-www-form-urlencoded"]
+
+    def post(what, fields, initial):
+        body = [("__csrf__", csrf), ("__form__", "1"), ("editEngine", "true")] + fields
+        body += [("subscriberPHIDs.initial[]", phid) for phid in initial]
+        status, reason, _ = post_rust(
+            f"/file/edit/{fid}/", urllib.parse.urlencode(body).encode(), form, minted[viewer])
+        record("web write", f"POST /file/edit/{fid}/ {what}", status, reason)
+
+    base = [("name", name), ("alt", "")]
+    post("view policy", base + [("policy.view", "admin")], [])
+    post("view policy back", base + [("policy.view", policy)], [])
+    post("subscribe bob", base + [("policy.view", policy), ("subscriberPHIDs[]", bob)], [])
+    post("unsubscribe bob", base + [("policy.view", policy)], [bob])
+    post("rename", [("name", f"renamed-{name}"), ("alt", "a note"), ("policy.view", policy)], [])
 
 
 def files_census(viewers, minted, jobs):

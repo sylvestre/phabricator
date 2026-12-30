@@ -15,14 +15,17 @@
 //! Left to PHP (`421`), on top of what the chrome can't draw
 //! ([`crate::phui::page::Chrome`]) and what [`ObjectCurtain`] doesn't draw:
 //! query strings, authors Rust can't show, temporary and partial files,
-//! files attached to objects other than revisions and build logs, files with
-//! transactions, chunked files and storage Rust doesn't read, view
+//! files attached to objects other than revisions and build logs, file
+//! transactions other than the edit form's (name, alternate text, view
+//! policy, subscribers), view policy changes Rust can't name, chunked files and storage Rust doesn't read, view
 //! policies other than global ones, MIME types with capitals, PDFs (the PDF
 //! engine renders a `PhabricatorFileLinkView`) and text other engines than
 //! the source engine show first (JSON, Remarkup); notebooks render later,
 //! from the Jupyter engine's Ajax answer ([`super::document`]). The
 //! source engine highlights text with Pygments, as PHP does
 //! ([`crate::syntax`]).
+
+use std::collections::HashMap;
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -53,11 +56,13 @@ use crate::viewer::WebUser;
 
 /// `getTitle()` and `getIcon()` of the file's transactions Rust renders:
 /// the name and the alternate text (`PhabricatorFileNameTransaction`,
-/// `PhabricatorFileAltTextTransaction`) and subscribers; the others,
-/// comments (refused by [`PieceTimeline`]) and files made by the edit form
-/// go to PHP.
+/// `PhabricatorFileAltTextTransaction`), subscribers and the view policy
+/// (`renderPolicyName()` of [`policy_names()`], custom policies linking
+/// their dialog); the others, comments (refused by [`PieceTimeline`]) and
+/// files made by the edit form go to PHP.
 fn title(
     transaction: &phab_app_harbormaster::web::Transaction,
+    policies: &HashMap<String, String>,
 ) -> Result<(&'static str, Option<&'static str>, Vec<Piece>), PageError> {
     if transaction.metadata_flag("core.create") {
         return Err(PageError::Fallback("files created by their edit form"));
@@ -95,6 +100,37 @@ fn title(
             let (icon, pieces) = crate::herald::rule_page::subscribers_title(transaction)?;
             return Ok((icon, None, pieces));
         }
+        "core:view-policy" => {
+            // `shouldHide()` hides a change from `null` (before the
+            // creation flags), which [`never_hidden()`] can't.
+            if old.is_null() {
+                return Err(PageError::Fallback("view policy changes from no policy"));
+            }
+            let name = |value: &Value, mode: &str| match value.as_str() {
+                Some(policy) if policy.starts_with("PHID-PLCY-") => Ok(format!(
+                    "<a href=\"/transactions/{mode}/{}/\" data-sigil=\"workflow\">Custom \
+                     Policy</a>",
+                    escape(transaction.phid.as_str())
+                )),
+                Some(policy) => policies
+                    .get(policy)
+                    .cloned()
+                    .ok_or(PageError::Fallback("view policies Rust can't describe")),
+                None => Err(PageError::Fallback("an unusual file transaction")),
+            };
+            return Ok((
+                "fa-lock",
+                None,
+                vec![
+                    Piece::Link(transaction.author_phid.clone()),
+                    Piece::Html(format!(
+                        " changed the visibility from \"{}\" to \"{}\".",
+                        name(old, "old")?,
+                        name(new, "new")?
+                    )),
+                ],
+            ));
+        }
         _ => return Err(PageError::Fallback("a file transaction not ported")),
     };
     Ok((
@@ -111,6 +147,55 @@ fn title(
 /// the edit form's, which [`title()`] leaves to PHP.
 fn never_hidden(_: &phab_app_harbormaster::web::Transaction) -> bool {
     false
+}
+
+/// `renderPolicyName()` in HTML of the view policies the file's
+/// transactions name (`PhabricatorPolicyRef::newTransactionLink()`): a
+/// global policy's name, a user's link (the handle's full name), a
+/// project's link with " (Project)" when the viewer sees it. Custom
+/// policies link to their transaction's dialog ([`title()`]); the
+/// others (object policies, users who don't exist, projects the viewer
+/// can't see) are left out, and their titles are PHP's.
+async fn policy_names<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    transactions: &[phab_app_harbormaster::web::Transaction],
+) -> Result<HashMap<String, String>, PageError> {
+    let mut policies: Vec<&str> = transactions
+        .iter()
+        .filter(|transaction| transaction.transaction_type == "core:view-policy")
+        .flat_map(|transaction| [&transaction.old_value, &transaction.new_value])
+        .filter_map(Value::as_str)
+        .filter(|policy| !policy.starts_with("PHID-PLCY-"))
+        .collect();
+    policies.sort_unstable();
+    policies.dedup();
+    let mut names = HashMap::new();
+    for policy in policies {
+        let name = if policy.starts_with("PHID-USER-") {
+            phab_auth::user::load_users_by_phid(state.database(), &[Phid::new(policy)])
+                .await?
+                .pop()
+                .map(|user| {
+                    let full_name = if user.real_name.is_empty() {
+                        user.user_name.clone()
+                    } else {
+                        format!("{} ({})", user.user_name, user.real_name)
+                    };
+                    format!(
+                        "<a href=\"{}\">{}</a>",
+                        escape(&format!("/p/{}/", user.user_name)),
+                        escape(&full_name)
+                    )
+                })
+        } else {
+            crate::project_manage_page::policy_link(state, viewer, policy).await?
+        };
+        if let Some(name) = name {
+            names.insert(policy.to_owned(), name);
+        }
+    }
+    Ok(names)
 }
 
 /// `getPolicy(CAN_VIEW)` of a file, and the icon and short name the
@@ -367,12 +452,13 @@ pub(crate) async fn older_events<S: WebState>(
     )
     .await?;
     let scope = Scope::new(state, viewer);
+    let policies = policy_names(state, viewer, &transactions).await?;
     let timeline = PieceTimeline::load_page(
         state,
         (&scope, viewer),
         (&transactions, cursor),
         never_hidden,
-        title,
+        |transaction| title(transaction, &policies),
     )
     .await?;
     let chrome = Chrome::load(state, viewer, headers).await?;
@@ -421,12 +507,13 @@ pub(crate) async fn render<S: WebState>(
     )
     .await?;
     let scope = Scope::new(state, viewer);
+    let policies = policy_names(state, viewer, &transactions).await?;
     let timeline = PieceTimeline::load_page(
         state,
         (&scope, viewer),
         (&transactions, None),
         never_hidden,
-        title,
+        |transaction| title(transaction, &policies),
     )
     .await?;
     let attachments = load_attachments(state, viewer, &file).await?;

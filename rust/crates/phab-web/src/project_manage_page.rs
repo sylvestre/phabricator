@@ -329,7 +329,7 @@ fn hide(transaction: &Transaction) -> bool {
 /// a global policy's name, or a project's link with " (Project)" when the
 /// viewer sees the project; `None` for the others (users, custom and
 /// object policies, projects the viewer can't see), which are PHP's.
-async fn policy_link<S: WebState>(
+pub(crate) async fn policy_link<S: WebState>(
     state: &S,
     viewer: &WebUser,
     policy: &str,

@@ -264,10 +264,13 @@ impl ViewerSpaces {
     }
 }
 
-/// Leaves out of `existing` the projects, repositories and revisions in a
-/// space the viewer can't see: PHP's object queries never load them
+/// Leaves out of `existing` the projects and repositories in a space the
+/// viewer can't see: PHP's object queries never load them
 /// (`buildSpacesWhereClause()` on the `spacePHID` column), so their handles
-/// are "Unknown Object", not "Restricted".
+/// are "Unknown Object", not "Restricted". Revisions have no space in this
+/// fork (`DifferentialRevision` isn't a `PhabricatorSpacesInterface`, and
+/// `differential_revision` has no `spacePHID` column, which the query
+/// failed on once a space existed).
 pub(crate) async fn drop_hidden_by_space<S: WebState>(
     state: &S,
     viewer: &phab_policy::Viewer,
@@ -281,7 +284,6 @@ pub(crate) async fn drop_hidden_by_space<S: WebState>(
     for (prefix, application, table) in [
         ("PHID-PROJ-", "project", "project"),
         ("PHID-REPO-", "repository", "repository"),
-        ("PHID-DREV-", "differential", "differential_revision"),
     ] {
         let phids: Vec<&str> = existing
             .iter()

@@ -162,7 +162,7 @@ pub const UNSUBSCRIBED_FROM_OBJECT: i64 = 24;
 /// who it unsubscribes loses the subscriber edge and gets an "unsubscribed"
 /// one, who it subscribes loses the "unsubscribed" edge and gets a
 /// subscriber one; `PhabricatorEdgeEditor` numbers the object's new edges
-/// in that order, with their inverses.
+/// (the subscribed, then the unsubscribed), with their inverses.
 pub async fn save_subscription_edges(
     connection: &mut MySqlConnection,
     database: &Database,
@@ -177,20 +177,22 @@ pub async fn save_subscription_edges(
             UNSUBSCRIBED_FROM_OBJECT
         }
     };
-    let changes = removed
+    // Those it subscribes first, then those it unsubscribes, as `save()`
+    // gives them to the edge editor.
+    let changes = added
         .iter()
         .map(|phid| {
             (
                 phid,
-                edges::OBJECT_HAS_SUBSCRIBER,
                 edges::OBJECT_HAS_UNSUBSCRIBER,
+                edges::OBJECT_HAS_SUBSCRIBER,
             )
         })
-        .chain(added.iter().map(|phid| {
+        .chain(removed.iter().map(|phid| {
             (
                 phid,
-                edges::OBJECT_HAS_UNSUBSCRIBER,
                 edges::OBJECT_HAS_SUBSCRIBER,
+                edges::OBJECT_HAS_UNSUBSCRIBER,
             )
         }));
     // The edge editor removes every edge first, then adds.

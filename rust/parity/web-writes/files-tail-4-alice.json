@@ -1,0 +1,55 @@
+[
+  {
+    "name": "files tail 4 (alice): alice subscribes bob to her F9431 visible to her alone",
+    "path": "/file/edit/9431/",
+    "sql": [
+      "INSERT INTO phabricator_file.file_storageblob (id, data, dateCreated, dateModified) VALUES (999431, 'tail 4\\n', 1766900000, 1766900000)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9431, 'PHID-FILE-paritytail4000009431', 'tail4.txt', 'text/plain', 7, 'blob', 'raw', '999431', 1766900000, 1766900000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'paritytail4000009431', NULL, '{}', 'paritymail4000009431', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, NULL, 0, NULL, 0)"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "tail4.txt",
+      "alt": "",
+      "policy.view": "PHID-USER-smtgbo5evsea6efnaz7m",
+      "subscriberPHIDs[]": [
+        "PHID-USER-gjsswwcaxvzc2p3qhkkk"
+      ]
+    }
+  },
+  {
+    "name": "files tail 4 (alice): alice unsubscribes herself from F9432 and opens it to users",
+    "path": "/file/edit/9432/",
+    "sql": [
+      "INSERT INTO phabricator_file.file_storageblob (id, data, dateCreated, dateModified) VALUES (999432, 'tail 4\\n', 1766900000, 1766900000)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9432, 'PHID-FILE-paritytail4000009432', 'tail4.txt', 'text/plain', 7, 'blob', 'raw', '999432', 1766900000, 1766900000, 'PHID-USER-smtgbo5evsea6efnaz7m', 'paritytail4000009432', NULL, '{}', 'paritymail4000009432', 'PHID-USER-smtgbo5evsea6efnaz7m', 1, NULL, 0, NULL, 0)",
+      "INSERT INTO phabricator_file.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-FILE-paritytail4000009432', 21, 'PHID-USER-smtgbo5evsea6efnaz7m', 1766900000, 0, NULL)",
+      "INSERT INTO phabricator_user.edge (src, type, dst, dateCreated, seq, dataID) VALUES ('PHID-USER-smtgbo5evsea6efnaz7m', 22, 'PHID-FILE-paritytail4000009432', 1766900000, 0, NULL)"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "tail4.txt",
+      "alt": "",
+      "policy.view": "users",
+      "subscriberPHIDs.initial[]": [
+        "PHID-USER-smtgbo5evsea6efnaz7m"
+      ]
+    }
+  },
+  {
+    "name": "files tail 4 (alice): bob's file F9433 alice can't edit (PHP's 403)",
+    "path": "/file/edit/9433/",
+    "sql": [
+      "INSERT INTO phabricator_file.file_storageblob (id, data, dateCreated, dateModified) VALUES (999433, 'tail 4\\n', 1766900000, 1766900000)",
+      "INSERT INTO phabricator_file.file (id, phid, name, mimeType, byteSize, storageEngine, storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, contentHash, metadata, mailKey, viewPolicy, isExplicitUpload, ttl, isPartial, builtinKey, isDeleted) VALUES (9433, 'PHID-FILE-paritytail4000009433', 'tail4.txt', 'text/plain', 7, 'blob', 'raw', '999433', 1766900000, 1766900000, 'PHID-USER-gjsswwcaxvzc2p3qhkkk', 'paritytail4000009433', NULL, '{}', 'paritymail4000009433', 'users', 1, NULL, 0, NULL, 0)"
+    ],
+    "fields": {
+      "editEngine": "true",
+      "name": "tail4.txt",
+      "alt": "",
+      "policy.view": "users",
+      "subscriberPHIDs[]": [
+        "PHID-USER-smtgbo5evsea6efnaz7m"
+      ]
+    }
+  }
+]
