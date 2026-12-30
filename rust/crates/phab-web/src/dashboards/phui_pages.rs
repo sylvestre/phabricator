@@ -171,6 +171,9 @@ async fn check_curtain<S: WebState>(
     crate::object_curtain::refuse_files_and_flags(state, viewer, phid).await
 }
 
+/// Draws a curtain's Tags panel when the curtain renders it.
+type TagsPanel<'a> = &'a dyn Fn(&mut Resources) -> Result<String, PageError>;
+
 /// `PHUICurtainView` of an object which isn't subscribable: the actions,
 /// "Flag For Later" for flaggable objects (disabled for a logged-out
 /// visitor), then the panels ("Tags" for objects with projects) and
@@ -180,7 +183,7 @@ fn curtain(
     action_list_id: &str,
     mut actions: Vec<Action>,
     flag: Option<(&Phid, bool)>,
-    tags: Option<&dyn Fn(&mut Resources) -> Result<String, PageError>>,
+    tags: Option<TagsPanel<'_>>,
 ) -> Result<String, PageError> {
     resources.require("phui-curtain-view-css");
     if let Some((phid, logged_out)) = flag {

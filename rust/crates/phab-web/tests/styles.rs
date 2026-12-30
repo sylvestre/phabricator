@@ -11092,7 +11092,6 @@ async fn dashboard_lists_render_in_the_phabricator_style() {
 /// project the viewer can't see as "Restricted Project"), the timeline's
 /// tag changes, and the advanced search of builtin queries.
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "the list, the page, the timeline")]
 async fn dashboards_with_tags_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
