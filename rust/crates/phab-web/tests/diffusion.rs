@@ -2403,7 +2403,10 @@ async fn commit_follows(fixture: &Fixture) {
             .unwrap_or_default(),
         format!("http://phabricator.test/rGIT{C5}")
     );
-    check_eq!(lines(fixture, edges).await, ["PHID-CMIT-5 23 PHID-USER-root"]);
+    check_eq!(
+        lines(fixture, edges).await,
+        ["PHID-CMIT-5 23 PHID-USER-root"]
+    );
     let (status, _, dialog) = answer(
         fixture,
         root_request("/subscriptions/mute/PHID-CMIT-5/", None, ""),
@@ -2427,7 +2430,11 @@ async fn commit_follows(fixture: &Fixture) {
     let (status, _, _) = answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/")).await;
     check_eq!(status, StatusCode::FOUND);
     check_eq!(
-        lines(fixture, follows).await.get(3).cloned().unwrap_or_default(),
+        lines(fixture, follows)
+            .await
+            .get(3)
+            .cloned()
+            .unwrap_or_default(),
         format!(r#"core:edge ["PHID-USER-root"] [] {web} 1"#)
     );
     // Alice wrote C2: PHP's "Automatically Subscribed" dialog.

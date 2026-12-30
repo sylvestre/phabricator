@@ -269,7 +269,7 @@ pub(crate) fn should_hide(transaction: &Transaction) -> bool {
 /// mutes (`PhabricatorMutedEdgeType`, `PhabricatorMutedByEdgeType`).
 /// "Mentioned by" depends on the viewer's handle of the mentioning
 /// object: it isn't hidden here, and the titles leave it to PHP.
-fn hidden_edge(transaction: &Transaction) -> bool {
+pub(crate) fn hidden_edge(transaction: &Transaction) -> bool {
     if transaction.transaction_type != "core:edge" || transaction.comment_phid.is_some() {
         return false;
     }
@@ -291,7 +291,7 @@ fn hidden_edge(transaction: &Transaction) -> bool {
 
 /// The PHIDs of a list value (`core:subscribers`): a list of strings, or
 /// `None`.
-fn value_phids(value: &Value) -> Option<Vec<Phid>> {
+pub(crate) fn value_phids(value: &Value) -> Option<Vec<Phid>> {
     value
         .as_array()?
         .iter()

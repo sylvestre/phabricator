@@ -776,6 +776,10 @@ fn title(
     if is_policy && !is_create && transaction.old_value.is_null() {
         return Ok(None);
     }
+    // Mutes (`shouldHide()`).
+    if crate::herald::rule_page::hidden_edge(transaction) {
+        return Ok(None);
+    }
     Ok(Some(match kind {
         "core:create" => format!("{author} created this object."),
         "harbormaster:name" => format!(

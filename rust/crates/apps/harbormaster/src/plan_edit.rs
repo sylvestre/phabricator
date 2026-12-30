@@ -747,16 +747,13 @@ async fn destinations(
     phid: &str,
     edge_type: i64,
 ) -> Result<Vec<String>, MethodError> {
-    Ok(phab_db::edges::load_edges(
-        database,
-        &[phab_core::Phid::new(phid)],
-        &[edge_type],
-        None,
+    Ok(
+        phab_db::edges::load_edges(database, &[phab_core::Phid::new(phid)], &[edge_type], None)
+            .await?
+            .into_iter()
+            .map(|edge| edge.dst.as_str().to_owned())
+            .collect(),
     )
-    .await?
-    .into_iter()
-    .map(|edge| edge.dst.as_str().to_owned())
-    .collect())
 }
 
 /// The transaction of `follow` by `actor`, given the plan's subscribers
@@ -805,10 +802,9 @@ fn plan_follow(
                 ((json!([actor]), json!([])), (Vec::new(), actor_list))
             };
             let mut planned = Planned::new(PLAN, "core:edge", values);
-            planned.metadata.insert(
-                "edge:type".to_owned(),
-                json!(phab_db::edges::MUTED_BY),
-            );
+            planned
+                .metadata
+                .insert("edge:type".to_owned(), json!(phab_db::edges::MUTED_BY));
             Ok(Some((planned, edges)))
         }
     }
@@ -840,8 +836,7 @@ pub async fn follow_plan(
         Some((planned, edges)) => (vec![planned], Some(edges)),
         None => (Vec::new(), None),
     };
-    let mut publication =
-        Publication::new(database, actor, phid.to_owned(), transactions).await?;
+    let mut publication = Publication::new(database, actor, phid.to_owned(), transactions).await?;
     publication.content_source = WEB_SOURCE;
     let now = request.now;
     let mut transaction = database.pool().begin().await?;
@@ -922,7 +917,12 @@ mod tests {
 
     #[test]
     fn plans_subscriptions_and_mutes_like_the_controllers() {
-        let list = |items: &[&str]| items.iter().map(|item| (*item).to_owned()).collect::<Vec<_>>();
+        let list = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| (*item).to_owned())
+                .collect::<Vec<_>>()
+        };
         let subscribers = list(&["PHID-USER-b", "PHID-USER-a"]);
         let muted = list(&["PHID-USER-a"]);
         let follows = (subscribers.as_slice(), muted.as_slice());
@@ -965,7 +965,10 @@ mod tests {
         let (planned, _) = plan_follow(Follow::Mute(false), "PHID-USER-a", follows)
             .unwrap()
             .unwrap();
-        assert_eq!((&planned.old, &planned.new), (&json!(["PHID-USER-a"]), &json!([])));
+        assert_eq!(
+            (&planned.old, &planned.new),
+            (&json!(["PHID-USER-a"]), &json!([]))
+        );
         assert!(plan_follow(Follow::Mute(true), "PHID-USER-a", follows).is_err());
         assert!(plan_follow(Follow::Mute(false), "PHID-USER-b", follows).is_err());
     }

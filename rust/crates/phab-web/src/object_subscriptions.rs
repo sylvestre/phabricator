@@ -301,10 +301,7 @@ pub(crate) async fn apply<S: WebState>(
             let context = crate::web_edit::context(state);
             let mut params = serde_json::Map::new();
             params.insert("objectIdentifier".to_owned(), serde_json::json!(id));
-            params.insert(
-                "transactions".to_owned(),
-                serde_json::json!([transaction]),
-            );
+            params.insert("transactions".to_owned(), serde_json::json!([transaction]));
             let request = crate::web_edit::request(state, &context, viewer, params);
             commit_edit::apply(&request, phab_db::editor::WEB_SOURCE)
                 .await

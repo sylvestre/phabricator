@@ -1238,8 +1238,13 @@ async fn user_log_type_and_build_initiator_typeaheads() {
         "q=tr&raw=tr&__ajax__=1",
     )
     .await;
-    // Bob's personal rule is hidden; `%` matches itself only.
-    assert_eq!(phids(&rules), ["PHID-HRUL-1", "PHID-HRUL-2"], "{rules}");
+    // Personal rules are everyone's to see (`getMostOpenPolicy()`); `%`
+    // matches itself only.
+    assert_eq!(
+        phids(&rules),
+        ["PHID-HRUL-1", "PHID-HRUL-2", "PHID-HRUL-3"],
+        "{rules}"
+    );
     assert!(
         rules.contains(r#"["H2 Trim",null,"PHID-HRUL-2","#),
         "{rules}"

@@ -10083,7 +10083,13 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
                900, 900), \
              ('PHID-XACT-HMCP-three', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
                NULL, 0, 'core:edit-policy', '\"users\"', '\"admin\"', \
-               '{{\"source\":\"web\",\"params\":[]}}', '[]', 1800, 1800); \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 1800, 1800), \
+             ('PHID-XACT-HMCP-four', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'core:subscribers', '[]', '[\"{BOB_PHID}\"]', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 2700, 2700), \
+             ('PHID-XACT-HMCP-five', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'core:edge', '[]', '[\"{ALICE_PHID}\"]', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{\"edge:type\":68}}', 3600, 3600); \
              UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, \
                phid = 'PHID-HMCS-two', \
                className = 'HarbormasterAbortOlderBuildsBuildStepImplementation', \
@@ -10107,6 +10113,9 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
             " disabled this build plan.",
             r#" changed the <span class="phui-timeline-value">Hold Drafts</span> behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
             r#" changed the edit policy from "All Users" to "Administrators"."#,
+            // `wip/search-tail-6`: a subscriber; the mute is hidden
+            // (other edges are PHP's).
+            r#" added a subscriber: <a href="/p/bob/" "#,
         ],
     )
     .await;

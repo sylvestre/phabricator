@@ -183,7 +183,9 @@ async fn commit_type<S: WebState>(
     .await
     .map_err(crate::project_edit::internal)?;
     if visible.is_empty() {
-        return Err(PageError::Fallback("policies of objects the viewer can't see"));
+        return Err(PageError::Fallback(
+            "policies of objects the viewer can't see",
+        ));
     }
     Ok("CMIT")
 }
@@ -209,7 +211,9 @@ async fn build_plan_type<S: WebState>(
         .map_err(crate::harbormaster::method_error)?
     {
         Lookup::Missing => Err(PageError::NotFound),
-        Lookup::Denied => Err(PageError::Fallback("policies of objects the viewer can't see")),
+        Lookup::Denied => Err(PageError::Fallback(
+            "policies of objects the viewer can't see",
+        )),
         Lookup::Visible(_) => Ok("HMCP"),
     }
 }

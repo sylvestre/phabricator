@@ -1081,13 +1081,15 @@ async fn post_as_root_from(
 /// capability is enough); a subscription without effect saves no
 /// transaction; a plan root can't see is PHP's.
 async fn plan_follows(test_db: &TestDatabase) {
-    let page = "/harbormaster/plan/1/";
+    // The CSRF token of a dialog: the modern plan page leaves subscriber
+    // titles to PHP (the Phabricator style draws them, `styles.rs`).
+    let page = "/subscriptions/mute/PHID-HMCP-1/";
     let follows = "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, contentSource) \
                    AS line FROM `{ns}_harbormaster`.harbormaster_buildplantransaction WHERE \
                    objectPHID = 'PHID-HMCP-1' AND transactionType IN ('core:subscribers', \
                    'core:edge') ORDER BY id";
     let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_harbormaster`.edge \
-                 WHERE src = 'PHID-HMCP-1' ORDER BY line";
+                 WHERE src = 'PHID-HMCP-1' AND type IN (21, 23, 68) ORDER BY line";
     let web = r#"{"source":"web","params":[]}"#;
     let response = post_as_root_from(test_db, page, "/subscriptions/add/PHID-HMCP-1/", &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
@@ -1095,7 +1097,10 @@ async fn plan_follows(test_db: &TestDatabase) {
         lines(test_db, follows).await,
         [format!(r#"core:subscribers [] ["PHID-USER-root"] {web}"#)]
     );
-    assert_eq!(lines(test_db, edges).await, ["PHID-HMCP-1 21 PHID-USER-root"]);
+    assert_eq!(
+        lines(test_db, edges).await,
+        ["PHID-HMCP-1 21 PHID-USER-root"]
+    );
     // Again: no transaction, the plan saved all the same.
     let response = post_as_root_from(test_db, page, "/subscriptions/add/PHID-HMCP-1/", &[]).await;
     assert_eq!(response.status(), StatusCode::FOUND);
@@ -1107,7 +1112,10 @@ async fn plan_follows(test_db: &TestDatabase) {
         lines(test_db, follows).await[1],
         format!(r#"core:subscribers ["PHID-USER-root"] [] {web}"#)
     );
-    assert_eq!(lines(test_db, edges).await, ["PHID-HMCP-1 23 PHID-USER-root"]);
+    assert_eq!(
+        lines(test_db, edges).await,
+        ["PHID-HMCP-1 23 PHID-USER-root"]
+    );
     let dialog = page_as(test_db, "/subscriptions/mute/PHID-HMCP-1/", ROOT).await;
     assert!(dialog.contains("Mute Notifications"), "{dialog}");
     let response = post_as_root_from(test_db, page, "/subscriptions/mute/PHID-HMCP-1/", &[]).await;
@@ -1118,7 +1126,10 @@ async fn plan_follows(test_db: &TestDatabase) {
     );
     assert_eq!(
         lines(test_db, edges).await,
-        ["PHID-HMCP-1 23 PHID-USER-root", "PHID-HMCP-1 68 PHID-USER-root"]
+        [
+            "PHID-HMCP-1 23 PHID-USER-root",
+            "PHID-HMCP-1 68 PHID-USER-root"
+        ]
     );
     let dialog = page_as(test_db, "/subscriptions/mute/PHID-HMCP-1/", ROOT).await;
     assert!(dialog.contains("Unmute Notifications"), "{dialog}");

@@ -1120,10 +1120,13 @@ async fn muting_writes_the_muted_by_edge() {
     let data: serde_json::Value = serde_json::from_str(&data[1]).unwrap();
     assert_eq!(data["state"]["mailMutedPHIDs"], json!([]));
 
-    // Other subscribable objects are PHP's but files and Herald rules
-    // (`object_subscriptions`); the others are PHP's 400.
-    let response = post(&test_db, "/subscriptions/mute/PHID-CMIT-1/", DAVE, &form).await;
+    // Other subscribable objects are PHP's but files, Herald rules, Git
+    // commits and build plans (`object_subscriptions`); the others, and
+    // those which don't exist, are PHP's 400.
+    let response = post(&test_db, "/subscriptions/mute/PHID-CEVT-1/", DAVE, &form).await;
     assert_eq!(fallback_reason(&response), "muting other objects");
+    let response = post(&test_db, "/subscriptions/mute/PHID-CMIT-1/", DAVE, &form).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = post(&test_db, "/subscriptions/mute/PHID-HRUL-1/", DAVE, &form).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = post(&test_db, "/subscriptions/mute/PHID-TASK-1/", DAVE, &form).await;

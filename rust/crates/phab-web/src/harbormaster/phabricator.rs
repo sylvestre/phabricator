@@ -1551,6 +1551,46 @@ pub(crate) fn hidden_creation(transaction: &Transaction) -> bool {
     }
 }
 
+/// `core:subscribers` as [`crate::herald::rule_page::subscribers_title()`]
+/// renders it, its handles linked after the text.
+fn subscribers_title(transaction: &Transaction) -> Result<Title, PageError> {
+    use crate::herald::rule_page::Piece;
+    let (icon, pieces) = crate::herald::rule_page::subscribers_title(transaction)?;
+    let unusual = || PageError::Fallback("an unusual subscribers transaction");
+    let mut pieces = pieces.into_iter().skip(1);
+    let Some(Piece::Html(text)) = pieces.next() else {
+        return Err(unusual());
+    };
+    let mut links = Vec::new();
+    while let Some(piece) = pieces.next() {
+        let (Piece::Link(phid), Some(Piece::Html(after))) = (piece, pieces.next()) else {
+            return Err(unusual());
+        };
+        links.push((phid, after));
+    }
+    Ok(Title {
+        text,
+        icon,
+        color: None,
+        discard_object: false,
+        links,
+    })
+}
+
+/// The subscribers the titles of `core:subscribers` link to.
+fn subscriber_phids(transactions: &[Transaction]) -> Vec<Phid> {
+    use crate::herald::rule_page::value_phids;
+    transactions
+        .iter()
+        .filter(|transaction| transaction.transaction_type == "core:subscribers")
+        .flat_map(|transaction| {
+            let mut phids = value_phids(&transaction.old_value).unwrap_or_default();
+            phids.extend(value_phids(&transaction.new_value).unwrap_or_default());
+            phids
+        })
+        .collect()
+}
+
 /// The fields of `HarbormasterHTTPRequestBuildStepImplementation`
 /// (`getFieldSpecifications()`): key, name and whether it is a select.
 const HTTP_FIELDS: [(&str, &str, bool); 4] = [
@@ -1930,9 +1970,12 @@ pub(crate) async fn plan_older_events<S: WebState>(
         .ok_or(PageError::Fallback("objects which don't load"))?;
     let transactions =
         harbormaster::transactions(state.database(), TransactionTable::Plan, &plan.phid).await?;
+    let subscribers =
+        crate::revision_view::load_handles(state, viewer, &subscriber_phids(&transactions)).await?;
     let timeline =
         PhuiTimeline::load_page(state, (&scope, viewer), (&transactions, cursor), plan_title)
-            .await?;
+            .await?
+            .with_object_handles(subscribers);
     let chrome = Chrome::load(state, viewer, headers).await?;
     timeline.render_older(resources, &chrome, &plan.phid, quote)
 }
@@ -2311,10 +2354,13 @@ fn buildable_title(transaction: &Transaction) -> Result<Option<Title>, PageError
 type TitleOf = fn(&Transaction) -> Result<Option<Title>, PageError>;
 
 fn plan_title(transaction: &Transaction) -> Result<Option<Title>, PageError> {
-    if hidden_creation(transaction) {
+    if hidden_creation(transaction) || crate::herald::rule_page::hidden_edge(transaction) {
         return Ok(None);
     }
     match transaction.transaction_type.as_str() {
+        // `wip/search-tail-6`: the curtain's subscriptions (mutes are
+        // hidden above, as `shouldHide()` hides them).
+        "core:subscribers" => subscribers_title(transaction).map(Some),
         "core:create" => Ok(Some(Title {
             text: " created this build plan.".to_owned(),
             icon: "fa-pencil",
@@ -2583,7 +2629,11 @@ pub(crate) async fn plan_page<S: WebState>(
     let initiator_handles = PageHandles::load(state, viewer, &initiators).await?;
     let transactions =
         harbormaster::transactions(state.database(), TransactionTable::Plan, &plan.phid).await?;
-    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, plan_title).await?;
+    let subscribers =
+        crate::revision_view::load_handles(state, viewer, &subscriber_phids(&transactions)).await?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, plan_title)
+        .await?
+        .with_object_handles(subscribers);
     let curtain_state = ObjectCurtain::load(state, viewer, &plan.phid, false).await?;
     if !phab_db::edges::load_destination_phids(
         state.database(),
