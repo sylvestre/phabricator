@@ -1972,8 +1972,9 @@ DIFFUSION_TAIL_5_VISITOR_PAGES = [
 # `wip/diffusion-tail-6`: R2's commits and paths Git can't read, whose
 # `CommandException` PHP's controllers let through (the commit's branches,
 # its raw diff, browsing a path missing at a commit), and R3's pages, whose
-# working copy neither host has (the clone dialog, whose refs resolve to
-# nothing): `--viewer-pages diffusion-tail-6 <phsid>`, as alice and admin.
+# working copy is outside the repositories' directory (PHP's, compared to
+# check that), repository creation and the repository form pages:
+# `--viewer-pages diffusion-tail-6 <phsid>`, as alice and admin.
 DIFFUSION_TAIL_6_PAGES = [
     "/diffusion/2/commit/9f1c2e3d4b5a69788796a5b4c3d2e1f00f1e2d3c/branches/",
     "/diffusion/2/commit/a0b1c2d3e4f5061728394a5b6c7d8e9f00112233/branches/",
@@ -1987,10 +1988,19 @@ DIFFUSION_TAIL_6_PAGES = [
     "/diffusion/2/browse/master/dir/b.txt;v1", "/diffusion/2/browse/master/dir/b.txt;v2",
     "/diffusion/2/browse/master/dir;v1", "/diffusion/2/browse/master/link;v1",
     "/source/fabrique-contract/clone/", "/source/fabrique-contract/",
+    # Repository creation without "Can Create Repositories" (alice: the
+    # application's policy exception; admin: PHP's form) and the
+    # repository form pages Rust doesn't draw (alice: the edit policy
+    # exception).
+    "/diffusion/edit/", "/diffusion/edit/?vcs=git", "/diffusion/edit/?vcs=hg",
+    "/diffusion/edit/form/default/", "/diffusion/edit/form/default/?vcs=git",
+    "/diffusion/edit/nocreate/", "/diffusion/edit/1/page/policies/",
+    "/diffusion/edit/2/page/policies/", "/diffusion/edit/2/page/symbols/",
+    "/diffusion/edit/3/page/symbols/",
 ]
 # The same for a logged-out visitor of a public install (R2 is public
 # there). `--viewer-pages diffusion-tail-6-anonymous`.
-DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:-2]
+DIFFUSION_TAIL_6_VISITOR_PAGES = DIFFUSION_TAIL_6_PAGES[:13]
 # `wip/people-tail`: the profile form of alice (4), admin (1), emilio
 # (87) and valentin (83), the advanced people search, people searches
 # with a fulltext query: `--viewer-pages people-tail <phsid>`, as each.

@@ -978,6 +978,30 @@ async fn visitors_last_modified(fixture: &Fixture) {
         let text = String::from_utf8_lossy(&text);
         check!(text.contains("Add a.txt and a link"), text);
     }
+    // The `CommandException` a public page's controller lets through: the
+    // same unhandled exception page for a visitor, in the logged-out
+    // chrome.
+    let request = Request::get("/diffusion/GIT/browse/master/nowhere/")
+        .header(header::HOST, "phab.test")
+        .body(Body::empty())
+        .unwrap();
+    let response = phab_web::router::<State>()
+        .layer(axum::Extension(Arc::clone(&state)))
+        .with_state(Arc::clone(&state))
+        .oneshot(request)
+        .await
+        .unwrap();
+    check_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let text = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&text);
+    check!(
+        text.contains("Unhandled Exception (&quot;CommandException&quot;)")
+            && text.contains("COMMAND\ngit cat-file -t -- ")
+            && text.contains("Log In"),
+        text
+    );
     fixture
         .test_db
         .execute(
@@ -1876,6 +1900,49 @@ async fn repository_form(fixture: &Fixture) {
     );
     let (status, reason, _) = answer(fixture, get_request("/diffusion/edit/1/")).await;
     check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+    // The engine loads the repository with its edit capability before it
+    // selects the page: Alice's policy exception on the pages Rust doesn't
+    // draw too.
+    for path in [
+        "/diffusion/edit/1/page/policies/",
+        "/diffusion/edit/1/page/symbols/",
+    ] {
+        let (status, reason, _) = answer(fixture, get_request(path)).await;
+        check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+    }
+    // Creation: "Can Create Repositories" (administrators by default)
+    // before anything else; posts and the forms of those who may create
+    // repositories stay PHP's.
+    for path in [
+        "/diffusion/edit/",
+        "/diffusion/edit/?vcs=git",
+        "/diffusion/edit/form/default/",
+        "/diffusion/edit/nocreate/",
+    ] {
+        let (status, reason, page) = answer(fixture, get_request(path)).await;
+        check_eq!((status, reason), (StatusCode::FORBIDDEN, String::new()));
+        check!(
+            page.contains("Can Create Repositories")
+                && page.contains("You do not have permission to create new repositories."),
+            page
+        );
+        let (status, reason, _) = answer(fixture, root_request(path, None, "")).await;
+        check_eq!(
+            (status, reason),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "Diffusion pages Rust doesn't draw".to_owned()
+            )
+        );
+    }
+    let (status, reason, _) = answer(fixture, ajax_request("/diffusion/edit/", "vcs=git")).await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "Diffusion pages Rust doesn't draw".to_owned()
+        )
+    );
     let fields = [
         ("editEngine", "true"),
         ("name", "Git"),

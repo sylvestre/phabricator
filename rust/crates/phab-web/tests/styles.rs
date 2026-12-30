@@ -5475,16 +5475,25 @@ World</p></div></div></div>"#;
         ) && !page.contains("Tag Content"),
         "{page}"
     );
+    // A path Git can't read at the commit: `DiffusionBrowseController`
+    // lets the `CommandException` of `cat-file` through, PHP's unhandled
+    // exception page (with the repository's CSS), for visitors too.
+    let response = get(&test_db, "/diffusion/1/browse/master/nowhere/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    assert!(
+        page.contains("<title>Unhandled Exception (&quot;CommandException&quot;)</title>")
+            && page.contains("Command failed with error #128!\nCOMMAND\ngit cat-file -t -- ")
+            && page.contains(":nowhere\n\nSTDOUT\n(empty)\n\nSTDERR\nfatal: ")
+            && page.contains("diffusion-repository.css"),
+        "{page}"
+    );
     for (path, reason) in [
         // A file is stored with its integrity hash, keyed by PHP's HMAC
         // key, which the test database lacks (`diffusion/file_page.rs`).
         (
             "/diffusion/1/browse/master/README",
             "an HMAC key PHP has not made yet",
-        ),
-        (
-            "/diffusion/1/browse/master/nowhere/",
-            "a Git failure PHP rethrows",
         ),
         ("/diffusion/1/browse/master/?grep=x", "code searches (grep)"),
         // An offset is the pager's (an empty page here); with other

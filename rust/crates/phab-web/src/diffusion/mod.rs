@@ -998,9 +998,7 @@ pub(crate) const EDIT_ACTIONS: [&str; 5] =
     ["parameters", "nodefault", "nocreate", "nomanage", "comment"];
 
 /// Diffusion's pages PHP shows only to users (`shouldAllowPublic()`
-/// false), which Rust doesn't draw: repository creation
-/// (`DiffusionRepositoryEditController` without an ID: `edit/`, its
-/// forms), the sync log (`DiffusionSyncLogListController`) and symbol
+/// false), which Rust doesn't draw: the sync log (`DiffusionSyncLogListController`) and symbol
 /// pages (`DiffusionSymbolController`). A logged-out visitor gets the
 /// login page `willBeginExecution()` delegates to before anything else;
 /// users get PHP's page.
@@ -1008,6 +1006,47 @@ async fn users_only(
     crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
 ) -> Result<axum::response::Response, PageError> {
     viewer.require_login()?;
+    Err(PageError::Fallback("Diffusion pages Rust doesn't draw"))
+}
+
+/// Repository creation (`DiffusionRepositoryEditController` without an
+/// ID: `edit/`, its `?vcs=` pages, forms and actions): after the login
+/// page of visitors, `requireApplicationCapability()` of "Can Create
+/// Repositories" before anything else, whose policy exception Rust draws
+/// for the users who lack it (a `GET`: posts stay PHP's, as does the form
+/// of users who may create repositories).
+pub(crate) async fn creation<S: WebState>(
+    State(state): State<Arc<S>>,
+    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, PageError> {
+    viewer.require_login()?;
+    if !body.is_empty() {
+        return Err(PageError::Fallback("Diffusion pages Rust doesn't draw"));
+    }
+    viewer.require_application(&*state, APPLICATION).await?;
+    let capability = ("diffusion.create", phab_policy::POLICY_ADMIN);
+    if !crate::favorites::has_application_capability(
+        &*state,
+        &viewer.user.viewer(),
+        APPLICATION,
+        capability,
+    )
+    .await?
+    {
+        return Err(crate::error_pages::application_rejection(
+            &*state,
+            &viewer,
+            (APPLICATION, "Diffusion"),
+            capability,
+            (
+                "Can Create Repositories",
+                "You do not have permission to create new repositories.",
+            ),
+            crate::error_pages::Controller::new(&dialogs::DIFFUSION_DIALOG, "/diffusion/"),
+        )
+        .await);
+    }
     Err(PageError::Fallback("Diffusion pages Rust doesn't draw"))
 }
 
@@ -1509,8 +1548,8 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
             "/diffusion/identity/edit/",
             routing::get(identity_edit::create::<S>).post(identity_edit::create::<S>),
         )
-        .route("/diffusion/edit/", routing::any(users_only))
-        .route("/diffusion/edit/form/{key}/", routing::any(users_only))
+        .route("/diffusion/edit/", routing::any(creation::<S>))
+        .route("/diffusion/edit/form/{key}/", routing::any(creation::<S>))
         .route("/diffusion/synclog/", routing::any(users_only))
         .route("/diffusion/symbol/{name}/", routing::any(users_only))
         .route(
