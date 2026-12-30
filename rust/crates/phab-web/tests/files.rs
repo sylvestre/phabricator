@@ -966,6 +966,64 @@ async fn curtain_dialogs(test_db: &TestDatabase) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // The attachment of a file which no longer exists (a temporary file
+    // the collector deleted): its detach dialog is the policy exception
+    // of the rejected attachment, which has no PHID ("Unknown Object
+    // (VOID)").
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-USER-alice', 'PHID-FILE-missing', NULL, 'attach', 3, 3); \
+             INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (1, 'Secret', 'PHID-DREV-1', 'needs-review', '', '', 'PHID-USER-root', 1, 1, \
+               '{}', 'k', 'PHID-USER-root', 'PHID-USER-root', NULL, '{}', NULL)",
+        )
+        .await;
+    let response = get(
+        test_db,
+        "/file/ui/detach/PHID-USER-alice/PHID-FILE-missing/",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(header_value(&response, FALLBACK_HEADER), None);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    // An object the viewer can't see: its policy exception, as
+    // `executeOne()` raises it; one which doesn't exist: 404.
+    for path in [
+        "/file/ui/curtain/list/PHID-DREV-1/",
+        "/file/ui/detach/PHID-DREV-1/PHID-FILE-1/",
+        "/file/ui/curtain/attach/PHID-DREV-1/PHID-FILE-1/",
+    ] {
+        let response = get(test_db, path, &[("cookie", ALICE)]).await;
+        assert_eq!(header_value(&response, FALLBACK_HEADER), None, "{path}");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let response = get(
+        test_db,
+        "/file/ui/curtain/list/PHID-DREV-2/",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // A build log of a target the viewer can't see is dropped, not
+    // rejected: 404 too, the log existing or not.
+    let response = get(
+        test_db,
+        "/file/ui/curtain/list/PHID-HMCL-x/",
+        &[("cookie", ALICE)],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    test_db
+        .execute(
+            "DELETE FROM `{ns}_file`.file_attachment WHERE filePHID = 'PHID-FILE-missing'; \
+             DELETE FROM `{ns}_differential`.differential_revision WHERE id = 1",
+        )
+        .await;
 }
 
 /// The icon picker.
@@ -1208,13 +1266,88 @@ async fn edits(test_db: &TestDatabase) {
         .await,
         ["1"]
     );
-    let mut with_subscriber = fields("renamed.txt", "", "users");
-    with_subscriber.push(("subscriberPHIDs[]", "PHID-USER-root".to_owned()));
-    let response = post(with_subscriber).await;
+    // The form's subscribers: `+` and `-` against the posted initial
+    // tokens; others than users, users who don't exist and tokens which
+    // aren't the subscribers any more are PHP's.
+    let subscribers = |phids: &[&str], initial: &[&str]| {
+        let mut pairs = fields("notes \"v1\".txt", "", "users");
+        pairs.extend(
+            phids
+                .iter()
+                .map(|phid| ("subscriberPHIDs[]", (*phid).to_owned())),
+        );
+        pairs.extend(
+            initial
+                .iter()
+                .map(|phid| ("subscriberPHIDs.initial[]", (*phid).to_owned())),
+        );
+        pairs
+    };
+    for (phids, initial, reason) in [
+        (
+            &["PHID-PROJ-x"][..],
+            &[][..],
+            "subscribers other than users",
+        ),
+        (
+            &["PHID-USER-nobody"][..],
+            &[][..],
+            "subscribers who don't exist",
+        ),
+        (&[][..], &["PHID-USER-root"][..], "subscriber changes"),
+    ] {
+        let response = post(subscribers(phids, initial)).await;
+        assert_eq!(header_value(&response, FALLBACK_HEADER), Some(reason));
+    }
+    let subscriber_rows = || {
+        rows_of(
+            test_db,
+            "SELECT CONCAT_WS('|', oldValue, newValue) FROM `{ns}_file`.file_transaction \
+             WHERE objectPHID = 'PHID-FILE-1' AND transactionType = 'core:subscribers' \
+             ORDER BY id",
+        )
+    };
+    let edges = || {
+        rows_of(
+            test_db,
+            "SELECT dst FROM `{ns}_file`.edge WHERE src = 'PHID-FILE-1' AND type = 21",
+        )
+    };
+    let response = post(subscribers(&["PHID-USER-root"], &[])).await;
+    let reason = header_value(&response, FALLBACK_HEADER).map(str::to_owned);
+    assert_eq!(response.status(), StatusCode::FOUND, "{reason:?}");
+    assert_eq!(subscriber_rows().await, ["[]|[\"PHID-USER-root\"]"]);
+    assert_eq!(edges().await, ["PHID-USER-root"]);
+    // Posted again from the same form: without effect.
+    let response = post(subscribers(&["PHID-USER-root"], &["PHID-USER-root"])).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(subscriber_rows().await.len(), 1);
+    // Removed: Root stays in "Cc" and is the "removed" stamp.
+    let response = post(subscribers(&[], &["PHID-USER-root"])).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(
-        header_value(&response, FALLBACK_HEADER),
-        Some("subscriber changes")
+        subscriber_rows().await,
+        ["[]|[\"PHID-USER-root\"]", "[\"PHID-USER-root\"]|[]"]
     );
+    assert_eq!(edges().await, Vec::<String>::new());
+    let data = rows_of(
+        test_db,
+        "SELECT d.data FROM `{ns}_worker`.worker_activetask t \
+         JOIN `{ns}_worker`.worker_taskdata d ON d.id = t.dataID \
+         WHERE t.objectPHID = 'PHID-FILE-1' ORDER BY t.id DESC LIMIT 1",
+    )
+    .await;
+    let data: serde_json::Value = serde_json::from_str(&data[0]).unwrap();
+    assert_eq!(data["state"]["mailCCPHIDs"], json!(["PHID-USER-root"]));
+    assert_eq!(data["state"]["feedNotifyPHIDs"], json!(["PHID-USER-alice"]));
+    let removed = data["state"]["mailStamps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stamp| stamp["key"] == "removed")
+        .unwrap()
+        .clone();
+    assert_eq!(removed["value"], json!(["PHID-USER-root"]));
     // An empty name: PHP's form again with its error, which the
     // Phabricator style draws (`tests/styles.rs`) and the modern style
     // leaves to PHP; nothing written.
@@ -1247,7 +1380,8 @@ async fn edits(test_db: &TestDatabase) {
         rows_of(
             test_db,
             "SELECT CONCAT_WS('|', transactionType, oldValue, newValue) \
-             FROM `{ns}_file`.file_transaction WHERE objectPHID = 'PHID-FILE-1' ORDER BY id"
+             FROM `{ns}_file`.file_transaction WHERE objectPHID = 'PHID-FILE-1' \
+             AND transactionType LIKE 'file:%' ORDER BY id"
         )
         .await,
         [

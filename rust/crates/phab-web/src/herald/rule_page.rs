@@ -554,9 +554,45 @@ pub(crate) struct Shown<'a> {
     pub(crate) pieces: Vec<Piece>,
 }
 
+/// `getActionStrength()` of the transactions these timelines show:
+/// subscriber changes are weaker than the others, one's own subscription
+/// weaker still (`isSelfSubscription()`).
+fn action_strength(transaction: &Transaction) -> u32 {
+    match transaction.transaction_type.as_str() {
+        "core:comment" => 50,
+        "core:subscribers" => {
+            let list = |value: &Value| -> Vec<String> {
+                value
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let (old, new) = (list(&transaction.old_value), list(&transaction.new_value));
+            let mut affected: Vec<&String> = old
+                .iter()
+                .filter(|phid| !new.contains(phid))
+                .chain(new.iter().filter(|phid| !old.contains(phid)))
+                .collect();
+            if affected.len() == 1
+                && affected.pop().map(String::as_str) == Some(transaction.author_phid.as_str())
+            {
+                25
+            } else {
+                75
+            }
+        }
+        _ => 100,
+    }
+}
+
 /// `groupDisplayTransactions()` of the shown transactions: by author and
 /// content source, within two minutes of each other; each group sorted by
-/// ID (every rule transaction has the same strength).
+/// strength, strongest first, then by ID.
 fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
     let mut groups: Vec<Vec<Shown<'_>>> = Vec::new();
     for item in shown {
@@ -573,7 +609,12 @@ fn group(shown: Vec<Shown<'_>>) -> Vec<Vec<Shown<'_>>> {
         }
     }
     for group in &mut groups {
-        group.sort_by_key(|item| item.transaction.id);
+        group.sort_by_key(|item| {
+            (
+                std::cmp::Reverse(action_strength(item.transaction)),
+                item.transaction.id,
+            )
+        });
     }
     groups
 }

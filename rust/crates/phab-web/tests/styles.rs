@@ -4119,6 +4119,24 @@ async fn file_herald_and_repository_lists_render_in_both_styles() {
     // The pager's cursor pages are Rust's.
     let response = get(&test_db, "/file/?after=1", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::OK);
+    // Dates as `strtotime()` reads them: "<n> days ago" too; others PHP's.
+    for path in [
+        "/file/?createdStart=7%20days%20ago",
+        "/file/?createdStart=2%20weeks%20ago&createdEnd=2026-01-01",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {}",
+            fallback_reason(&response)
+        );
+    }
+    let response = get(&test_db, "/file/?createdStart=next%20monday", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "dates Rust doesn't parse like PHP"
+    );
     test_db.drop_databases().await;
 }
 
@@ -6580,7 +6598,19 @@ async fn file_pages_render_in_both_styles() {
                '{{\"core.create\":true}}', 1, 1), \
              ('PHID-XACT-FILE-v', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
                '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"users\"', '\"public\"', \
-               '{{\"source\":\"web\"}}', '{{}}', 1, 1)"
+               '{{\"source\":\"web\"}}', '{{}}', 1, 1), \
+             ('PHID-XACT-FILE-b', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:subscribers', '[]', '[\"{BOB_PHID}\"]', \
+               '{{\"source\":\"web\"}}', '{{}}', 2, 2), \
+             ('PHID-XACT-FILE-w', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"public\"', '\"PHID-PLCY-x\"', \
+               '{{\"source\":\"web\"}}', '{{}}', 2, 2), \
+             ('PHID-XACT-FILE-u', '{ALICE_PHID}', 'PHID-FILE-alice', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"PHID-PLCY-x\"', \
+               '\"{BOB_PHID}\"', '{{\"source\":\"web\"}}', '{{}}', 3, 3), \
+             ('PHID-XACT-FILE-o', '{ALICE_PHID}', 'PHID-FILE-text', 'public', \
+               '{ALICE_PHID}', NULL, 0, 'core:view-policy', '\"users\"', \
+               '\"obj.subscriptions.subscribers\"', '{{\"source\":\"web\"}}', '{{}}', 1, 1)"
         ))
         .await;
     let response = get(&test_db, "/F8", Some(ALICE)).await;
@@ -6603,9 +6633,37 @@ async fn file_pages_render_in_both_styles() {
     ] {
         assert!(page.contains(title), "{title}: {page}");
     }
+    // View policies: global, custom (their dialog) and users' names, as
+    // `renderPolicyName()`.
+    let response = get(&test_db, "/F6", Some(ALICE)).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        fallback_reason(&response)
+    );
+    let page = text(response).await;
+    for title in [
+        " changed the visibility from \"All Users\" to \"Public (No Login Required)\".",
+        " changed the visibility from \"Public (No Login Required)\" to \"<a \
+         href=\"/transactions/new/PHID-XACT-FILE-w/\" data-sigil=\"workflow\">Custom \
+         Policy</a>\".",
+        " changed the visibility from \"<a href=\"/transactions/old/PHID-XACT-FILE-u/\" \
+         data-sigil=\"workflow\">Custom Policy</a>\" to \"<a href=\"/p/bob/\">bob (Bob \
+         Builder)</a>\".",
+    ] {
+        assert!(page.contains(title), "{title}: {page}");
+    }
+    // Subscriber changes are weaker than the others: last of their group
+    // (`getActionStrength()`), though saved before.
+    let (subscribed, last_policy) = (
+        page.find(" added a subscriber: ").unwrap(),
+        page.find("bob (Bob Builder)").unwrap(),
+    );
+    assert!(subscribed > last_policy, "{page}");
     for (path, reason) in [
         ("/F3", "files created by their edit form"),
-        ("/F6", "a file transaction not ported"),
+        ("/F4", "view policies Rust can't describe"),
     ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");

@@ -69,6 +69,16 @@ pub enum Change {
     /// unsubscribes (`'-'`), as `PhabricatorSubscriptionsEditController`
     /// edits.
     Subscribe(bool),
+    /// `core:subscribers` of the edit form: the `+` and `-` operations
+    /// `PhabricatorPHIDListEditField::getValueForTransaction()` makes of the
+    /// form's tokens against their initial value (the PHIDs added, in the
+    /// form's order, and those removed). The caller checked the PHIDs.
+    Subscribers {
+        /// `+`.
+        add: Vec<String>,
+        /// `-`.
+        remove: Vec<String>,
+    },
 }
 
 impl Change {
@@ -78,7 +88,7 @@ impl Change {
             Self::Name(_) => "file:name",
             Self::AltText(_) => "file:alt",
             Self::ViewPolicy(_) => "core:view-policy",
-            Self::Subscribe(_) => "core:subscribers",
+            Self::Subscribe(_) | Self::Subscribers { .. } => "core:subscribers",
         }
     }
 }
@@ -158,6 +168,8 @@ pub struct Plan {
     muted: Vec<String>,
     /// The subscribers the edit adds and removes.
     subscriptions: (Vec<String>, Vec<String>),
+    /// The subscribers before the edit (`buildOldRecipientLists()`).
+    old_subscribers: Vec<String>,
 }
 
 impl Plan {
@@ -243,6 +255,46 @@ fn plan_subscription(
     Some((json!(old), json!(new)))
 }
 
+/// The old and new values of the edit form's `core:subscribers`
+/// transaction (`getPHIDList()`: the old list, then each PHID added, less
+/// those removed); the subscribers as the edit leaves them (the new edges
+/// are the newest, the last one first) and the subscriptions it adds or
+/// removes are updated. `None` without effect: the edit engine's editor
+/// continues on no effect and drops the transaction.
+fn plan_subscribers(
+    subscribers: &mut Vec<String>,
+    (added, removed): &mut (Vec<String>, Vec<String>),
+    (add, remove): (&[String], &[String]),
+) -> Option<(Value, Value)> {
+    let old = subscribers.clone();
+    let mut new: Vec<String> = Vec::new();
+    for phid in old.iter().chain(add) {
+        if !new.contains(phid) {
+            new.push(phid.clone());
+        }
+    }
+    new.retain(|phid| !remove.contains(phid));
+    if new == old {
+        return None;
+    }
+    let adds: Vec<String> = new
+        .iter()
+        .filter(|phid| !old.contains(*phid))
+        .cloned()
+        .collect();
+    let removes: Vec<String> = old
+        .iter()
+        .filter(|phid| !new.contains(*phid))
+        .cloned()
+        .collect();
+    let mut after: Vec<String> = adds.iter().rev().cloned().collect();
+    after.extend(old.iter().filter(|phid| !removes.contains(*phid)).cloned());
+    *subscribers = after;
+    added.extend(adds);
+    removed.extend(removes);
+    Some((json!(old), json!(new)))
+}
+
 /// Plans `changes` of the file `phid` by `actor`, who may edit it.
 pub async fn plan(
     database: &Database,
@@ -281,6 +333,7 @@ pub async fn plan(
     }
 
     let mut subscribers = destinations(database, &file.phid, edges::OBJECT_HAS_SUBSCRIBER).await?;
+    let old_subscribers = subscribers.clone();
     let muted = destinations(database, &file.phid, edges::MUTED_BY).await?;
     let mut subscriptions = (Vec::new(), Vec::new());
 
@@ -325,6 +378,12 @@ pub async fn plan(
                     None => continue,
                 }
             }
+            Change::Subscribers { add, remove } => {
+                match plan_subscribers(&mut subscribers, &mut subscriptions, (add, remove)) {
+                    Some(values) => values,
+                    None => continue,
+                }
+            }
         };
         transactions.push(Planned {
             phid: Phid::generate(PhidType::TRANSACTION, Some(PhidType::FILE)).into_string(),
@@ -346,6 +405,7 @@ pub async fn plan(
         subscribers,
         muted,
         subscriptions,
+        old_subscribers,
     })
 }
 
@@ -366,6 +426,18 @@ fn worker_data(plan: &Plan) -> String {
             notify.push(phid.clone());
         }
     }
+    // `applyOldRecipientLists()`: the old subscribers the edit removed,
+    // but the actor, stay in "Cc" and are the "removed" stamp (the old
+    // "To" is the same as the new).
+    let mut cc = plan.subscribers.clone();
+    let mut removed = Vec::new();
+    for phid in &plan.old_subscribers {
+        if phid == actor || to.contains(phid) || cc.contains(phid) {
+            continue;
+        }
+        cc.push(phid.clone());
+        removed.push(phid.clone());
+    }
     let stamp =
         |kind: &str, key: &str, value: Value| json!({"type": kind, "key": key, "value": value});
     let stamps = vec![
@@ -380,7 +452,7 @@ fn worker_data(plan: &Plan) -> String {
         stamp("bool", "new", json!(false)),
         stamp("phid", "mention", json!([])),
         stamp("string", "herald", json!([])),
-        stamp("phid", "removed", json!([])),
+        stamp("phid", "removed", json!(removed)),
         stamp("phid", "subscriber", json!(plan.subscribers)),
     ];
     php::json_encode(&json!({
@@ -394,7 +466,7 @@ fn worker_data(plan: &Plan) -> String {
             "heraldForcedEmailPHIDs": [],
             "heraldHeader": null,
             "mailToPHIDs": to,
-            "mailCCPHIDs": plan.subscribers,
+            "mailCCPHIDs": cc,
             "feedNotifyPHIDs": notify,
             "feedRelatedPHIDs": [file.phid, actor],
             "feedShouldPublish": true,
@@ -537,6 +609,49 @@ mod tests {
                 vec!["PHID-USER-al".to_owned()]
             )
         );
+    }
+
+    #[test]
+    fn plans_the_forms_subscribers_like_get_phid_list() {
+        let strings = |items: &[&str]| -> Vec<String> {
+            items.iter().map(|item| (*item).to_owned()).collect()
+        };
+        // Newest first, as the edges load.
+        let mut subscribers = strings(&["PHID-USER-b", "PHID-USER-a"]);
+        let mut changes = (Vec::new(), Vec::new());
+        let values = plan_subscribers(
+            &mut subscribers,
+            &mut changes,
+            (
+                &strings(&["PHID-USER-d", "PHID-USER-c", "PHID-USER-d"]),
+                &strings(&["PHID-USER-a", "PHID-USER-z"]),
+            ),
+        );
+        assert_eq!(
+            values.unwrap(),
+            (
+                json!(["PHID-USER-b", "PHID-USER-a"]),
+                json!(["PHID-USER-b", "PHID-USER-d", "PHID-USER-c"])
+            )
+        );
+        assert_eq!(subscribers, ["PHID-USER-c", "PHID-USER-d", "PHID-USER-b"]);
+        assert_eq!(
+            changes,
+            (
+                strings(&["PHID-USER-d", "PHID-USER-c"]),
+                strings(&["PHID-USER-a"])
+            )
+        );
+        // Adding a subscriber and removing them again has no effect.
+        let mut same = strings(&["PHID-USER-b"]);
+        let mut none = (Vec::new(), Vec::new());
+        let values = plan_subscribers(
+            &mut same,
+            &mut none,
+            (&strings(&["PHID-USER-e"]), &strings(&["PHID-USER-e"])),
+        );
+        assert!(values.is_none());
+        assert_eq!(same, ["PHID-USER-b"]);
     }
 
     #[test]

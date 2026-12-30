@@ -167,6 +167,57 @@ pub(crate) fn parse_date_time(text: &str, zone: &jiff::tz::TimeZone) -> Option<i
     parse_epoch(text).or_else(|| parse_ymd(text, zone))
 }
 
+/// [`parse_date_time()`], and relative dates in days or weeks (`7 days
+/// ago`, the date field's placeholder): `strtotime()` at `now`
+/// (`PhabricatorTime::getNow()`) in `zone`, which moves the wall clock
+/// back by whole days and keeps its time. A result PHP's timelib could
+/// resolve otherwise (a time skipped or repeated by a transition of the
+/// zone) is `None`, PHP's.
+pub(crate) fn parse_date_time_at(text: &str, zone: &jiff::tz::TimeZone, now: i64) -> Option<i64> {
+    parse_date_time(text, zone).or_else(|| parse_days_ago(text, zone, now))
+}
+
+/// `strtotime("<n> days ago")` and `"<n> weeks ago"`: digits (four at
+/// most), the unit (`day`, `days`, `week`, `weeks`, any case) and `ago`,
+/// with spaces around and between them as timelib skips them.
+fn parse_days_ago(text: &str, zone: &jiff::tz::TimeZone, now: i64) -> Option<i64> {
+    let text = text.trim_matches(|character: char| character == ' ' || character == '\t');
+    let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if digits == 0 || digits > 4 {
+        return None;
+    }
+    let count: i64 = text[..digits].parse().ok()?;
+    let rest = text[digits..].trim_start_matches([' ', '\t']);
+    let unit_length = rest.len()
+        - rest
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .len();
+    let days_per_unit = match rest[..unit_length].to_ascii_lowercase().as_str() {
+        "day" | "days" => 1,
+        "week" | "weeks" => 7,
+        _ => return None,
+    };
+    let after_unit = &rest[unit_length..];
+    let ago = after_unit.trim_start_matches([' ', '\t']);
+    if ago.len() == after_unit.len() || !ago.eq_ignore_ascii_case("ago") {
+        return None;
+    }
+    let start = jiff::Timestamp::from_second(now)
+        .ok()?
+        .to_zoned(zone.clone());
+    let date = start
+        .date()
+        .checked_sub(jiff::Span::new().days(count * days_per_unit))
+        .ok()?;
+    let local = date.to_datetime(start.time());
+    let ambiguous = zone.to_ambiguous_zoned(local);
+    if ambiguous.is_ambiguous() {
+        return None;
+    }
+    // `parseLocalTime()`: what isn't after the epoch is no date.
+    Some(ambiguous.unambiguous().ok()?.timestamp().as_second()).filter(|epoch| *epoch > 0)
+}
+
 /// `strtotime()` of a `YYYY-MM-DD` date (two-digit month and day, a valid
 /// day of a year after 1970) in `zone`: its midnight.
 fn parse_ymd(text: &str, zone: &jiff::tz::TimeZone) -> Option<i64> {
@@ -1196,6 +1247,36 @@ mod tests {
         assert!(is_php_function_token("members(x"));
         assert!(!is_php_function_token("0"));
         assert!(!is_php_function_token("bob"));
+    }
+
+    #[test]
+    fn relative_days_read_as_strtotime_reads_them() {
+        // `strtotime()` of PHP 8.4 in America/New_York at 2026-03-10
+        // 12:00, two days after the zone moved to daylight time.
+        let zone = jiff::tz::TimeZone::get("America/New_York").unwrap_or(jiff::tz::TimeZone::UTC);
+        let now = 1_773_158_400;
+        for (text, epoch) in [
+            ("7 days ago", 1_772_557_200),
+            ("1 day ago", 1_773_072_000),
+            ("2 weeks ago", 1_771_952_400),
+            ("7DAYS   AGO", 1_772_557_200),
+            ("0 days ago", now),
+            ("1700000000", 1_700_000_000),
+        ] {
+            assert_eq!(parse_date_time_at(text, &zone, now), Some(epoch), "{text}");
+        }
+        // 2026-03-15 02:30 less a week is a time the transition skipped.
+        assert_eq!(parse_date_time_at("7 days ago", &zone, 1_773_556_200), None);
+        for text in [
+            "7 months ago",
+            "7 days",
+            "days ago",
+            "-7 days ago",
+            "7 days ago!",
+            "99999 days ago",
+        ] {
+            assert_eq!(parse_date_time_at(text, &zone, now), None, "{text}");
+        }
     }
 
     #[test]

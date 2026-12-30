@@ -7,10 +7,18 @@
 //! editor.
 //!
 //! The object is loaded as `PhabricatorObjectQuery` would through its
-//! handle: objects of types Rust doesn't load go to PHP, objects the
-//! viewer can't see get PHP's 404. The list has every attachment of the
+//! handle: objects of types Rust doesn't load go to PHP, objects which
+//! don't exist get PHP's 404, and objects the viewer can't see the policy
+//! exception `executeOne()` raises: the "You Shall Not Pass" dialog of
+//! revisions, diffs and projects (a logged-out visitor's login page, also
+//! for repositories), a 404 for build logs, which their query drops
+//! without rejecting them. The list has every attachment of the
 //! object, newest first (`PhabricatorFileAttachmentQuery`), with the
-//! handles of its files, restricted when the viewer can't see them.
+//! handles of its files, restricted when the viewer can't see them, and
+//! "Unknown Object (File)" for files which no longer exist (temporary
+//! files the collector deleted). The detach and attach dialogs of such a
+//! file are the policy exception of the attachment the query rejects,
+//! which has no PHID ("Unknown Object (VOID)").
 //!
 //! The detach and attach dialogs are also answered to workflow (Ajax)
 //! requests, PHP's dialog byte for byte, and drawn in the Phabricator
@@ -22,8 +30,9 @@
 //! editor, for projects.
 //!
 //! Left to PHP (`421`): the list's workflow requests, objects of types
-//! Rust doesn't load, and the final posts on objects other than
-//! revisions and projects.
+//! Rust doesn't load, the policy exceptions of other objects for users,
+//! files visible only through the objects they are attached to, and the
+//! final posts on objects other than revisions and projects.
 
 use std::sync::Arc;
 
@@ -86,10 +95,14 @@ pub(super) async fn attachments(
 }
 
 /// The handle of an object the viewer can see (`PhabricatorObjectQuery`
-/// with the viewer, `executeOne()`), or PHP's 404.
+/// with the viewer, `executeOne()`): PHP's 404 when it doesn't exist, its
+/// policy exception when the viewer can't see it (a revision, a diff
+/// without a revision or a project: their "You Shall Not Pass" dialog, or
+/// for a logged-out visitor the login page); the policy exceptions of
+/// other types are PHP's.
 pub(super) async fn visible_object<S: WebState>(
     state: &S,
-    scope: &Scope,
+    (scope, viewer): (&Scope, &WebUser),
     phid: &Phid,
 ) -> Result<Handle, PageError> {
     if !harbormaster::is_supported(phid) {
@@ -98,7 +111,89 @@ pub(super) async fn visible_object<S: WebState>(
     let mut handles = harbormaster::load_handles(state, scope, std::slice::from_ref(phid)).await?;
     match handles.remove(phid) {
         Some(handle) if handle.uri.is_some() => Ok(handle),
-        _ => Err(PageError::NotFound),
+        _ => Err(hidden_object(state, viewer, phid).await),
+    }
+}
+
+/// The error of `executeOne()` for an object the handles don't show.
+async fn hidden_object<S: WebState>(state: &S, viewer: &WebUser, phid: &Phid) -> PageError {
+    let unexplained = PageError::Fallback("policy exceptions of objects Rust doesn't explain");
+    // A log of a build target the viewer can't see is dropped by
+    // `willFilterPage()`, not rejected: no policy exception, a 404 as for
+    // a log which doesn't exist.
+    if phid.phid_type() == BUILD_LOG {
+        return PageError::NotFound;
+    }
+    let database = state.database();
+    match phab_app_harbormaster::web::existing(database, std::slice::from_ref(phid)).await {
+        Ok(Some(found)) if !found.contains(phid) => return PageError::NotFound,
+        Ok(Some(_)) => {}
+        Ok(None) => return unexplained,
+        Err(error) => return error.into(),
+    }
+    let controller = || crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/");
+    match phid.phid_type() {
+        PhidType::REVISION => {
+            let revision = match phab_app_differential::storage::load_revisions(
+                database,
+                std::slice::from_ref(phid),
+            )
+            .await
+            {
+                Ok(mut found) => match found.pop() {
+                    Some(revision) => revision,
+                    None => return PageError::NotFound,
+                },
+                Err(error) => return error.into(),
+            };
+            match crate::revision::visible_or_rejected(state, viewer, revision, controller).await {
+                Err(error) => error,
+                // Visible, without a handle: not what the page expects.
+                Ok(_) => unexplained,
+            }
+        }
+        PhidType::DIFF => {
+            let scope = Scope::new(state, viewer);
+            let request = scope.request();
+            let id = match phab_app_differential::diff_search::id_of(&request, phid).await {
+                Ok(Some(id)) => id,
+                Ok(None) => return PageError::NotFound,
+                Err(error) => return harbormaster::method_error(error),
+            };
+            match phab_app_differential::diff_search::lookup(&request, id).await {
+                Ok(phab_app_differential::diff_search::DiffLookup::NotFound) => PageError::NotFound,
+                Ok(phab_app_differential::diff_search::DiffLookup::Denied { policy }) => {
+                    crate::error_pages::view_rejection(
+                        state,
+                        "Differential Diff",
+                        &policy,
+                        &["The author of a diff can see it."],
+                        controller(),
+                    )
+                    .await
+                }
+                Ok(phab_app_differential::diff_search::DiffLookup::Visible(_)) => unexplained,
+                Err(error) => harbormaster::method_error(error),
+            }
+        }
+        PhidType::PROJECT => {
+            let project =
+                match phab_app_project::storage::load_by_phid(database, std::slice::from_ref(phid))
+                    .await
+                {
+                    Ok(mut found) => match found.pop() {
+                        Some(project) => project,
+                        None => return PageError::NotFound,
+                    },
+                    Err(error) => return error.into(),
+                };
+            crate::projects::view_rejection_by(state, &viewer.user.viewer(), &project, controller())
+                .await
+        }
+        // A repository is rejected by its own policies: a logged-out
+        // visitor's exception is the login page; users get PHP's dialog.
+        PhidType::REPOSITORY if viewer.is_anonymous() => PageError::PolicyDenied,
+        _ => unexplained,
     }
 }
 
@@ -131,7 +226,11 @@ pub(crate) async fn list<S: WebState>(
         return Err(PageError::Fallback("a workflow request"));
     }
     let result = list_page(state, &viewer, style, &request, phid).await;
-    crate::project_edit_page::workflow_result(&request, result)
+    // `shouldAllowPublic()`: the 404 of an object a logged-out visitor
+    // can't see (or which doesn't exist) is the page users get.
+    crate::error_pages::shown_to_visitors(crate::project_edit_page::workflow_result(
+        &request, result,
+    ))
 }
 
 /// [`list()`], errors not yet turned into PHP's workflow answers.
@@ -148,7 +247,7 @@ async fn list_page<S: WebState>(
     viewer.require_application(state, APPLICATION).await?;
     let scope = Scope::new(state, viewer);
     let object_phid = Phid::new(phid);
-    let object = visible_object(state, &scope, &object_phid).await?;
+    let object = visible_object(state, (&scope, viewer), &object_phid).await?;
     let attachments = attachments(state.database(), &object_phid, None).await?;
     let file_phids: Vec<Phid> = attachments
         .iter()
@@ -266,14 +365,14 @@ pub(super) async fn load_context<S: WebState>(
 ) -> Result<Context, PageError> {
     viewer.require_application(state, APPLICATION).await?;
     let scope = Scope::new(state, viewer);
-    let object = visible_object(state, &scope, object_phid).await?;
+    let object = visible_object(state, (&scope, viewer), object_phid).await?;
     if !harbormaster::is_supported(file_phid) {
         return Err(PageError::Fallback("handles of objects Rust doesn't load"));
     }
     let handles =
         harbormaster::load_handles(state, &scope, std::slice::from_ref(file_phid)).await?;
     let file = harbormaster::handle(&handles, file_phid).clone();
-    let attachment = if file_phid.phid_type() == PhidType::FILE && file.uri.is_some() {
+    let attachment = if file_phid.phid_type() == PhidType::FILE {
         attachments(state.database(), object_phid, Some(file_phid))
             .await?
             .into_iter()
@@ -281,11 +380,45 @@ pub(super) async fn load_context<S: WebState>(
     } else {
         None
     };
+    // `withVisibleFiles(true)` and `executeOne()`: an attachment whose
+    // file doesn't load is rejected (`didRejectResult()`), a policy
+    // exception about the attachment, which has no PHID. A file Rust
+    // doesn't show may be visible to PHP through the objects it is
+    // attached to: PHP's.
+    let attachment = match attachment {
+        Some(_) if file.uri.is_none() && file.full_name == UNKNOWN_FILE => {
+            return Err(attachment_rejection(state).await);
+        }
+        Some(_) if file.uri.is_none() => {
+            return Err(PageError::Fallback("files visible through their objects"));
+        }
+        attachment => attachment,
+    };
     Ok(Context {
         object,
         file,
         attachment,
     })
+}
+
+/// The policy exception of an attachment `PhabricatorFileAttachmentQuery`
+/// rejects: titled after the handle of no PHID, "Unknown Object (VOID)",
+/// with the opaque explanation of its view policy, the most open one
+/// (`getMostOpenPolicy()`), and no special rules.
+async fn attachment_rejection<S: WebState>(state: &S) -> PageError {
+    let policy = if state.config().allow_public() {
+        "public"
+    } else {
+        "users"
+    };
+    crate::error_pages::view_rejection_named(
+        state,
+        "Unknown Object (VOID)",
+        policy,
+        &[],
+        crate::error_pages::Controller::new(&super::FILES_DIALOG, "/file/"),
+    )
+    .await
 }
 
 /// `PhabricatorFileDetachController::MODE_DETACH`.
@@ -482,11 +615,29 @@ pub(crate) async fn detach<S: WebState>(
     Ok(Page(dialog).into_response())
 }
 
+/// `HarbormasterBuildLogPHIDType`.
+const BUILD_LOG: PhidType = PhidType::new(*b"HMCL");
+
+/// The name of the handle of a file which doesn't exist
+/// (`PhabricatorObjectHandle::getName()`), as
+/// [`harbormaster::load_handles()`] names it only when the row is missing.
+const UNKNOWN_FILE: &str = "Unknown Object (File)";
+
 /// `renderLink()` of a handle in PHP's markup: objects the viewer sees
 /// (restricted files may be visible through the objects they are attached
 /// to, which Rust's handles don't know) other than users (their
 /// availability shows).
 fn phabricator_link(handle: &Handle, phid: &Phid) -> Result<String, PageError> {
+    // A file which doesn't exist (a temporary file the collector deleted,
+    // whose attachment stays): `PhabricatorHandleQuery`'s handle of an
+    // object which neither loads nor is policy filtered, a `<span>`
+    // without the lock icon.
+    if handle.uri.is_none()
+        && phid.phid_type() == PhidType::FILE
+        && handle.full_name == UNKNOWN_FILE
+    {
+        return Ok(format!("<span class=\"phui-handle\">{UNKNOWN_FILE}</span>"));
+    }
     let uri = handle
         .uri
         .as_deref()
