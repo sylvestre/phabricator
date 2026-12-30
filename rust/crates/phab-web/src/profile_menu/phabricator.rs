@@ -14,8 +14,10 @@
 //!
 //! The home menu's builtin home page item shows `PHUIHomeView`, as `/`.
 //!
-//! Left to PHP (`421`): the "Manage Portal" item and menus without any
-//! item, on top of what the dashboard, the
+//! A portal's "Manage Portal" item shows its page (the portal's curtain
+//! and timeline).
+//!
+//! Left to PHP (`421`): menus without any item, on top of what the dashboard, the
 //! navigation and the chrome leave it (projects' pictures, subprojects).
 
 use axum::http::{HeaderMap, Uri};
@@ -283,6 +285,7 @@ async fn respond<S: WebState>(
     // `newPageContent()`: a dashboard, the item's empty view, or nothing.
     let mut empty = None;
     let mut home_view = false;
+    let mut manage_portal = false;
     let dashboard = match selected {
         None => None,
         Some(selected) => match &resolved[selected].content {
@@ -305,6 +308,11 @@ async fn respond<S: WebState>(
             // only the home menu has.
             ItemContent::Home if matches!(engine.owner, Owner::Home) => {
                 home_view = true;
+                None
+            }
+            // `PhabricatorDashboardPortalMenuItem::newPageContent()`.
+            ItemContent::ManagePortal if matches!(engine.owner, Owner::Portal(_)) => {
+                manage_portal = true;
                 None
             }
             ItemContent::Home | ItemContent::ManagePortal => {
@@ -330,6 +338,19 @@ async fn respond<S: WebState>(
     }
     let is_home = matches!(engine.owner, Owner::Home);
     let mut body = match (&dashboard, selected, empty) {
+        (None, Some(_), None) if manage_portal => {
+            let Owner::Portal(portal) = &engine.owner else {
+                return Err(PageError::Fallback("menu items other than dashboards"));
+            };
+            crate::dashboards::phui_pages::manage_portal(
+                state,
+                viewer,
+                &mut resources,
+                &chrome,
+                portal,
+            )
+            .await?
+        }
         (Some(dashboard), _, _) => {
             crate::dashboards::render_phabricator_dashboard(
                 state,

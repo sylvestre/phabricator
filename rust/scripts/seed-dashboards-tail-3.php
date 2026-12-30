@@ -3,7 +3,12 @@
 // and `seed-dashboards-tail-2.php`: tags on dashboards and on the portal,
 // added and removed one at a time and several at once (the timelines'
 // tag titles), a dashboard with more tags than the list shows, and one
-// tagged with a project only its members see. The projects are the
+// tagged with a project only its members see; then the builtin
+// quick-create forms saved: "Create Project" renamed "New Project", and
+// "Create Repository" renamed "New Repository" and visible to
+// administrators only (the favorites' items, the main menu's favorites
+// and the menus' form items find them under their builtin key, by ID).
+// The projects are the
 // dump's: "Build Reviewers", "Frontend Reviewers", "dom-core-reviewers",
 // "permissions-reviewers", "tabbrowser-reviewers" (all users) and
 // "bmo-core-security-release" (its members). Goes through PHP's editors,
@@ -154,6 +159,33 @@ tag_dashboard(
   $admin);
 echo 'dashboard '.$restricted->getID().' '.$restricted->getName()."\n";
 
+// Saves a builtin `default` form with another name (and view policy), as
+// its edit form does.
+function save_builtin_form($engine_key, $name, $view_policy, $actor) {
+  $config = id(new PhabricatorEditEngineConfigurationQuery())
+    ->setViewer($actor)
+    ->withEngineKeys(array($engine_key))
+    ->withIdentifiers(array('default'))
+    ->executeOne();
+  $template = new PhabricatorEditEngineConfigurationTransaction();
+  $xactions = array(
+    id(clone $template)
+      ->setTransactionType(PhabricatorEditEngineNameTransaction::TRANSACTIONTYPE)
+      ->setNewValue($name),
+  );
+  if ($view_policy !== null) {
+    $xactions[] = id(clone $template)
+      ->setTransactionType(PhabricatorTransactions::TYPE_VIEW_POLICY)
+      ->setNewValue($view_policy);
+  }
+  apply(
+    new PhabricatorEditEngineConfigurationEditor(),
+    $config,
+    $xactions,
+    $actor);
+  echo 'form '.$config->getID().' '.$engine_key.' '.$name."\n";
+}
+
 // The portal's tags (its list and view don't show them).
 foreach (id(new PhabricatorDashboardPortalQuery())->setViewer($omnipotent)
   ->execute() as $portal) {
@@ -171,3 +203,6 @@ foreach (id(new PhabricatorDashboardPortalQuery())->setViewer($omnipotent)
     echo 'portal '.$portal->getID().' '.$portal->getName()."\n";
   }
 }
+
+save_builtin_form('projects.project', 'New Project', null, $admin);
+save_builtin_form('diffusion.repository', 'New Repository', 'admin', $admin);

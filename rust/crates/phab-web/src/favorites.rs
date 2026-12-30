@@ -1,9 +1,10 @@
 //! `/favorites/` (`PhabricatorFavoritesMenuItemController`), read-only:
 //! the viewer's favorites menu (`PhabricatorFavoritesProfileMenuEngine`),
 //! its builtin "Create Project" and "Create Repository" forms and the
-//! items stored for everyone or the viewer. Configuring the menu
-//! (`/favorites/menu/...`) stays with PHP, and so do items of types not
-//! ported and installs with configured project or repository forms.
+//! items stored for everyone or the viewer, the builtin forms as they
+//! were saved (renamed, disabled, with another view policy). Configuring
+//! the menu (`/favorites/menu/...`) stays with PHP, and so do items of
+//! types not ported and saved forms without a name.
 
 use std::sync::Arc;
 
@@ -356,62 +357,112 @@ pub(crate) fn builtin_form(form_key: &str) -> Option<&'static BuiltinForm> {
     BUILTIN_FORMS.iter().find(|form| form.engine == engine)
 }
 
-/// Whether a builtin form of `engines` is configured (stored with its
-/// builtin key) in a way the menus would show `viewer`: renamed, disabled
-/// or with a view policy which doesn't show it to them as the builtin's
-/// (`getMostOpenPolicy()`: "public" when `policy.allow-public` is on,
-/// "users" otherwise) does. A logged-in viewer sees a form visible to
-/// "users" as one visible to "public": on a public install, the copy of
-/// a builtin form saved before `policy.allow-public` was turned on (with
-/// "users", as the dump's `differential.revision` form) is the builtin
-/// form for them, not for visitors.
-pub(crate) async fn has_configured_defaults<S: WebState>(
+/// What an `editengine` item finds of the `default` form of a builtin
+/// engine (`willGetMenuItemViewList()`): nothing (a disabled form, or
+/// one the viewer can't see), or the form's name and create URI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MenuForm {
+    Hidden,
+    Shown { name: String, uri: Option<String> },
+}
+
+/// The `default` forms of `engines` as `editengine` items find them for
+/// `viewer` (`PhabricatorEditEngineConfigurationQuery` with
+/// `withIsDisabled(false)`): the builtin form, unless it was saved; a
+/// saved one is attached under its builtin key, with its own name, and
+/// creates from its ID (`getCreateURI()`). Forms of applications the
+/// viewer can't use are hidden; saved forms follow their view policy,
+/// which the application's editors pass (`hasAutomaticCapability()`).
+/// Saved forms without a name are PHP's.
+pub(crate) async fn menu_forms<S: WebState>(
     state: &S,
     viewer: &WebUser,
     engines: &[&str],
-) -> Result<bool, PageError> {
-    if engines.is_empty() {
-        return Ok(false);
-    }
+) -> Result<std::collections::HashMap<String, MenuForm>, PageError> {
+    let mut found = std::collections::HashMap::new();
     let database = state.database();
-    let sql = format!(
-        "SELECT engineKey, name, isDisabled, viewPolicy FROM {} WHERE engineKey IN ({}) \
-         AND builtinKey = 'default'",
-        database.table("search", "search_editengineconfiguration"),
-        phab_db::placeholders(engines.len())
-    );
-    let most_open = if state
-        .config()
-        .value("policy.allow-public")
-        .is_some_and(phab_core::php::is_truthy)
-    {
-        "public"
-    } else {
-        "users"
-    };
-    let rows = phab_db::bind_all(phab_db::sqlx::query(&sql), engines.iter().copied())
-        .fetch_all(database.pool())
-        .await
-        .map_err(phab_db::DbError::from)?;
-    for row in &rows {
-        let engine = phab_db::rows::text(row, "engineKey")?;
-        let name = phab_db::rows::text(row, "name")?;
-        let disabled = phab_db::rows::int(row, "isDisabled")?;
-        let view_policy = phab_db::rows::text(row, "viewPolicy")?;
-        // A saved copy of the builtin form which changed nothing the menu
-        // shows: its name, whether it is enabled and who may see it.
-        let same = BUILTIN_FORMS
-            .iter()
-            .find(|form| form.engine == engine)
-            .is_some_and(|form| form.name == name)
-            && disabled == 0
-            && (view_policy == most_open
-                || (view_policy == phab_policy::POLICY_USER && !viewer.is_anonymous()));
-        if !same {
-            return Ok(true);
+    for engine in engines {
+        if found.contains_key(*engine) {
+            continue;
         }
+        let Some(form) = BUILTIN_FORMS.iter().find(|form| form.engine == *engine) else {
+            continue;
+        };
+        if !harbormaster::can_use(state, viewer, form.application).await? {
+            found.insert((*engine).to_owned(), MenuForm::Hidden);
+            continue;
+        }
+        let sql = format!(
+            "SELECT id, phid, name, isDisabled, viewPolicy FROM {} WHERE engineKey = ? \
+             AND builtinKey = 'default'",
+            database.table("search", "search_editengineconfiguration")
+        );
+        let row = phab_db::sqlx::query(&sql)
+            .bind(*engine)
+            .fetch_optional(database.pool())
+            .await
+            .map_err(phab_db::DbError::from)?;
+        let Some(row) = row else {
+            found.insert(
+                (*engine).to_owned(),
+                MenuForm::Shown {
+                    name: form.name.to_owned(),
+                    uri: form.uri.map(str::to_owned),
+                },
+            );
+            continue;
+        };
+        let id = phab_db::rows::int(&row, "id")?;
+        let phid = Phid::new(phab_db::rows::text(&row, "phid")?);
+        let name = phab_db::rows::opt_text(&row, "name")?.unwrap_or_default();
+        let disabled = phab_db::rows::int(&row, "isDisabled")? != 0;
+        let view_policy = phab_db::rows::text(&row, "viewPolicy")?;
+        if disabled {
+            found.insert((*engine).to_owned(), MenuForm::Hidden);
+            continue;
+        }
+        let application = crate::system::catalog::application(form.application)
+            .ok_or(PageError::Fallback("an application not ported"))?;
+        let visible = crate::system::policy::can_edit_application(state, viewer, application)
+            .await?
+            || {
+                let as_viewer = viewer.user.viewer();
+                let subject = PolicySubject::new(Some(phid), ObjectKind::Other)
+                    .with_policy(Capability::VIEW, view_policy);
+                let facts = loader::load_facts(
+                    database,
+                    state.config(),
+                    &as_viewer,
+                    &[&subject],
+                    &loader::NoExtendedObjects,
+                    state.now(),
+                )
+                .await
+                .map_err(harbormaster::internal)?;
+                phab_policy::filter::has_capability(
+                    &as_viewer,
+                    &subject,
+                    Capability::VIEW,
+                    &facts,
+                )
+                .map_err(harbormaster::internal)?
+            };
+        if !visible {
+            found.insert((*engine).to_owned(), MenuForm::Hidden);
+            continue;
+        }
+        if name.is_empty() {
+            return Err(PageError::Fallback("saved quick-create forms without a name"));
+        }
+        // `getEditURI(null, "form/<id>/")`; engines whose create URI
+        // ignores the form (`DifferentialRevisionEditEngine`) keep theirs.
+        let uri = form.uri.map(|uri| match uri.strip_suffix("form/default/") {
+            Some(base) => format!("{base}form/{id}/"),
+            None => uri.to_owned(),
+        });
+        found.insert((*engine).to_owned(), MenuForm::Shown { name, uri });
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// An entry of the menu.
@@ -589,18 +640,17 @@ async fn entries<S: WebState>(
                 let Some(form) = builtin_form(form_key) else {
                     return Err(PageError::Fallback("favorites with other forms"));
                 };
-                if has_configured_defaults(state, viewer, &[form.engine]).await? {
-                    return Err(PageError::Fallback("configured quick-create forms"));
+                match menu_forms(state, viewer, &[form.engine])
+                    .await?
+                    .remove(form.engine)
+                {
+                    Some(MenuForm::Shown { name, uri }) => uri.map(|uri| Entry::Link {
+                        name: named(item, &name),
+                        icon: form.icon.to_owned(),
+                        uri,
+                    }),
+                    _ => None,
                 }
-                // The builtin forms are visible to everyone who can use
-                // their application (`initializeNewConfiguration()`), whether
-                // or not they may create objects.
-                let usable = harbormaster::can_use(state, viewer, form.application).await?;
-                form.uri.filter(|_| usable).map(|uri| Entry::Link {
-                    name: named(item, form.name),
-                    icon: form.icon.to_owned(),
-                    uri: uri.to_owned(),
-                })
             }
             _ => return Err(PageError::Fallback("favorites of types not ported")),
         };
@@ -638,9 +688,6 @@ pub(crate) async fn menu_entries<S: WebState>(
 ) -> Result<Vec<crate::phui::page::Favorite>, PageError> {
     use crate::phui::page::Favorite;
 
-    if has_configured_forms(state).await? {
-        return Err(PageError::Fallback("configured quick-create forms"));
-    }
     let profile = Phid::new(format!("PHID-APPS-{APPLICATION}"));
     let items = menu::load_items(
         state.database(),
@@ -669,9 +716,6 @@ pub(crate) async fn show<S: WebState>(
 ) -> Result<Page<FavoritesPage>, PageError> {
     let state = state.as_ref();
     viewer.require_application(state, APPLICATION).await?;
-    if has_configured_forms(state).await? {
-        return Err(PageError::Fallback("configured quick-create forms"));
-    }
     let profile = Phid::new(format!("PHID-APPS-{APPLICATION}"));
     let items = menu::load_items(
         state.database(),

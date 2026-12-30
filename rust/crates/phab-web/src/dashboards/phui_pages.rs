@@ -172,22 +172,25 @@ async fn check_curtain<S: WebState>(
 }
 
 /// `PHUICurtainView` of an object which isn't subscribable: the actions,
-/// "Flag For Later" (disabled for a logged-out visitor), then the panels
-/// ("Tags" for objects with projects) and "Referenced Files".
+/// "Flag For Later" for flaggable objects (disabled for a logged-out
+/// visitor), then the panels ("Tags" for objects with projects) and
+/// "Referenced Files".
 fn curtain(
     resources: &mut Resources,
     action_list_id: &str,
     mut actions: Vec<Action>,
-    (phid, logged_out): (&Phid, bool),
+    flag: Option<(&Phid, bool)>,
     tags: Option<&dyn Fn(&mut Resources) -> Result<String, PageError>>,
 ) -> Result<String, PageError> {
     resources.require("phui-curtain-view-css");
-    actions.push(Action {
-        icon: Some("fa-flag".to_owned()),
-        workflow: true,
-        disabled: logged_out,
-        ..Action::link("Flag For Later", format!("/flag/edit/{}/", phid.as_str()))
-    });
+    if let Some((phid, logged_out)) = flag {
+        actions.push(Action {
+            icon: Some("fa-flag".to_owned()),
+            workflow: true,
+            disabled: logged_out,
+            ..Action::link("Flag For Later", format!("/flag/edit/{}/", phid.as_str()))
+        });
+    }
     let list = crate::phui::views::action_list_with_id(resources, &actions, Some(action_list_id));
     let mut panels = Vec::new();
     if let Some(tags) = tags {
@@ -273,6 +276,14 @@ fn title(
         )))
     };
     Ok(Some(match transaction.transaction_type.as_str() {
+        // `PhabricatorDashboardPortalEditor::getCreateObjectTitle()`.
+        "core:create" if transaction.phid.as_str().starts_with("PHID-XACT-PRTL-") => {
+            TimelineTitle {
+                discard_object: true,
+                links: Vec::new(),
+                ..edit(" created this portal.".to_owned())
+            }
+        }
         "core:create" => TimelineTitle {
             discard_object: true,
             links: Vec::new(),
@@ -826,7 +837,7 @@ pub(crate) async fn panel_page<S: WebState>(
         &mut resources,
         &action_list_id,
         actions,
-        (&panel.phid, viewer.is_anonymous()),
+        Some((&panel.phid, viewer.is_anonymous())),
         None,
     )?;
     let status = if panel.is_archived {
@@ -1223,7 +1234,7 @@ pub(crate) async fn dashboard_page<S: WebState>(
         &mut resources,
         &action_list_id,
         actions,
-        (&dashboard.phid, viewer.is_anonymous()),
+        Some((&dashboard.phid, viewer.is_anonymous())),
         Some(&|resources: &mut Resources| {
             crate::revision_view::tag_list(resources, &handles, &tags)
         }),
@@ -1264,6 +1275,78 @@ pub(crate) async fn dashboard_page<S: WebState>(
         headers,
         state.now(),
         html,
+    ))
+}
+
+/// `PhabricatorDashboardPortalMenuItem::newPageContent()`, the "Manage
+/// Portal" item's page (a logged-in viewer's: visitors have no view of
+/// the item): the header, the curtain ("Edit Portal", the portal's tags,
+/// "Referenced Files": portals aren't flaggable) and the portal's
+/// timeline, which terminates.
+pub(crate) async fn manage_portal<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    resources: &mut Resources,
+    chrome: &Chrome,
+    portal: &storage::Portal,
+) -> Result<String, PageError> {
+    let can_edit = storage::can_edit(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        portal,
+        state.now(),
+    )
+    .await
+    .map_err(internal)?;
+    check_curtain(state, viewer, &portal.phid).await?;
+    let tags = phab_db::edges::load_destination_phids(
+        state.database(),
+        std::slice::from_ref(&portal.phid),
+        &[phab_db::edges::OBJECT_HAS_PROJECT],
+        None,
+    )
+    .await?;
+    let scope = Scope::new(state, viewer);
+    let transactions = transactions(state, "dashboard_portaltransaction", &portal.phid).await?;
+    let users = policy_users(state, &[&portal.view_policy], &transactions).await?;
+    let mut handle_phids = edge_projects(&transactions);
+    handle_phids.extend(tags.iter().cloned());
+    let handles = crate::revision_view::load_handles(state, viewer, &handle_phids).await?;
+    let timeline = PhuiTimeline::load(state, (&scope, viewer), &transactions, |transaction| {
+        title(transaction, &users)
+    })
+    .await?
+    .with_object_handles(handles.clone());
+
+    let action_list_id = resources.unique_id();
+    let main = timeline.render(resources, chrome, &portal.phid)?;
+    let actions = vec![Action {
+        icon: Some("fa-pencil".to_owned()),
+        disabled: !can_edit,
+        workflow: !can_edit,
+        ..Action::link("Edit Portal", format!("/portal/edit/{}/", portal.id))
+    }];
+    let side = curtain(
+        resources,
+        &action_list_id,
+        actions,
+        None,
+        Some(&|resources: &mut Resources| {
+            crate::revision_view::tag_list(resources, &handles, &tags)
+        }),
+    )?;
+    let header = Header {
+        action_list_id: Some(action_list_id),
+        ..Header::new("Manage Portal".to_owned())
+    }
+    .render(resources);
+    Ok(crate::phui::views::two_column(
+        resources,
+        &[],
+        &main,
+        &side,
+        &header,
     ))
 }
 
