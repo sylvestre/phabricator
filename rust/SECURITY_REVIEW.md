@@ -2334,3 +2334,11 @@ Fichiers : `rust/crates/phab-web/src/relationships.rs` (source des sélecteurs �
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ ; Mercurial. Décision qui reste à l'utilisateur, inchangée : le stockage S3.
 
 Pas de question ouverte.
+
+### Relecture indépendante de `wip/differential-tail-8` (2026-12-30) et corrections
+
+Aucun problème élevé ni moyen. **Un problème faible, corrigé sur la branche** (39f44b4b2a) :
+
+- **Faible** (oracle d'existence, antérieur à la branche mais désormais joignable par `/search/source/`) : `load()` ne vérifiait que l'application Search, puis chargeait la révision et appliquait `visible_or_rejected()` et `CAN_EDIT`, et seulement ensuite l'application Differential. Or `PhabricatorPHIDType::loadObjects()` vérifie d'abord `canViewerUseQueryApplication()` : un lecteur qui ne peut pas utiliser Differential reçoit chez PHP le même 404 pour tout PHID de révision. Rust lui donnait l'exception de politique (révision cachée) ou « You Shall Not Pass: D5 » (PHID vers identifiant, explication de la politique de modification). Correction : 404 avant tout chargement quand le lecteur ne peut pas utiliser Differential ; de même pour les commits et Diffusion dans `load_commit()` (joignable par `/search/rel/`). Test : `viewers_who_cant_use_differential_get_404s` (révision cachée, visible non modifiable et absente : la même page 404, jetons CSRF mis à part, sans exception ni « D5 » ; un commit d'un dépôt invisible : 404, pas l'exception), qui échoue avant la correction pour chacune des deux parties.
+- **Note** : la boucle 404 du test des sources vérifie désormais le statut 404, l'absence de `X-Phab-Fallback` et le titre de la page (le test met en cache les favicons et l'image de profil que la page lit).
+- **Note** (sans action) : pour un visiteur déconnecté, une révision absente et une révision cachée diffèrent comme chez PHP.
