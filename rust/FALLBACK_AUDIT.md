@@ -2575,6 +2575,43 @@ Sites (`fallback-sites.py`): 3,892 → 3,894, Herald 196 → 198 (the new guards
 
 Evidence: `parity/web-writes/herald-tail-4.json` (11: rules of six adapters created, form errors, an edit and its form, disabling, a rule about rules created and one enabled) 9 same, 2 left to PHP, 0 DIFFERENT; `herald-tail-4-alice.json` (4: personal commit, mail and project rules, a global rule refused) 4 same; `web-writes-public/herald-tail-4-anonymous.json` (4) 3 same, 1 left to PHP. page-compare's `herald-tail-4` (53 pages: the rules' pages, forms and dialogs, the webhook's pages and forms, the rule transcripts' transaction views) same as alice (52, the creation form PHP's) and admin (53); `herald-tail-4-anonymous` 52 same, 1 PHP's (the webhook's page).
 
+## Diffusion's tail 6: Git failures PHP lets through, missing working copies, lint, creation (`wip/diffusion-tail-6`)
+
+From `rust-port` a529c83b4a (`fabrique-20261230.1`). Census on fresh copies of `cebu-20261216.sql`, release builds: `fallback-sweep.py --diffusion --file-ajax` as alice and admin on a private copy, as `anonymous` and `nobody` on a copy made public by `seed-public-install.sh`.
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--diffusion --file-ajax`, users (alice, admin) | 446 of 2,645 | 405 of 2,645 |
+| `--diffusion --file-ajax`, visitors (`anonymous`, `nobody`) | 44 of 1,296 | 16 of 1,296 |
+
+| Reason (`--diffusion --file-ajax`) | before users / visitors | after users / visitors |
+|---|---|---|
+| a Git failure PHP rethrows (browse's `cat-file`) | 14 / 14 | 0 / 0 |
+| a Git command which fails (raw diff parents, a commit's branches) | 12 / 12 | 0 / 0 |
+| `internal.commit.search` (refs read from the working copy) | 8 / 0 | 0 / 0 (R2's: PHP's `CommandException`; R1's 4 now "Mercurial repositories") |
+| a branch without lint | 2 / 2 | 0 / 0 |
+| repository form pages whose fields Rust doesn't write | 12 / 0 | 6 / 0 (admin's) |
+| Diffusion pages Rust doesn't draw (creation) and `nocreate/` | 12 + 1 / 0 | 10 / 0 (admin's creation pages, the sync log, symbols) |
+| Mercurial repositories | 243 / 0 | 247 / 0 |
+| a working copy this host doesn't have (R3, `/repo/3/`, outside the repositories' directory of this install) | 97 / 0 | 97 / 0 |
+| commits Git can't read, unpublished, not imported (commit page) | 16 / 16 | 16 / 16 |
+| other reasons (picture form, hg manage, commit edits of other repositories, identity edit actions, `lastmodifiedquery` paths, sync log queries) | as before | as before |
+
+Ported:
+
+1. **PHP's `CommandException`** (`git.rs`: `command_exception()`, `escape_argument()`, `execx_as_php()`): the message PHP builds ("Command failed with error #N!", `COMMAND`, `STDOUT`, `STDERR`), the command quoted as `PhutilCommandString::escapeLinux` does; only for an empty stdout and a short, printable stderr without URLs (otherwise PHP's). Conduit: `internal.commit.search` (each commit of the page read with PHP's `log` command; the first failure), `diffusion.browsequery` (`cat-file` failures other than "Not a valid object name"), `diffusion.rawdiffquery` (parents), `diffusion.branchquery` with `contains` (PHP's `%Ls` trailing space). Pages: browse, raw diffs (`?diff=1`) and a commit's branches give PHP's unhandled exception page, with the repository's CSS, for visitors too.
+2. **Missing working copies** (`WorkingCopy::missing_on_both_hosts()`): a `localPath` inside `repository.default-local-path`, which exists on Rust's host (the shared volume), spelled plainly (absolute, no `.`, `..` or empty segment), absent, with traversable directories above: PHP's `FilesystemException` ("Filesystem path ... does not exist.") for the queries which assert it, `resolverefs`' `[]`; pages resolving refs fall back. Outside that directory (R3's `/repo/3/` here), PHP's.
+3. **Lint** (`global.rs`): `<repository>/lint/` in the Phabricator style without codes at the branch and path: PHP's `RuntimeException` page ("Array to string conversion", `pht()` of an array), for visitors too; with codes, PHP's.
+4. **Creation and form pages** (`diffusion/mod.rs`, `repository_form.rs`): users without "Can Create Repositories" get its policy exception on `GET` of `/diffusion/edit/`, `?vcs=`, `form/<key>/` and the actions without an ID; users who can't edit a repository get the edit policy exception on the form pages Rust doesn't draw.
+
+What stays PHP's, and why:
+
+- Mercurial (by rule); working copies outside the repositories' directory (Rust can't see PHP's filesystem there).
+- The commit page of commits Git can't read ("no longer exists", with the timeline and the comment form), unpublished and unimported commits.
+- Creation forms for users with the capability, the sync log and its queries, symbols, identity forms and actions; editors' Policies, Symbols and other pages Rust doesn't write; the picture form; commit edits of other repositories; lint pages with codes.
+
+Evidence: page-compare lists `diffusion-tail-6` (R2's error pages, R3's clone dialog and page, creation and form pages, lint; same as alice, admin's creation and form pages PHP's) and `diffusion-tail-6-anonymous` (R2's error pages and lint on a public copy; same); Conduit compared against Rust directly (`X-Phab-Skip-Rust` for PHP).
+
 ## Per area
 
 The tables `fallback-sites.py` printed at the tag, by area. "forwarded" sites pass a callee's reason along.
