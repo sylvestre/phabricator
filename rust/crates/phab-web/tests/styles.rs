@@ -6864,12 +6864,20 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         ),
         "{body}"
     );
-    // A tag the viewer can't see goes to PHP.
+    // A tag the viewer can't see is "Restricted Project", as PHP's
+    // handle shows it (`wip/dashboards-tail-3`; PHP's before).
     test_db
         .execute("UPDATE `{ns}_project`.project SET viewPolicy = 'no-one' WHERE id = 2")
         .await;
-    let response = get(&test_db, "/herald/webhook/view/1/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "handles Rust can't render");
+    let body = ok_text(get(&test_db, "/herald/webhook/view/1/", Some(ALICE)).await).await;
+    assert!(
+        body.contains("aria-hidden=\"true\"></span>Restricted Project</span></span>"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("Backend") && !body.contains("/tag/backend/"),
+        "{body}"
+    );
 
     // The creation form, for administrators.
     let response = get(&test_db, "/herald/webhook/edit/", Some(ALICE)).await;
@@ -11116,31 +11124,31 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
                viewPolicy, editPolicy, commentPHID, commentVersion, transactionType, oldValue, \
                newValue, contentSource, metadata, dateCreated, dateModified) VALUES \
              ('PHID-XACT-DSHB-1', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DSHB-team', 'users', \
-               'users', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-front\"]', '{}', \
+               'users', NULL, 0, 'core:edge', '[]', '[\"PHID-PROJ-front\"]', '{\"source\":\"web\"}', \
                '{\"edge:type\":41}', 10, 10), \
              ('PHID-XACT-DSHB-2', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-DSHB-team', 'users', \
                'users', NULL, 0, 'core:edge', \
-               '[\"PHID-PROJ-docs\",\"PHID-PROJ-hidden\"]', '[]', '{}', \
+               '[\"PHID-PROJ-docs\",\"PHID-PROJ-hidden\"]', '[]', '{\"source\":\"web\"}', \
                '{\"edge:type\":41}', 20, 20)",
         )
         .await;
-    // The list: the first four tags, then "…" (the tooltip behavior
-    // first), a restricted project in grey with the lock.
+    // The list: the first four tags (newest first), then "…" (the
+    // tooltip behavior first, every tag named in its tooltip), a
+    // restricted project in grey with the lock.
     let page = text(get(&test_db, "/dashboard/query/all/", Some(ALICE)).await).await;
     for expected in [
-        r#"<ul class="phabricator-handle-tag-list "><li class="phabricator-handle-tag-list-item"><a href="/tag/frontend/" class="phui-tag-view phui-tag-type-shade phui-tag-blue phui-tag-shade phui-tag-icon-view phui-tag-slim ">"#,
-        r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-disabled phui-tag-shade phui-tag-icon-view phui-tag-slim ">"#,
+        r#"<ul class="phabricator-handle-tag-list "><li class="phabricator-handle-tag-list-item"><a href="/tag/infra/" class="phui-tag-view phui-tag-type-shade phui-tag-orange phui-tag-slim phui-tag-shade phui-tag-icon-view ">"#,
+        r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-disabled phui-tag-slim phui-tag-shade phui-tag-icon-view "><span class="phui-tag-core "><span class="visual-only phui-icon-view phui-font-fa fa-lock""#,
         "Restricted Project</span>",
-        r#"data-sigil="has-tooltip""#,
-        "Infra",
-        "\u{2026}</span>",
+        r#"<span class="phui-tag-view phui-tag-type-shade phui-tag-placeholder phui-tag-slim phui-tag-shade " data-meta="0_13" data-sigil="has-tooltip"><span class="phui-tag-core ">…</span></span>"#,
+        "Frontend",
     ] {
         assert!(page.contains(expected), "{expected}: {page}");
     }
     assert!(!page.contains("Hidden"), "{page}");
-    assert!(!page.contains("/tag/infra/"), "{page}");
+    assert!(!page.contains("/tag/frontend/"), "{page}");
     assert!(
-        page.find("phabricator-tooltips").unwrap() < page.find("reveal-content").unwrap(),
+        page.contains("&quot;phabricator-tooltips&quot;:[]"),
         "{page}"
     );
 
@@ -11175,15 +11183,15 @@ async fn dashboards_with_tags_render_in_the_phabricator_style() {
     for (path, expected) in [
         (
             "/dashboard/query/advanced/?query=authored",
-            r#"<option selected="selected" value="active">Active</option>"#,
+            r#"<input type="hidden" name="authorPHIDs[]" value="PHID-USER-smtgbo5evsea6efnaz7m" />"#,
         ),
         (
             "/dashboard/panel/query/advanced/?query=all",
-            "<title>Query: Advanced Search</title>",
+            "<title>Query: All Panels</title>",
         ),
         (
             "/portal/query/advanced/?query=all",
-            "<title>Query: Advanced Search</title>",
+            "<title>Query: All Portals</title>",
         ),
     ] {
         let page = text(get(&test_db, path, Some(ALICE)).await).await;
@@ -11211,7 +11219,10 @@ async fn manage_portal_and_portal_menus_for_visitors() {
                transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
                dateModified) VALUES \
              ('PHID-XACT-PRTL-1', 'PHID-USER-smtgbo5evsea6efnaz7m', 'PHID-PRTL-team', \
-               'users', 'users', NULL, 0, 'core:create', 'null', 'null', '{}', '{}', 10, 10); \
+               'users', 'users', NULL, 0, 'core:create', 'null', 'null', '{\"source\":\"web\"}', '{}', 10, \
+               10); \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
              INSERT INTO `{ns}_search`.search_profilepanelconfiguration (id, phid, \
                profilePHID, menuItemKey, builtinKey, menuItemOrder, visibility, \
                menuItemProperties, dateCreated, dateModified, customPHID) VALUES \
@@ -11219,11 +11230,14 @@ async fn manage_portal_and_portal_menus_for_visitors() {
                '{\"name\":\"Docs\",\"uri\":\"/w/\"}', 1, 1, NULL)",
         )
         .await;
-    let page = text(get(&test_db, "/portal/view/1/view/manage/", Some(ALICE)).await).await;
+    let response = get(&test_db, "/portal/view/1/view/manage/", Some(ALICE)).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
     for expected in [
         r#"<span class="phui-header-header">Manage Portal</span>"#,
         r#"<a href="/portal/edit/1/" class="phabricator-action-view-item">"#,
-        "Edit Portal</span>",
+        "Edit Portal</a>",
         r#"<div class="phui-curtain-panel-header">Tags</div><div class="phui-curtain-panel-body"><em>None</em></div>"#,
         " created this portal.",
     ] {
@@ -11271,9 +11285,9 @@ async fn manage_portal_and_portal_menus_for_visitors() {
             assert!(page.contains(expected), "{path}: {expected}: {page}");
         }
     }
+    // The "No Create Permission" dialogs: users' are PHP's (visitors get
+    // the login page, with the other forms for users only).
     for path in ["/dashboard/edit/nocreate/", "/portal/edit/nocreate/"] {
-        let page = text(get_logged_out(&test_db, path, None).await).await;
-        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), "the no-create dialog", "{path}");
     }
@@ -14633,8 +14647,10 @@ async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
                'users', '{}', 0, 1, 1, 1, 0, 0, 0, 'default')",
         )
         .await;
-    let response = get_logged_out(&test_db, "/", None).await;
-    assert_eq!(fallback_reason(&response), "configured quick-create forms");
+    // `wip/dashboards-tail-3`: Rust's, without the item (PHP's
+    // `newMenuItemViewList()` has no view without the form).
+    let page = ok_text(get_logged_out(&test_db, "/", None).await).await;
+    assert!(!page.contains("/differential/diff/create/"), "{page}");
     // `wip/dashboards-tail-2` (second pass): a logged-in user sees a form
     // restricted to users as the builtin form, on the home page and on the
     // favorites a form item of theirs lists, which every page's main menu
@@ -14663,16 +14679,19 @@ async fn stored_builtin_forms_keep_their_policy_on_public_installs() {
         text(get_logged_out_configured(&test_db, "/favorites/", (Some(ALICE), false), &[]).await)
             .await;
     assert!(page.contains("/differential/diff/create/"), "{page}");
-    // A form restricted further is PHP's for users too.
+    // A form restricted further is hidden from users who can't see it
+    // (`wip/dashboards-tail-3`; PHP's before).
     test_db
         .execute(
             "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'admin' \
              WHERE id = 1",
         )
         .await;
-    let response =
-        get_logged_out_configured(&test_db, "/favorites/", (Some(ALICE), false), &[]).await;
-    assert_eq!(fallback_reason(&response), "configured quick-create forms");
+    let page = ok_text(
+        get_logged_out_configured(&test_db, "/favorites/", (Some(ALICE), false), &[]).await,
+    )
+    .await;
+    assert!(!page.contains("/differential/diff/create/"), "{page}");
     test_db
         .execute(
             "UPDATE `{ns}_search`.search_editengineconfiguration SET viewPolicy = 'public' \
@@ -15122,6 +15141,15 @@ async fn logged_out_visitors_get_the_login_page() {
         (
             "/portal/edit/form/default/",
             Some("1700000000%2C%2Fportal%2Fedit%2Fform%2Fdefault%2F"),
+        ),
+        // The "No Create Permission" dialogs (`wip/dashboards-tail-3`).
+        (
+            "/dashboard/edit/nocreate/",
+            Some("1700000000%2C%2Fdashboard%2Fedit%2Fnocreate%2F"),
+        ),
+        (
+            "/portal/edit/nocreate/",
+            Some("1700000000%2C%2Fportal%2Fedit%2Fnocreate%2F"),
         ),
         // The user directory needs "Browse User Directory", "users" by
         // default: a policy exception.
