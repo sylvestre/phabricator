@@ -1523,6 +1523,95 @@ async fn insert_people_and_projects(test_db: &TestDatabase) {
         .await;
 }
 
+/// `wip/people-tail-5`: people searches by creation date, and a post to
+/// the advanced search which isn't a form post.
+async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str) {
+    let search = |usernames: &'static str, created: &'static str| {
+        [
+            ("__form__", "1"),
+            ("query", ""),
+            ("usernames", usernames),
+            ("nameLike", ""),
+            ("isDisabled", "false"),
+            ("createdStart", created),
+            ("order", "oldest"),
+        ]
+    };
+    // `wip/people-tail-5`: a date (`YYYY-MM-DD` in the viewer's time zone,
+    // or an epoch) is a constraint: everybody was created in 1970. Dates
+    // `strtotime()` reads otherwise are PHP's.
+    let mut form = search("", "2020-01-01").to_vec();
+    form.push(("__csrf__", token));
+    let response = post(test_db, "/people/", &form, None).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    let target = response.headers()["location"].to_str().unwrap().to_owned();
+    let dated = target
+        .strip_prefix("http://phab-rust-1.tail153c3.ts.net")
+        .and_then(|rest| rest.strip_suffix("#R"))
+        .expect(&target)
+        .to_owned();
+    assert_page_contains(
+        test_db,
+        &dated,
+        &[
+            r#"<input type="text" name="createdStart" value="2020-01-01""#,
+            "No accounts found.",
+        ],
+    )
+    .await;
+    let page = text(get(test_db, &dated, Some(ALICE)).await).await;
+    assert!(!page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let page = text(get(test_db, "/people/?createdEnd=30000001", Some(ALICE)).await).await;
+    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
+    let response = get(test_db, "/people/?createdStart=7%20days%20ago", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "dates Rust doesn't parse like PHP"
+    );
+    // A post which isn't a form post to the advanced search: PHP saves the
+    // query of its fields as a `GET`'s and shows the form; `query` names a
+    // saved query (PHP's).
+    let before = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    let response = post(
+        test_db,
+        "/people/query/advanced/",
+        &[
+            ("usernames", "alice"),
+            ("order", "newest"),
+            ("__csrf__", "x"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains(r#"<input type="text" name="usernames" value="alice""#),
+        "{page}"
+    );
+    let after = rows(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
+    )
+    .await;
+    assert_ne!(before, after);
+    let response = post(
+        test_db,
+        "/people/query/advanced/",
+        &[("query", "disabledppl1")],
+        None,
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
+}
+
 #[tokio::test]
 async fn people_searches_post_from_their_forms() {
     let Some(test_db) = setup().await else {
@@ -1574,84 +1663,7 @@ async fn people_searches_post_from_their_forms() {
         saved[0].contains(r#""usernames":["alice","bob"]"#),
         "{saved:?}"
     );
-    // `wip/people-tail-5`: a date (`YYYY-MM-DD` in the viewer's time zone,
-    // or an epoch) is a constraint: everybody was created in 1970. Dates
-    // `strtotime()` reads otherwise are PHP's.
-    let mut form = search("", "2020-01-01").to_vec();
-    form.push(("__csrf__", token.as_str()));
-    let response = post(&test_db, "/people/", &form, None).await;
-    assert_eq!(response.status(), StatusCode::FOUND);
-    let target = response.headers()["location"].to_str().unwrap().to_owned();
-    let dated = target
-        .strip_prefix("http://phab-rust-1.tail153c3.ts.net")
-        .and_then(|rest| rest.strip_suffix("#R"))
-        .expect(&target)
-        .to_owned();
-    assert_page_contains(
-        &test_db,
-        &dated,
-        &[
-            r#"<input type="text" name="createdStart" value="2020-01-01""#,
-            "No accounts found.",
-        ],
-    )
-    .await;
-    let page = text(get(&test_db, &dated, Some(ALICE)).await).await;
-    assert!(!page.contains(r#"<a href="/p/bob/""#), "{page}");
-    let page = text(get(&test_db, "/people/?createdEnd=30000001", Some(ALICE)).await).await;
-    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
-    let response = get(
-        &test_db,
-        "/people/?createdStart=7%20days%20ago",
-        Some(ALICE),
-    )
-    .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "dates Rust doesn't parse like PHP"
-    );
-    // A post which isn't a form post to the advanced search: PHP saves the
-    // query of its fields as a `GET`'s and shows the form; `query` names a
-    // saved query (PHP's).
-    let before = rows(
-        &test_db,
-        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
-    )
-    .await;
-    let response = post(
-        &test_db,
-        "/people/query/advanced/",
-        &[
-            ("usernames", "alice"),
-            ("order", "newest"),
-            ("__csrf__", "x"),
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = text(response).await;
-    assert!(
-        page.contains(r#"<input type="text" name="usernames" value="alice""#),
-        "{page}"
-    );
-    let after = rows(
-        &test_db,
-        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery",
-    )
-    .await;
-    assert_ne!(before, after);
-    let response = post(
-        &test_db,
-        "/people/query/advanced/",
-        &[("query", "disabledppl1")],
-        None,
-    )
-    .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "requests which aren't form posts"
-    );
+    dated_and_non_form_people_searches(&test_db, &token).await;
     // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
@@ -4380,6 +4392,123 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     test_db.drop_databases().await;
 }
 
+/// `wip/people-tail-5`: the empty advanced searches of the settings list
+/// and of the activity logs, as an administrator (alice).
+async fn administrators_empty_advanced_searches(test_db: &TestDatabase) {
+    // The settings list's empty advanced search, which PHP saves; a
+    // builtin's form is PHP's.
+    let response = get(test_db, "/settings/query/advanced/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    for expected in [
+        "<title>Query: Advanced Search</title>",
+        r#"<span class="phui-crumbs-action-name">Create Global Defaults</span>"#,
+        r#"<form class="" action="/settings/query/advanced/" method="POST">"#,
+        r#"<select name="order""#,
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("Personal Account Settings"), "{page}");
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorUserPreferencesSearchEngine'",
+        )
+        .await,
+        [r#"{"ids":[],"phids":[],"order":null}"#]
+    );
+    let response = get(test_db, "/settings/query/advanced/?query=all", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // The activity logs' empty advanced search, saved once; a builtin's
+    // form is PHP's.
+    for _ in 0..2 {
+        let response = get(test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = text(response).await;
+        for expected in [
+            "<title>\u{265f} Query: Advanced Search</title>",
+            r#"<form class="" action="/people/logs/query/advanced/" method="POST">"#,
+            r#"<input name="userPHIDs" class="jx-tokenizer-input""#,
+        ] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+    }
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorPeopleLogSearchEngine'",
+        )
+        .await,
+        [
+            r#"{"userPHIDs":[],"actorPHIDs":[],"actions":[],"ip":"","sessions":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}"#
+        ]
+    );
+    let response = get(
+        test_db,
+        "/people/logs/query/advanced/?query=all",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+/// What the global defaults leave to PHP: Email Preferences, keys outside
+/// the template menu, the modern style, saves and workflow requests
+/// (nothing written).
+async fn global_defaults_left_to_php(test_db: &TestDatabase) {
+    for (path, reason) in [
+        (
+            "/settings/builtin/global/page/emailpreferences/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/ssh/",
+            "global default settings",
+        ),
+        (
+            "/settings/builtin/global/page/extra/",
+            "global default settings",
+        ),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(test_db, "/settings/builtin/global/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "global default settings");
+    let token = alice_csrf_token(test_db).await;
+    let before = rows(
+        test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    for fields in [
+        vec![
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("titles", "glyph"),
+            ("__csrf__", token.as_str()),
+        ],
+        vec![("__wflow__", "true"), ("__ajax__", "true")],
+    ] {
+        let response = post(
+            test_db,
+            "/settings/builtin/global/page/display/",
+            &fields,
+            None,
+        )
+        .await;
+        assert_eq!(fallback_reason(&response), "global default settings");
+    }
+    let after = rows(
+        test_db,
+        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
+    )
+    .await;
+    assert_eq!(before, after);
+}
+
 /// `wip/people-tail-5`: the administrators' form of the global defaults:
 /// the template panels' menu (no account panels, the search page), the
 /// edit engine's "Global Defaults" crumb and header, the stored global
@@ -4436,63 +4565,7 @@ async fn administrators_see_the_global_defaults_form() {
             assert!(!page.contains(absent), "{path}: {absent}");
         }
     }
-    // The settings list's empty advanced search, which PHP saves; a
-    // builtin's form is PHP's.
-    let response = get(&test_db, "/settings/query/advanced/", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = text(response).await;
-    for expected in [
-        "<title>Query: Advanced Search</title>",
-        r#"<span class="phui-crumbs-action-name">Create Global Defaults</span>"#,
-        r#"<form class="" action="/settings/query/advanced/" method="POST">"#,
-        r#"<select name="order""#,
-    ] {
-        assert!(page.contains(expected), "{expected}: {page}");
-    }
-    assert!(!page.contains("Personal Account Settings"), "{page}");
-    assert_eq!(
-        rows(
-            &test_db,
-            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
-             WHERE engineClassName = 'PhabricatorUserPreferencesSearchEngine'",
-        )
-        .await,
-        [r#"{"ids":[],"phids":[],"order":null}"#]
-    );
-    let response = get(&test_db, "/settings/query/advanced/?query=all", Some(ALICE)).await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
-    // The activity logs' empty advanced search, saved once; a builtin's
-    // form is PHP's.
-    for _ in 0..2 {
-        let response = get(&test_db, "/people/logs/query/advanced/", Some(ALICE)).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let page = text(response).await;
-        for expected in [
-            "<title>\u{265f} Query: Advanced Search</title>",
-            r#"<form class="" action="/people/logs/query/advanced/" method="POST">"#,
-            r#"<input name="userPHIDs" class="jx-tokenizer-input""#,
-        ] {
-            assert!(page.contains(expected), "{expected}: {page}");
-        }
-    }
-    assert_eq!(
-        rows(
-            &test_db,
-            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
-             WHERE engineClassName = 'PhabricatorPeopleLogSearchEngine'",
-        )
-        .await,
-        [
-            r#"{"userPHIDs":[],"actorPHIDs":[],"actions":[],"ip":"","sessions":[],"createdStart":null,"createdEnd":null,"ids":[],"phids":[],"order":null}"#
-        ]
-    );
-    let response = get(
-        &test_db,
-        "/people/logs/query/advanced/?query=all",
-        Some(ALICE),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    administrators_empty_advanced_searches(&test_db).await;
     // The stored values, under the settings' own defaults; alice's own
     // aren't the global ones.
     test_db
@@ -4518,55 +4591,7 @@ async fn administrators_see_the_global_defaults_form() {
         ),
         "{page}"
     );
-    for (path, reason) in [
-        (
-            "/settings/builtin/global/page/emailpreferences/",
-            "global default settings",
-        ),
-        (
-            "/settings/builtin/global/page/ssh/",
-            "global default settings",
-        ),
-        (
-            "/settings/builtin/global/page/extra/",
-            "global default settings",
-        ),
-    ] {
-        let response = get(&test_db, path, Some(ALICE)).await;
-        assert_eq!(fallback_reason(&response), reason, "{path}");
-    }
-    let response = get(&test_db, "/settings/builtin/global/", Some(ALICE_MODERN)).await;
-    assert_eq!(fallback_reason(&response), "global default settings");
-    let token = alice_csrf_token(&test_db).await;
-    let before = rows(
-        &test_db,
-        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
-    )
-    .await;
-    for fields in [
-        vec![
-            ("__form__", "1"),
-            ("editEngine", "true"),
-            ("titles", "glyph"),
-            ("__csrf__", token.as_str()),
-        ],
-        vec![("__wflow__", "true"), ("__ajax__", "true")],
-    ] {
-        let response = post(
-            &test_db,
-            "/settings/builtin/global/page/display/",
-            &fields,
-            None,
-        )
-        .await;
-        assert_eq!(fallback_reason(&response), "global default settings");
-    }
-    let after = rows(
-        &test_db,
-        "SELECT preferences AS line FROM `{ns}_user`.user_preferences ORDER BY id",
-    )
-    .await;
-    assert_eq!(before, after);
+    global_defaults_left_to_php(&test_db).await;
     test_db.drop_databases().await;
 }
 
@@ -6563,6 +6588,38 @@ async fn webhook_lists_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// Herald unusable (its view policy "no-one"): the webhooks' advanced
+/// search is PHP's, and nothing is saved.
+async fn unusable_herald_webhook_search(test_db: &TestDatabase) {
+    // Herald unusable (its view policy "no-one"): the advanced search is
+    // PHP's, and nothing is saved.
+    let hidden = [(
+        "phabricator.application-settings",
+        serde_json::json!({"PHID-APPS-PhabricatorHeraldApplication": {"policy": {"view": "no-one"}}}),
+    )];
+    let response = get_configured(
+        test_db,
+        "/herald/webhook/query/advanced/",
+        Some(ALICE),
+        &hidden,
+    )
+    .await;
+    assert_eq!(response.status().as_u16(), 421, "{response:?}");
+    assert!(
+        response.headers().contains_key(FALLBACK_HEADER),
+        "{response:?}"
+    );
+    assert_eq!(
+        text_rows(
+            test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'HeraldWebhookSearchEngine'"
+        )
+        .await,
+        ["0"]
+    );
+}
+
 /// `wip/herald-tail-4`: a tagged webhook's page shows its tags (newest
 /// last, with hovercards), the creation form is the Phabricator style's
 /// for viewers who may create webhooks, and the webhooks' advanced search
@@ -6646,33 +6703,7 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         ["1"]
     );
 
-    // Herald unusable (its view policy "no-one"): the advanced search is
-    // PHP's, and nothing is saved.
-    let hidden = [(
-        "phabricator.application-settings",
-        serde_json::json!({"PHID-APPS-PhabricatorHeraldApplication": {"policy": {"view": "no-one"}}}),
-    )];
-    let response = get_configured(
-        &test_db,
-        "/herald/webhook/query/advanced/",
-        Some(ALICE),
-        &hidden,
-    )
-    .await;
-    assert_eq!(response.status().as_u16(), 421, "{response:?}");
-    assert!(
-        response.headers().contains_key(FALLBACK_HEADER),
-        "{response:?}"
-    );
-    assert_eq!(
-        text_rows(
-            &test_db,
-            "SELECT CAST(COUNT(*) AS CHAR) FROM `{ns}_search`.search_savedquery \
-             WHERE engineClassName = 'HeraldWebhookSearchEngine'"
-        )
-        .await,
-        ["0"]
-    );
+    unusable_herald_webhook_search(&test_db).await;
 
     // The advanced search saves PHP's empty query; the Saved Queries page.
     let body = ok_text(get(&test_db, "/herald/webhook/query/advanced/", Some(ALICE)).await).await;
