@@ -203,6 +203,9 @@ struct Planned {
     /// For edges: the removed and the added members.
     edge: Option<(Vec<String>, Vec<String>)>,
     change: Change,
+    /// `setIsDefaultTransaction()`: the web form's value was the field's
+    /// default (`core.default`).
+    default: bool,
 }
 
 /// The project as the edit leaves it.
@@ -778,6 +781,7 @@ fn plan_transaction(
         new,
         edge,
         change,
+        default: false,
     };
     (planned, effect)
 }
@@ -1151,11 +1155,12 @@ async fn support_changes(
     Ok((mentions, changes))
 }
 
+#[expect(clippy::too_many_lines, reason = "the editor's steps, in PHP's order")]
 async fn plan(
     request: &ApiRequest<'_>,
     target: Target,
     changes: Vec<Change>,
-    source: Source,
+    (source, defaults): (Source, &[bool]),
 ) -> Result<Plan, MethodError> {
     let context = request.context;
     let database = &context.database;
@@ -1198,8 +1203,9 @@ async fn plan(
 
     let mut transactions = Vec::new();
     let mut capabilities = Vec::new();
-    for change in changes {
-        let (planned, effect) = plan_transaction(change, &state, (&slugs, &lists), is_new);
+    for (index, change) in changes.into_iter().enumerate() {
+        let (mut planned, effect) = plan_transaction(change, &state, (&slugs, &lists), is_new);
+        planned.default = defaults.get(index).copied().unwrap_or(false);
         if let Some(extra) = &extra {
             let capability = match (&planned.change, &planned.edge) {
                 // See PHI1024: watching needs no capability, and members
@@ -1755,6 +1761,10 @@ async fn write_transactions(
         if matches!(planned.change, Change::Description(_)) {
             metadata.insert("customfield:key".to_owned(), json!(DESCRIPTION_KEY));
         }
+        // The edit engine marks it before the editor marks the edit.
+        if planned.default {
+            metadata.insert("core.default".to_owned(), json!(true));
+        }
         if create {
             metadata.insert("core.create".to_owned(), json!(true));
         }
@@ -1942,7 +1952,19 @@ pub(crate) async fn apply(
     changes: Vec<Change>,
     source: Source,
 ) -> Result<Outcome, MethodError> {
-    let plan = plan(request, target, changes, source).await?;
+    apply_with_defaults(request, target, changes, (source, &[])).await
+}
+
+/// [`apply()`] of a web form's transactions, `defaults` telling, for each
+/// change, whether the form posted the field's default value
+/// (`setIsDefaultTransaction()`, `core.default`).
+pub(crate) async fn apply_with_defaults(
+    request: &ApiRequest<'_>,
+    target: Target,
+    changes: Vec<Change>,
+    (source, defaults): (Source, &[bool]),
+) -> Result<Outcome, MethodError> {
+    let plan = plan(request, target, changes, (source, defaults)).await?;
     let id = write(request, &plan).await?;
     Ok(Outcome {
         id,

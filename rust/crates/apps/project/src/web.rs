@@ -393,6 +393,20 @@ pub fn slugs_are_normal(slugs: &[String]) -> bool {
         && editor::normalize_slugs(slugs) == slugs
 }
 
+/// `loadNextMilestoneNumber() - 1`: the largest milestone number of the
+/// children of `project`, `0` without milestones.
+pub async fn max_milestone_number(database: &Database, project: &Project) -> Result<i64, DbError> {
+    let sql = format!(
+        "SELECT MAX(milestoneNumber) n FROM {} WHERE parentProjectPHID = ?",
+        database.table("project", "project")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(project.phid.as_str())
+        .fetch_one(database.pool())
+        .await?;
+    Ok(rows::opt_int(&row, "n")?.unwrap_or(0))
+}
+
 /// `getIsMembershipLocked()` and `getHasSubprojects()`.
 pub async fn membership_flags(
     database: &Database,
@@ -501,6 +515,50 @@ pub async fn apply_file_change(
     apply(request, project, vec![Change::Files(edit)])
         .await
         .map(Some)
+}
+
+/// Creates a root project from the web creation form's post
+/// (`PhabricatorEditEngine::buildEditResponse()` of a new object): the
+/// fields' transactions in the form's order after `core:create`, each
+/// marked `core.default` when its value was the field's default
+/// (`defaults`), applied with a web content source. The policies are
+/// checked as `project.edit` checks those of new projects
+/// ([`edit::check_policies()`]). What is not ported is
+/// [`MethodError::Unsupported`] and the editor's validation errors (which
+/// PHP shows on the form) [`MethodError::Conduit`], before anything is
+/// written. Returns the new project's ID.
+pub async fn create(
+    request: &ApiRequest<'_>,
+    changes: Vec<(Change, bool)>,
+) -> Result<i64, MethodError> {
+    editor::check_create_capability(request).await?;
+    edit::check_configuration(request).await?;
+    let (mut changes, mut defaults): (Vec<Change>, Vec<bool>) = changes.into_iter().unzip();
+    edit::check_policies(request, None, &changes).await?;
+    changes.insert(0, Change::Create);
+    defaults.insert(0, false);
+    let target = Target { project: None };
+    match editor::apply_with_defaults(request, target, changes, (editor::Source::Web, &defaults))
+        .await
+    {
+        Ok(outcome) => Ok(outcome.id),
+        // A concurrent creation took the name or a hashtag between the
+        // validation and the writes: MySQL's unique keys refuse the row and
+        // the transaction rolls back, nothing written. PHP's editor catches
+        // the `AphrontDuplicateKeyQueryException` and shows the form again
+        // with its error (`didCatchDuplicateKeyException()`), which PHP
+        // shows on the replay too.
+        Err(MethodError::Internal(message)) if is_duplicate_key(&message) => Err(
+            MethodError::Unsupported("creations a concurrent edit took the name of"),
+        ),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `message`, an [`MethodError::Internal`] of a database error, is
+/// MySQL's duplicate key error (1062).
+fn is_duplicate_key(message: &str) -> bool {
+    message.starts_with("error returned from database: 1062 ")
 }
 
 /// Applies `changes` to `project` as the web interface does, with a web

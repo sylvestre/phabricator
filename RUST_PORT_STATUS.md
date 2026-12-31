@@ -10236,3 +10236,56 @@ rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, sixth p
   `parity/ajax/search-tail-6-dialogs.json` (11), `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare lists
   `search-tail-6` and `search-tail-6-anonymous`, nginx routes and checks.
 - **Checks**: (release build of 5564cb9d98, with the review fixes): full `parity-all.sh` on fresh fab72 and fab73: writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3150 / 146 / 0 (3296: the tag's 3128 / 145 / 0 and `search-tail-6-alice` 22 / 1 / 0, the one left to PHP its Mercurial commit by rule), verdicts == scenarios; then on fab73 made public `web-writes-public/search-tail-6-anonymous.json` 5 / 0 / 0 and search-tail-6-anonymous 23 / 0 / 0, on fab72 search-tail-6 19 / 0 / 0 as alice and as admin. Page-compare on fresh copies (binary of 1f1092980c): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4 (binary of e7e97a9d83), on a public copy realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Ajax corpora `search-tail-6-dialogs` and `-typeaheads` 36 / 1 / 0 as alice and as admin. Workspace tests with MySQL 2365 passed / 0 failed (the new checks are in existing test functions), nginx routing 572 ok / 0 non-ok, `test_page_compare.py` OK, `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.
+
+## 2026-12-31 (Projects, fifth pass: the creation forms nginx sent to PHP)
+
+Branch `wip/projects-tail-5`, from `fabrique-20261231.1` (2fa3442195).
+rust/FALLBACK_AUDIT.md ("Projects' tail 5") has the tables.
+
+- **The census's blind spot**: `fallback-sweep.py --projects` didn't check nginx's routes, and Rust
+  answered 404 to `/project/edit/` without an ID: the creation, subproject and milestone forms (312
+  users' and 156 visitors' requests of the census) went to PHP while the census showed 0. The
+  census now marks requests nginx doesn't route, and posts the creation form as browsers do.
+- **The creation form** (`GET /project/edit/`, `/project/edit/form/default/`,
+  `project_create_page.rs`, Phabricator style): the edit form's fields with
+  `initializeNewProject()`'s values, the "Initial Members" tokenizer, the application's default
+  policies with the type's custom policy URI; `project.create` checked first.
+- **Subproject and milestone forms** (`?parent=N`, `?milestone=N`, by ID or PHID): the parent's
+  handle field (`Control::LabeledHandles`), crumbs and cancel URI; the parent's policy exceptions
+  as the edit form's; milestones without icon, color, members or policies.
+- **Creating root projects from the form** (`POST`, `web::create()`): `core:create` and the
+  fields' transactions in the form's order, `core.default` on those posting the empty form's value
+  (`editor::apply_with_defaults()`), through the editor of `project.edit`'s new projects; the
+  redirect to `/project/view/<id>/` with the submit cookie.
+- **Census** (fresh copies, before with the tag's binary and nginx configuration, after with the
+  branch's, same copies): `--projects` users 324 of 6,710 → 5 of 6,898 (the four subproject posts,
+  PHP's by design, and one artifact of the second run on a copy), visitors 156 → 0 of 1,846.
+- **What stays PHP's**: subproject and milestone creation posts, forms PHP shows again with
+  errors, members by username, attached files, object and custom policies, other query strings
+  (prefilled fields, templates), parents which don't exist, milestones and subprojects as parents,
+  milestone forms with a previous milestone, configured forms; MFA, passwords, OAuth, tokens and
+  `conduit.connect` by rule.
+- **Shared code**: `phui/form.rs` gains a `LabeledHandles` control (a new variant; the other
+  controls unchanged), `apps/project/src/editor.rs` `apply_with_defaults()` (`apply()` unchanged
+  for its callers); nothing in Harbormaster's code.
+- **Seeds**: none.
+- New: `parity/web-writes/projects-tail-5-alice.json` (12), `parity/web-writes/projects-tail-5.json`
+  (2); page-compare lists `projects-tail-5` and `projects-tail-5-anonymous`; nginx location
+  `^/project/edit/(form/default/)?$` and six routing checks; tests `styles.rs`
+  (`project_creation_forms_render_in_the_phabricator_style`,
+  `project_creation_forms_leave_the_rest_to_php`), `project_edit.rs`
+  (`projects_are_created_from_the_web_form`), the `project_create_page` unit test; each fails
+  without its change.
+- **Security review** (independent, read-only; no high or medium): parents posted in the form
+  (`parent[]`, `milestone[]`), repeated or nested `members[...]` keys and a concurrent creation
+  refused by MySQL's unique keys (a 500 before, now PHP's form with its error on the replay) fall
+  back to PHP with nothing written; tests `creation_posts_php_refuses_write_nothing`
+  (`project_edit.rs`) and `project_creation_forms_of_parents_the_viewer_cant_edit` (`styles.rs`),
+  which also cover the CSRF token, `project.create` and policies which exclude the viewer.
+- **Checks** (fresh copies): page-compare alice 866/0/4, admin 929/5/4, common 65/14/0, realdata
+  518/31/4, realdata-anonymous 786/12/5, anonymous 61/0/0, `projects-tail-5` 11/3/0 (alice and
+  admin), `projects-tail-5-anonymous` 4/0/0 (every DIFFERENT D9115's); nginx routing 577 ok, 0
+  other; `--projects` census on a fresh copy 4 of 6,710 (the subproject posts); parity-all writes
+  1809/60/0 (the tag's), web-writes 3174/154/0 (the tag's 3167/147/0 plus `projects-tail-5-alice`
+  5/7 and `projects-tail-5` 2/0); workspace tests with MySQL 2374 passed, 0 failed; fmt, clippy
+  clean.

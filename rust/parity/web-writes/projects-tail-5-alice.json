@@ -1,0 +1,198 @@
+[
+  {
+    "name": "web: create a project with the defaults (core.default on the policies)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Defaults",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a project with everything (description, icon, color, hashtags, members)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Everything",
+      "std:project:internal:description": "Builds.\r\n\r\nSee D1 and @bob.",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "group",
+      "color": "red",
+      "slugs": "tail5_everything_a, tail5_everything_b",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users",
+      "members[0]": "{@bob}",
+      "members[1]": "{@alice}"
+    }
+  },
+  {
+    "name": "web: create a project from the default form's URI",
+    "path": "/project/edit/form/default/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Form",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a project visible to its members, joinable by admins",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Members Only",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "obj.project.members",
+      "policy.edit": "users",
+      "policy.join": "admin"
+    }
+  },
+  {
+    "name": "web: create a project with the submit button's field",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Button",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users",
+      "__submit__": ""
+    }
+  },
+  {
+    "name": "web: create a project joinable by administrators, of another color",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Joinable",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "violet",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "admin"
+    }
+  },
+  {
+    "name": "web: create a project without a name (the form again)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a project with a taken name (the form again)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Build Reviewers",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a project whose view policy excludes alice (the form again)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Hidden",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "no-one",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a subproject (PHP's)",
+    "path": "/project/edit/?parent=6",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Sub",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  },
+  {
+    "name": "web: create a project with a member by username (PHP resolves it)",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Username",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users",
+      "members[0]": "bob"
+    }
+  },
+  {
+    "name": "web: create a project with an attached file",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 File",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{\"attachedFilePHIDs\":[\"PHID-FILE-x\"]}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users"
+    }
+  }
+]

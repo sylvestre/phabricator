@@ -1940,6 +1940,28 @@ PROJECTS_TAIL_4_PAGES = [
 PROJECTS_TAIL_4_VISITOR_PAGES = [
     "/project/query/advanced/", "/project/query/advanced/?query=all", "/project/picture/6/",
 ]
+# `wip/projects-tail-5`: the creation form of projects (the builtin form
+# by both of its URIs), of subprojects and milestones by ID and PHID
+# (reviewer projects, a BMO group, the group only its members see,
+# projects alice can't see or edit: PHP's policy exception pages), and
+# what stays PHP's (a parent which doesn't exist, prefilled fields, both
+# keys): `--viewer-pages projects-tail-5 <phsid>`, as alice and admin, on
+# any copy.
+PROJECTS_TAIL_5_PAGES = [
+    "/project/edit/", "/project/edit/form/default/", "/project/edit/?parent=1",
+    "/project/edit/?parent=6", "/project/edit/?parent=38", "/project/edit/?milestone=1",
+    "/project/edit/?milestone=7", "/project/edit/form/default/?parent=7",
+    "/project/edit/?parent=PHID-PROJ-cvurjiwfvh756mv2vhvi", "/project/edit/?parent=3",
+    "/project/edit/?milestone=4", "/project/edit/?parent=999", "/project/edit/?name=x",
+    "/project/edit/?parent=1&milestone=2",
+]
+# `wip/projects-tail-5` for a logged-out visitor of a public install
+# (`seed-public-install.sh`): the creation forms' login pages:
+# `--viewer-pages projects-tail-5-anonymous`.
+PROJECTS_TAIL_5_VISITOR_PAGES = [
+    "/project/edit/", "/project/edit/form/default/", "/project/edit/?parent=1",
+    "/project/edit/?milestone=6",
+]
 # `wip/diffusion-tail-3`: directories at a tag (the tag's "Details"),
 # the Saved Queries pages of repositories, commits and identities, the
 # commits' advanced search: `--viewer-pages diffusion-tail-3 <phsid>`, as
@@ -2926,6 +2948,9 @@ VIEWER_PAGES = {
     # admin.
     "projects-tail-2": PROJECTS_TAIL_2_PAGES,
     "projects-tail-4": PROJECTS_TAIL_4_PAGES,
+    # Not a viewer: the creation forms of `wip/projects-tail-5`, as alice
+    # and admin.
+    "projects-tail-5": PROJECTS_TAIL_5_PAGES,
     # Not a viewer: moved and copied files, after
     # `seed-differential-tail-3.py`, as alice and admin.
     "differential-tail-3": DIFFERENTIAL_TAIL_3_PAGES,
@@ -2960,6 +2985,8 @@ VIEWER_PAGES = {
     # The advanced search and picture form of `wip/projects-tail-4` for a
     # logged-out visitor.
     "projects-tail-4-anonymous": PROJECTS_TAIL_4_VISITOR_PAGES,
+    # The creation forms of `wip/projects-tail-5` for a visitor.
+    "projects-tail-5-anonymous": PROJECTS_TAIL_5_VISITOR_PAGES,
     # Not a viewer: the pages of `wip/diffusion-tail-3`, as alice and admin.
     "diffusion-tail-3": DIFFUSION_TAIL_3_PAGES,
     # The Diffusion pages of `wip/diffusion-tail-3` for a logged-out visitor.
@@ -3222,6 +3249,7 @@ def listed_pages(args):
                                                       ["search-tail-6-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["projects-tail-4-anonymous"],
+                                                      ["projects-tail-5-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"],

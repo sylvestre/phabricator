@@ -1,0 +1,36 @@
+[
+  {
+    "name": "web: create a project only administrators see and edit, as admin",
+    "path": "/project/edit/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Admins",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "organization",
+      "color": "blue",
+      "slugs": "",
+      "policy.view": "admin",
+      "policy.edit": "admin",
+      "policy.join": "admin"
+    }
+  },
+  {
+    "name": "web: create a project with admin and alice as members, as admin",
+    "path": "/project/edit/form/default/",
+    "fields": {
+      "editEngine": "true",
+      "name": "Tail5 Admin Members",
+      "std:project:internal:description": "",
+      "std:project:internal:description_metadata": "{}",
+      "icon": "project",
+      "color": "blue",
+      "slugs": "tail5_admins",
+      "policy.view": "users",
+      "policy.edit": "users",
+      "policy.join": "users",
+      "members[0]": "{@admin}",
+      "members[1]": "{@alice}"
+    }
+  }
+]

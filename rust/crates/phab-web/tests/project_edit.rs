@@ -172,7 +172,14 @@ async fn csrf_token(test_db: &TestDatabase) -> String {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
-    let config = config();
+    send_configured(test_db, request, config()).await
+}
+
+async fn send_configured(
+    test_db: &TestDatabase,
+    request: Request<Body>,
+    config: Config,
+) -> Response {
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
@@ -188,6 +195,16 @@ async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
 
 /// Posts a form as Bob, with `__form__` and a valid CSRF token.
 async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Response {
+    post_configured(test_db, path, pairs, config()).await
+}
+
+/// [`post()`] with `config`.
+async fn post_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    pairs: &[(&str, &str)],
+    config: Config,
+) -> Response {
     let token = csrf_token(test_db).await;
     let mut all = vec![("__form__", "1"), ("__csrf__", token.as_str())];
     all.extend_from_slice(pairs);
@@ -200,7 +217,7 @@ async fn post(test_db: &TestDatabase, path: &str, pairs: &[(&str, &str)]) -> Res
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .unwrap();
-    send(test_db, request).await
+    send_configured(test_db, request, config).await
 }
 
 /// Gets a page as Bob: its status and body.
@@ -1426,4 +1443,300 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
         axum::http::HeaderValue::from_static("phab_style=modern"),
     );
     request
+}
+
+/// The fields of the creation form, as a browser posts them, with
+/// `changes` (`wip/projects-tail-5`).
+fn creation_form<'a>(changes: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![
+        ("editEngine", "true"),
+        ("name", "New Team"),
+        ("std:project:internal:description", ""),
+        ("std:project:internal:description_metadata", "{}"),
+        ("icon", "project"),
+        ("color", "blue"),
+        ("slugs", ""),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+        ("policy.join", "users"),
+    ];
+    for &(key, value) in changes {
+        match fields.iter_mut().find(|(known, _)| *known == key) {
+            Some(field) => field.1 = value,
+            None => fields.push((key, value)),
+        }
+    }
+    fields
+}
+
+#[tokio::test]
+async fn projects_are_created_from_the_web_form() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Left to PHP, nothing written: what PHP shows again, subprojects,
+    // members by name, other fields, attached files.
+    for (path, changes, reason) in [
+        (
+            "/project/edit/",
+            vec![("name", "")],
+            "creation forms PHP shows again",
+        ),
+        (
+            "/project/edit/",
+            vec![("name", "Locked Team")],
+            "creation forms PHP shows again",
+        ),
+        (
+            "/project/edit/?parent=1",
+            vec![],
+            "the creation of subprojects and milestones",
+        ),
+        (
+            "/project/edit/",
+            vec![("members[0]", "alice")],
+            "members PHP resolves",
+        ),
+        (
+            "/project/edit/",
+            vec![("template", "1")],
+            "project creation posts with other fields",
+        ),
+        (
+            "/project/edit/",
+            vec![(
+                "std:project:internal:description_metadata",
+                r#"{"attachedFilePHIDs":["PHID-FILE-x"]}"#,
+            )],
+            "descriptions with attached files",
+        ),
+        (
+            "/project/edit/",
+            vec![("icon", "nope")],
+            "icons the form doesn't offer",
+        ),
+        (
+            "/project/edit/form/2/",
+            vec![],
+            "project forms other than the default",
+        ),
+    ] {
+        let response = post(&test_db, path, &creation_form(&changes)).await;
+        assert_eq!(fallback_reason(&response), reason, "{changes:?}");
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_project`.project"
+        )
+        .await,
+        ["3"]
+    );
+
+    // Everything: the fields' transactions after `core:create`, those of
+    // the form's default values marked `core.default` (the policies),
+    // those without effect dropped.
+    let response = post(
+        &test_db,
+        "/project/edit/",
+        &creation_form(&[
+            ("std:project:internal:description", "Hello.\r\nWorld."),
+            ("icon", "group"),
+            ("slugs", "new_crew, crew"),
+            ("members[0]", "PHID-USER-alice"),
+        ]),
+    )
+    .await;
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .starts_with("phfrm=edit-engine%2Fprojects.project;"),
+        "{response:?}"
+    );
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/view/4/"
+    );
+    let phid = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', phid, name, primarySlug, icon, color, viewPolicy) AS line \
+         FROM `{ns}_project`.project WHERE id = 4",
+    )
+    .await;
+    let row: Vec<&str> = phid[0].split(' ').collect();
+    assert_eq!(
+        row[1..],
+        ["New", "Team", "new_team", "group", "blue", "users"]
+    );
+    let created = r#"{"core.create":true,"core.groupID":"G"}"#;
+    let defaulted = r#"{"core.default":true,"core.create":true,"core.groupID":"G"}"#;
+    assert_eq!(
+        transactions(&test_db, row[0]).await,
+        [
+            format!("core:create null null {created} PHID-USER-bob {WEB_SOURCE}"),
+            format!(r#"project:name null "New Team" {created} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(
+                r#"core:customfield null "Hello.\nWorld." {{"customfield:key":"std:project:internal:description","core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(r#"project:icon "project" "group" {created} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"project:slugs [] ["new_crew","crew"] {created} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(
+                r#"core:edge [] ["PHID-USER-alice"] {{"edge:type":13,"core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(r#"core:view-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"core:edit-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"core:join-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+        ]
+    );
+    // The same form by its key's URI, a policy other than the default.
+    let response = post(
+        &test_db,
+        "/project/edit/form/default/",
+        &creation_form(&[("name", "Other Team"), ("policy.join", "admin")]),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/view/5/"
+    );
+    let join = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', t.transactionType, t.metadata) AS line \
+         FROM `{ns}_project`.project_transaction t JOIN `{ns}_project`.project p \
+           ON p.phid = t.objectPHID \
+         WHERE p.id = 5 AND t.transactionType = 'core:join-policy'",
+    )
+    .await;
+    assert!(
+        join[0].starts_with(r#"core:join-policy {"core.create":true,"#),
+        "{join:?}"
+    );
+}
+
+/// The number of projects.
+async fn project_count(test_db: &TestDatabase) -> Vec<String> {
+    lines(
+        test_db,
+        "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_project`.project",
+    )
+    .await
+}
+
+/// Creation posts Rust refuses or leaves to PHP write nothing
+/// (`wip/projects-tail-5`'s security review).
+#[tokio::test]
+async fn creation_posts_php_refuses_write_nothing() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // An invalid CSRF token: the last `__csrf__` wins.
+    let response = post(
+        &test_db,
+        "/project/edit/",
+        &creation_form(&[("__csrf__", "B@bad")]),
+    )
+    .await;
+    assert!(
+        !matches!(response.status(), StatusCode::FOUND | StatusCode::OK),
+        "{response:?}"
+    );
+    // A viewer without `project.create`.
+    let mut config = config();
+    let mut values = Map::new();
+    values.insert(
+        "phabricator.application-settings".to_owned(),
+        json!({
+            "PHID-APPS-PhabricatorProjectApplication": {"policy": {"project.create": "admin"}}
+        }),
+    );
+    config.push_layer("create", values);
+    let response = post_configured(&test_db, "/project/edit/", &creation_form(&[]), config).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "viewers who can't create projects"
+    );
+    for (changes, reason) in [
+        // A parent in the form's fields: a subproject or a milestone.
+        (
+            vec![("parent[]", "PHID-PROJ-build")],
+            "the creation of subprojects and milestones",
+        ),
+        (
+            vec![("milestone[]", "PHID-PROJ-build")],
+            "the creation of subprojects and milestones",
+        ),
+        (
+            vec![("parent", "1")],
+            "the creation of subprojects and milestones",
+        ),
+        // Policies which exclude Bob, or which Rust doesn't check.
+        (
+            vec![("policy.view", "no-one")],
+            "creation forms PHP shows again",
+        ),
+        (
+            vec![("policy.edit", "PHID-USER-alice")],
+            "creation forms PHP shows again",
+        ),
+        (
+            vec![("policy.view", "obj.project.members")],
+            "policies not ported",
+        ),
+        // Members `getArr()` reads otherwise: a key twice, nested keys.
+        (
+            vec![
+                ("members[0]", "PHID-USER-alice"),
+                ("members[0]", "PHID-USER-bob"),
+            ],
+            "members PHP resolves",
+        ),
+        (
+            vec![("members[0][x]", "PHID-USER-alice")],
+            "members PHP resolves",
+        ),
+    ] {
+        // Appended, so that a key may come twice.
+        let mut fields = creation_form(&[]);
+        fields.extend_from_slice(&changes);
+        let response = post(&test_db, "/project/edit/", &fields).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{changes:?}: {response:?}"
+        );
+        assert_eq!(fallback_reason(&response), reason, "{changes:?}");
+    }
+    assert_eq!(project_count(&test_db).await, ["3"]);
+
+    // A concurrent creation which takes a hashtag between the validation
+    // and the writes (here a trigger): the unique key refuses it, the
+    // transaction rolls back, and PHP shows the form again on the replay.
+    test_db
+        .execute(
+            "CREATE TRIGGER `{ns}_project`.race BEFORE INSERT ON `{ns}_project`.project \
+             FOR EACH ROW INSERT INTO `{ns}_project`.project_slug \
+               (projectPHID, slug, dateCreated, dateModified) \
+             VALUES ('PHID-PROJ-other', 'race_crew', 1, 1)",
+        )
+        .await;
+    let response = post(
+        &test_db,
+        "/project/edit/",
+        &creation_form(&[("name", "Race Team"), ("slugs", "race_crew")]),
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "creations a concurrent edit took the name of"
+    );
+    assert_eq!(project_count(&test_db).await, ["3"]);
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT slug AS line FROM `{ns}_project`.project_slug WHERE slug LIKE 'race%'"
+        )
+        .await,
+        Vec::<String>::new()
+    );
 }

@@ -69,6 +69,7 @@ mod policy_edit;
 mod preview;
 mod profile_images;
 mod profile_menu;
+mod project_create_page;
 mod project_edit;
 mod project_edit_page;
 mod project_manage;

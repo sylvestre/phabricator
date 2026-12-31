@@ -287,6 +287,15 @@ pub(crate) enum Control {
         name: String,
         values: Vec<String>,
     },
+    /// `AphrontFormHandlesControl` with a label: the handle list
+    /// (`renderHandleList()`, HTML drawn by the caller) in a box with a
+    /// small top padding, then the values as hidden inputs (`<name>[]`).
+    LabeledHandles {
+        label: String,
+        name: String,
+        values: Vec<String>,
+        list: String,
+    },
     /// `AphrontFormDividerControl`: a rule.
     Divider,
     /// HTML appended to the form as it is (`appendChild()`), which takes
@@ -393,6 +402,7 @@ impl Control {
             | Self::Radio { label, .. }
             | Self::File { label, .. }
             | Self::FileUpload { label, .. }
+            | Self::LabeledHandles { label, .. }
             | Self::TextArea { label, .. } => Some(label),
             Self::Submit { .. }
             | Self::SubmitButton { .. }
@@ -429,7 +439,7 @@ impl Control {
             Self::Radio { .. } => "aphront-form-control-radio",
             Self::File { .. } => "aphront-form-file-text",
             Self::FileUpload { .. } => "phui-form-file-upload",
-            Self::Handles { .. } => "aphront-form-control-handles",
+            Self::Handles { .. } | Self::LabeledHandles { .. } => "aphront-form-control-handles",
             Self::Divider => "aphront-form-control-divider",
             Self::Checkboxes { .. } | Self::NamedCheckboxes { .. } => {
                 "aphront-form-control-checkbox"
@@ -537,6 +547,24 @@ impl Control {
                         .with("disabled", A::Null),
                     None,
                 )
+            }
+            Self::LabeledHandles {
+                name, values, list, ..
+            } => {
+                let hidden: String = values
+                    .iter()
+                    .map(|value| {
+                        phutil_tag(
+                            "input",
+                            &Attrs::new()
+                                .with("type", "hidden")
+                                .with("name", format!("{name}[]"))
+                                .with("value", value),
+                            None,
+                        )
+                    })
+                    .collect();
+                format!("{}{hidden}", div("phui-box pst ", list))
             }
             Self::Handles { name, values } => values
                 .iter()
