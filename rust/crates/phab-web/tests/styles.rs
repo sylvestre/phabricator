@@ -18575,6 +18575,11 @@ async fn harbormaster_workflows_and_step_settings_render_in_the_phabricator_styl
     .await;
     assert!(dialog.contains("Run Build Plan Manually"), "{dialog}");
     assert!(dialog.contains(r#"name="buildablePHID""#), "{dialog}");
+    // Not a form post: the field is "Required", as on a get.
+    assert!(
+        dialog.contains(r#"<span class="aphront-form-error aphront-form-required">Required"#),
+        "{dialog}"
+    );
     let submit = [
         ("__wflow__", "true"),
         ("__ajax__", "true"),

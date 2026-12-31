@@ -1632,7 +1632,8 @@ pub(crate) async fn plan_run<S: WebState>(
     let mut label = "Required";
     // `isFormPost()`: a workflow request opening the dialog, or any other
     // post without `__form__`, shows it as a get does.
-    if dialogs::is_form_post(state, &viewer, &form).await? {
+    let submitted = dialogs::is_form_post(state, &viewer, &form).await?;
+    if submitted {
         form.str("buildablePHID")
             .unwrap_or_default()
             .clone_into(&mut value);
@@ -1681,7 +1682,14 @@ pub(crate) async fn plan_run<S: WebState>(
             .into_response(),
         ));
     }
-    let response = run_dialog(state, &viewer, &form, (id, cancel), (posted, label)).await?;
+    let response = run_dialog(
+        state,
+        &viewer,
+        &form,
+        (id, cancel),
+        (submitted.then_some(posted), label),
+    )
+    .await?;
     // Nothing is written.
     Ok(crate::style::unwritten(response))
 }
@@ -1811,18 +1819,21 @@ async fn named_buildable<S: WebState>(
 }
 
 /// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
-/// answer or a page in the Phabricator style: `posted` is the post's
-/// buildable (which PHP refused), `None` for a get. Its errors aren't
-/// shown, only the field's.
+/// answer or a page in the Phabricator style: `posted` is the form post's
+/// buildable (which PHP refused, `Some(None)` when it posted none), `None`
+/// for a get or a post which isn't a form post (`isFormPost()`, like the
+/// workflow request opening the dialog). Its errors aren't shown, only
+/// the field's.
 async fn run_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     form: &LoginRequest,
     (id, cancel): (i64, String),
-    (posted, label): (Option<String>, &str),
+    (posted, label): (Option<Option<String>>, &str),
 ) -> Result<Response, PageError> {
     let title = "Run Build Plan Manually";
-    let is_post = form.is_post();
+    let is_post = posted.is_some();
+    let posted = posted.flatten();
     let mut resources = dialogs::resources(state, viewer, form).await?;
     let text = format!(
         "Enter the name of a commit or revision to run this plan on (for example, `rX123456` \
