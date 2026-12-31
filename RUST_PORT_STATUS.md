@@ -10363,7 +10363,7 @@ The tables are in rust/FALLBACK_AUDIT.md ("Herald's tail 5").
   - The regenerated `catalog/herald.json`, which now has the commit object rule type.
   - No new nginx route.
 - **Checks**:
-  - nginx routing: 577 ok, 0 non-ok. `test_page_compare.py`: OK. `cargo +nightly fmt --check` passes.
+  - Workspace tests: 2384 passed, 0 failed (MySQL, one full run). `cargo +nightly fmt --check` and clippy `-D warnings` clean. nginx routing: 577 ok, 0 non-ok. `test_page_compare.py`: OK.
   - page-compare on fresh fab67 (private) and fab68 (public), as same / PHP's / DIFFERENT. Every DIFFERENT is D9115's.
 
     | List | Result |
