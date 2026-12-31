@@ -216,8 +216,7 @@ async fn phid_without_object<S: WebState>(state: &S, query: &str) -> Result<bool
     else {
         return Ok(false);
     };
-    let Some((_, database, table)) = PHID_TABLES.iter().find(|(known, _, _)| *known == kind)
-    else {
+    let Some((_, database, table)) = PHID_TABLES.iter().find(|(known, _, _)| *known == kind) else {
         return Ok(false);
     };
     let database_handle = state.database();

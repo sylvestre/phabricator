@@ -259,7 +259,12 @@ async fn phabricator_log_list<S: WebState>(
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
-    Ok(page::html_response(state.config(), headers, state.now(), html))
+    Ok(page::html_response(
+        state.config(),
+        headers,
+        state.now(),
+        html,
+    ))
 }
 
 /// The status tag and its details on a daemon's page.

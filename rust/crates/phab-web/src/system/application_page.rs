@@ -302,7 +302,9 @@ const SEARCH_PANEL_INSTRUCTIONS: &str = "To configure the search engines, edit [
 /// The services of `cluster.search` `PhabricatorSearchApplicationStorageEnginePanel`
 /// lists (name, readable, writable): only the default's MySQL service,
 /// readable and writable; others (Elasticsearch hosts, roles) go to PHP.
-fn search_services(config: &phab_core::Config) -> Result<Vec<(&'static str, bool, bool)>, PageError> {
+fn search_services(
+    config: &phab_core::Config,
+) -> Result<Vec<(&'static str, bool, bool)>, PageError> {
     let default = serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": true}}]);
     match config.value("cluster.search") {
         None => Ok(vec![("MySQL", true, true)]),
@@ -616,7 +618,8 @@ mod tests {
             search_services(&configured(None)).unwrap(),
             [("MySQL", true, true)]
         );
-        let default = serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": true}}]);
+        let default =
+            serde_json::json!([{"type": "mysql", "roles": {"read": true, "write": true}}]);
         assert_eq!(
             search_services(&configured(Some(default))).unwrap(),
             [("MySQL", true, true)]

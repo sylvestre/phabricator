@@ -466,8 +466,14 @@ async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
         ("/search/?query=tab&types=DREV", "a search with options"),
         ("/search/?query=tab&query=pad", "a search with options"),
         // PHIDs of objects which exist, and of types Rust doesn't look up.
-        ("/search/?query=PHID-USER-bob", "searches which might be jumps"),
-        ("/search/?query=PHID-TASK-nobody", "searches which might be jumps"),
+        (
+            "/search/?query=PHID-USER-bob",
+            "searches which might be jumps",
+        ),
+        (
+            "/search/?query=PHID-TASK-nobody",
+            "searches which might be jumps",
+        ),
         ("/search/?query=a%0Db&jump=no", "unusual search parameters"),
         ("/search/?offset=100", "the search page"),
     ] {
