@@ -5063,7 +5063,10 @@ async fn herald_rules_render_in_both_styles() {
     for (path, reason) in [
         // "updated subscribers...", which only previews show.
         ("/H3", "an unusual subscribers transaction"),
-        ("/H4", "object Herald rules of objects other than repositories"),
+        (
+            "/H4",
+            "object Herald rules of objects other than repositories",
+        ),
         ("/H5", "flagged objects"),
         ("/H1?__x=1", "query parameters"),
     ] {
@@ -19264,7 +19267,8 @@ async fn the_herald_test_console_offers_the_commit_event() {
         ))
         .await;
     let name = format!("R2:{hash}");
-    let page = text(post_as_alice(&test_db, "/herald/test/", &[("object_name", &name)]).await).await;
+    let page =
+        text(post_as_alice(&test_db, "/herald/test/", &[("object_name", &name)]).await).await;
     for expected in [
         "name=\"adapter\" value=\"commit\"",
         "Test rules which run after a commit is discovered and imported.",
@@ -19426,7 +19430,10 @@ async fn visitors_see_public_webhooks() {
     }
     // Herald's menu without the viewer's queries.
     assert!(page.contains("Advanced Search"), "{page}");
-    assert!(!page.contains("Authored") && !page.contains("Edit Queries..."), "{page}");
+    assert!(
+        !page.contains("Authored") && !page.contains("Edit Queries..."),
+        "{page}"
+    );
     for path in [
         "/herald/webhook/test/1/",
         "/herald/webhook/key/view/1/",

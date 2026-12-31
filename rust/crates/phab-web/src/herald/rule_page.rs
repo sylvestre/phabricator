@@ -1290,7 +1290,10 @@ pub(crate) async fn render<S: WebState>(
         escape(adapter_name(&rule.content_type).unwrap_or_default()),
     ));
     if let Some(trigger) = &trigger {
-        details.push(("Trigger Object", handles.link(&mut resources, trigger, false)?));
+        details.push((
+            "Trigger Object",
+            handles.link(&mut resources, trigger, false)?,
+        ));
     }
     let mut details_box = ObjectBox::new();
     details_box.header = Some(Header::new("Details"));

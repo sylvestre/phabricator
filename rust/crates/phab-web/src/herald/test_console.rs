@@ -168,9 +168,7 @@ const COMMIT_ADAPTER: &str = "commit";
 /// `PhabricatorRepositoryCommitPHIDType` reads and which names at most one
 /// commit; the other spellings of commits are left to PHP.
 fn is_full_commit_name(name: &str) -> bool {
-    let Some((repository, hash)) = name
-        .strip_prefix('R')
-        .and_then(|rest| rest.split_once(':'))
+    let Some((repository, hash)) = name.strip_prefix('R').and_then(|rest| rest.split_once(':'))
     else {
         return false;
     };
