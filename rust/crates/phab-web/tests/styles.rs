@@ -1672,6 +1672,48 @@ async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
             assert_eq!(bob < alice, selected != Some("oldest"), "{path}");
         }
     }
+    // A field given as an array: PHP's exception, before anything is
+    // saved; with the plain form given last (a string to PHP), arrays of
+    // other keys, and `mfa` which is no field of alice's: PHP's.
+    let count = "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery";
+    let before = rows(test_db, count).await;
+    for path in [
+        "/people/?usernames[]=alice",
+        "/people/?nameLike=a&order[]=oldest",
+        "/people/?username=x&username[]=alice",
+        "/people/?isSystemAgent[]=1",
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "Value passed to &quot;phutil_string_cast()&quot; is an array; arrays can not \
+                 be sensibly cast to strings."
+            ),
+            "{path}: {page}"
+        );
+    }
+    assert_eq!(before, rows(test_db, count).await);
+    for path in [
+        "/people/?usernames[]=alice&usernames=bob",
+        "/people/?mfa[]=1",
+        "/people/?bogus[]=1",
+        "/people/?usernames[0]=alice",
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "search parameters Rust doesn't read",
+            "{path}"
+        );
+    }
     // Alice isn't an administrator: `mfa` is no field of hers.
     test_db
         .execute(&format!(
@@ -1702,6 +1744,8 @@ async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
         );
         assert!(page.contains("Has MFA"), "{path}: {page}");
     }
+    let response = get(test_db, "/people/?mfa[]=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     test_db
         .execute(&format!(
             "UPDATE `{{ns}}_user`.user SET isAdmin = 0 WHERE userName = 'alice'; \

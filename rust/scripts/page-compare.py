@@ -2151,7 +2151,7 @@ PEOPLE_TAIL_5_VISITOR_PAGES = PEOPLE_TAIL_5_PAGES
 # `wip/people-tail-6`: people searches built from the request with orders
 # the query doesn't have (its first builtin order), an alias, `relevance`
 # with and without a fulltext query, "Has MFA" (administrators'; no field
-# of other users), the invite form (users' 403; administrators' form is
+# of other users), fields given as arrays (PHP's exception), the invite form (users' 403; administrators' form is
 # PHP's) and the creation forms: `--viewer-pages people-tail-6 <phsid>`,
 # as alice and admin. Visitors get the login page of each:
 # `people-tail-6-anonymous`.
@@ -2163,6 +2163,8 @@ PEOPLE_TAIL_6_PAGES = [
     "/people/?order=bogus&isBot=false", "/people/?mfa=1", "/people/?mfa=0",
     "/people/?mfa=true&order=oldest", "/people/invite/send/", "/people/create/",
     "/people/new/standard/", "/people/new/bot/", "/people/new/bogus/",
+    "/people/?usernames[]=alice", "/people/?nameLike=a&order[]=oldest",
+    "/people/?isSystemAgent[]=1", "/people/?mfa[]=1",
 ]
 PEOPLE_TAIL_6_VISITOR_PAGES = PEOPLE_TAIL_6_PAGES
 # `wip/transactions-tail-2`: the form lists of every edit engine and their

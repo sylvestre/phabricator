@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use phab_conduit::Method;
 use phab_core::Phid;
 use phab_db::{DbError, rows};
@@ -480,7 +480,17 @@ pub(crate) async fn render<S: WebState>(
         // it; what Rust leaves to PHP is checked before writing.
         engine.check_saved(state, viewer, None).await?;
         search_page::request_cursor(path, query)?;
-        let saved = save_from_get(state, viewer, query).await?;
+        let saved = match save_from_get(state, viewer, query).await {
+            // A `GET`: PHP checks no token before the exception.
+            Err(error @ PageError::Unhandled(_)) => {
+                let mut response = error.into_response();
+                response
+                    .extensions_mut()
+                    .insert(crate::error_pages::RaisedOnPage);
+                return Ok(response);
+            }
+            other => other?,
+        };
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
     if key == Some("advanced") {
@@ -545,8 +555,88 @@ async fn save_from_get<S: WebState>(
     viewer: &WebUser,
     query: Option<&str>,
 ) -> Result<String, PageError> {
+    raise_on_arrays(query, viewer.user.is_admin)?;
     let request = crate::search_form::RequestQuery::parse(query)?;
     save_from_request(state, viewer, &request).await
+}
+
+/// The keys of the engine's fields and their aliases, in the order
+/// `buildSavedQueryFromRequest()` reads them, each field's keys together
+/// (`readValueFromRequest()` reads the first the request has); "Has MFA"
+/// is administrators' only. Each reads a string (`getStr()`,
+/// `getStrList()`, `getBool()`).
+fn request_fields(is_admin: bool) -> Vec<&'static [&'static str]> {
+    let mut fields: Vec<&'static [&'static str]> = vec![
+        &["usernames", "username"],
+        &["nameLike"],
+        &["isAdmin"],
+        &["isDisabled"],
+        &["isBot", "isSystemAgent"],
+        &["isMailingList"],
+        &["needsApproval"],
+    ];
+    if is_admin {
+        fields.push(&["mfa"]);
+    }
+    fields.extend([
+        &["createdStart"][..],
+        &["createdEnd"],
+        &["query"],
+        &["ids"],
+        &["phids"],
+        &["order"],
+    ]);
+    fields
+}
+
+/// PHP's exception for a field given as an array (`usernames[]=alice`):
+/// `$_GET` makes the field's key an array, which `getStr()` casts with
+/// `phutil_string_cast()`, raising before anything is saved. Keys are read
+/// as PHP's `parse_str()` does for the plain (`name`, the last value) and
+/// list (`name[]`) forms; other bracketed keys, and arrays of keys which
+/// aren't fields, are left to [`RequestQuery::parse()`] (PHP's).
+///
+/// [`RequestQuery::parse()`]: crate::search_form::RequestQuery::parse
+fn raise_on_arrays(query: Option<&str>, is_admin: bool) -> Result<(), PageError> {
+    let mut arrays: Vec<(String, bool)> = Vec::new();
+    for (key, _) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let (name, is_array) = match key.strip_suffix("[]") {
+            Some(name) => (name, true),
+            None => (key.as_ref(), false),
+        };
+        if name.is_empty() || name.contains(['[', ']', '.', ' ', '\u{fffd}']) {
+            return Ok(());
+        }
+        match arrays.iter_mut().find(|(known, _)| known == name) {
+            // `a[]=1&a=2` is "2", `a=2&a[]=1` a list.
+            Some((_, array)) => *array = is_array,
+            None => arrays.push((name.to_owned(), is_array)),
+        }
+    }
+    let raises = request_fields(is_admin).into_iter().any(|keys| {
+        keys.iter()
+            .find_map(|key| arrays.iter().find(|(name, _)| name == key))
+            .is_some_and(|(_, array)| *array)
+    });
+    if raises {
+        return Err(crate::error_pages::Unhandled::raised(
+            "Exception",
+            "Value passed to \"phutil_string_cast()\" is an array; arrays can not be sensibly \
+             cast to strings.",
+            people_controller(is_admin),
+        ));
+    }
+    Ok(())
+}
+
+/// The controller of the people list's error pages, with its crumb's
+/// action for administrators.
+fn people_controller(is_admin: bool) -> crate::error_pages::Controller {
+    let controller = crate::error_pages::Controller::new(&PEOPLE_DIALOG, "/people/");
+    match crumb_actions(is_admin).into_iter().next() {
+        Some(action) => controller.with_action(action),
+        None => controller,
+    }
 }
 
 /// `buildSavedQueryFromRequest()` then `saveQuery()` of the fields
@@ -975,13 +1065,7 @@ pub(crate) async fn post<S: WebState>(
         return render_advanced(state, viewer, request.headers(), (None, Some(&posted))).await;
     }
     let is_admin = viewer.user.is_admin;
-    crate::web_edit::check_form_post_in(state, viewer, &request, || {
-        let controller = crate::error_pages::Controller::new(&PEOPLE_DIALOG, "/people/");
-        match crumb_actions(is_admin).into_iter().next() {
-            Some(action) => controller.with_action(action),
-            None => controller,
-        }
-    })?;
+    crate::web_edit::check_form_post_in(state, viewer, &request, || people_controller(is_admin))?;
     let form = posted_fields(body)?;
     let key = save_from_request(state, viewer, &form).await?;
     Ok(request.redirect(state.config(), &format!("/people/query/{key}/#R")))
