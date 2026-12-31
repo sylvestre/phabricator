@@ -164,7 +164,7 @@ pub(crate) async fn log_list<S: WebState>(
 }
 
 /// `PhabricatorDaemonLogListController` in the Phabricator style: the
-/// navigation (holding the crumbs), the box of `PhabricatorDaemonLogListView`'s
+/// navigation (with its crumbs), the box of `PhabricatorDaemonLogListView`'s
 /// table and the cursor pager, empty on a single page.
 async fn phabricator_log_list<S: WebState>(
     state: &S,
@@ -178,72 +178,86 @@ async fn phabricator_log_list<S: WebState>(
 
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
-    // The crumbs are the navigation's first child, rendered before the rest.
-    let mut body = crate::phui::views::crumbs(
-        &mut resources,
-        &[],
-        &crumbs("All Daemons".to_owned()),
-        false,
-    );
-    let mut rows = Vec::with_capacity(logs.len());
-    for log in logs {
-        let (icon, label, tip) = super::daemons::daemon_status_tip(&log.status);
-        let icon = Icon::new(icon).render(&mut resources);
-        rows.push(vec![
-            Some(log.id.to_string()),
-            Some(escape(&log.host)),
-            Some(log.pid.to_string()),
-            Some(format!(
-                "<a href=\"/daemon/log/{}/\">{}</a>",
-                log.id,
-                escape(&log.class)
-            )),
-            // `phutil_tag()` with Javelin's attribute names, as PHP writes them.
-            Some(format!(
-                "<span sigil=\"has-tooltip\" meta=\"{}\">{icon} {label}</span>",
-                escape(tip)
-            )),
-            Some(escape(&chrome.datetime(log.date_created))),
-        ]);
-    }
-    let table = PhuiTable {
-        headers: ["ID", "Host", "PPID", "Daemon", "Status", "Launched"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        column_classes: vec!["", "", "", "pri", "wide", "right date"],
-        rows,
-        zebra: true,
-        ..PhuiTable::default()
-    };
-    let mut object_box = ObjectBox::new();
-    object_box.header = Some(Header::new("All Daemons"));
-    object_box.collapsed = true;
-    object_box.children = Box::new(move |resources: &mut Resources| table.render(resources));
-    body.push_str(&object_box.render(&mut resources));
-    // `AphrontCursorPagerView` without a next or previous page.
-    body.push_str("<div class=\"phui-pager-view\"></div>");
+    let rows: Vec<_> = logs
+        .iter()
+        .map(|log| {
+            let (icon, label, tip) = super::daemons::daemon_status_tip(&log.status);
+            (log, icon, label, tip, chrome.datetime(log.date_created))
+        })
+        .collect();
     let mut items = application_menu();
     items[2]
         .view
         .classes
         .push("phui-list-item-selected".to_owned());
-    let mut page = page::Page {
+    let nav = SideNav {
+        items: items.clone(),
+        profile_menu: false,
+    };
+    // `setCrumbs()` and `appendChild()`: the navigation renders its menu
+    // and crumbs, then the box and the pager, whose icons are numbered
+    // after the crumbs'.
+    let body = crate::phui::page::nav_view(
+        &mut resources,
+        &nav,
+        &[],
+        &crumbs("All Daemons".to_owned()),
+        false,
+        move |resources: &mut Resources| {
+            let rows = rows
+                .into_iter()
+                .map(|(log, icon, label, tip, launched)| {
+                    let icon = Icon::new(icon).render(resources);
+                    vec![
+                        Some(log.id.to_string()),
+                        Some(escape(&log.host)),
+                        Some(log.pid.to_string()),
+                        Some(format!(
+                            "<a href=\"/daemon/log/{}/\">{}</a>",
+                            log.id,
+                            escape(&log.class)
+                        )),
+                        // `phutil_tag()` with Javelin's attribute names, as
+                        // PHP writes them.
+                        Some(format!(
+                            "<span sigil=\"has-tooltip\" meta=\"{}\">{icon} {label}</span>",
+                            escape(tip)
+                        )),
+                        Some(escape(&launched)),
+                    ]
+                })
+                .collect();
+            let table = PhuiTable {
+                headers: ["ID", "Host", "PPID", "Daemon", "Status", "Launched"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                column_classes: vec!["", "", "", "pri", "wide", "right date"],
+                rows,
+                zebra: true,
+                ..PhuiTable::default()
+            };
+            let mut object_box = ObjectBox::new();
+            object_box.header = Some(Header::new("All Daemons"));
+            object_box.collapsed = true;
+            object_box.children =
+                Box::new(move |resources: &mut Resources| table.render(resources));
+            let mut body = object_box.render(resources);
+            // `AphrontCursorPagerView` without a next or previous page.
+            body.push_str("<div class=\"phui-pager-view\"></div>");
+            body
+        },
+    );
+    let page = page::Page {
         title: "All Daemons".to_owned(),
         application: &DAEMONS,
         crumb_actions: Vec::new(),
         crumbs: Vec::new(),
         crumbs_border: false,
-        nav: Some(SideNav {
-            items: items.clone(),
-            profile_menu: false,
-        }),
+        nav: None,
         application_menu: items,
         classes: Vec::new(),
     };
-    // The navigation is the page's content, which holds the crumbs.
-    let body = Chrome::side_nav(&mut resources, &page, &body);
-    page.nav = None;
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
     Ok(page::html_response(state.config(), headers, state.now(), html))
 }

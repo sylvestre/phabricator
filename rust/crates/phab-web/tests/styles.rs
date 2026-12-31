@@ -19844,6 +19844,8 @@ async fn the_daemon_list_renders_in_the_phabricator_style() {
         "/daemon/log/",
         &[
             "<title>\u{262f} All Daemons</title>",
+            // `setCrumbs()`: the navigation draws the crumbs.
+            r#"<div class="phabricator-nav has-local-nav has-crumbs" id="UQ0_"#,
             r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-selected"><a href="/daemon/log/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">All Daemons</span></a></li>"#,
             r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> All Daemons</span> </span></div><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">All Daemons</span>"#,
             r#"<tr><th>ID</th><th>Host</th><th>PPID</th><th class="pri">Daemon</th><th class="wide">Status</th><th class="right date">Launched</th></tr><tr><td>2</td><td>web1</td><td>43</td><td class="pri"><a href="/daemon/log/2/">PhabricatorTriggerDaemon</a></td><td class="wide"><span sigil="has-tooltip" meta="This daemon exited cleanly."><span class="visual-only phui-icon-view phui-font-fa fa-check grey" data-meta="0_"#,
