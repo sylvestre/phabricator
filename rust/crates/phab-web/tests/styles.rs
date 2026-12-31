@@ -5718,6 +5718,24 @@ async fn diffusion_tail_7_pages_render_in_the_phabricator_style() {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(fallback_reason(&response), reason, "{path}");
     }
+    // Mercurial's stay PHP's.
+    test_db
+        .execute(
+            "UPDATE `{ns}_repository`.repository SET versionControlSystem = 'hg', \
+               details = '{}' WHERE id = 1",
+        )
+        .await;
+    for path in [
+        "/diffusion/edit/1/page/policies/",
+        "/diffusion/edit/1/page/symbols/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "Mercurial repositories",
+            "{path}"
+        );
+    }
     // The identity form's builtin form: the creation form, posting to its
     // own path.
     let page = text(

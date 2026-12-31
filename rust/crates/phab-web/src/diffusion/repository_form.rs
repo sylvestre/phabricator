@@ -302,8 +302,12 @@ pub(crate) async fn edit_page<S: WebState>(
             && uri.query().is_none()
             && style == Style::Phabricator
             && matches!(page.as_str(), "policies" | "symbols")
-            && repository.vcs == "git"
         {
+            match repository.vcs.as_str() {
+                "git" => {}
+                "hg" => return Err(PageError::Fallback("Mercurial repositories")),
+                _ => return Err(PageError::Fallback("repositories other than Git")),
+            }
             return read_only_page(
                 state.as_ref(),
                 &viewer,
