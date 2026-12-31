@@ -646,13 +646,27 @@ pub(crate) async fn create<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    handle(
+    let is_get = method == Method::GET && body.is_empty();
+    let result = handle(
         state.as_ref(),
         viewer,
         (None, style),
         (method, uri, headers, body),
     )
-    .await
+    .await;
+    // The exception of an object rule without an object: PHP raises it
+    // before any token check (`isFormPost()`), so its page is drawn
+    // whatever the token.
+    match result {
+        Err(error @ PageError::Unhandled(_)) if is_get => {
+            let mut response = error.into_response();
+            response
+                .extensions_mut()
+                .insert(crate::error_pages::RaisedOnPage);
+            Ok(response)
+        }
+        other => other,
+    }
 }
 
 /// `GET|POST /herald/edit/{id}/`.

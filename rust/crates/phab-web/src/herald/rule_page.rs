@@ -1081,6 +1081,17 @@ async fn visible_rule<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
+    // Object rules of repositories only, as the page.
+    if rule.is_object_rule()
+        && rule
+            .trigger_object_phid
+            .as_ref()
+            .is_none_or(|phid| phid.phid_type() != PhidType::REPOSITORY)
+    {
+        return Err(PageError::Fallback(
+            "object Herald rules of objects other than repositories",
+        ));
+    }
     let scope = Scope::new(state, viewer);
     let rule = visible_rules(state, &scope, vec![rule])
         .await?

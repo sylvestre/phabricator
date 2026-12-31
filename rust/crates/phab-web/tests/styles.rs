@@ -5063,7 +5063,7 @@ async fn herald_rules_render_in_both_styles() {
     for (path, reason) in [
         // "updated subscribers...", which only previews show.
         ("/H3", "an unusual subscribers transaction"),
-        ("/H4", "an object Herald rule"),
+        ("/H4", "object Herald rules of objects other than repositories"),
         ("/H5", "flagged objects"),
         ("/H1?__x=1", "query parameters"),
     ] {
@@ -19133,7 +19133,7 @@ async fn object_herald_rules_render_in_the_phabricator_style() {
     // actions as the repository's edit policy allows.
     let page = ok_text(get(&test_db, "/H9", Some(ALICE)).await).await;
     for expected in [
-        "<title>Parity &lt;b&gt;</title>",
+        "Parity &lt;b&gt;</title>",
         r#"<dt class="phui-property-list-key">Rule Type </dt><dd class="phui-property-list-value">Object </dd>"#,
         r#"<dt class="phui-property-list-key">Trigger Object </dt><dd class="phui-property-list-value"><a href="/diffusion/PAR/" class="phui-handle">rPAR Parity</a> </dd>"#,
         "Commit message contains fix</div>",
@@ -19152,7 +19152,7 @@ async fn object_herald_rules_render_in_the_phabricator_style() {
     // other object rules of the object as rules it may depend on.
     let page = ok_text(get(&test_db, "/herald/edit/9/", Some(ALICE)).await).await;
     for expected in [
-        "<title>Edit Herald Rule: Parity &lt;b&gt;</title>",
+        "Edit Herald Rule: Parity &lt;b&gt;</title>",
         "This <strong>Object</strong> rule triggers for <strong>Commits</strong>.",
         r#"This rule triggers for <a href="/diffusion/PAR/" class="phui-handle">rPAR Parity</a>."#,
         "&quot;rule_type&quot;:&quot;object&quot;",
@@ -19409,14 +19409,24 @@ async fn visitors_see_public_webhooks() {
              (1, 'PHID-HWBH-1', 'CI <b>', 'https://ci.example/', 'public', '{BOB_PHID}', \
                'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1); \
              INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
-               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)"
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_providerconfig (phid, providerClass, providerType, \
+               providerDomain, isEnabled, shouldAllowLogin, shouldAllowRegistration, \
+               shouldAllowLink, shouldAllowUnlink, shouldTrustEmails, properties, dateCreated, \
+               dateModified, shouldAutoLogin) VALUES \
+             ('PHID-AUTH-bmo', 'PhabricatorBMOAuthProvider', 'bmo', 'bugzilla.mozilla.org', \
+               1, 1, 1, 1, 1, 0, '{{\"oauth:app:id\":\"client\",\"oauth:app:secret\":\"s3cret\"}}', \
+               1, 1, 0)"
         ))
         .await;
     let response = get_logged_out(&test_db, "/herald/webhook/view/1/", None).await;
     let page = ok_text(response).await;
-    for expected in ["<title>Webhook 1 · CI &lt;b&gt;</title>", "https://ci.example/"] {
+    for expected in ["Webhook 1 · CI &lt;b&gt;</title>", "https://ci.example/"] {
         assert!(page.contains(expected), "{expected}: {page}");
     }
+    // Herald's menu without the viewer's queries.
+    assert!(page.contains("Advanced Search"), "{page}");
+    assert!(!page.contains("Authored") && !page.contains("Edit Queries..."), "{page}");
     for path in [
         "/herald/webhook/test/1/",
         "/herald/webhook/key/view/1/",

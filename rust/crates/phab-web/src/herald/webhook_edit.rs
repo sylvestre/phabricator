@@ -348,7 +348,8 @@ pub(crate) async fn create<S: WebState>(
             &viewer,
             ("Unknown Object (????)", &policy),
             &[],
-            crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+            crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/")
+                .with_crumb("Webhooks", Some("/herald/webhook/")),
         )
         .await);
     }

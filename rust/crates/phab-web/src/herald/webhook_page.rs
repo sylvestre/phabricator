@@ -578,7 +578,7 @@ pub(super) async fn render<S: WebState>(
         ],
         crumbs_border: true,
         nav: None,
-        application_menu: ENGINE.navigation(None),
+        application_menu: ENGINE.navigation_for(viewer, None),
         classes: Vec::new(),
     };
     let html = chrome.render(&mut resources, state.config(), &page, &body, headers)?;
