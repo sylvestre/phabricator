@@ -1200,6 +1200,16 @@ pub(crate) fn routes<S: WebState>() -> Router<Arc<S>> {
             "/project/edit/{id}/",
             routing::get(edit::<S>).post(edit::<S>),
         )
+        .route(
+            "/project/edit/",
+            routing::get(crate::project_create_page::create::<S>)
+                .post(crate::project_create_page::create::<S>),
+        )
+        .route(
+            "/project/edit/form/{key}/",
+            routing::get(crate::project_create_page::create_with_form::<S>)
+                .post(crate::project_create_page::create_with_form::<S>),
+        )
 }
 
 #[cfg(test)]

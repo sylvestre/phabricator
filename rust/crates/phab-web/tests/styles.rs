@@ -18501,3 +18501,155 @@ async fn plan_creation_follows_the_application_settings() {
     }
     test_db.drop_databases().await;
 }
+
+/// `wip/projects-tail-5`: the creation form of projects, subprojects and
+/// milestones (`/project/edit/` without an ID), which nginx sent to PHP.
+#[tokio::test]
+async fn project_creation_forms_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_secret_project(&test_db).await;
+    let page = |path: &'static str| {
+        let test_db = &test_db;
+        async move {
+            let response = get(test_db, path, Some(ALICE)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+            text(response).await
+        }
+    };
+    // The builtin form by both of its URIs: the new project's values, the
+    // members' tokenizer, the application's default policies with the
+    // type's custom policy URI.
+    for (path, action) in [
+        ("/project/edit/", "/project/edit/"),
+        ("/project/edit/form/default/", "/project/edit/form/default/"),
+    ] {
+        let page = page(path).await;
+        for expected in [
+            "<title>Create Project</title>",
+            r#"<span class="phui-header-header">Create Project</span>"#,
+            &format!(r#"<form class="" action="{action}" method="POST">"#),
+            r#"<input type="text" name="name" id="UQ0_12" />"#,
+            r#"<label class="aphront-form-label" for="UQ0_21">Initial Members</label>"#,
+            r#"<input type="text" name="slugs" value="" id="UQ0_20" />"#,
+            r#"<option selected="selected" value="blue">Blue</option>"#,
+            r#"<input type="hidden" id="UQ0_24" name="policy.view" value="users" />"#,
+            r#"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/PROJ\/&quot;"#,
+            r#"<button type="submit" name="__submit__">Create New Project</button><a class="button button-grey has-text icon-last phui-button-default " href="/project/" role="button">"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Create Project</span>"#,
+        ] {
+            assert!(page.contains(expected), "{path}: {expected}\n{page}");
+        }
+        assert!(!page.contains("aphront-form-control-handles"), "{page}");
+    }
+    // A subproject: the parent's handle first, its crumbs and cancel URI.
+    let subproject = page("/project/edit/?parent=1").await;
+    for expected in [
+        r#"<label class="aphront-form-label" for="UQ0_12">Parent</label><div class="aphront-form-input"><div class="phui-box pst "><span class=""><a href="/tag/alpha/" class="phui-handle" data-sigil="hovercard" data-meta="0_6">Alpha &lt;i&gt;</a></span></div><input type="hidden" name="parent[]" value="PHID-PROJ-alpha" />"#,
+        r#"<a href="/project/profile/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Alpha &lt;i&gt;</span> </a>"#,
+        r#"<a href="/project/subprojects/1/" class="phui-crumb-view"><span class="phui-crumb-name"> Subprojects</span> </a>"#,
+        r#"href="/project/subprojects/1/" role="button"><div class="phui-button-text">Cancel</div>"#,
+        "Initial Members</label>",
+        r#"name="policy.join""#,
+    ] {
+        assert!(subproject.contains(expected), "{expected}\n{subproject}");
+    }
+    // By PHID, the same page.
+    let by_phid = page("/project/edit/?parent=PHID-PROJ-alpha").await;
+    assert_eq!(
+        without_csrf_tokens(&by_phid),
+        without_csrf_tokens(&subproject)
+    );
+    // A milestone: no icon, color, members or policies.
+    let milestone = page("/project/edit/?milestone=1").await;
+    assert!(
+        milestone
+            .contains(r#"<label class="aphront-form-label" for="UQ0_12">Milestone Of</label>"#),
+        "{milestone}"
+    );
+    assert!(milestone.contains(r#"name="milestone[]" value="PHID-PROJ-alpha""#));
+    for absent in [
+        r#"name="icon""#,
+        r#"name="color""#,
+        "Initial Members",
+        r#"name="policy.view""#,
+    ] {
+        assert!(!milestone.contains(absent), "{absent}\n{milestone}");
+    }
+    // A parent alice can't see: the policy exception of its query, as the
+    // edit form has it.
+    let hidden = page("/project/edit/?parent=3").await;
+    assert!(
+        hidden.contains("<title>You Shall Not Pass: Restricted Project</title>"),
+        "{hidden}"
+    );
+    let edit = text(get(&test_db, "/project/edit/3/", Some(ALICE)).await).await;
+    assert_eq!(without_csrf_tokens(&hidden), without_csrf_tokens(&edit));
+
+    // Left to PHP.
+    for (path, reason) in [
+        ("/project/edit/?parent=99", "parents which don't exist"),
+        ("/project/edit/?name=x", "creation forms with parameters"),
+        (
+            "/project/edit/?parent[]=1",
+            "creation forms with parameters",
+        ),
+        (
+            "/project/edit/?parent=1&milestone=1",
+            "creation forms with parameters",
+        ),
+        (
+            "/project/edit/form/2/",
+            "project forms other than the default",
+        ),
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    let response = get(&test_db, "/project/edit/", Some(ALICE_MODERN)).await;
+    assert_eq!(fallback_reason(&response), "the modern style");
+    let response = post(&test_db, "/project/edit/", &[("name", "New")], None).await;
+    assert_eq!(fallback_reason(&response), "project creation posts");
+    let response = get_configured(
+        &test_db,
+        "/project/edit/",
+        Some(ALICE),
+        &[(
+            "phabricator.application-settings",
+            serde_json::json!({
+                "PHID-APPS-PhabricatorProjectApplication": {"policy": {"project.create": "admin"}}
+            }),
+        )],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "viewers who can't create projects"
+    );
+    // A milestone form of a project which has one: the hint PHP shows.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, parentProjectPHID, milestoneNumber) VALUES \
+             (4, 'Sprint 1', 'PHID-PROJ-sprint1', 'x', 1, 1, '0', 'users', 'users', 'users', \
+               'project', 'blue', 'k', 0, 0, 0, 'ad', 1, 'k004', '{}', 'default', \
+               'PHID-PROJ-alpha', 1)",
+        )
+        .await;
+    let response = get(&test_db, "/project/edit/?milestone=1", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "milestone forms with a previous milestone"
+    );
+    // A milestone or a subproject as the parent.
+    let response = get(&test_db, "/project/edit/?parent=4", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "milestones as parents (PHP's dialogs)"
+    );
+    test_db.drop_databases().await;
+}

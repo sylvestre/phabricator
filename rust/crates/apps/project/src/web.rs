@@ -393,6 +393,20 @@ pub fn slugs_are_normal(slugs: &[String]) -> bool {
         && editor::normalize_slugs(slugs) == slugs
 }
 
+/// `loadNextMilestoneNumber() - 1`: the largest milestone number of the
+/// children of `project`, `0` without milestones.
+pub async fn max_milestone_number(database: &Database, project: &Project) -> Result<i64, DbError> {
+    let sql = format!(
+        "SELECT MAX(milestoneNumber) n FROM {} WHERE parentProjectPHID = ?",
+        database.table("project", "project")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(project.phid.as_str())
+        .fetch_one(database.pool())
+        .await?;
+    Ok(rows::opt_int(&row, "n")?.unwrap_or(0))
+}
+
 /// `getIsMembershipLocked()` and `getHasSubprojects()`.
 pub async fn membership_flags(
     database: &Database,
