@@ -2426,3 +2426,12 @@ Fichiers : `rust/crates/apps/people/src/search.rs`, `rust/crates/phab-web/src/pe
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, sessions, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; `/config/` hors champ. Restent à PHP par choix : la liste et le formulaire d'invitations des administrateurs, les valeurs de menus que PHP refuse (fuseau horaire, traduction inconnus).
 
 Pas de question ouverte.
+
+### Relecture indépendante de `wip/people-tail-6` (2026-12-31) et corrections
+
+Relecture en lecture seule de la branche à 3d633fd500 par un agent distinct de celui qui l'a écrite. **Ni élevé ni moyen** ; deux points faibles et deux notes, traités sur la branche :
+
+1. **Faible, envois du formulaire d'invitation** : aucun test ne montrait qu'un envoi (POST) à `/people/invite/send/` est refusé. Ajouté (`styles.rs`, `invite_form_posts`) : alice, non administratrice, reçoit le 403 de PHP ; un administrateur est renvoyé à PHP (« the invites of an install ») ; dans les deux cas rien n'est écrit.
+2. **Faible, échappement de la police refusée** : le test du style classique envoie désormais `12px <b>` et vérifie l'échappement (`&#60;b&#62;`) dans le message et dans la valeur du champ, sans `<b>` brut (`settings.rs`, `unsafe_monospaced_fonts`).
+3. **Note (parité), ordres des champs personnalisés** : PHP ajoute aux ordres intégrés ceux des champs personnalisés d'utilisateur qui ont un index d'ordre (`getBuiltinOrderAliasMap()`, `PhabricatorCursorPagedPolicyAwareQuery.php`) ; la branche lisait tout ordre inconnu comme `newest`. **Corrigé** : quand `user.custom-field-definitions` est défini, un ordre autre que `newest`, `created`, `oldest` ou `relevance` va à PHP (« orders of custom user fields ») ; sans champs personnalisés, rien ne change. Tests : `orders_of_custom_user_fields_are_phps` (unitaire, échoue sans la correction) et `custom_field_orders` (`styles.rs`).
+4. **Note, commentaire de `rust/nginx/page.inc`** : il disait les pages en lecture seule, donc rejouables sans risque vers PHP ; des envois passent désormais par ces routes. **Corrigé** : le commentaire dit que la requête (et son corps) est rejouée vers PHP et qu'un gestionnaire de ces routes ne doit jamais écrire avant de répondre 421.
