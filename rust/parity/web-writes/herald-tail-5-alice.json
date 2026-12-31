@@ -1,0 +1,55 @@
+[
+  {
+    "name": "web: Herald test console, a Git commit by repository ID and full hash (event)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244"
+    }
+  },
+  {
+    "name": "web: Herald test console, a Git commit with another adapter's event posted",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+      "adapter": "differential"
+    }
+  },
+  {
+    "name": "web: Herald test console, a full hash no commit of the repository has",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2:0000000000000000000000000000000000000000"
+    }
+  },
+  {
+    "name": "web: Herald test console, a full hash of a repository which doesn't exist",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R99:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244"
+    }
+  },
+  {
+    "name": "web: Herald test console, a Git commit's dry run (left to PHP)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2:b1c2d3e4f5a6071829304a5b6c7d8e9f00112244",
+      "adapter": "commit"
+    }
+  },
+  {
+    "name": "web: Herald test console, a short hash (left to PHP)",
+    "path": "/herald/test/",
+    "fields": {
+      "object_name": "R2:b1c2d3e4f5a6"
+    }
+  },
+  {
+    "name": "web: create webhook without permission (left to PHP)",
+    "path": "/herald/webhook/edit/",
+    "fields": {
+      "name": "Tail 5 hook",
+      "uri": "https://example.com/",
+      "status": "enabled"
+    }
+  }
+]

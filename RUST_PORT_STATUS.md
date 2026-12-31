@@ -10338,3 +10338,46 @@ rust/FALLBACK_AUDIT.md has the tables ("Harbormaster's tail 6").
   `parity/web-writes-public/harbormaster-tail-6-anonymous.json` (4), page-compare's
   `harbormaster-tail-6` and `harbormaster-tail-6-anonymous` (8 pages).
 - **Checks**: parity-all on fresh fab68/fab69 (release build of 0d971998b8, 126 min): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3187 / 147 / 0 (3334: the tag's 3167 / 147 / 0 and the new `harbormaster-tail-6` 13 / 0 / 0 and `-alice` 7 / 0 / 0), verdicts == scenarios; the public corpus `harbormaster-tail-6-anonymous` 3 / 1 / 0 (same / left to PHP / DIFFERENT: the post without a session). page-compare on fresh copies (same / PHP serves / DIFFERENT): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail-6 14 / 2 / 0 (alice and admin; the two: the live log's page, "logs without a line map"), -anonymous 22 / 2 / 0 (visitor, alice, admin). nginx routing exit 0, 572 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check`, clippy `--workspace --all-targets -D warnings` clean; workspace tests with MySQL 2370 passed / 0 failed (before the review fixes; after them `styles` 179 / 179 and `harbormaster` 1 / 1, then, once the tests were split for clippy, `styles`' Harbormaster tests 8 / 8).
+
+## 2026-12-31 (Herald's tail 5: object rules of repositories, the commit test console, visitors' webhooks)
+
+Branch `wip/herald-tail-5`, from `rust-port` dce416143b (`fabrique-20261231.2`).
+The tables are in rust/FALLBACK_AUDIT.md ("Herald's tail 5").
+
+- **Ported** (Phabricator style):
+  - Object rules whose object is a repository: the page, the edit form and the disable dialog, with the repository's edit policy and PHP's policy exception. PHP's exception for an object rule form without an object.
+  - The test console's commit event, for Git commits named `R<id>:<full hash>`.
+  - The rules, fields and profile views of rule transcripts where a rule about rules ran.
+  - For visitors: the webhook's page, and PHP's login page for the test and key dialogs.
+  - The policy exception of the webhook creation form, for viewers who can't create webhooks.
+- **Census** (`fallback-sweep.py --herald`, tag then branch on the same fresh copies seeded with `seed-herald-tail-4.py`): users 52 of 13,617 → 13 of 18,353 requests (the first run's dry runs added transcripts). Visitors 10 → 0 of 6,344.
+- **What stays PHP's**:
+  - Writes of object rules: every post, before anything is read.
+  - Object rules of projects, and the object step (`targetPHID`).
+  - Mercurial commits and dry runs of commits in the test console.
+  - H21's form.
+  - By rule: MFA, passwords, OAuth, tokens, `conduit.connect`.
+- **New**:
+  - `parity/web-writes/herald-tail-5-alice.json` (4 same / 3 left to PHP / 0 DIFFERENT) and `herald-tail-5.json` (0 / 1 / 0).
+  - page-compare lists `herald-tail-5` and `herald-tail-5-anonymous`, both run after `seed-herald-tail-4.py`. No new seed script.
+  - The regenerated `catalog/herald.json`, which now has the commit object rule type.
+  - No new nginx route.
+- **Checks**:
+  - Full `parity-all.sh` on fresh fab65 and fab66 (release build of e6d70c0b5f): writes 1809 / 60 / 0 (1869, as at the tag); web-writes 3200 / 158 / 0 (3358 scenarios), verdicts == scenarios. Against the tag (3194 / 154 / 0), the new corpora account for the whole delta:
+    - `herald-tail-5-alice`: 4 same, 3 left to PHP (the commit dry run, a short hash, the refused webhook creation).
+    - `herald-tail-5`: 2 same, 1 left to PHP (the object rule creation). The two same were H38 scenarios that both sides answered 404 on the unseeded copies; they were removed afterwards, so the expected total is 3198 / 158 / 0.
+  - The review fixes (hidden object rules left to PHP, the narrowed exception mark) change nothing these runs touch: the only object rule, H38 on R2, is visible to everyone who asks for it.
+  - Workspace tests: 2384 passed, 0 failed (MySQL, one full run). `cargo +nightly fmt --check` and clippy `-D warnings` clean. nginx routing: 577 ok, 0 non-ok. `test_page_compare.py`: OK.
+  - page-compare on fresh fab67 (private) and fab68 (public), as same / PHP's / DIFFERENT. Every DIFFERENT is D9115's.
+
+    | List | Result |
+    |---|---|
+    | alice | 866 / 0 / 4 |
+    | admin | 929 / 5 / 4 |
+    | common | 65 / 14 / 0 |
+    | realdata, after `seed-herald-tail.py` | 518 / 31 / 4 |
+    | realdata-anonymous | 786 / 12 / 5 |
+    | herald-tail-4, alice and admin, after `seed-herald-tail-4.py` | 53 / 0 / 0 |
+    | herald-tail-4-anonymous | 53 / 0 / 0 |
+    | herald-tail-5, alice and admin | 13 / 0 / 0 |
+    | herald-tail-5-anonymous | 13 / 0 / 0 |

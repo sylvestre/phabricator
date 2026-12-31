@@ -41,7 +41,7 @@ use serde_json::{Map, Value, json};
 
 use super::create::{ADAPTERS, can_manage_global};
 use super::edit::{Refusal, apply_validated};
-use super::rule::{can_edit, visible_rules};
+use super::rule::{can_edit, hidden_rule_error, visible_rules};
 use super::{APPLICATION, Kind, REVISIONS, field, load_handles, rule_form};
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
@@ -263,6 +263,8 @@ struct Edited {
     author: Phid,
     conditions: Vec<ConditionValue>,
     actions: Vec<ActionValue>,
+    /// The object of an object rule.
+    trigger: Option<Phid>,
 }
 
 /// Whether an action the Rust engine applies takes a PHID list
@@ -323,14 +325,16 @@ async fn existing<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
+    // The modern style's form has no object rules.
+    if rule.is_object_rule() && !phabricator {
         return Err(PageError::Fallback("an object Herald rule"));
     }
     let scope = Scope::new(state, viewer);
+    let object_rule = rule.is_object_rule();
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
         .pop()
-        .ok_or(PageError::PolicyDenied)?;
+        .ok_or_else(|| hidden_rule_error(object_rule))?;
     if !can_edit(state, &scope, &rule).await? {
         return Err(super::rule::edit_rejection(state, viewer, &rule).await);
     }
@@ -382,6 +386,10 @@ async fn existing<S: WebState>(
         }
     }
     let handles = load_handles(state, &scope, &phids).await?;
+    let trigger = rule
+        .trigger_object_phid
+        .clone()
+        .filter(|_| rule.is_object_rule());
     Ok(Edited {
         target: Target::Rule(id),
         id: Some(id),
@@ -394,6 +402,7 @@ async fn existing<S: WebState>(
         author: rule.author_phid,
         conditions,
         actions,
+        trigger,
     })
 }
 
@@ -638,14 +647,39 @@ pub(crate) async fn create<S: WebState>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
-    handle(
+    let is_get = method == Method::GET && body.is_empty();
+    let result = handle(
         state.as_ref(),
         viewer,
         (None, style),
         (method, uri, headers, body),
     )
-    .await
+    .await;
+    raised_before_token(result, is_get)
 }
+
+/// The exception of an object rule without an object: PHP raises it
+/// before any token check (`isFormPost()`), so for a GET without a body
+/// its page is drawn whatever the token. Other exceptions keep the check.
+fn raised_before_token(
+    result: Result<Response, PageError>,
+    is_get: bool,
+) -> Result<Response, PageError> {
+    match result {
+        Err(PageError::Unhandled(exception)) if is_get && exception.message == NO_VALID_OBJECT => {
+            let mut response = PageError::Unhandled(exception).into_response();
+            response
+                .extensions_mut()
+                .insert(crate::error_pages::RaisedOnPage);
+            Ok(response)
+        }
+        other => other,
+    }
+}
+
+/// PHP's exception for an object rule form without an object, which
+/// `HeraldRuleController` raises before any token check.
+const NO_VALID_OBJECT: &str = "No valid object provided for object rule!";
 
 /// `GET|POST /herald/edit/{id}/`.
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
@@ -738,6 +772,15 @@ async fn new_rule<S: WebState>(
         .await?));
     }
     if rule_type == "object" {
+        // Without `targetPHID`, the object query finds nothing and PHP
+        // raises its exception; the forms of objects are PHP's.
+        if phabricator && !request.is_post() && !request.exists("targetPHID") {
+            return Err(crate::error_pages::Unhandled::raised(
+                "Exception",
+                NO_VALID_OBJECT,
+                crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+            ));
+        }
         return Err(PageError::Fallback("an object Herald rule"));
     }
     if content_type != REVISIONS && !phabricator {
@@ -760,6 +803,7 @@ async fn new_rule<S: WebState>(
         author: viewer.user.phid.clone(),
         conditions: Vec::new(),
         actions: Vec::new(),
+        trigger: None,
     }))
 }
 
@@ -783,6 +827,7 @@ fn shown<'a>(edited: &'a Edited, errors: &'a [String]) -> rule_form::Shown<'a> {
         actions: &edited.actions,
         errors,
         name_error: None,
+        trigger: edited.trigger.as_ref(),
     }
 }
 
@@ -861,6 +906,11 @@ async fn handle<S: WebState>(
             return Err(PageError::PolicyDenied);
         }
         return Err(global_rules_rejection(state, &viewer).await);
+    }
+    // The Rust editor writes global and personal rules: object rules'
+    // posts are PHP's, their form Rust's.
+    if edited.rule_type == "object" && request.is_post() {
+        return Err(PageError::Fallback("writes of object Herald rules"));
     }
     let mut page = form_page(state, &viewer, &uri, &edited);
     if request.is_post() {
@@ -1046,5 +1096,37 @@ mod tests {
             condition_error("wat", &json!(null)).unwrap(),
             Some("Unknown condition \"wat\"!".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod raised_tests {
+    use super::*;
+
+    fn raised(message: &'static str) -> Result<Response, PageError> {
+        Err(crate::error_pages::Unhandled::raised(
+            "Exception",
+            message,
+            crate::error_pages::Controller::new(&super::super::search::HERALD_DIALOG, "/herald/"),
+        ))
+    }
+
+    #[test]
+    fn only_the_missing_object_exception_skips_the_token_check() {
+        let response = raised_before_token(raised(NO_VALID_OBJECT), true).unwrap();
+        assert!(
+            response
+                .extensions()
+                .get::<crate::error_pages::RaisedOnPage>()
+                .is_some()
+        );
+        assert!(matches!(
+            raised_before_token(raised(NO_VALID_OBJECT), false),
+            Err(PageError::Unhandled(_))
+        ));
+        assert!(matches!(
+            raised_before_token(raised("Another exception."), true),
+            Err(PageError::Unhandled(_))
+        ));
     }
 }

@@ -10,9 +10,12 @@
 //! actions from the tables of every adapter's ([`super::field()`],
 //! [`super::action()`]).
 //!
-//! Left to PHP (`421`), on top of what the modern page leaves it (object
-//! rules, unknown adapters, fields and actions not ported: spaces and
-//! project subtypes)
+//! Object rules render too (`wip/herald-tail-5`), with their "Trigger
+//! Object" and their object's edit policy ([`super::rule::edit_policy()`]).
+//!
+//! Left to PHP (`421`), on top of what the modern page leaves it (unknown
+//! adapters, fields and actions not ported: spaces and project subtypes;
+//! object rules of projects)
 //! and what the chrome can't draw ([`crate::phui::page::Chrome`]): query
 //! strings, handles [`PageHandles`] doesn't render, what
 //! [`ObjectCurtain`] doesn't draw, transactions other than the rule's own
@@ -32,7 +35,7 @@ use phab_db::edges;
 use phab_db::phpser::Value as Php;
 use serde_json::{Value, json};
 
-use super::rule::{can_edit, has_valid_author, visible_rules};
+use super::rule::{can_edit, has_valid_author, hidden_rule_error, visible_rules};
 use super::search::{ENGINE, HERALD};
 use super::{
     APPLICATION, Description, Kind, action, adapter_name, as_list, condition_name,
@@ -1078,8 +1081,16 @@ async fn visible_rule<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
+    // Object rules of repositories only, as the page.
+    if rule.is_object_rule()
+        && rule
+            .trigger_object_phid
+            .as_ref()
+            .is_none_or(|phid| phid.phid_type() != PhidType::REPOSITORY)
+    {
+        return Err(PageError::Fallback(
+            "object Herald rules of objects other than repositories",
+        ));
     }
     let scope = Scope::new(state, viewer);
     let rule = visible_rules(state, &scope, vec![rule])
@@ -1207,14 +1218,12 @@ pub(crate) async fn render<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
-    }
     let scope = Scope::new(state, viewer);
+    let object_rule = rule.is_object_rule();
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
         .pop()
-        .ok_or(PageError::PolicyDenied)?;
+        .ok_or_else(|| hidden_rule_error(object_rule))?;
     if adapter_name(&rule.content_type).is_none() {
         return Err(PageError::Fallback(
             "a Herald rule of an adapter not ported",
@@ -1242,6 +1251,11 @@ pub(crate) async fn render<S: WebState>(
     if is_personal {
         phids.push(rule.author_phid.clone());
     }
+    let trigger = rule
+        .trigger_object_phid
+        .clone()
+        .filter(|_| rule.is_object_rule());
+    phids.extend(trigger.iter().cloned());
     let authors: HashSet<Phid> = groups
         .iter()
         .flatten()
@@ -1276,6 +1290,12 @@ pub(crate) async fn render<S: WebState>(
         "Applies To",
         escape(adapter_name(&rule.content_type).unwrap_or_default()),
     ));
+    if let Some(trigger) = &trigger {
+        details.push((
+            "Trigger Object",
+            handles.link(&mut resources, trigger, false)?,
+        ));
+    }
     let mut details_box = ObjectBox::new();
     details_box.header = Some(Header::new("Details"));
     details_box.background = Some("phui-box-blue-property".to_owned());

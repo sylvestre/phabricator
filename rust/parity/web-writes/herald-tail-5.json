@@ -1,0 +1,16 @@
+[
+  {
+    "name": "web: create a commit object rule of a repository (left to PHP)",
+    "path": "/herald/edit/?content_type=commit&rule_type=object&targetPHID=PHID-REPO-paritygit000000",
+    "fields": {
+      "content_type": "commit",
+      "rule_type": "object",
+      "targetPHID": "PHID-REPO-paritygit000000",
+      "save": "1",
+      "name": "Tail 5: object",
+      "must_match": "all",
+      "repetition_policy": "every",
+      "rule": "{\"conditions\": [[\"always\", \"unconditionally\", null]], \"actions\": [[\"nothing\", null]]}"
+    }
+  }
+]

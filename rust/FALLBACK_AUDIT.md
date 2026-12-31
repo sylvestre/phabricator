@@ -3160,3 +3160,42 @@ What stays PHP's, and why:
 Evidence: page-compare's `harbormaster-tail-6` (8 pages after `seed-harbormaster-tail-6.py`: the "Waiting Build" step's page and form, its plan, "Run Plan Manually", the step list, the live log's download dialog and page, build 1) as alice and admin, `harbormaster-tail-6-anonymous` for visitors of a public copy (and alice, admin); `parity/web-writes/harbormaster-tail-6.json` (13), `-alice.json` (7), `parity/web-writes-public/harbormaster-tail-6-anonymous.json` (4). Tests: `styles.rs` (`harbormaster_workflows_and_step_settings_render_in_the_phabricator_style`, `harbormaster_log_downloads_answer_workflows`, `harbormaster_log_download_workflows_follow_the_file_policy`, `harbormaster_step_list_answers_workflows`, `harbormaster_plan_run_answers_workflows`), `harbormaster.rs` (`log_fragments`: the download's workflow redirect); each fails without its change.
 
 Checks: parity-all on fresh fab68/fab69 (release build of 0d971998b8, 126 min): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3187 / 147 / 0 (3334: the tag's 3167 / 147 / 0 and the new `harbormaster-tail-6` 13 / 0 / 0 and `-alice` 7 / 0 / 0), verdicts == scenarios; the public corpus `harbormaster-tail-6-anonymous` 3 / 1 / 0 (same / left to PHP / DIFFERENT: the post without a session). page-compare on fresh copies (same / PHP serves / DIFFERENT): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail-6 14 / 2 / 0 (alice and admin; the two: the live log's page, "logs without a line map"), -anonymous 22 / 2 / 0 (visitor, alice, admin). nginx routing exit 0, 572 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check`, clippy `--workspace --all-targets -D warnings` clean; workspace tests with MySQL 2370 passed / 0 failed (before the review fixes; after them `styles` 179 / 179 and `harbormaster` 1 / 1, then, once the tests were split for clippy, `styles`' Harbormaster tests 8 / 8).
+
+## Herald's tail 5: object rules of repositories, the commit test console, rule transcripts, visitors' webhooks (`wip/herald-tail-5`)
+
+From `rust-port` dce416143b (`fabrique-20261231.2`). The census ran on the same fresh copies of `cebu-20261216.sql` twice, first with the tag's release build and then with the branch's: a private copy (fab65, seeded with `seed-herald-tail-4.py`, `fallback-sweep.py --herald --viewers alice,admin,emilio,valentin`) and a public one (fab66, `seed-public-install.sh` then `seed-herald-tail-4.py`, `--viewers anonymous,nobody`). The first run's dry runs added transcripts, so the second asked more pages (18,353 requests against 13,617). That makes the comparison conservative: every new transcript page was served by Rust.
+
+| Reason (requests left to PHP) | before (tag) | after (branch) |
+|---|---|---|
+| an object Herald rule (H38's page, edit form, disable dialogs, `/herald/edit/?content_type=commit&rule_type=object`) | 20 | 0 |
+| names of objects Rust doesn't look up (test console: R1's and R2's commits, object and event steps) | 16 | 12: "Mercurial repositories" (R1, 8) and "dry runs of commits" (R2's event step, 4) |
+| a transcript of an adapter not ported (the rules, fields and profile views of transcript 733, where a rule about rules ran) | 12 | 0 |
+| viewers who can't create webhooks (`/herald/webhook/edit/`) | 3 | 0 (PHP's policy exception; the posts stay PHP's) |
+| an action the Herald adapter doesn't have (H21's form) | 1 | 1 |
+| total | 52 of 13,617 | 13 of 18,353 |
+
+Visitors: 10 → 0 of 6,344 requests: the webhook's page (`logged out`) and its test and key dialogs (PHP's login page) went from 8 to 0, and H38 (an object rule) from 2 to 0.
+
+On the fresh copies of the final checks (fab67 seeded with `seed-herald-tail.py` then `seed-herald-tail-4.py`), the users' run left 256 of 13,889 requests to PHP. 243 of them are "Herald tag fields of transactions Rust doesn't load" (the revision event step of the test console, `differential/src/edit.rs`, unchanged since the tag): a rule of `seed-herald-tail.py` causes them, and the census before had not run that seed. The other 13 are the ones above. Visitors on fab68: 0 of 6,344.
+
+Ported (Phabricator style):
+
+1. **Object rules of repositories** (`herald/rule.rs`, `rule_page.rs`, `rule_edit.rs`, `rule_form.rs`, `forms.rs`). These are the rule page with its "Trigger Object" row, the form of an existing rule, and the disable dialog. The form shows "This rule triggers for ...", lists the object's other rules as dependable rules, and uses the commit "object" rule type, now in `catalog/herald.json` (`generate-catalogs.php` no longer skips object rules). The edit policy is the repository's (`editPolicy`), as `HeraldRule::getPolicy()` asks of the trigger object. It decides which actions are disabled and when PHP's policy exception is shown ("Object rules inherit the edit policies of their objects."). Visitors get the page too.
+2. **PHP's exception for an object rule form without an object** ("No valid object provided for object rule!"). PHP raises it before checking any token, so Rust draws it for a GET whatever the token.
+3. **The test console's commit event** (`herald/test_console.rs`): `R<id>:<full hash>` names of Git commits the viewer can see (`load_visible_by_identifiers`) get the event form with "Commits". A commit that doesn't exist or is hidden gets PHP's name error.
+4. **Rule transcripts where a rule about rules ran** (`herald/transcript.rs`): the rules, fields and profile views.
+5. **Webhooks**: visitors of a public install get the webhook's page (Herald's menu without the viewer's queries) and PHP's login page for the test and key dialogs. Viewers who can't create webhooks get PHP's policy exception on the creation form ("Unknown Object (????)", with the Webhooks crumb).
+
+What stays PHP's, and why:
+- Writes of object rules: every post to their forms and disable dialogs, before anything is read. The Rust editor doesn't save them, and PHP's object step picks the target.
+- Object rules of projects and of other objects.
+- The object rule form naming an object (`targetPHID`).
+- Mercurial commits.
+- Dry runs of commits: they write a transcript of the commit adapter.
+- H21's form: a seeded global rule with an action only personal rules have.
+
+Evidence:
+- `parity/web-writes/herald-tail-5-alice.json`: 7 scenarios, 4 same, 3 left to PHP, 0 DIFFERENT. The 4 same are the commit event form, a commit with another event, and an unknown hash or repository. The 3 left to PHP are the dry run, a short hash and the webhook creation refused.
+- `herald-tail-5.json` (admin): 1 scenario, left to PHP (creating an object rule of R2). Two scenarios on H38 (disabling it, saving it unchanged) were removed: H38 exists only after `seed-herald-tail-4.py`, so on parity-all's unseeded copies both sides answered 404. Posts of object rules are left to PHP in `styles.rs` (`object_herald_rules_render_in_the_phabricator_style`).
+- page-compare's `herald-tail-5` (13 pages): 13 same as alice and as admin. `herald-tail-5-anonymous`: 13 same.
+- `herald-tail-4`: alice 53 / 0 / 0, where the tag had 52 / 1 (the creation form's exception is now Rust's).

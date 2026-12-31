@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use phab_app_herald::editor::{Change, Target};
 
 use super::APPLICATION;
-use super::rule::{can_edit, visible_rules};
+use super::rule::{can_edit, hidden_rule_error, visible_rules};
 use super::search::HERALD_DIALOG;
 use crate::diff_html::escape;
 use crate::error::PageError;
@@ -63,21 +63,24 @@ pub(crate) async fn disable<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
-    }
     let scope = Scope::new(state, &viewer);
     // `requireCapabilities()` with `executeOne()` raises the policy
     // exception, and so does the global rules capability.
+    let object_rule = rule.is_object_rule();
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
         .pop()
-        .ok_or(PageError::PolicyDenied)?;
+        .ok_or_else(|| hidden_rule_error(object_rule))?;
     if !can_edit(state, &scope, &rule).await? {
         return Err(super::rule::edit_rejection(state, &viewer, &rule).await);
     }
     let is_disable = action == "disable";
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    // The Rust editor writes global and personal rules: the posts about
+    // object rules are PHP's, their dialogs Rust's.
+    if rule.is_object_rule() && request.is_post() {
+        return Err(PageError::Fallback("writes of object Herald rules"));
+    }
     let is_workflow = workflow::is_workflow(&request);
     let next = format!("/{}", rule.monogram());
     if is_workflow && request.is_post() && request.exists("__form__") {

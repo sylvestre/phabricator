@@ -30,7 +30,7 @@ use crate::response::Page;
 use crate::shell::Shell;
 use crate::state::WebState;
 use crate::style::Style;
-use crate::viewer::WebUser;
+use crate::viewer::{PublicPostViewer, PublicViewer, WebUser};
 use crate::{project_edit, web_edit};
 
 /// A row of "Recent Requests" (`HeraldWebhookRequestListView`).
@@ -181,10 +181,11 @@ pub(super) fn own_handle(hook: &Webhook) -> harbormaster::Handle {
     }
 }
 
-/// `GET /herald/webhook/view/{id}/`.
+/// `GET /herald/webhook/view/{id}/`: public (`shouldAllowPublic()`),
+/// logged-out visitors get the Phabricator style's page.
 pub(crate) async fn view<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    PublicViewer(viewer): PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -193,6 +194,7 @@ pub(crate) async fn view<S: WebState>(
     if style == Style::Phabricator {
         return phabricator(state.as_ref(), &viewer, &headers, &id, None, &uri).await;
     }
+    viewer.require_logged_in()?;
     Ok(show(state.as_ref(), viewer, &id, None, &uri)
         .await?
         .into_response())
@@ -202,7 +204,7 @@ pub(crate) async fn view<S: WebState>(
 /// the request highlighted.
 pub(crate) async fn view_request<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    PublicViewer(viewer): PublicViewer,
     style: Style,
     headers: HeaderMap,
     Path((id, request_id)): Path<(String, String)>,
@@ -222,6 +224,7 @@ pub(crate) async fn view_request<S: WebState>(
         )
         .await;
     }
+    viewer.require_logged_in()?;
     Ok(show(state.as_ref(), viewer, &id, Some(request_id), &uri)
         .await?
         .into_response())
@@ -422,13 +425,17 @@ async fn phabricator_dialog<S: WebState>(
 /// revisions (`D123`) are left to PHP.
 pub(crate) async fn test<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    PublicPostViewer(viewer): PublicPostViewer,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, PageError> {
+    // The route's pattern, then the login page of a logged-out visitor
+    // (`shouldAllowPublic()` false), whatever the method.
+    parse_id(&id)?;
+    viewer.require_login()?;
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri, headers, &body);
     let result = answer_test(state, &viewer, &request, &id).await;
@@ -595,7 +602,7 @@ pub(crate) struct KeyPage {
 /// `cycle` the confirmation whose post regenerates it first.
 pub(crate) async fn key<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    PublicPostViewer(viewer): PublicPostViewer,
     Path((action, id)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -605,6 +612,8 @@ pub(crate) async fn key<S: WebState>(
     if !matches!(action.as_str(), "view" | "cycle") {
         return Err(PageError::NotFound);
     }
+    parse_id(&id)?;
+    viewer.require_login()?;
     let state = state.as_ref();
     let request = LoginRequest::new(method, uri, headers, &body);
     let result = answer_key(state, &viewer, &request, &id, action == "cycle").await;
