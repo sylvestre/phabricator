@@ -10353,7 +10353,8 @@ Branch `wip/people-tail-6`, from `fabrique-20261231.2` (dce416143b). rust/FALLBA
   PHP's "not a valid constraint" error to administrators, whom PHP answers; other viewers keep the
   error, and a saved `mfa` is no condition of theirs.
 - **People searches**: every order (`created` as `newest` with its option selected, `relevance`
-  through `user.search`, orders the query doesn't have as `newest`), "Has MFA" for administrators,
+  through `user.search`, orders the query doesn't have as `newest`, PHP's with custom user fields,
+  which add orders), "Has MFA" for administrators,
   and PHP's exception page (500, `phutil_string_cast()`) for a field given as an array
   (`usernames[]=alice`), before anything is saved.
 - **Invite and creation forms**: `/people/invite/send/` routed: users' 403, visitors' login page
