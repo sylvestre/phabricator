@@ -294,13 +294,15 @@ pub(crate) async fn edit_page<S: WebState>(
         // capabilities before it selects the page: the policy exception of
         // viewers who can't edit it, whatever the page.
         let repository = editable(state.as_ref(), &viewer, &id).await?;
-        // The Policies and Symbols pages as a plain `GET` shows them; their
-        // posts are PHP's (the Rust editor doesn't write their fields).
+        // The Policies and Symbols pages of a Git repository as a plain
+        // `GET` shows them; their posts are PHP's (the Rust editor doesn't
+        // write their fields), Mercurial's too.
         if method == Method::GET
             && body.is_empty()
             && uri.query().is_none()
             && style == Style::Phabricator
             && matches!(page.as_str(), "policies" | "symbols")
+            && repository.vcs == "git"
         {
             return read_only_page(
                 state.as_ref(),
