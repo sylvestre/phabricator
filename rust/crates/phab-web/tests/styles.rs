@@ -6933,6 +6933,10 @@ async fn unusable_herald_webhook_search(test_db: &TestDatabase) {
 /// for viewers who may create webhooks, and the webhooks' advanced search
 /// saves PHP's empty query.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the tagged page, the creation form for both viewers, then the searches"
+)]
 async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
     let Some(test_db) = setup().await else {
         return;
@@ -19098,6 +19102,10 @@ async fn project_creation_forms_leave_the_rest_to_php() {
 /// PHP's, as do object rules of projects and object rule forms naming an
 /// object.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page, form and dialog of each rule, then what stays PHP's"
+)]
 async fn object_herald_rules_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
