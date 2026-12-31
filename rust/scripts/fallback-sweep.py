@@ -143,7 +143,15 @@ writes (`harbormaster_writes()`, a copy only: `queryautotargets` of the
 Arcanist lint and unit targets with the lint and coverage results sent to
 them, the code review bot's `work` with lint and unit results, `pass`, URI
 artifacts external or not) and every page and read again (`--no-writes`
-leaves the writes out).
+leaves the writes out). Each viewer also posts Harbormaster's dialogs as
+JX.Workflow requests (`harbormaster_dialogs()`: build and buildable
+commands, plan behaviors, disabling and running plans, adding, editing
+and deleting steps, editing plans, downloading logs), with the CSRF token
+of their session; and, with the writes, each user posts what Harbormaster's
+dialogs and forms send (`harbormaster_web_writes()`, a copy only: plan
+behaviors changed and back, disabling, runs, renames, empty names, step
+edits, new plans and HTTP steps, their deletion, the builds' and
+buildables' commands).
 
 `--herald` prints a census of the copy's enabled Herald rules first
 (`rule_census()`: which content types they run on, what Rust can't

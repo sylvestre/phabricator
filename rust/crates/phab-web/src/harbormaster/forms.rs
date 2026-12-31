@@ -1602,29 +1602,7 @@ pub(crate) async fn plan_run<S: WebState>(
     let cancel = format!("/harbormaster/plan/{id}/");
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
     if plan.auto_key.is_some() {
-        let title = "Can Not Run Plan";
-        let body = "This plan can not be run manually.";
-        let page = Page(DialogPage::new(
-            Shell::for_user(state.config(), &viewer, title, current(&uri)),
-            title,
-            vec![body],
-            uri.path().to_owned(),
-            None,
-            cancel.clone(),
-        ))
-        .into_response();
-        let dialog = Dialog {
-            paragraphs: vec![escape(body)],
-            ..dialogs::new_dialog(&form, title, cancel)
-        };
-        return dialogs::answer(
-            state,
-            &viewer,
-            &form,
-            (dialogs::Controller::Plan, &dialog),
-            || page,
-        )
-        .await;
+        return cannot_run(state, &viewer, &form, cancel).await;
     }
     let mut error = None;
     let mut value = String::new();
@@ -1687,11 +1665,45 @@ pub(crate) async fn plan_run<S: WebState>(
         &viewer,
         &form,
         (id, cancel),
-        (submitted.then_some(posted), label),
+        (submitted, posted, label),
     )
     .await?;
     // Nothing is written.
     Ok(crate::style::unwritten(response))
+}
+
+/// "Can Not Run Plan", PHP's dialog for autoplans, under the plan
+/// controller's crumbs.
+async fn cannot_run<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    cancel: String,
+) -> Result<Response, PageError> {
+    let title = "Can Not Run Plan";
+    let body = "This plan can not be run manually.";
+    let uri = &form.uri;
+    let page = Page(DialogPage::new(
+        Shell::for_user(state.config(), viewer, title, current(uri)),
+        title,
+        vec![body],
+        uri.path().to_owned(),
+        None,
+        cancel.clone(),
+    ))
+    .into_response();
+    let dialog = Dialog {
+        paragraphs: vec![escape(body)],
+        ..dialogs::new_dialog(form, title, cancel)
+    };
+    dialogs::answer(
+        state,
+        viewer,
+        form,
+        (dialogs::Controller::Plan, &dialog),
+        || page,
+    )
+    .await
 }
 
 /// `D123` (any case), as `DifferentialRevisionPHIDType` names revisions.
@@ -1819,21 +1831,18 @@ async fn named_buildable<S: WebState>(
 }
 
 /// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
-/// answer or a page in the Phabricator style: `posted` is the form post's
-/// buildable (which PHP refused, `Some(None)` when it posted none), `None`
-/// for a get or a post which isn't a form post (`isFormPost()`, like the
-/// workflow request opening the dialog). Its errors aren't shown, only
-/// the field's.
+/// answer or a page in the Phabricator style: `is_post` for a form post
+/// (`isFormPost()`; not a get, nor the workflow request opening the
+/// dialog), `posted` its buildable (which PHP refused). Its errors aren't
+/// shown, only the field's.
 async fn run_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     form: &LoginRequest,
     (id, cancel): (i64, String),
-    (posted, label): (Option<Option<String>>, &str),
+    (is_post, posted, label): (bool, Option<String>, &str),
 ) -> Result<Response, PageError> {
     let title = "Run Build Plan Manually";
-    let is_post = posted.is_some();
-    let posted = posted.flatten();
     let mut resources = dialogs::resources(state, viewer, form).await?;
     let text = format!(
         "Enter the name of a commit or revision to run this plan on (for example, `rX123456` \

@@ -18433,10 +18433,7 @@ async fn log_fragments_render_in_the_phabricator_style() {
 /// its "Next Steps" header, and its titles named by the select's
 /// options; a method which isn't an option shows no property. The
 /// download dialog of a log without its file, as a page and as the
-/// workflow its "Download Log" link opens. "Run Plan Manually" as
-/// `JX.Workflow` opens and submits it. "Add Build Step" asked as a
-/// workflow: the policy exception's dialog for a viewer who can't edit
-/// the plan, the page in the request's metadata block for one who can.
+/// workflow its "Download Log" link opens, for users and visitors.
 #[tokio::test]
 async fn harbormaster_workflows_and_step_settings_render_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
@@ -18541,7 +18538,25 @@ async fn harbormaster_workflows_and_step_settings_render_in_the_phabricator_styl
     assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
     let answer = text(response).await;
     assert!(answer.contains("Log Not Finalized"), "{answer}");
+}
 
+/// `wip/harbormaster-tail-6`: "Run Plan Manually" as `JX.Workflow` opens
+/// and submits it. "Add Build Step" asked as a workflow: the policy
+/// exception's dialog for a viewer who can't edit the plan, the page in
+/// the request's metadata block for one who can.
+#[tokio::test]
+async fn harbormaster_step_list_and_plan_run_answer_workflows() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
     // "Add Build Step" for alice, who can't edit plan 1: the exception's
     // dialog.
     let dialog = ajax_dialog(
