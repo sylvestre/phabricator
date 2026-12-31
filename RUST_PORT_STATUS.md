@@ -10276,3 +10276,16 @@ rust/FALLBACK_AUDIT.md ("Projects' tail 5") has the tables.
   `project_creation_forms_leave_the_rest_to_php`), `project_edit.rs`
   (`projects_are_created_from_the_web_form`), the `project_create_page` unit test; each fails
   without its change.
+- **Security review** (independent, read-only; no high or medium): parents posted in the form
+  (`parent[]`, `milestone[]`), repeated or nested `members[...]` keys and a concurrent creation
+  refused by MySQL's unique keys (a 500 before, now PHP's form with its error on the replay) fall
+  back to PHP with nothing written; tests `creation_posts_php_refuses_write_nothing`
+  (`project_edit.rs`) and `project_creation_forms_of_parents_the_viewer_cant_edit` (`styles.rs`),
+  which also cover the CSRF token, `project.create` and policies which exclude the viewer.
+- **Checks** (fresh copies): page-compare alice 866/0/4, admin 929/5/4, common 65/14/0, realdata
+  518/31/4, realdata-anonymous 786/12/5, anonymous 61/0/0, `projects-tail-5` 11/3/0 (alice and
+  admin), `projects-tail-5-anonymous` 4/0/0 (every DIFFERENT D9115's); nginx routing 577 ok, 0
+  other; `--projects` census on a fresh copy 4 of 6,710 (the subproject posts); parity-all writes
+  1809/60/0 (the tag's), web-writes 3174/154/0 (the tag's 3167/147/0 plus `projects-tail-5-alice`
+  5/7 and `projects-tail-5` 2/0); workspace tests 2372 passed before the review's fixes, then
+  `project_edit` 15, `styles` 180 and `phab-app-project` passed; fmt, clippy clean.
