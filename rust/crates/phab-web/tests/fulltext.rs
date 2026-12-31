@@ -370,18 +370,26 @@ async fn advanced_search_shows_the_form(test_db: &TestDatabase) {
 }
 
 async fn other_requests_go_to_php(test_db: &TestDatabase) {
-    assert_eq!(
-        fallback_reason(test_db, "/search/query/err000000001/", ALICE).await,
-        "a query PHP's compiler rejects"
+    // A query PHP's compiler rejects: its exception's message as the box's
+    // "Query Errors", no results; the advanced search (which runs nothing)
+    // shows the form alone.
+    let rejected = page(test_db, "/search/query/err000000001/", ALICE).await;
+    assert!(
+        rejected.contains(
+            "<h1 class=\"phui-info-view-head\">Query Errors</h1><div class=\"phui-info-view-body\">\
+             Unknown search function &quot;what&quot;. Supported functions are: "
+        ),
+        "{rejected}"
     );
+    assert!(!rejected.contains("No results found"), "{rejected}");
+    assert!(!rejected.contains("Searched For:"), "{rejected}");
+    let form = page(test_db, "/search/query/advanced/?query=err000000001", ALICE).await;
+    assert!(form.contains(r#"name="query" value="what:ever""#), "{form}");
+    assert!(!form.contains("Query Errors"), "{form}");
     // The advanced search of a builtin query.
     assert_eq!(
         fallback_reason(test_db, "/search/query/advanced/?query=all", ALICE).await,
         "the advanced search of a builtin query"
-    );
-    assert_eq!(
-        fallback_reason(test_db, "/search/query/advanced/?query=err000000001", ALICE).await,
-        "a query PHP's compiler rejects"
     );
     let response = get(test_db, "/search/query/missing00001/", ALICE).await;
     assert_ne!(response.status(), StatusCode::OK);
@@ -457,11 +465,9 @@ async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
     for (path, reason) in [
         ("/search/?query=tab&types=DREV", "a search with options"),
         ("/search/?query=tab&query=pad", "a search with options"),
-        ("/search/?query=%22tab", "a query PHP's compiler rejects"),
-        (
-            "/search/?query=PHID-USER-nobody",
-            "searches which might be jumps",
-        ),
+        // PHIDs of objects which exist, and of types Rust doesn't look up.
+        ("/search/?query=PHID-USER-bob", "searches which might be jumps"),
+        ("/search/?query=PHID-TASK-nobody", "searches which might be jumps"),
         ("/search/?query=a%0Db&jump=no", "unusual search parameters"),
         ("/search/?offset=100", "the search page"),
     ] {
@@ -472,6 +478,24 @@ async fn searches_from_the_request_are_saved(test_db: &TestDatabase) {
         );
     }
     assert_eq!(rows().await, before);
+    // A PHID no user has: no jump, a fulltext search (in the modern style,
+    // PHP's; its query, a dozen ngrams, is one the empty test tables leave
+    // MySQL's optimizer exploring for minutes).
+    assert_eq!(
+        fallback_reason(test_db, "/search/?query=PHID-USER-nobody", ALICE_MODERN).await,
+        "a fulltext search"
+    );
+    assert_eq!(
+        fallback_reason(test_db, "/search/?query=PHID-USER-bob", ALICE_MODERN).await,
+        "searches which might be jumps"
+    );
+    // A query PHP's compiler rejects is saved too, and shows its error.
+    let rejected = page(test_db, "/search/?query=%22tab", ALICE).await;
+    assert!(
+        rejected.contains("<h1 class=\"phui-info-view-head\">Query Errors</h1>"),
+        "{rejected}"
+    );
+    assert_eq!(rows().await, before + 1);
 }
 
 /// The key `PhabricatorSavedQuery::save()` gives the query `text` with the

@@ -355,9 +355,15 @@ async fn mail_renders_in_the_phabricator_style() {
                NULL, NULL, {NOW}, {NOW}), \
              (4, 'PHID-MTAM-4', '{ROOT_PHID}', \
                '{{\"to\":[\"{ALICE_PHID}\"],\"attachments\":[{{\"filePHID\":\"PHID-FILE-1\"}}]}}', \
-               'sent', NULL, NULL, {NOW}, {NOW}); \
+               'sent', NULL, NULL, {NOW}, {NOW}), \
+             (5, 'PHID-MTAM-5', 'PHID-APPS-PhabricatorHarbormasterApplication', \
+               '{{\"from\":\"PHID-APPS-PhabricatorHarbormasterApplication\",\
+                 \"to\":[\"{ALICE_PHID}\"],\"subject\":\"Build failed\",\"sensitive\":false,\
+                 \"body\":\"B1 failed\"}}', \
+               'void', NULL, NULL, {NOW}, {NOW}); \
              INSERT INTO `{{ns}}_metamta`.edge (src, type, dst, dateCreated, seq) VALUES \
-             ('PHID-MTAM-1', 57, '{ALICE_PHID}', 1, 0), ('PHID-MTAM-2', 57, '{ALICE_PHID}', 1, 0)"
+             ('PHID-MTAM-1', 57, '{ALICE_PHID}', 1, 0), ('PHID-MTAM-2', 57, '{ALICE_PHID}', 1, 0), \
+             ('PHID-MTAM-5', 57, '{ALICE_PHID}', 1, 0)"
         ))
         .await;
     assert_page(
@@ -388,9 +394,26 @@ async fn mail_renders_in_the_phabricator_style() {
         ],
     )
     .await;
+    // Mail an application sent: its handle links the application, and the
+    // application's PHID is among those who may see it as itself (only
+    // projects expand), so root may not.
+    assert_page(
+        &test_db,
+        "/mail/detail/5/",
+        ALICE,
+        &[
+            r#"<dt class="phui-property-list-key">From </dt><dd class="phui-property-list-value"><a href="/harbormaster/" class="phui-handle">Harbormaster</a> </dd>"#,
+        ],
+    )
+    .await;
     // Mail 2 isn't root's: its sender isn't among those who may see it, and
     // PHP shows its policy exception.
-    for path in ["/mail/detail/2/", "/mail/?after=2", "/mail/?before=2"] {
+    for path in [
+        "/mail/detail/2/",
+        "/mail/detail/5/",
+        "/mail/?after=2",
+        "/mail/?before=2",
+    ] {
         assert_refused(
             &test_db,
             path,
@@ -405,13 +428,13 @@ async fn mail_renders_in_the_phabricator_style() {
     let response = get(&test_db, "/mail/detail/9/", ROOT).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     for (path, reason) in [
-        ("/mail/detail/3/", "mail to projects or lists"),
+        ("/mail/detail/3/", "mail to projects"),
         ("/mail/detail/4/", "the files attached to a mail"),
         ("/mail/?before=x", "an unusual cursor"),
         ("/mail/?before=9", "a cursor which doesn't exist"),
         ("/mail/?after=1&before=2", "two cursors"),
         ("/mail/?query=x", "a search query"),
-        ("/mail/?after=3", "mail to projects or lists"),
+        ("/mail/?after=3", "mail to projects"),
         ("/mail/query/abcdef/", "a saved search query"),
         ("/mail/detail/1/?x=1", "a query string"),
     ] {

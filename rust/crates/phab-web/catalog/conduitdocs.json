@@ -197,7 +197,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.binding.search",
@@ -452,7 +452,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.device.search",
@@ -632,7 +632,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.interface.search",
@@ -842,7 +842,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.namespace.search",
@@ -1007,7 +1007,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.network.search",
@@ -1262,7 +1262,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "almanac.service.search",
@@ -1712,7 +1712,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "calendar.event.search",
@@ -1892,7 +1892,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "differential.changeset.search",
@@ -2739,7 +2739,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "differential.revision.search",
@@ -3159,7 +3159,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "diffusion.commit.search",
@@ -3719,7 +3719,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "diffusion.repository.search",
@@ -3914,7 +3914,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "edge.search",
@@ -4244,7 +4244,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "harbormaster.build.search",
@@ -4364,7 +4364,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "harbormaster.buildable.search",
@@ -4694,7 +4694,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "harbormaster.buildplan.search",
@@ -5017,7 +5017,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "harbormaster.step.search",
@@ -5421,7 +5421,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "portal.search",
@@ -5766,7 +5766,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "project.search",
@@ -6130,7 +6130,7 @@
         }
       ],
       "admin": null,
-      "anonymous": false
+      "anonymous": null
     },
     {
       "name": "user.search",

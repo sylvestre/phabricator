@@ -120,6 +120,7 @@ async fn setup() -> Option<TestDatabase> {
         "worker",
         "config",
         "system",
+        "daemon",
     ])
     .await?;
     let favicons = FAVICONS
@@ -13086,16 +13087,16 @@ async fn application_panels_and_policy_edits(test_db: &TestDatabase) {
         ],
     )
     .await;
-    let response = get(
+    // Search's panel: the default MySQL service, readable and writable
+    // under PHP's swapped headers, with the instructions as the notice.
+    assert_page_contains(
         test_db,
         "/applications/view/PhabricatorSearchApplication/",
-        Some(ALICE),
+        &[
+            r#"<div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-box-blue-property "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">Search Engines</span></div><div class="phui-header-col3"></div></div></h1></div><div class="aphront-table-wrap"><div class="aphront-table-notice"><div class="phabricator-remarkup"><p>To configure the search engines, edit [[ /config/edit/cluster.search/ | <tt class="remarkup-monospaced">cluster.search</tt> ]] configuration. See <strong><a href="https://secure.phabricator.com/diviner/find/?name=Cluster%3A%20Search&amp;type=article&amp;jump=1" class="remarkup-link" target="_blank" rel="noreferrer">Cluster: Search</a></strong> for documentation.</p></div></div><table class="aphront-table-view"><tr><th class="wide">Engine Name</th><th>Writable</th><th>Readable</th></tr><tr><td class="wide">MySQL</td><td>Yes</td><td>Yes</td></tr></table></div></div>"#,
+        ],
     )
     .await;
-    assert_eq!(
-        fallback_reason(&response),
-        "an application configuration panel"
-    );
     // The policy edits of an application: its timeline, with PHP's
     // policy names.
     test_db
@@ -16766,8 +16767,12 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
         "{bulk}"
     );
     assert!(!bulk.contains("Authored Jobs"), "{bulk}");
+    // "Authored Jobs" isn't a visitor's query: PHP's 404 page, as users
+    // get it for a key no query has.
     let response = get_logged_out(&test_db, "/daemon/bulk/query/authored/", None).await;
-    assert_ne!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let page = text(response).await;
+    assert!(page.contains("<title>404 Not Found</title>"), "{page}");
     let response = get_logged_out(&test_db, "/search/query/non000000001/", None).await;
     assert_eq!(
         response.status(),
@@ -16801,6 +16806,22 @@ async fn logged_out_visitors_get_bulk_jobs_and_fulltext_results() {
     );
     // A project which doesn't exist: PHP's answer to visitors.
     let response = get_logged_out(&test_db, "/policy/explain/PHID-PROJ-nothing/view/", None).await;
+    assert_eq!(fallback_reason(&response), "logged out");
+    // A space which doesn't exist: PHP's 404 page too; an existing one is
+    // PHP's.
+    let response = get_logged_out(&test_db, "/S7", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let page = text(response).await;
+    assert!(page.contains("<title>404 Not Found</title>"), "{page}");
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_spaces`.spaces_namespace (id, phid, namespaceName, viewPolicy, \
+               editPolicy, isDefaultNamespace, description, isArchived, dateCreated, \
+               dateModified) VALUES \
+             (7, 'PHID-SPCE-seven', 'Seven', 'public', 'admin', NULL, '', 0, 1, 1)",
+        )
+        .await;
+    let response = get_logged_out(&test_db, "/S7", None).await;
     assert_eq!(fallback_reason(&response), "logged out");
     test_db.drop_databases().await;
 }
@@ -19760,5 +19781,79 @@ async fn visitors_see_public_webhooks() {
     // The routes' patterns come before the login page.
     let response = get_logged_out_with(&test_db, "/herald/webhook/key/other/1/", None, true).await;
     assert_ne!(response.status(), StatusCode::OK);
+    test_db.drop_databases().await;
+}
+
+/// The documentation pages of the edit methods, which PHP renders for
+/// logged-out visitors of a public install as for users: the catalog had
+/// them as failures (rendered on a private install, where every page fails
+/// for visitors), so they went to PHP.
+#[tokio::test]
+async fn visitors_get_the_documentation_pages_of_edit_methods() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // The method form's CSRF token is the logged-out viewer's.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    for method in ["project.edit", "differential.revision.edit", "user.edit"] {
+        let path = format!("/conduit/method/{method}/");
+        let response = get_logged_out(&test_db, &path, None).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {response:?}");
+        let page = text(response).await;
+        assert!(
+            page.contains(&format!("<title>\u{21f5} {method}</title>")),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(r#"<a name="types" id="types" class="phabricator-anchor-view"></a>"#),
+            "{path}: {page}"
+        );
+    }
+    test_db.drop_databases().await;
+}
+
+/// `/daemon/log/` in the Phabricator style, for administrators: the
+/// navigation with "All Daemons" selected, the crumbs, the table of
+/// `PhabricatorDaemonLogListView` (statuses with their list icons and
+/// tooltips) and the empty cursor pager.
+#[tokio::test]
+async fn the_daemon_list_renders_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 1 WHERE userName = 'alice'; \
+             INSERT INTO `{{ns}}_daemon`.daemon_log (id, daemon, host, pid, argv, \
+               explicitArgv, dateCreated, dateModified, status, runningAsUser, daemonID) VALUES \
+             (1, 'PhabricatorTaskmasterDaemon', 'web<1>', 42, '[]', '[]', 1, {fresh}, 'wait', \
+               'phd', 'd1'), \
+             (2, 'PhabricatorTriggerDaemon', 'web1', 43, '[]', '[]', 1, 1, 'exit', 'phd', 'd2')",
+            fresh = NOW - 60,
+        ))
+        .await;
+    // Administrators' pages show the setup issues PHP recorded.
+    record_setup_issues(&test_db, "[]", NOW - 10).await;
+    assert_page_contains(
+        &test_db,
+        "/daemon/log/",
+        &[
+            "<title>\u{262f} All Daemons</title>",
+            r#"<li class="phui-list-item-view phui-list-item-type-link phui-list-item-selected"><a href="/daemon/log/" class="phui-list-item-href" data-sigil=""><span class="phui-list-item-name">All Daemons</span></a></li>"#,
+            r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> All Daemons</span> </span></div><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">All Daemons</span>"#,
+            r#"<tr><th>ID</th><th>Host</th><th>PPID</th><th class="pri">Daemon</th><th class="wide">Status</th><th class="right date">Launched</th></tr><tr><td>2</td><td>web1</td><td>43</td><td class="pri"><a href="/daemon/log/2/">PhabricatorTriggerDaemon</a></td><td class="wide"><span sigil="has-tooltip" meta="This daemon exited cleanly."><span class="visual-only phui-icon-view phui-font-fa fa-check grey" data-meta="0_"#,
+            r#"<tr class="alt"><td>1</td><td>web&lt;1&gt;</td>"#,
+            r#" Waiting</span></td>"#,
+            r#"</table></div></div><div class="phui-pager-view"></div></div>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/daemon/log/?after=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
     test_db.drop_databases().await;
 }

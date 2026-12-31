@@ -226,6 +226,10 @@ fn db_error(error: phab_db::sqlx::Error) -> PageError {
 struct Search {
     /// `None` without a query, which lists every document.
     constraint: Option<Constraint>,
+    /// The message of the `PhutilSearchQueryCompilerSyntaxException` PHP's
+    /// compiler raises for the query, which the results page shows as its
+    /// "Query Errors" (the query doesn't run).
+    syntax_error: Option<String>,
     filter: DocumentFilter,
     /// The `types` parameter, in its order.
     types: Vec<String>,
@@ -235,8 +239,8 @@ struct Search {
 }
 
 impl Search {
-    /// The search of a saved query; PHP's compiler errors and constraints
-    /// Rust doesn't run are fallbacks.
+    /// The search of a saved query, with PHP's compiler error of its
+    /// query; constraints Rust doesn't run are fallbacks.
     fn from_saved(saved: &SavedQuery) -> Result<Self, PageError> {
         saved.only(PARAMETERS)?;
         for key in [
@@ -256,11 +260,9 @@ impl Search {
                 "fulltext searches of unowned documents",
             ));
         }
-        let constraint = match Constraint::compile(&saved.text("query")?) {
-            Ok(constraint) => constraint,
-            Err(fulltext::Error::Syntax(_)) => {
-                return Err(PageError::Fallback("a query PHP's compiler rejects"));
-            }
+        let (constraint, syntax_error) = match Constraint::compile(&saved.text("query")?) {
+            Ok(constraint) => (constraint, None),
+            Err(fulltext::Error::Syntax(error)) => (None, Some(error.0)),
             Err(fulltext::Error::Unsupported(_)) => {
                 return Err(PageError::Fallback("a query with text Rust can't fold"));
             }
@@ -275,6 +277,7 @@ impl Search {
         };
         Ok(Self {
             constraint,
+            syntax_error,
             filter: DocumentFilter {
                 is_closed,
                 ..DocumentFilter::default()
@@ -791,6 +794,7 @@ pub(crate) async fn selector_results<S: WebState>(
     let constraint = Constraint::compile(query).map_err(fulltext_error)?;
     let search = Search {
         constraint,
+        syntax_error: None,
         filter,
         types: types.iter().map(|key| (*key).to_owned()).collect(),
         exclude: exclude.map(str::to_owned),
@@ -1283,6 +1287,9 @@ struct Results {
     tokens: Vec<Token>,
     offset: usize,
     page_size: usize,
+    /// PHP's "Query Errors": the compiler's message of a query it rejects,
+    /// which runs nothing.
+    errors: Vec<String>,
 }
 
 impl Results {
@@ -1345,6 +1352,20 @@ impl Results {
     ) -> Result<Self, PageError> {
         let search = Search::from_saved(&saved)?;
         let page_size = saved.page_size();
+        if let Some(error) = search.syntax_error {
+            // `newResultSet()` rethrows the compiler's exception, which the
+            // controller catches: no results.
+            return Ok(Self {
+                saved,
+                builtin,
+                items: Vec::new(),
+                has_more: false,
+                tokens: Vec::new(),
+                offset,
+                page_size,
+                errors: vec![error],
+            });
+        }
         let mut items = document_query(state, viewer, &search, offset, page_size + 1).await?;
         let has_more = items.len() > page_size;
         items.truncate(page_size);
@@ -1361,6 +1382,7 @@ impl Results {
             tokens,
             offset,
             page_size,
+            errors: Vec::new(),
         })
     }
 }
@@ -1375,6 +1397,9 @@ async fn render_modern<S: WebState>(
     uri: &Uri,
 ) -> Result<Response, PageError> {
     let results = Results::load(state, viewer, key, raw).await?;
+    if !results.errors.is_empty() {
+        return Err(PageError::Fallback("a query PHP's compiler rejects"));
+    }
     let mut html = String::new();
     if !results.tokens.is_empty() {
         html.push_str("<p class=\"fulltext-tokens\">Searched For:");
@@ -1671,6 +1696,7 @@ fn render_results<S: WebState>(
         tokens,
         offset,
         page_size,
+        errors,
     } = results;
     let key = saved.key.clone();
     let key = key.as_str();
@@ -1716,6 +1742,7 @@ fn render_results<S: WebState>(
             key: (builtin.is_none()).then(|| key.to_owned()),
             offset_pager: pager,
             from_request,
+            query_errors: errors,
             ..search_page::Saved::default()
         },
     )

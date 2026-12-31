@@ -404,12 +404,21 @@ function catalog_conduitdocs() {
   foreach ($methods as $method) {
     $variants = array();
     foreach ($viewers as $kind => $viewer) {
+      // Logged-out visitors exist only on public installs: their pages
+      // are rendered as `policy.allow-public` lets them see them (on a
+      // private install every page fails for them).
+      $env = null;
+      if ($kind == 'anonymous') {
+        $env = PhabricatorEnv::beginScopedEnv();
+        $env->overrideEnvConfig('policy.allow-public', true);
+      }
       $method->setViewer($viewer);
       try {
         $pages = $method->getDocumentationPages($viewer);
       } catch (Exception $ex) {
         // PHP fails for this viewer: Rust leaves the page to PHP.
         $variants[$kind] = false;
+        unset($env);
         continue;
       }
       $rendered = array();
@@ -437,6 +446,7 @@ function catalog_conduitdocs() {
         );
       }
       $variants[$kind] = $rendered;
+      unset($env);
     }
     if (!$variants['user']) {
       continue;

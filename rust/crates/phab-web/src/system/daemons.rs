@@ -488,7 +488,7 @@ fn modern_console<S: WebState>(
 }
 
 /// `PhabricatorDaemonLogListView`'s icon, label and tooltip of a status.
-fn daemon_status_tip(status: &str) -> (&'static str, &'static str, &'static str) {
+pub(super) fn daemon_status_tip(status: &str) -> (&'static str, &'static str, &'static str) {
     match status {
         "run" => ("fa-rocket green", "Running", "This daemon is running."),
         "dead" => (
@@ -1160,15 +1160,19 @@ pub(crate) async fn bulk_query<S: WebState>(
     uri: Uri,
 ) -> Result<Response, PageError> {
     if style == Style::Phabricator {
-        return super::search_lists::bulk_jobs(
-            state.as_ref(),
-            &viewer,
-            &headers,
-            uri.path(),
-            Some(&key),
-            uri.query(),
-        )
-        .await;
+        // The 404 of a query a logged-out visitor doesn't have ("Authored
+        // Jobs") is the same page as for users.
+        return crate::error_pages::shown_to_visitors(
+            super::search_lists::bulk_jobs(
+                state.as_ref(),
+                &viewer,
+                &headers,
+                uri.path(),
+                Some(&key),
+                uri.query(),
+            )
+            .await,
+        );
     }
     viewer.require_logged_in()?;
     viewer.require_application(&*state, APPLICATION).await?;

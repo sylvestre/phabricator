@@ -867,6 +867,9 @@ pub(crate) async fn by_monogram<S: WebState>(
         Some(b'H') => crate::herald::parse_rule_monogram(&monogram).is_some(),
         Some(b'B') => crate::harbormaster::parse_buildable_monogram(&monogram).is_some(),
         Some(b'W') => crate::dashboards::parse_panel_monogram(&monogram).is_some(),
+        // A space which doesn't exist: PHP's 404 (the others stay PHP's
+        // for visitors, `spaces::view_for_visitor()`).
+        Some(b'S') => style == Style::Phabricator,
         _ => crate::diffusion::parse_commit_monogram(&monogram).is_some(),
     };
     if !public || (viewer.is_anonymous() && style != Style::Phabricator) {
@@ -965,6 +968,11 @@ pub(crate) async fn by_monogram<S: WebState>(
         .filter(|digits| !digits.starts_with('0'))
         .and_then(|digits| crate::system::parse_id(digits).ok())
     {
+        if viewer.is_anonymous() {
+            return crate::error_pages::shown_to_visitors(
+                crate::system::spaces::view_for_visitor(state.as_ref(), &viewer, id).await,
+            );
+        }
         return Ok(crate::system::spaces::view(&state, viewer, id, uri)
             .await?
             .into_response());
