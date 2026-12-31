@@ -2380,6 +2380,35 @@ def harbormaster_tail_5_pages():
     return pages
 
 
+# The pages of `wip/harbormaster-tail-6`, after `seed-harbormaster-tail-6.py`
+# (on a public copy for visitors), as alice, admin and visitors: the HTTP
+# step of "Waiting Build" (its "When Complete" setting under "Next Steps",
+# its timeline of settings named by their options), its plan, edit form,
+# step list and "Run Plan Manually" dialog (policy exceptions for alice,
+# the login page for visitors), and the download dialog of the log still
+# being written on build 1 ("Wait Patiently"). The IDs are read from the
+# copy's database.
+def harbormaster_tail_6_pages():
+    out = subprocess.run(
+        ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+         "-ppassword", "-N"],
+        input="SELECT p.id, s.id FROM phabricator_harbormaster.harbormaster_buildplan p "
+              "JOIN phabricator_harbormaster.harbormaster_buildstep s "
+              "ON s.buildPlanPHID = p.phid WHERE p.name = 'Waiting Build'; "
+              "SELECT id FROM phabricator_harbormaster.harbormaster_buildlog "
+              "WHERE phid = 'PHID-HMCL-tail6livelog000'",
+        capture_output=True, text=True, check=True).stdout.split()
+    if len(out) != 3:
+        raise SystemExit("harbormaster-tail-6: run seed-harbormaster-tail-6.py first")
+    plan, step, log = out
+    return [
+        f"/harbormaster/step/view/{step}/", f"/harbormaster/step/edit/{step}/",
+        f"/harbormaster/plan/{plan}/", f"/harbormaster/plan/run/{plan}/",
+        f"/harbormaster/step/add/{plan}/", f"/harbormaster/log/download/{log}/",
+        f"/harbormaster/log/view/{log}/", "/harbormaster/build/1/",
+    ]
+
+
 # The pages of `wip/herald-tail-4`, after `seed-herald-tail-4.py`, as alice
 # and admin: the pages, edit forms and disable dialogs of the rules of every
 # other adapter (commits, projects, outbound mail, calendar events, Herald
@@ -2941,6 +2970,12 @@ VIEWER_PAGES = {
     "herald-tail-4-anonymous": herald_tail_4_pages,
     # The same pages for a logged-out visitor of a public install.
     "harbormaster-tail-5-anonymous": harbormaster_tail_5_pages,
+    # Not a viewer: the step settings, workflow dialogs and download dialog
+    # of `wip/harbormaster-tail-6`, after `seed-harbormaster-tail-6.py`, as
+    # alice and admin (read from the copy when asked).
+    "harbormaster-tail-6": harbormaster_tail_6_pages,
+    # The same pages for a logged-out visitor of a public install.
+    "harbormaster-tail-6-anonymous": harbormaster_tail_6_pages,
     # Not a viewer: project histories and policy exceptions, after
     # `seed-projects-tail.py`, as admin and alice.
     "projects-tail": PROJECTS_TAIL_PAGES,

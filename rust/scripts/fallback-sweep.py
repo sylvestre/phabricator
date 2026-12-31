@@ -143,7 +143,15 @@ writes (`harbormaster_writes()`, a copy only: `queryautotargets` of the
 Arcanist lint and unit targets with the lint and coverage results sent to
 them, the code review bot's `work` with lint and unit results, `pass`, URI
 artifacts external or not) and every page and read again (`--no-writes`
-leaves the writes out).
+leaves the writes out). Each viewer also posts Harbormaster's dialogs as
+JX.Workflow requests (`harbormaster_dialogs()`: build and buildable
+commands, plan behaviors, disabling and running plans, adding, editing
+and deleting steps, editing plans, downloading logs), with the CSRF token
+of their session; and, with the writes, each user posts what Harbormaster's
+dialogs and forms send (`harbormaster_web_writes()`, a copy only: plan
+behaviors changed and back, disabling, runs, renames, empty names, step
+edits, new plans and HTTP steps, their deletion, the builds' and
+buildables' commands).
 
 `--herald` prints a census of the copy's enabled Herald rules first
 (`rule_census()`: which content types they run on, what Rust can't
@@ -3376,6 +3384,160 @@ def harbormaster_writes(rows, bot, jobs):
         rows += one_target(target)
 
 
+def harbormaster_dialogs():
+    """The dialogs of Harbormaster's curtains and lists, which browsers
+    open as `JX.Workflow` requests (`setWorkflow()`): each build's and
+    buildable's commands, each plan's enable or disable, run, behaviors,
+    "Add Build Step" and "Edit Plan", each step's deletion and edit form,
+    each log's download; `(kind, path)`."""
+    hm = "phabricator_harbormaster"
+    found = []
+    for (b,) in query(f"SELECT id FROM {hm}.harbormaster_build ORDER BY id"):
+        found += [("workflow build command", f"/harbormaster/build/{action}/{b}/")
+                  for action in ("pause", "resume", "restart", "abort")]
+        found.append(("workflow build command", f"/harbormaster/build/restart/{b}/buildable/"))
+    for (b,) in query(f"SELECT id FROM {hm}.harbormaster_buildable ORDER BY id"):
+        found += [("workflow buildable command", f"/harbormaster/buildable/{b}/{action}/")
+                  for action in ("pause", "resume", "restart", "abort")]
+    for (p,) in query(f"SELECT id FROM {hm}.harbormaster_buildplan ORDER BY id"):
+        found += [("workflow plan", f"/harbormaster/plan/{page}/{p}/")
+                  for page in ("disable", "run")]
+        found += [("workflow plan behavior", f"/harbormaster/plan/behavior/{p}/{key}/")
+                  for key in ("hold-drafts", "restartable", "runnable", "buildable", "arc-land")]
+        # "Add Build Step" and "Edit Plan" are workflow links for viewers
+        # who can't edit the plan (`setWorkflow(!$can_edit)`).
+        found.append(("workflow step add", f"/harbormaster/step/add/{p}/"))
+        found.append(("workflow plan edit", f"/harbormaster/plan/edit/{p}/"))
+    for (s,) in query(f"SELECT id FROM {hm}.harbormaster_buildstep ORDER BY id"):
+        found.append(("workflow step delete", f"/harbormaster/step/delete/{s}/"))
+        found.append(("workflow step edit", f"/harbormaster/step/edit/{s}/"))
+    # "Download Log" is a workflow link while the log has no file.
+    for (log,) in query(f"SELECT id FROM {hm}.harbormaster_buildlog ORDER BY id"):
+        found.append(("workflow log download", f"/harbormaster/log/download/{log}/"))
+    return found
+
+
+def harbormaster_web_writes(rows, users, minted):
+    """What Harbormaster's users post, on the copy (one at a time, in
+    order): each dialog's form as the browser submits it (`JX.Workflow`:
+    the dialog's fields with `__wflow__`), the plans' behaviors posted
+    unchanged, then each changed to every other option and back, plans
+    disabled and enabled again, "Run Plan Manually" with the newest
+    revision and with nothing, the edit forms of plans and steps posted
+    unchanged, a plan and an HTTP step created from their forms and the
+    step deleted, then each build's and buildable's commands (pause,
+    resume, abort, restart). Appends `(viewer, kind, url, status,
+    reason)` to `rows`."""
+    hm = "phabricator_harbormaster"
+    tokens = {user: csrf_token(minted[user]) for user in users}
+    plans = [p for (p,) in query(f"SELECT id FROM {hm}.harbormaster_buildplan ORDER BY id")]
+    steps = [s for (s,) in query(f"SELECT id FROM {hm}.harbormaster_buildstep ORDER BY id")]
+    revision = (query("SELECT id FROM phabricator_differential.differential_revision "
+                      "ORDER BY id DESC LIMIT 1") or [("1",)])[0][0]
+    behaviors = {"hold-drafts": ("always", "building", "never"),
+                 "restartable": ("always", "failed", "never"),
+                 "runnable": ("edit", "view"),
+                 "buildable": ("always", "building", "never"),
+                 "arc-land": ("always", "building", "complete", "never")}
+
+    def post(user, kind, path, fields, workflow=True):
+        body = list(fields)
+        if workflow:
+            body += [("__wflow__", "true"), ("__ajax__", "true"), ("__metablock__", "1")]
+        body.append(("__csrf__", tokens[user]))
+        status, reason = ask_rust(
+            [(path, minted[user], urllib.parse.urlencode(body), tokens[user] or None)], 1)[0]
+        shown = "&".join(f"{k}={v}" for k, v in fields if not k.startswith("__"))
+        rows.append((user, f"web write {kind}", f"POST {path} {shown}".rstrip(),
+                     status, reason))
+
+    def dialog(user, path):
+        fields = form_fields(path, minted[user])
+        return [(k, v) for k, v in fields if k not in ("__wflow__", "__ajax__")]
+
+    for user in users:
+        for p in plans:
+            for key, options in behaviors.items():
+                path = f"/harbormaster/plan/behavior/{p}/{key}/"
+                fields = dialog(user, path) or [("__form__", "1")]
+                current = dict(fields).get("option")
+                post(user, "plan behavior unchanged", path, fields)
+                for option in options:
+                    if current and option != current:
+                        changed = [(k, option if k == "option" else v) for k, v in fields]
+                        post(user, "plan behavior changed", path, changed)
+                        post(user, "plan behavior back", path, fields)
+            path = f"/harbormaster/plan/disable/{p}/"
+            for _ in range(2):
+                post(user, "plan disable", path, dialog(user, path) or [("__form__", "1")])
+            path = f"/harbormaster/plan/run/{p}/"
+            fields = [(k, v) for k, v in dialog(user, path) if k != "buildablePHID"]
+            post(user, "plan run empty", path, fields + [("buildablePHID", "")])
+            post(user, "plan run revision", path, fields + [("buildablePHID", f"D{revision}")])
+            path = f"/harbormaster/plan/edit/{p}/"
+            fields = dialog(user, path)
+            post(user, "plan edit unchanged", path, fields, workflow=False)
+            name = dict(fields).get("name", "")
+            post(user, "plan edit renamed", path,
+                 [(k, f"{v} (census)" if k == "name" else v) for k, v in fields], workflow=False)
+            post(user, "plan edit renamed back", path,
+                 [(k, name if k == "name" else v) for k, v in fields], workflow=False)
+            post(user, "plan edit empty name", path,
+                 [(k, "" if k == "name" else v) for k, v in fields], workflow=False)
+        for s in steps:
+            path = f"/harbormaster/step/edit/{s}/"
+            fields = dialog(user, path)
+            post(user, "step edit unchanged", path, fields, workflow=False)
+            post(user, "step edit empty URI", path,
+                 [(k, "" if k == "std:harbormaster:core:uri" else v) for k, v in fields],
+                 workflow=False)
+        path = "/harbormaster/plan/edit/form/default/"
+        fields = dialog(user, path)
+        post(user, "plan create", path,
+             [(k, f"Census plan of {user}" if k == "name" else v) for k, v in fields],
+             workflow=False)
+        post(user, "plan create empty name", path,
+             [(k, "" if k == "name" else v) for k, v in fields], workflow=False)
+        phid = query(f"SELECT phid FROM phabricator_user.user WHERE userName = '{user}'")
+        if phid:
+            post(user, "plan create with a subscriber", path,
+                 [(k, f"Census plan of {user}, subscribed" if k == "name" else
+                   phid[0][0] if k == "subscriberPHIDs" else v) for k, v in fields],
+                 workflow=False)
+        if plans:
+            path = (f"/harbormaster/step/new/{plans[0]}/"
+                    "HarbormasterHTTPRequestBuildStepImplementation/")
+            values = {"name": f"Census step of {user}",
+                      "std:harbormaster:core:uri": "https://example.com/census",
+                      "std:harbormaster:core:method": "POST",
+                      "std:harbormaster:core:builtin.wait-for-message": "wait"}
+            fields = [(k, values.get(k, v)) for k, v in dialog(user, path)]
+            before = query(f"SELECT IFNULL(MAX(id), 0) FROM {hm}.harbormaster_buildstep")[0][0]
+            post(user, "step create", path, fields, workflow=False)
+            first = query(f"SELECT s.phid FROM {hm}.harbormaster_buildstep s "
+                          f"JOIN {hm}.harbormaster_buildplan p ON p.phid = s.buildPlanPHID "
+                          f"WHERE p.id = {int(plans[0])} ORDER BY s.id LIMIT 1")
+            if first:
+                post(user, "step create with a dependency", path,
+                     fields + [("dependsOn[]", first[0][0])], workflow=False)
+            for (s,) in query(f"SELECT id FROM {hm}.harbormaster_buildstep "
+                              f"WHERE id > {int(before)} ORDER BY id"):
+                path = f"/harbormaster/step/delete/{s}/"
+                post(user, "step delete", path, dialog(user, path) or
+                     [("__form__", "1"), ("__dialog__", "1")])
+    for user in users:
+        for (b,) in query(f"SELECT id FROM {hm}.harbormaster_build ORDER BY id"):
+            for action in ("pause", "resume", "abort", "restart"):
+                path = f"/harbormaster/build/{action}/{b}/"
+                post(user, f"build {action}", path,
+                     dialog(user, path) or [("__form__", "1"), ("__dialog__", "1")])
+        for (b,) in query(f"SELECT id FROM {hm}.harbormaster_buildable ORDER BY id"):
+            for action in ("pause", "resume", "abort", "restart"):
+                path = f"/harbormaster/buildable/{b}/{action}/"
+                post(user, f"buildable {action}", path,
+                     dialog(user, path) or [("__form__", "1"), ("__dialog__", "1")])
+
+
 def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
     """`--harbormaster`: asks every viewer Harbormaster's pages
     (`harbormaster()`) and the revision pages which show build results,
@@ -3402,12 +3564,22 @@ def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
                          f"/differential/diff/{diff}/")}, key=natural)
         return [(kind, url) for kind, urls in kinds.items() for url in urls]
 
+    tokens = {viewer: csrf_token(minted[viewer]) if viewer in users else ""
+              for viewer in viewers}
+
     def ask(phase, pages, calls):
         asked, shown = [], []
         for viewer in viewers:
             for kind, url in pages:
                 asked.append((url, minted[viewer]))
                 shown.append((viewer, f"{phase}{kind}", url))
+            # The dialogs, as JX.Workflow opens them (nothing written).
+            for kind, url in harbormaster_dialogs():
+                body = {"__wflow__": "true", "__ajax__": "true", "__metablock__": "1",
+                        "__csrf__": tokens[viewer]}
+                asked.append((url, minted[viewer], urllib.parse.urlencode(body),
+                              tokens[viewer] or None))
+                shown.append((viewer, f"{phase}{kind}", f"POST {url}"))
         for viewer in users:
             for kind, method, params in calls:
                 for encoding in ("json", "form"):
@@ -3421,6 +3593,7 @@ def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
         found = []
         for (viewer, kind, url), (status, reason) in zip(shown, answers):
             path = "/api/" + url.split(" ")[0] if " conduit " in f" {kind}" else url
+            path = path.removeprefix("POST ")
             if not routed(path.split("?")[0], patterns):
                 reason = "(not routed) " + (reason or "Rust's")
             found.append((viewer, kind, url, status, reason))
@@ -3431,6 +3604,7 @@ def ask_harbormaster(viewers, minted, jobs, bot, writes=True):
         if DB == "phabricator-phabdb-1":
             raise SystemExit("--harbormaster writes only run on a parity copy")
         harbormaster_writes(rows, bot, jobs)
+        harbormaster_web_writes(rows, users, minted)
         # Every page and read again: the same URLs now show the bots'
         # results, and the new objects have their own.
         rows += ask("after writes: ", listed(), harbormaster_conduit_calls())

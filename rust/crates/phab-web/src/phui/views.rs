@@ -1398,6 +1398,16 @@ pub(crate) fn property_list_view_html(
     div("phui-property-list-section", &container)
 }
 
+/// A property part of a `PHUIPropertyListView` alone
+/// (`renderPropertyPart()`), for lists of several parts.
+pub(crate) fn property_part(resources: &mut Resources, properties: &[(&str, String)]) -> String {
+    let properties: Vec<(String, String)> = properties
+        .iter()
+        .map(|(key, value)| (escape(key), value.clone()))
+        .collect();
+    property_container(resources, &properties, false)
+}
+
 /// The property part of a `PHUIPropertyListView` (`renderPropertyPart()`).
 fn property_container(
     resources: &mut Resources,

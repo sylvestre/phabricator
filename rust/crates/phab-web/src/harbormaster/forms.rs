@@ -1600,25 +1600,18 @@ pub(crate) async fn plan_run<S: WebState>(
         }
     }
     let cancel = format!("/harbormaster/plan/{id}/");
-    if plan.auto_key.is_some() {
-        let title = "Can Not Run Plan";
-        return Ok(Page(DialogPage::new(
-            Shell::for_user(state.config(), &viewer, title, current(&uri)),
-            title,
-            vec!["This plan can not be run manually."],
-            uri.path().to_owned(),
-            None,
-            cancel,
-        ))
-        .into_response());
-    }
     let form = LoginRequest::new(method, uri.clone(), headers, &body);
+    if plan.auto_key.is_some() {
+        return cannot_run(state, &viewer, &form, cancel).await;
+    }
     let mut error = None;
     let mut value = String::new();
     let mut posted = None;
     let mut label = "Required";
-    if form.is_post() {
-        web_edit::check_form_post(state, &viewer, &form)?;
+    // `isFormPost()`: a workflow request opening the dialog, or any other
+    // post without `__form__`, shows it as a get does.
+    let submitted = dialogs::is_form_post(state, &viewer, &form).await?;
+    if submitted {
         form.str("buildablePHID")
             .unwrap_or_default()
             .clone_into(&mut value);
@@ -1630,6 +1623,9 @@ pub(crate) async fn plan_run<S: WebState>(
                 {
                     return Err(PageError::Fallback("steps which act when a build starts"));
                 }
+                // The workflow answer's resources, checked before writing:
+                // the answer can't fall back to PHP afterwards.
+                let resources = dialogs::resources(state, &viewer, &form).await?;
                 let actor = viewer.user.phid.as_str();
                 let id = phab_app_harbormaster::manual::run(
                     state.database(),
@@ -1638,11 +1634,7 @@ pub(crate) async fn plan_run<S: WebState>(
                     state.now(),
                 )
                 .await?;
-                let done = format!("/B{id}");
-                if crate::workflow::is_workflow(&form) {
-                    return crate::workflow::redirect(state, &viewer, &form, Some(&done)).await;
-                }
-                return Ok(form.redirect(state.config(), &done));
+                return dialogs::redirect_in(state, form, &resources, &format!("/B{id}"));
             }
             error = Some("Enter the name of a revision or commit.");
             label = "Invalid";
@@ -1668,9 +1660,50 @@ pub(crate) async fn plan_run<S: WebState>(
             .into_response(),
         ));
     }
-    let response = run_dialog(state, &viewer, &form, (id, cancel), (posted, label)).await?;
+    let response = run_dialog(
+        state,
+        &viewer,
+        &form,
+        (id, cancel),
+        (submitted, posted, label),
+    )
+    .await?;
     // Nothing is written.
     Ok(crate::style::unwritten(response))
+}
+
+/// "Can Not Run Plan", PHP's dialog for autoplans, under the plan
+/// controller's crumbs.
+async fn cannot_run<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    form: &LoginRequest,
+    cancel: String,
+) -> Result<Response, PageError> {
+    let title = "Can Not Run Plan";
+    let body = "This plan can not be run manually.";
+    let uri = &form.uri;
+    let page = Page(DialogPage::new(
+        Shell::for_user(state.config(), viewer, title, current(uri)),
+        title,
+        vec![body],
+        uri.path().to_owned(),
+        None,
+        cancel.clone(),
+    ))
+    .into_response();
+    let dialog = Dialog {
+        paragraphs: vec![escape(body)],
+        ..dialogs::new_dialog(form, title, cancel)
+    };
+    dialogs::answer(
+        state,
+        viewer,
+        form,
+        (dialogs::Controller::Plan, &dialog),
+        || page,
+    )
+    .await
 }
 
 /// `D123` (any case), as `DifferentialRevisionPHIDType` names revisions.
@@ -1798,18 +1831,18 @@ async fn named_buildable<S: WebState>(
 }
 
 /// The dialog of `/harbormaster/plan/run/{id}/` PHP draws, a workflow
-/// answer or a page in the Phabricator style: `posted` is the post's
-/// buildable (which PHP refused), `None` for a get. Its errors aren't
+/// answer or a page in the Phabricator style: `is_post` for a form post
+/// (`isFormPost()`; not a get, nor the workflow request opening the
+/// dialog), `posted` its buildable (which PHP refused). Its errors aren't
 /// shown, only the field's.
 async fn run_dialog<S: WebState>(
     state: &S,
     viewer: &WebUser,
     form: &LoginRequest,
     (id, cancel): (i64, String),
-    (posted, label): (Option<String>, &str),
+    (is_post, posted, label): (bool, Option<String>, &str),
 ) -> Result<Response, PageError> {
     let title = "Run Build Plan Manually";
-    let is_post = form.is_post();
     let mut resources = dialogs::resources(state, viewer, form).await?;
     let text = format!(
         "Enter the name of a commit or revision to run this plan on (for example, `rX123456` \

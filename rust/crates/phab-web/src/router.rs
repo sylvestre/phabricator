@@ -381,7 +381,7 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
         )
         .route(
             "/harbormaster/step/add/{id}/",
-            routing::get(harbormaster::step_add::<S>),
+            routing::get(harbormaster::step_add::<S>).post(harbormaster::step_add::<S>),
         )
         .route(
             "/harbormaster/step/new/{plan}/{class}/",

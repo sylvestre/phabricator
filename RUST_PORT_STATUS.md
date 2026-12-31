@@ -10289,3 +10289,52 @@ rust/FALLBACK_AUDIT.md ("Projects' tail 5") has the tables.
   1809/60/0 (the tag's), web-writes 3174/154/0 (the tag's 3167/147/0 plus `projects-tail-5-alice`
   5/7 and `projects-tail-5` 2/0); workspace tests with MySQL 2374 passed, 0 failed; fmt, clippy
   clean.
+
+## 2026-12-31 (Harbormaster, sixth pass: workflows and step settings)
+
+Branch `wip/harbormaster-tail-6`, from `fabrique-20261231.1` (2fa3442195);
+rust/FALLBACK_AUDIT.md has the tables ("Harbormaster's tail 6").
+
+- **Census tool**: `fallback-sweep.py --harbormaster` now posts Harbormaster's dialogs as
+  JX.Workflow requests for every viewer (`harbormaster_dialogs()`), and, with the writes, what
+  users post from Harbormaster's dialogs and forms (`harbormaster_web_writes()`: plan behaviors,
+  disabling, runs, renames and empty names, step edits, new plans and HTTP steps, deletions, the
+  builds' and buildables' commands). The tag's figures below are with this script.
+- **Ported**: HTTP steps' "When Complete" setting (`builtin.wait-for-message`,
+  `HarbormasterBuildStepCoreCustomField`) on the step page, under its "Next Steps" header, and in
+  the timeline (select settings named by their options; a method which isn't an option shows no
+  property, as PHP): every step page fell back after an edit; `/harbormaster/step/add/<id>/`
+  posts (routed): the plan's policy exception as a workflow dialog, the page in the request's
+  metadata block; "Run Plan Manually" as a workflow, its opening (not a form post: the dialog)
+  and its submission (the redirect JSON after the run, resources checked before writing), the
+  autoplan's "Can Not Run Plan" through the workflow dialog; "Download Log" as a workflow: the
+  dialogs of logs without their file, the redirect which closes the dialog
+  (`{"redirect": ..., "close": true}`) once the log has its file, for users and visitors
+  (PHP checks no CSRF token there; nothing is written).
+- **Census** (fresh copies, same steps, tag binary then the branch's): `--harbormaster` users
+  (alice, admin, emilio, private copy) 52 → 12 of 10,581 / 10,865; visitors (alice, anonymous,
+  nobody, public copy) 24 → 7 of 6,277 / 6,287 (the seven: `queryautotargets` racing: the census
+  asks lint and unit of a new diff at once, both create its autobuild, the unique key on
+  `(buildablePHID, planAutoKey)` refuses the second; PHP fails the same way, its target engine says
+  so and catches nothing; Rust rolls back and PHP answers the replayed call, which then finds the
+  build: no client sees an error).
+- **Review** (independent, of 05ea1ad057): no high or medium; L1 (tests of run-plan submissions
+  without a CSRF token or `__form__`: nothing runs), notes (log downloads whose file the viewer
+  can't see, the redirect closing the dialog: tests; the "Next Steps" header spliced before the
+  list's last `</div>`: the section now built from its parts) handled on the branch.
+- **Left to PHP**: administrators' plan and step edit forms asked as workflow requests (no
+  browser sends them: the links aren't workflow links; PHP's edit engine answers a full-width
+  dialog), new plans with subscribers, live logs without a line map on the log page, posts in
+  the modern style of the step list, visitors' posts without a session; HTTP steps in the worker;
+  MFA, passwords, OAuth, tokens, `conduit.connect` by rule.
+- **Shared code** (minimal): `phui/views.rs` gains `property_part()` (a property list part
+  without its container, for the custom fields' section headers).
+- **Seed**: `seed-harbormaster-tail-6.py` ("Waiting Build": an HTTP step saved with "Wait For
+  Message", then "Continue Build Normally" and `PUT`, then unchanged; a live log without its file
+  on build 1's first target). It writes no build and starts no task: it may run anywhere in the
+  tag script's order after `seed-public-install.sh` (on a public copy); the page lists read its
+  IDs from the copy.
+- New: `parity/web-writes/harbormaster-tail-6.json` (13), `-alice.json` (7),
+  `parity/web-writes-public/harbormaster-tail-6-anonymous.json` (4), page-compare's
+  `harbormaster-tail-6` and `harbormaster-tail-6-anonymous` (8 pages).
+- **Checks**: parity-all on fresh fab68/fab69 (release build of 0d971998b8, 126 min): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3187 / 147 / 0 (3334: the tag's 3167 / 147 / 0 and the new `harbormaster-tail-6` 13 / 0 / 0 and `-alice` 7 / 0 / 0), verdicts == scenarios; the public corpus `harbormaster-tail-6-anonymous` 3 / 1 / 0 (same / left to PHP / DIFFERENT: the post without a session). page-compare on fresh copies (same / PHP serves / DIFFERENT): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail-6 14 / 2 / 0 (alice and admin; the two: the live log's page, "logs without a line map"), -anonymous 22 / 2 / 0 (visitor, alice, admin). nginx routing exit 0, 572 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check`, clippy `--workspace --all-targets -D warnings` clean; workspace tests with MySQL 2370 passed / 0 failed (before the review fixes; after them `styles` 179 / 179 and `harbormaster` 1 / 1, then, once the tests were split for clippy, `styles`' Harbormaster tests 8 / 8).

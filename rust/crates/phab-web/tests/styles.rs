@@ -18428,6 +18428,372 @@ async fn log_fragments_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// `wip/harbormaster-tail-6`: what users post and open from
+/// Harbormaster's pages. An HTTP step's "When Complete" setting, under
+/// its "Next Steps" header, and its titles named by the select's
+/// options; a method which isn't an option shows no property.
+#[tokio::test]
+async fn harbormaster_workflows_and_step_settings_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_harbormaster`.harbormaster_buildsteptransaction (id, phid, \
+               authorPHID, objectPHID, viewPolicy, editPolicy, commentPHID, commentVersion, \
+               transactionType, oldValue, newValue, contentSource, metadata, dateCreated, \
+               dateModified) VALUES \
+             (1, 'PHID-XACT-HMCS-create001', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'harbormaster:step:create', 'null', 'true', \
+               '{{\"source\":\"web\"}}', '{{}}', 100, 100), \
+             (2, 'PHID-XACT-HMCS-waitset01', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'core:customfield', 'null', '\"continue\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:harbormaster:core:builtin.wait-for-message\"}}', \
+               100, 100), \
+             (3, 'PHID-XACT-HMCS-method01', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'core:customfield', 'null', '\"PATCH\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:harbormaster:core:method\"}}', 100, 100), \
+             (4, 'PHID-XACT-HMCS-waitchg01', '{ALICE_PHID}', 'PHID-HMCS-one', 'public', \
+               'public', NULL, 0, 'core:customfield', '\"continue\"', '\"wait\"', \
+               '{{\"source\":\"web\"}}', \
+               '{{\"customfield:key\":\"std:harbormaster:core:builtin.wait-for-message\"}}', \
+               500, 500); \
+             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET details = \
+               '{{\"uri\":\"https://ci.example/run\",\"method\":\"PATCH\",\
+             \"builtin.wait-for-message\":\"wait\"}}' WHERE id = 1"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/step/view/1/",
+        &[
+            r#"<dt class="phui-property-list-key">URI </dt><dd class="phui-property-list-value">https://ci.example/run </dd></dl></div></div><div class="phui-property-list-section-header">Next Steps</div><div class="phui-property-list-container grouped"><div class="phui-property-list-properties-wrap "><dl class="phui-property-list-properties"><dt class="phui-property-list-key">When Complete </dt><dd class="phui-property-list-value">Wait For Message </dd></dl></div></div><div class="phui-property-list-section-header"><span class="phui-property-list-section-header-icon">"#,
+            "</a> set When Complete to Continue Build Normally.</div>",
+            "</a> set HTTP Method to PATCH.</div>",
+            "</a> changed When Complete from Continue Build Normally to Wait For Message.<span",
+        ],
+    )
+    .await;
+    let page = text(get(&test_db, "/harbormaster/step/view/1/", Some(ALICE)).await).await;
+    assert!(!page.contains("HTTP Method </dt>"), "{page}");
+    // One list section: the header once, inside it.
+    assert_eq!(page.matches(">Next Steps</div>").count(), 1, "{page}");
+
+    test_db.drop_databases().await;
+}
+
+/// `wip/harbormaster-tail-6`: the download dialog of a log without its
+/// file, as a page and as the workflow its "Download Log" link opens, for
+/// users and visitors; "Unable to Load File" for a file the viewer can't
+/// see, the redirect which closes the dialog for one the log grants.
+#[tokio::test]
+async fn harbormaster_log_downloads_answer_workflows() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    // A log still being written: the download dialog.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildlog (id, phid, logSource, \
+               logType, duration, live, dateCreated, dateModified, buildTargetPHID, filePHID, \
+               byteLength, chunkFormat, lineMap) VALUES \
+             (3, 'PHID-HMCL-3', 'remote', 'stdout', NULL, 1, 9, 10, 'PHID-HMBT-one', NULL, 0, \
+               'text', '[]')",
+        )
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/harbormaster/log/download/3/",
+        &[
+            "<title>Log Not Finalized</title>",
+            "<p class=\"aphront-dialog-view-paragraph\">Logs must be fully written and processed \
+             before they can be downloaded. This log is still being written or processed.</p>",
+            r#"<a href="/harbormaster/log/view/3/" class="button button-grey" name="__cancel__""#,
+            ">Wait Patiently</a>",
+        ],
+    )
+    .await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    let dialog = ajax_dialog(
+        post(
+            &test_db,
+            "/harbormaster/log/download/3/",
+            &workflow,
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    assert!(dialog.contains("Log Not Finalized"), "{dialog}");
+    assert!(dialog.contains(">Wait Patiently</a>"), "{dialog}");
+    // The same workflow from a logged-out visitor of a public install
+    // (PHP checks no CSRF token here).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = post_logged_out(&test_db, "/harbormaster/log/download/3/", &workflow).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let answer = text(response).await;
+    assert!(answer.contains("Log Not Finalized"), "{answer}");
+
+    test_db.drop_databases().await;
+}
+
+/// `wip/harbormaster-tail-6`: the "Download Log" workflow of a log the
+/// viewer sees whose file they don't: "Unable to Load File", never the
+/// redirect; of a log whose file it grants: the redirect which closes the
+/// dialog. For a user and a visitor of a public install.
+#[tokio::test]
+async fn harbormaster_log_download_workflows_follow_the_file_policy() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    // Log 4's file isn't attached to it and no one may see it: "Unable to
+    // Load File", for a user and a visitor. Log 5's file is attached to
+    // it, which grants it: the redirect, closing the dialog.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_harbormaster`.harbormaster_buildlog (id, phid, logSource, \
+               logType, duration, live, dateCreated, dateModified, buildTargetPHID, filePHID, \
+               byteLength, chunkFormat, lineMap) VALUES \
+             (4, 'PHID-HMCL-4', 'remote', 'stdout', NULL, 0, 9, 10, 'PHID-HMBT-one', \
+               'PHID-FILE-40', 0, 'text', '[]'), \
+             (5, 'PHID-HMCL-5', 'remote', 'stdout', NULL, 0, 9, 10, 'PHID-HMBT-one', \
+               'PHID-FILE-50', 0, 'text', '[]'); \
+             INSERT INTO `{ns}_file`.file (id, phid, name, mimeType, byteSize, storageEngine, \
+               storageFormat, storageHandle, dateCreated, dateModified, authorPHID, secretKey, \
+               metadata, mailKey, viewPolicy) VALUES \
+             (40, 'PHID-FILE-40', 'harbormaster-log-4.log', 'application/octet-stream', 0, \
+               'blob', 'raw', '40', 1, 1, NULL, 'secret40xxxxxxxxxxxx', '{}', 'k', 'no-one'), \
+             (50, 'PHID-FILE-50', 'harbormaster-log-5.log', 'application/octet-stream', 0, \
+               'blob', 'raw', '50', 1, 1, NULL, 'secret50xxxxxxxxxxxx', '{}', 'k', 'no-one'); \
+             INSERT INTO `{ns}_file`.file_attachment (objectPHID, filePHID, attacherPHID, \
+               attachmentMode, dateCreated, dateModified) VALUES \
+             ('PHID-HMCL-5', 'PHID-FILE-50', NULL, 'attach', 1, 1)",
+        )
+        .await;
+    let user = text(
+        post(
+            &test_db,
+            "/harbormaster/log/download/4/",
+            &workflow,
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    let visitor =
+        text(post_logged_out(&test_db, "/harbormaster/log/download/4/", &workflow).await).await;
+    for answer in [&user, &visitor] {
+        assert!(answer.contains("Unable to Load File"), "{answer}");
+        assert!(!answer.contains("redirect"), "{answer}");
+    }
+    let user = text(
+        post(
+            &test_db,
+            "/harbormaster/log/download/5/",
+            &workflow,
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    let visitor =
+        text(post_logged_out(&test_db, "/harbormaster/log/download/5/", &workflow).await).await;
+    for answer in [&user, &visitor] {
+        assert!(
+            answer.contains(
+                r#"\/file\/download\/secret50xxxxxxxxxxxx\/PHID-FILE-50\/harbormaster-log-5.log","close":true}"#
+            ),
+            "{answer}"
+        );
+    }
+}
+
+/// `wip/harbormaster-tail-6`: "Add Build Step" asked as a workflow: the
+/// policy exception's dialog for a viewer who can't edit the plan, the
+/// page in the request's metadata block for one who can.
+#[tokio::test]
+async fn harbormaster_step_list_answers_workflows() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    // "Add Build Step" for alice, who can't edit plan 1: the exception's
+    // dialog.
+    let dialog = ajax_dialog(
+        post(
+            &test_db,
+            "/harbormaster/step/add/1/",
+            &workflow,
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    assert!(dialog.contains("You Shall Not Pass"), "{dialog}");
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET editPolicy = 'users'")
+        .await;
+    let response = post(
+        &test_db,
+        "/harbormaster/step/add/1/",
+        &workflow,
+        Some(&token),
+    )
+    .await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let page = text(response).await;
+    for needle in [
+        "<title>\u{267b} Plan 1 \u{b7} Add Build Step</title>",
+        r#"id="UQ1_0""#,
+        "{&quot;block&quot;:1,",
+    ] {
+        assert!(page.contains(needle), "{needle}: {page}");
+    }
+
+    test_db.drop_databases().await;
+}
+
+/// `wip/harbormaster-tail-6`: "Run Plan Manually" as `JX.Workflow` opens
+/// and submits it; a submission without a CSRF token, or without
+/// `__form__`, runs nothing.
+#[tokio::test]
+async fn harbormaster_plan_run_answers_workflows() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_bobs_revision(&test_db).await;
+    insert_buildable(&test_db).await;
+    // Alice may edit (so run) plan 1.
+    test_db
+        .execute("UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET editPolicy = 'users'")
+        .await;
+    let token = alice_csrf_token(&test_db).await;
+    let workflow = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+    ];
+    // "Run Plan Manually": the dialog the workflow opens, then its post,
+    // which runs the plan on D2's active diff.
+    let dialog = ajax_dialog(
+        post(
+            &test_db,
+            "/harbormaster/plan/run/1/",
+            &workflow,
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    assert!(dialog.contains("Run Build Plan Manually"), "{dialog}");
+    assert!(dialog.contains(r#"name="buildablePHID""#), "{dialog}");
+    // Not a form post: the field is "Required", as on a get.
+    assert!(
+        dialog.contains(r#"<span class="aphront-form-error aphront-form-required">Required"#),
+        "{dialog}"
+    );
+    let submit = [
+        ("__wflow__", "true"),
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("__form__", "1"),
+        ("buildablePHID", "D2"),
+    ];
+    let buildables = async || {
+        rows(
+            &test_db,
+            "SELECT CONCAT(id, ' ', isManualBuildable) AS line FROM \
+               `{ns}_harbormaster`.harbormaster_buildable ORDER BY id",
+        )
+        .await
+    };
+    // The submission without a CSRF token (nor header): nothing runs.
+    let response = post(&test_db, "/harbormaster/plan/run/1/", &submit, None).await;
+    let status = response.status();
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    let answer = text(response).await;
+    assert!(
+        status == StatusCode::MISDIRECTED_REQUEST || answer.contains("CSRF"),
+        "{status} {reason:?} {answer}"
+    );
+    assert_eq!(buildables().await, ["1 0"]);
+    // A workflow post without `__form__` isn't a form post: the dialog,
+    // nothing runs.
+    let dialog = ajax_dialog(
+        post(
+            &test_db,
+            "/harbormaster/plan/run/1/",
+            &[
+                ("__wflow__", "true"),
+                ("__ajax__", "true"),
+                ("__metablock__", "1"),
+                ("buildablePHID", "D2"),
+            ],
+            Some(&token),
+        )
+        .await,
+    )
+    .await;
+    assert!(dialog.contains("Run Build Plan Manually"), "{dialog}");
+    assert_eq!(buildables().await, ["1 0"]);
+    let response = post(&test_db, "/harbormaster/plan/run/1/", &submit, Some(&token)).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let answer = text(response).await;
+    assert!(answer.contains(r#""redirect":"#), "{answer}");
+    let found = rows(
+        &test_db,
+        "SELECT CONCAT(id, ' ', isManualBuildable) AS line FROM \
+           `{ns}_harbormaster`.harbormaster_buildable ORDER BY id",
+    )
+    .await;
+    assert_eq!(found, ["1 0", "2 1"]);
+    test_db.drop_databases().await;
+}
+
 /// The creation form of build plans: a viewer without "Can Create Build
 /// Plans" gets the edit engine's policy exception (its handle names no
 /// object), at `/harbormaster/plan/edit/` and at the builtin form's
