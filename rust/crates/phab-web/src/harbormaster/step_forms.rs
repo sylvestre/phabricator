@@ -164,26 +164,55 @@ pub(crate) async fn without_id<S: WebState>(
     Err(PageError::NotFound)
 }
 
-/// `GET /harbormaster/step/add/<plan>/`.
+/// `GET|POST /harbormaster/step/add/<plan>/`. The controller reads no
+/// form: a post is a get. "Add Build Step" is a workflow link for viewers
+/// who can't edit the plan (`setWorkflow(!$can_edit)`), whose policy
+/// exception is the workflow's dialog; PHP answers a workflow request of
+/// a viewer who can with the page, in the request's metadata block.
 pub(crate) async fn add<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
+    method: Method,
     (uri, headers): (Uri, HeaderMap),
+    body: Bytes,
 ) -> Result<Response, PageError> {
     let state = state.as_ref();
+    let request = LoginRequest::new(method, uri.clone(), headers.clone(), &body);
+    let workflow = crate::error_pages::workflow_style(&request);
+    super::dialogs::workflow_result(workflow, add_page(state, &viewer, id, request).await)
+}
+
+async fn add_page<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    id: String,
+    request: LoginRequest,
+) -> Result<Response, PageError> {
     let id = digits(&id)?;
-    let plan = editable_plan(state, &viewer, id).await?;
-    crate::system::no_query(&uri)?;
-    if crate::style::Style::from_headers(&headers) == crate::style::Style::Phabricator {
+    let plan = editable_plan(state, viewer, id).await?;
+    let (uri, headers) = (&request.uri, request.headers());
+    crate::system::no_query(uri)?;
+    if crate::style::Style::from_headers(headers) == crate::style::Style::Phabricator {
+        if crate::workflow::is_quicksand(&request) {
+            return Err(PageError::Fallback("Quicksand requests"));
+        }
+        // `CelerityStaticResourceResponse` reads `__metablock__` from any
+        // request.
+        let block = crate::hovercard::metadata_block(
+            request.str("__metablock__").map(str::to_owned).as_ref(),
+        )?;
         return super::step_pages::step_add_page(
             state,
-            &viewer,
-            &headers,
-            &plan,
+            viewer,
+            headers,
+            (&plan, block),
             implementation_groups(),
         )
         .await;
+    }
+    if request.is_post() {
+        return Err(PageError::Fallback("posts in the modern style"));
     }
     let mut page = PageBuilder::new("Add Build Step")
         .title(format!("Plan {}", plan.id))
@@ -206,7 +235,7 @@ pub(crate) async fn add<S: WebState>(
             }),
         ));
     }
-    Ok(page.build(state, &viewer, &uri).into_response())
+    Ok(page.build(state, viewer, uri).into_response())
 }
 
 /// A setting of the edit form: its raw key, label, options (none for a

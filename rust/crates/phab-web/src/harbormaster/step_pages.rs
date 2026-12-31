@@ -483,11 +483,11 @@ pub(super) async fn step_add_page<S: WebState>(
     state: &S,
     viewer: &WebUser,
     headers: &HeaderMap,
-    plan: &Plan,
+    (plan, block): (&Plan, i64),
     groups: Vec<Group>,
 ) -> Result<Response, PageError> {
     let chrome = Chrome::load(state, viewer, headers).await?;
-    let mut resources = Resources::new(0);
+    let mut resources = Resources::new(block);
     let mut footer = String::new();
     for (group, steps) in groups {
         let items = steps

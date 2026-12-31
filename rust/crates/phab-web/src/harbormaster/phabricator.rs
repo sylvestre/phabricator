@@ -1591,14 +1591,50 @@ fn subscriber_phids(transactions: &[Transaction]) -> Vec<Phid> {
         .collect()
 }
 
+/// The options of a select field: key and name.
+type Options = &'static [(&'static str, &'static str)];
+
 /// The fields of `HarbormasterHTTPRequestBuildStepImplementation`
-/// (`getFieldSpecifications()`): key, name and whether it is a select.
-const HTTP_FIELDS: [(&str, &str, bool); 4] = [
-    ("uri", "URI", false),
-    ("method", "HTTP Method", true),
-    ("content_type", "Content-Type header", false),
-    ("http_body", "HTTP Body", false),
+/// (`getFieldSpecifications()`): key, name and the options of a select
+/// (`array_fuse()`: named as they are), `None` for text.
+const HTTP_FIELDS: [(&str, &str, Option<Options>); 4] = [
+    ("uri", "URI", None),
+    (
+        "method",
+        "HTTP Method",
+        Some(&[
+            ("POST", "POST"),
+            ("GET", "GET"),
+            ("PUT", "PUT"),
+            ("DELETE", "DELETE"),
+        ]),
+    ),
+    ("content_type", "Content-Type header", None),
+    ("http_body", "HTTP Body", None),
 ];
+
+/// The "When Complete" select `HarbormasterBuildStepCoreCustomField` adds
+/// after them for implementations which wait for messages
+/// (`supportsWaitForMessage()`: the HTTP step), under the "Next Steps"
+/// header field.
+const WAIT_FIELD: (&str, &str, Options) = (
+    "builtin.wait-for-message",
+    "When Complete",
+    &[
+        ("continue", "Continue Build Normally"),
+        ("wait", "Wait For Message"),
+    ],
+);
+
+/// A select field's value as its property shows it
+/// (`renderPropertyViewValue()`: `idx($options, $value)`, nothing for an
+/// empty value or one which isn't an option).
+fn option_name(options: Options, value: &str) -> Option<&'static str> {
+    options
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map(|(_, name)| *name)
+}
 
 /// `getTitle()` of a build step's transactions
 /// (`HarbormasterBuildStepTransaction`, and the custom fields of HTTP
@@ -1635,14 +1671,24 @@ pub(super) fn step_title(
                 .and_then(serde_json::Value::as_str)
                 .and_then(|key| key.strip_prefix("std:harbormaster:core:"))
                 .ok_or(PageError::Fallback("a build step field not ported"))?;
-            let (_, name, _) = HTTP_FIELDS
+            let (name, options) = HTTP_FIELDS
                 .iter()
+                .map(|&(field, name, options)| (field, name, options))
+                .chain(std::iter::once((
+                    WAIT_FIELD.0,
+                    WAIT_FIELD.1,
+                    Some(WAIT_FIELD.2),
+                )))
                 .find(|(field, _, _)| *field == key)
+                .map(|(_, name, options)| (name, options))
                 .ok_or(PageError::Fallback("a build step field not ported"))?;
-            // Select options are named as they are.
+            // A select's values are named by their options
+            // (`idx($options, $value, $value)`), others as they are.
             let text = |value: &serde_json::Value| match value {
                 serde_json::Value::Null => Ok(String::new()),
-                serde_json::Value::String(text) => Ok(text.clone()),
+                serde_json::Value::String(text) => Ok(options
+                    .and_then(|options| option_name(options, text))
+                    .map_or_else(|| text.clone(), str::to_owned)),
                 _ => Err(PageError::Fallback("an unusual build step field value")),
             };
             let (old, new) = (text(&transaction.old_value)?, text(&transaction.new_value)?);
@@ -2129,18 +2175,30 @@ pub(crate) async fn step_page<S: WebState>(
     // `appendFieldsToPropertyList()`: the settings with a value; the
     // other implementations have no setting.
     let mut fields = Vec::new();
-    for &(key, name, _) in HTTP_FIELDS.iter().filter(|_| is_http) {
-        match step.details.get(key) {
-            None | Some(serde_json::Value::Null) => {}
-            Some(serde_json::Value::String(text)) if text.is_empty() => {}
-            Some(serde_json::Value::String(text)) => fields.push((name, escape(text))),
-            Some(_) => {
-                return Err(PageError::Fallback(
-                    "a build step setting which is not text",
-                ));
+    let setting = |key: &str| match step.details.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(text)) if text.is_empty() => Ok(None),
+        Some(serde_json::Value::String(text)) => Ok(Some(text.as_str())),
+        Some(_) => Err(PageError::Fallback(
+            "a build step setting which is not text",
+        )),
+    };
+    for &(key, name, options) in HTTP_FIELDS.iter().filter(|_| is_http) {
+        let Some(text) = setting(key)? else { continue };
+        match options {
+            None => fields.push((name, escape(text))),
+            Some(options) => {
+                if let Some(option) = option_name(options, text) {
+                    fields.push((name, escape(option)));
+                }
             }
         }
     }
+    // The "Next Steps" header shows only before a property it heads.
+    let next_steps = match setting(WAIT_FIELD.0)?.filter(|_| is_http) {
+        Some(text) => option_name(WAIT_FIELD.2, text),
+        None => None,
+    };
     let description = if step.description.is_empty() {
         None
     } else {
@@ -2176,6 +2234,17 @@ pub(crate) async fn step_page<S: WebState>(
         ];
         properties.extend(fields);
         let mut list = property_list(resources, &properties);
+        if let Some(option) = next_steps {
+            // `addSectionHeader()`, then a property part of its own.
+            let part = format!(
+                "{}{}",
+                crate::phui::div("phui-property-list-section-header", "Next Steps"),
+                crate::phui::views::property_part(resources, &[(WAIT_FIELD.1, escape(option))]),
+            );
+            if let Some(at) = list.rfind("</div>") {
+                list.insert_str(at, &part);
+            }
+        }
         if let Some(mut description) = description {
             let icon = Icon::new("fa-align-left bluegrey").render(resources);
             crate::remarkup::number_marks(resources, &mut description);

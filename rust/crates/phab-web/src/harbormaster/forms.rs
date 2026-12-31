@@ -1600,25 +1600,39 @@ pub(crate) async fn plan_run<S: WebState>(
         }
     }
     let cancel = format!("/harbormaster/plan/{id}/");
+    let form = LoginRequest::new(method, uri.clone(), headers, &body);
     if plan.auto_key.is_some() {
         let title = "Can Not Run Plan";
-        return Ok(Page(DialogPage::new(
+        let body = "This plan can not be run manually.";
+        let page = Page(DialogPage::new(
             Shell::for_user(state.config(), &viewer, title, current(&uri)),
             title,
-            vec!["This plan can not be run manually."],
+            vec![body],
             uri.path().to_owned(),
             None,
-            cancel,
+            cancel.clone(),
         ))
-        .into_response());
+        .into_response();
+        let dialog = Dialog {
+            paragraphs: vec![escape(body)],
+            ..dialogs::new_dialog(&form, title, cancel)
+        };
+        return dialogs::answer(
+            state,
+            &viewer,
+            &form,
+            (dialogs::Controller::Plan, &dialog),
+            || page,
+        )
+        .await;
     }
-    let form = LoginRequest::new(method, uri.clone(), headers, &body);
     let mut error = None;
     let mut value = String::new();
     let mut posted = None;
     let mut label = "Required";
-    if form.is_post() {
-        web_edit::check_form_post(state, &viewer, &form)?;
+    // `isFormPost()`: a workflow request opening the dialog, or any other
+    // post without `__form__`, shows it as a get does.
+    if dialogs::is_form_post(state, &viewer, &form).await? {
         form.str("buildablePHID")
             .unwrap_or_default()
             .clone_into(&mut value);
@@ -1630,6 +1644,9 @@ pub(crate) async fn plan_run<S: WebState>(
                 {
                     return Err(PageError::Fallback("steps which act when a build starts"));
                 }
+                // The workflow answer's resources, checked before writing:
+                // the answer can't fall back to PHP afterwards.
+                let resources = dialogs::resources(state, &viewer, &form).await?;
                 let actor = viewer.user.phid.as_str();
                 let id = phab_app_harbormaster::manual::run(
                     state.database(),
@@ -1638,11 +1655,7 @@ pub(crate) async fn plan_run<S: WebState>(
                     state.now(),
                 )
                 .await?;
-                let done = format!("/B{id}");
-                if crate::workflow::is_workflow(&form) {
-                    return crate::workflow::redirect(state, &viewer, &form, Some(&done)).await;
-                }
-                return Ok(form.redirect(state.config(), &done));
+                return dialogs::redirect_in(state, form, &resources, &format!("/B{id}"));
             }
             error = Some("Enter the name of a revision or commit.");
             label = "Invalid";

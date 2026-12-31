@@ -6,8 +6,10 @@
 //! `/harbormaster/log/download/<id>/`
 //! (`HarbormasterBuildLogDownloadController`) redirects to the file the
 //! log was archived to (`newDownloadResponse()`; PHP writes nothing), or
-//! explains why it can't. Workflow requests, which PHP answers with JSON,
-//! and files attached to other objects than the log are left to PHP.
+//! explains why it can't, in a dialog (a workflow request's JSON, as the
+//! "Download Log" link of a log without its file asks it). Workflow
+//! requests for logs which have their file, and files attached to other
+//! objects than the log, are left to PHP.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,6 +27,7 @@ use super::build::{LogView, line_limit, log_view};
 use super::{Scope, method_error};
 use crate::error::PageError;
 use crate::login::request::LoginRequest;
+use crate::phui::views::Dialog;
 use crate::project_edit::DialogPage;
 use crate::response::Page;
 use crate::shell::Shell;
@@ -251,13 +254,13 @@ async fn download_log<S: WebState>(
     super::plan::hidden_plans_check(state, &request, std::slice::from_ref(&build.plan_phid))
         .await?;
     let request = LoginRequest::new(method, uri.clone(), headers, body);
-    if request.exists("__ajax__") || request.exists("__wflow__") {
-        return Err(PageError::Fallback("a workflow request"));
-    }
     let cancel = format!("/harbormaster/log/view/{id}/");
-    let dialog = |title: &'static str, body: &'static str| {
+    // `newDialog()`: a workflow request's JSON (the "Download Log" link
+    // is a workflow link while the log has no file), PHP's page in the
+    // Phabricator style, the Rust dialog in the modern style.
+    let dialog = async |title: &'static str, body: &'static str, cancel_text: &str| {
         let current = uri.path_and_query().map_or("/", |path| path.as_str());
-        Page(DialogPage::new(
+        let modern = Page(DialogPage::new(
             Shell::for_user(state.config(), &viewer, title, current),
             title,
             vec![body],
@@ -265,20 +268,42 @@ async fn download_log<S: WebState>(
             None,
             cancel.clone(),
         ))
-        .into_response()
+        .into_response();
+        let dialog = Dialog {
+            paragraphs: vec![crate::diff_html::escape(body)],
+            cancel_text: cancel_text.to_owned(),
+            ..super::dialogs::new_dialog(&request, title, cancel.clone())
+        };
+        super::dialogs::answer(
+            state,
+            &viewer,
+            &request,
+            (super::dialogs::Controller::Harbormaster, &dialog),
+            || modern,
+        )
+        .await
     };
     let Some(file_phid) = log.file_phid.as_deref().filter(|phid| !phid.is_empty()) else {
-        return Ok(dialog(
+        return dialog(
             "Log Not Finalized",
             "Logs must be fully written and processed before they can be downloaded. This log \
              is still being written or processed.",
-        ));
+            "Wait Patiently",
+        )
+        .await;
     };
     let Some(file) = log_file(state, &viewer, &log, file_phid).await? else {
-        return Ok(dialog(
+        return dialog(
             "Unable to Load File",
             "Unable to load the file for this log. The file may have been destroyed.",
-        ));
+            "Cancel",
+        )
+        .await;
     };
+    // `newDownloadResponse()` to a workflow request (browsers don't send
+    // one: the link isn't a workflow link once the log has its file).
+    if crate::workflow::is_workflow(&request) {
+        return Err(PageError::Fallback("a workflow request"));
+    }
     Ok(request.redirect_external(&file.download_uri(state.config())))
 }
