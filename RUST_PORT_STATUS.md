@@ -10287,5 +10287,5 @@ rust/FALLBACK_AUDIT.md ("Projects' tail 5") has the tables.
   admin), `projects-tail-5-anonymous` 4/0/0 (every DIFFERENT D9115's); nginx routing 577 ok, 0
   other; `--projects` census on a fresh copy 4 of 6,710 (the subproject posts); parity-all writes
   1809/60/0 (the tag's), web-writes 3174/154/0 (the tag's 3167/147/0 plus `projects-tail-5-alice`
-  5/7 and `projects-tail-5` 2/0); workspace tests 2372 passed before the review's fixes, then
-  `project_edit` 15, `styles` 180 and `phab-app-project` passed; fmt, clippy clean.
+  5/7 and `projects-tail-5` 2/0); workspace tests with MySQL 2374 passed, 0 failed; fmt, clippy
+  clean.
