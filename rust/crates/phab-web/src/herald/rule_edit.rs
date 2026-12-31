@@ -41,7 +41,7 @@ use serde_json::{Map, Value, json};
 
 use super::create::{ADAPTERS, can_manage_global};
 use super::edit::{Refusal, apply_validated};
-use super::rule::{can_edit, visible_rules};
+use super::rule::{can_edit, hidden_rule_error, visible_rules};
 use super::{APPLICATION, Kind, REVISIONS, field, load_handles, rule_form};
 use crate::error::PageError;
 use crate::harbormaster::{self, Handle, Scope};
@@ -330,10 +330,11 @@ async fn existing<S: WebState>(
         return Err(PageError::Fallback("an object Herald rule"));
     }
     let scope = Scope::new(state, viewer);
+    let object_rule = rule.is_object_rule();
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
         .pop()
-        .ok_or(PageError::PolicyDenied)?;
+        .ok_or_else(|| hidden_rule_error(object_rule))?;
     if !can_edit(state, &scope, &rule).await? {
         return Err(super::rule::edit_rejection(state, viewer, &rule).await);
     }
@@ -654,12 +655,19 @@ pub(crate) async fn create<S: WebState>(
         (method, uri, headers, body),
     )
     .await;
-    // The exception of an object rule without an object: PHP raises it
-    // before any token check (`isFormPost()`), so its page is drawn
-    // whatever the token.
+    raised_before_token(result, is_get)
+}
+
+/// The exception of an object rule without an object: PHP raises it
+/// before any token check (`isFormPost()`), so for a GET without a body
+/// its page is drawn whatever the token. Other exceptions keep the check.
+fn raised_before_token(
+    result: Result<Response, PageError>,
+    is_get: bool,
+) -> Result<Response, PageError> {
     match result {
-        Err(error @ PageError::Unhandled(_)) if is_get => {
-            let mut response = error.into_response();
+        Err(PageError::Unhandled(exception)) if is_get && exception.message == NO_VALID_OBJECT => {
+            let mut response = PageError::Unhandled(exception).into_response();
             response
                 .extensions_mut()
                 .insert(crate::error_pages::RaisedOnPage);
@@ -668,6 +676,10 @@ pub(crate) async fn create<S: WebState>(
         other => other,
     }
 }
+
+/// PHP's exception for an object rule form without an object, which
+/// `HeraldRuleController` raises before any token check.
+const NO_VALID_OBJECT: &str = "No valid object provided for object rule!";
 
 /// `GET|POST /herald/edit/{id}/`.
 #[expect(clippy::too_many_arguments, reason = "the request's extractors")]
@@ -765,7 +777,7 @@ async fn new_rule<S: WebState>(
         if phabricator && !request.is_post() && !request.exists("targetPHID") {
             return Err(crate::error_pages::Unhandled::raised(
                 "Exception",
-                "No valid object provided for object rule!",
+                NO_VALID_OBJECT,
                 crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
             ));
         }
@@ -1084,5 +1096,37 @@ mod tests {
             condition_error("wat", &json!(null)).unwrap(),
             Some("Unknown condition \"wat\"!".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod raised_tests {
+    use super::*;
+
+    fn raised(message: &'static str) -> Result<Response, PageError> {
+        Err(crate::error_pages::Unhandled::raised(
+            "Exception",
+            message,
+            crate::error_pages::Controller::new(&super::super::search::HERALD_DIALOG, "/herald/"),
+        ))
+    }
+
+    #[test]
+    fn only_the_missing_object_exception_skips_the_token_check() {
+        let response = raised_before_token(raised(NO_VALID_OBJECT), true).unwrap();
+        assert!(
+            response
+                .extensions()
+                .get::<crate::error_pages::RaisedOnPage>()
+                .is_some()
+        );
+        assert!(matches!(
+            raised_before_token(raised(NO_VALID_OBJECT), false),
+            Err(PageError::Unhandled(_))
+        ));
+        assert!(matches!(
+            raised_before_token(raised("Another exception."), true),
+            Err(PageError::Unhandled(_))
+        ));
     }
 }

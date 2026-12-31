@@ -7002,11 +7002,30 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         ],
     )
     .await;
+    let count_rows = async |table: &str| -> i64 {
+        phab_db::sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {}",
+            test_db.database().table("herald", table)
+        ))
+        .fetch_one(test_db.database().pool())
+        .await
+        .unwrap()
+    };
+    let before = (
+        count_rows("herald_webhook").await,
+        count_rows("herald_webhooktransaction").await,
+    );
     let token = alice_csrf_token(&test_db).await;
     let response = post(
         &test_db,
         "/herald/webhook/edit/",
-        &[("__csrf__", &token), ("__form__", "1"), ("name", "x")],
+        &[
+            ("__csrf__", &token),
+            ("__form__", "1"),
+            ("name", "x"),
+            ("uri", "https://example.com/"),
+            ("status", "enabled"),
+        ],
         None,
     )
     .await;
@@ -7014,6 +7033,12 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         fallback_reason(&response),
         "viewers who can't create webhooks"
     );
+    // Nothing written: the creation is PHP's.
+    let after = (
+        count_rows("herald_webhook").await,
+        count_rows("herald_webhooktransaction").await,
+    );
+    assert_eq!(after, before);
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
@@ -19099,6 +19124,51 @@ async fn project_creation_forms_leave_the_rest_to_php() {
 
 /// `wip/herald-tail-5`: object rules of repositories render, with their
 /// "Trigger Object" and their object's edit policy; their saves stay
+/// Object rules whose object the viewer can't see: PHP's 404
+/// (`HeraldRuleQuery::willFilterPage()` drops them), so their page, form
+/// and disable dialog are left to PHP rather than answered with a policy
+/// exception, which would tell the rule exists.
+#[tokio::test]
+async fn hidden_object_herald_rules_are_left_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-secret', 'Secret', 'SEC', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'no-one', 'no-one', 'no-one'); \
+             INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, \
+               phid, isDisabled, triggerObjectPHID) VALUES \
+             (13, 'Secret', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-thirteen', 0, 'PHID-REPO-secret'), \
+             (14, 'Gone', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-fourteen', 0, 'PHID-PROJ-nothing'); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)"
+        ))
+        .await;
+    let reason = "object Herald rules whose object the viewer can't see";
+    for id in [13, 14] {
+        for path in [
+            format!("/H{id}"),
+            format!("/herald/edit/{id}/"),
+            format!("/herald/disable/{id}/disable/"),
+        ] {
+            let response = get(&test_db, &path, Some(ALICE)).await;
+            assert_eq!(fallback_reason(&response), reason, "{path}");
+        }
+        let path = format!("/H{id}");
+        let response = get_logged_out(&test_db, &path, None).await;
+        assert_eq!(fallback_reason(&response), reason, "{path}");
+    }
+    test_db.drop_databases().await;
+}
+
 /// PHP's, as do object rules of projects and object rule forms naming an
 /// object.
 #[tokio::test]

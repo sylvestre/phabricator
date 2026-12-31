@@ -35,7 +35,7 @@ use phab_db::edges;
 use phab_db::phpser::Value as Php;
 use serde_json::{Value, json};
 
-use super::rule::{can_edit, has_valid_author, visible_rules};
+use super::rule::{can_edit, has_valid_author, hidden_rule_error, visible_rules};
 use super::search::{ENGINE, HERALD};
 use super::{
     APPLICATION, Description, Kind, action, adapter_name, as_list, condition_name,
@@ -1219,10 +1219,11 @@ pub(crate) async fn render<S: WebState>(
     .pop()
     .ok_or(PageError::NotFound)?;
     let scope = Scope::new(state, viewer);
+    let object_rule = rule.is_object_rule();
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
         .pop()
-        .ok_or(PageError::PolicyDenied)?;
+        .ok_or_else(|| hidden_rule_error(object_rule))?;
     if adapter_name(&rule.content_type).is_none() {
         return Err(PageError::Fallback(
             "a Herald rule of an adapter not ported",

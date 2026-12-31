@@ -176,6 +176,18 @@ pub(crate) async fn has_valid_author<S: WebState>(
         .any(|user| user.phid == rule.author_phid && user.is_activated(state.config())))
 }
 
+/// The error of a rule [`visible_rules()`] dropped: PHP's policy
+/// exception for the rules the viewer's applications hide, but PHP's 404
+/// for object rules whose object the viewer can't see
+/// (`HeraldRuleQuery::willFilterPage()` drops them silently), left to PHP.
+pub(crate) fn hidden_rule_error(object_rule: bool) -> PageError {
+    if object_rule {
+        PageError::Fallback("object Herald rules whose object the viewer can't see")
+    } else {
+        PageError::PolicyDenied
+    }
+}
+
 /// The rules of `rules` the viewer can see (`HeraldRuleQuery`): object
 /// rules need their project or repository to be visible.
 pub(crate) async fn visible_rules<S: WebState>(
