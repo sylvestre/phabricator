@@ -160,6 +160,10 @@ fn submitted<S: WebState>(panel: &PanelRequest<'_, S>, key: &str) -> Value {
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the panel's fields, then the editor panel's tables, as PHP builds them"
+)]
 async fn render<S: WebState>(
     panel: PanelRequest<'_, S>,
     settings: &[&'static Setting],

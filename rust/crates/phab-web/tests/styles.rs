@@ -1634,44 +1634,8 @@ async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str)
     );
 }
 
-/// `wip/people-tail-6`: the orders of people searches built from the
-/// request (an alias, `relevance`, orders the query doesn't have: its
-/// first builtin order, newest first) and "Has MFA" (administrators'; no
-/// field of other viewers, so no condition).
-async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
-    for (path, selected) in [
-        ("/people/?order=username", None),
-        ("/people/?order=bogus&nameLike=b", None),
-        ("/people/?order=created", Some("newest")),
-        ("/people/?order=oldest", Some("oldest")),
-        ("/people/?order=relevance", Some("relevance")),
-    ] {
-        let response = get(test_db, path, Some(ALICE)).await;
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
-        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
-        let page = text(response).await;
-        assert!(page.contains(r#"<a href="/p/bob/""#), "{path}: {page}");
-        match selected {
-            Some(order) => assert!(
-                page.contains(&format!(r#"<option selected="selected" value="{order}">"#)),
-                "{path}: {page}"
-            ),
-            None => {
-                for order in ["newest", "oldest", "relevance"] {
-                    let option = format!(r#"<option selected="selected" value="{order}">"#);
-                    assert!(!page.contains(&option), "{path}");
-                }
-            }
-        }
-        // Newest first, but with `oldest`.
-        let (bob, alice) = (
-            page.find(r#"<a href="/p/bob/""#).unwrap(),
-            page.find(r#"<a href="/p/alice/""#).unwrap_or(usize::MAX),
-        );
-        if path != "/people/?order=bogus&nameLike=b" {
-            assert_eq!(bob < alice, selected != Some("oldest"), "{path}");
-        }
-    }
+/// `wip/people-tail-6`: people search fields given as arrays, as alice.
+async fn array_people_searches(test_db: &TestDatabase) {
     // A field given as an array: PHP's exception, before anything is
     // saved; with the plain form given last (a string to PHP), arrays of
     // other keys, and `mfa` which is no field of alice's: PHP's.
@@ -1714,6 +1678,47 @@ async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
             "{path}"
         );
     }
+}
+
+/// `wip/people-tail-6`: the orders of people searches built from the
+/// request (an alias, `relevance`, orders the query doesn't have: its
+/// first builtin order, newest first) and "Has MFA" (administrators'; no
+/// field of other viewers, so no condition).
+async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
+    for (path, selected) in [
+        ("/people/?order=username", None),
+        ("/people/?order=bogus&nameLike=b", None),
+        ("/people/?order=created", Some("newest")),
+        ("/people/?order=oldest", Some("oldest")),
+        ("/people/?order=relevance", Some("relevance")),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(page.contains(r#"<a href="/p/bob/""#), "{path}: {page}");
+        match selected {
+            Some(order) => assert!(
+                page.contains(&format!(r#"<option selected="selected" value="{order}">"#)),
+                "{path}: {page}"
+            ),
+            None => {
+                for order in ["newest", "oldest", "relevance"] {
+                    let option = format!(r#"<option selected="selected" value="{order}">"#);
+                    assert!(!page.contains(&option), "{path}");
+                }
+            }
+        }
+        // Newest first, but with `oldest`.
+        let (bob, alice) = (
+            page.find(r#"<a href="/p/bob/""#).unwrap(),
+            page.find(r#"<a href="/p/alice/""#).unwrap_or(usize::MAX),
+        );
+        if path != "/people/?order=bogus&nameLike=b" {
+            assert_eq!(bob < alice, selected != Some("oldest"), "{path}");
+        }
+    }
+    array_people_searches(test_db).await;
     // Alice isn't an administrator: `mfa` is no field of hers.
     test_db
         .execute(&format!(

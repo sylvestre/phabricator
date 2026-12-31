@@ -774,11 +774,8 @@ fn saved_params(
     // `buildQueryFromSavedQuery()`: a builtin order or alias (`created`
     // is `newest`), else the first builtin order, `newest`; `relevance`
     // is `newest` without a fulltext query (`user.search` reads it so).
-    match saved.order()?.as_deref() {
-        Some(order @ ("oldest" | "relevance")) => {
-            params.insert("order".to_owned(), json!(order));
-        }
-        _ => {}
+    if let Some(order @ ("oldest" | "relevance")) = saved.order()?.as_deref() {
+        params.insert("order".to_owned(), json!(order));
     }
     params.insert("limit".to_owned(), json!(saved.page_size()));
     Ok(params)
