@@ -22,6 +22,9 @@ const ACCOUNT_SECRET: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const DIGEST_KEY_HEX: &str = "00112233445566778899aabbccddeeff";
 const BOB: &str = "phsid=bob-token; phab_ui=rust";
 const WEB_SOURCE: &str = r#"{"source":"web","params":[]}"#;
+/// The base URI of the install whose page chrome PHP cached (the favicons'
+/// keys name it).
+const CHROME_BASE: &str = "http://phab-rust-1.tail153c3.ts.net/";
 const PATH: &str = "/search/rel/revision.has-parent/PHID-DREV-1/";
 
 const DATABASES: &[&str] = &[
@@ -40,6 +43,8 @@ const DATABASES: &[&str] = &[
     "draft",
     "search",
     "file",
+    "calendar",
+    "cache",
 ];
 
 struct State {
@@ -180,18 +185,47 @@ async fn index(test_db: &TestDatabase, phid: &str, title: &str, modified: i64) {
 }
 
 async fn send(test_db: &TestDatabase, request: Request<Body>) -> Response {
-    let config = config();
+    send_in(test_db, request, true).await
+}
+
+/// Sends `request` in the modern style, or else in the Phabricator style
+/// (PHP's markup and error pages).
+async fn send_in(test_db: &TestDatabase, request: Request<Body>, modern: bool) -> Response {
+    send_configured(test_db, request, modern, Map::new()).await
+}
+
+/// [`send_in()`] with the configuration values `values` on top.
+async fn send_configured(
+    test_db: &TestDatabase,
+    request: Request<Body>,
+    modern: bool,
+    values: Map<String, serde_json::Value>,
+) -> Response {
+    let mut config = config();
+    let mut values = values;
+    if !modern {
+        // The install whose favicons and profile images `cache_chrome()`
+        // caches, as PHP composed them.
+        for key in ["phabricator.base-uri", "security.alternate-file-domain"] {
+            values
+                .entry(key.to_owned())
+                .or_insert_with(|| json!(CHROME_BASE));
+        }
+    }
+    config.push_layer("extra", values);
     let state = Arc::new(State {
         database: test_db.database().clone(),
         remarkup: phab_web::remarkup::new_engine(&config),
         config,
     });
-    phab_web::router::<State>()
-        .layer(axum::middleware::map_request(modern_style))
-        .with_state(state)
-        .oneshot(request)
-        .await
-        .unwrap()
+    let router = phab_web::router::<State>();
+    let router = if modern {
+        router.layer(axum::middleware::map_request(modern_style))
+    } else {
+        // The service's state, with which the error pages draw PHP's.
+        router.layer(axum::Extension(Arc::clone(&state)))
+    };
+    router.with_state(state).oneshot(request).await.unwrap()
 }
 
 async fn body(response: Response) -> String {
@@ -582,9 +616,302 @@ async fn the_source_lists_revisions_like_php() {
     // A query PHP's compiler rejects is PHP's.
     let response = post(&test_db, source, &[("query", "\"crash")]).await;
     assert_eq!(fallback_reason(&response), "a query PHP's compiler rejects");
+    // The modern style leaves revisions which don't load to PHP.
     let hidden = "/search/source/revision.has-parent/PHID-DREV-4/";
     let response = post(&test_db, hidden, &[]).await;
     assert_eq!(fallback_reason(&response), "relationships which don't load");
+}
+
+/// The selector's post in the Phabricator style, as the dialog's
+/// `JX.Request` sends it: `__ajax__`, the metadata block, the CSRF token.
+async fn source_post(test_db: &TestDatabase, path: &str, extra: &[(&str, &str)]) -> Response {
+    source_post_configured(test_db, path, extra, Map::new()).await
+}
+
+/// [`source_post()`] with the configuration values `values`.
+async fn source_post_configured(
+    test_db: &TestDatabase,
+    path: &str,
+    extra: &[(&str, &str)],
+    values: Map<String, serde_json::Value>,
+) -> Response {
+    let token = csrf_token(test_db).await;
+    let mut fields = vec![
+        ("__ajax__", "true"),
+        ("__metablock__", "1"),
+        ("query", "D2"),
+        ("filter", "all"),
+        ("__csrf__", token.as_str()),
+    ];
+    fields.extend_from_slice(extra);
+    let request = Request::post(path)
+        .header(header::COOKIE, BOB)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(&fields)
+                .finish(),
+        ))
+        .unwrap();
+    send_configured(test_db, request, false, values).await
+}
+
+/// The Ajax error of an answer without payload, as JSON.
+fn ajax_error(text: &str) -> serde_json::Value {
+    let answer: serde_json::Value =
+        serde_json::from_str(text.strip_prefix("for (;;);").expect("the shield")).unwrap();
+    assert!(answer["payload"].is_null(), "{answer}");
+    answer["error"].clone()
+}
+
+/// The favicons PHP composes once per install, and Bob's profile image,
+/// which PHP caches: the page chrome of the error pages reads them.
+async fn cache_chrome(test_db: &TestDatabase) {
+    let favicons = [
+        (
+            "rlz5Kl3aNWTG",
+            "aarjkklqvchw7j3fmdon/PHID-FILE-ukuptf7mu2d7ojvfle53",
+        ),
+        (
+            "4YJAagoVgHnE",
+            "65kh2v6u2hhwx7dbdljs/PHID-FILE-ngpu4n5ecsrgqt7bthn7",
+        ),
+        (
+            "HOwbjDXUTk8Z",
+            "vqrfn3sb3hrxsnm4g22h/PHID-FILE-zdqkg6q7k62kvc4favop",
+        ),
+        (
+            "wAK4LaieqDA3",
+            "q2glasthlaewivizfmzz/PHID-FILE-4t2j45ojvgpjlhvg2qvf",
+        ),
+        (
+            "oQN1m8g4aPca",
+            "ujylftwqntenhqjwru4c/PHID-FILE-4namtmkuazl6ee44a4ws",
+        ),
+    ]
+    .iter()
+    .map(|(digest, file)| {
+        let key = format!("phabricator:favicon(oHV60zx87RP0,{digest},8)");
+        format!(
+            "('{}', '{key}', 'raw', '{CHROME_BASE}file/data/{file}/favicon', 1, NULL)",
+            hash::digest_for_index(key.as_bytes())
+        )
+    })
+    .collect::<Vec<_>>()
+    .join(", ");
+    // `PhabricatorUserProfileImageCacheType::getCacheVersion()` of a user
+    // without a picture on this install.
+    let version = hash::digest_for_index(&phab_db::phpser::serialize(
+        &phab_db::phpser::Value::list([
+            phab_db::phpser::Value::str(CHROME_BASE),
+            phab_db::phpser::Value::from(None::<&str>),
+            phab_db::phpser::Value::from(None::<&str>),
+        ]),
+    ));
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_user`.user_cache (userPHID, cacheIndex, cacheKey, cacheData, \
+               cacheType) VALUES \
+             ('PHID-USER-bob', 'y_FPXujT93U3', 'user.profile.image.uri.v1', \
+               '{version},{CHROME_BASE}file/data/bob/profile.png', 'user.profile'), \
+             ('PHID-USER-bob', '{count_index}', 'user.notification.count.v1', '0', \
+               'user.notification.count'); \
+             INSERT INTO `{{ns}}_cache`.cache_general (cacheKeyHash, cacheKey, cacheFormat, \
+               cacheData, cacheCreated, cacheExpires) VALUES {favicons}",
+            count_index = hash::digest_for_index(b"user.notification.count.v1"),
+        ))
+        .await;
+}
+
+/// `page` with its CSRF tokens (`B@...`) replaced.
+fn without_tokens(page: &str) -> String {
+    let mut out = String::with_capacity(page.len());
+    let mut rest = page;
+    while let Some(start) = rest.find("B@") {
+        out.push_str(&rest[..start]);
+        out.push_str("B@token");
+        rest = rest[start + 2..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The 404 page of a selector's post, drawn by Rust.
+async fn not_found_page(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "{response:?}");
+    assert!(response.headers().get(FALLBACK_HEADER).is_none());
+    let page = body(response).await;
+    assert!(page.contains("<title>404 Not Found</title>"), "{page}");
+    page
+}
+
+#[tokio::test]
+async fn viewers_who_cant_use_differential_get_404s() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    cache_chrome(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Locked', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    let only_admins = |application: &str| {
+        let mut values = Map::new();
+        values.insert(
+            "phabricator.application-settings".to_owned(),
+            json!({ application: {"policy": {"view": "admin"}} }),
+        );
+        values
+    };
+    // PHP's object query loads no revision for a viewer who can't use
+    // Differential: a hidden, a visible and a missing revision are the
+    // same 404, without the policy exception or the revision's ID.
+    let mut pages = Vec::new();
+    for phid in ["PHID-DREV-4", "PHID-DREV-5", "PHID-DREV-404"] {
+        let response = source_post_configured(
+            &test_db,
+            &format!("/search/source/revision.has-parent/{phid}/"),
+            &[],
+            only_admins("PHID-APPS-PhabricatorDifferentialApplication"),
+        )
+        .await;
+        let page = not_found_page(response).await;
+        assert!(!page.contains("PhabricatorPolicyException"), "{page}");
+        assert!(!page.contains("D5"), "{page}");
+        // The search form's CSRF tokens aside (each has its own salt).
+        pages.push(without_tokens(&page));
+    }
+    assert_eq!(pages[0], pages[1]);
+    assert_eq!(pages[1], pages[2]);
+    // The same for commits and Diffusion, from the relationship dialog: a
+    // commit of a repository no one sees is the 404 of a missing one.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_repository`.repository (id, phid, name, callsign, \
+               versionControlSystem, details, dateCreated, dateModified, viewPolicy, editPolicy, \
+               pushPolicy) VALUES \
+             (1, 'PHID-REPO-hidden', 'Hidden', 'HID', 'git', '{}', 1, 1, 'no-one', 'no-one', \
+               'no-one'); \
+             INSERT INTO `{ns}_repository`.repository_commit (repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
+             (1, 'PHID-CMIT-hidden', 'abcdef0123456789abcdef0123456789abcdef01', 1, 'none', \
+               'Secret', 15)",
+        )
+        .await;
+    let response = send_configured(
+        &test_db,
+        Request::get("/search/rel/commit.has-revision/PHID-CMIT-hidden/")
+            .header(header::COOKIE, BOB)
+            .header(header::HOST, "phabricator.test")
+            .body(Body::empty())
+            .unwrap(),
+        false,
+        only_admins("PHID-APPS-PhabricatorDiffusionApplication"),
+    )
+    .await;
+    let page = not_found_page(response).await;
+    assert!(!page.contains("You Shall Not Pass"), "{page}");
+}
+
+#[tokio::test]
+async fn the_source_of_revisions_which_dont_load_answers_like_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // D5, which Bob sees but only Alice edits.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Locked', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    // A revision Bob can't see: `executeOne()`'s policy exception, which
+    // `PhabricatorAjaxRequestExceptionHandler` answers with its message.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = ajax_error(&body(response).await);
+    assert_eq!(
+        error,
+        json!({
+            "code": "PhabricatorPolicyException",
+            "info": "[You Shall Not Pass: Restricted Differential Revision] (Can View) You do not \
+                     have permission to view this object. // alice (Alice) can take this action. \
+                     The owner of a revision can always view and edit it. If a revision \
+                     belongs to a repository, other users must be able to view the repository in \
+                     order to view the revision.",
+        })
+    );
+    // One he sees but can't edit: the `CAN_EDIT` exception.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-child/PHID-DREV-5/",
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = ajax_error(&body(response).await);
+    assert_eq!(error["code"], "PhabricatorPolicyException");
+    let info = error["info"].as_str().unwrap();
+    assert!(
+        info.starts_with(
+            "[You Shall Not Pass: D5] (Can Edit) You do not have permission to edit \
+                          this object. // "
+        ),
+        "{info}"
+    );
+    // A revision which doesn't exist, and a relationship which doesn't:
+    // PHP's 404 page, in the request's metadata block.
+    cache_chrome(&test_db).await;
+    for path in [
+        "/search/source/revision.has-parent/PHID-DREV-404/",
+        "/search/source/revision.has-nothing/PHID-DREV-1/",
+    ] {
+        not_found_page(source_post(&test_db, path, &[]).await).await;
+    }
+    // A workflow request gets the exception's dialog.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[("__wflow__", "true")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body(response).await;
+    assert!(
+        text.contains("You Shall Not Pass: Restricted Differential Revision"),
+        "{text}"
+    );
+    assert!(text.contains(r#""dialog":"#), "{text}");
+    // A Quicksand request stays PHP's.
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-parent/PHID-DREV-4/",
+        &[("__quicksand__", "true")],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "Quicksand requests");
+    // A commit PHP's query hides stays PHP's.
+    let response = source_post(
+        &test_db,
+        "/search/source/commit.has-revision/PHID-CMIT-x/",
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }
 
 /// Asks for the modern style, which these tests check: the Phabricator
@@ -700,4 +1027,44 @@ async fn searches_past_hidden_revisions_run_the_engine_once() {
     assert_eq!(names[98], "D108: Zebra 108");
     // Before: 52 selects, one for each page.
     assert_eq!(ranked_selects(&test_db).await - before, 1);
+}
+
+#[tokio::test]
+async fn ajax_policy_errors_with_a_custom_policys_rules_stay_phps() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // D5, which Bob sees but only Alice edits.
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_differential`.differential_revision (id, title, phid, status, \
+               summary, testPlan, authorPHID, dateCreated, dateModified, attached, mailKey, \
+               viewPolicy, editPolicy, repositoryPHID, properties, activeDiffPHID) VALUES \
+             (5, 'Locked', 'PHID-DREV-5', 'needs-review', '', '', 'PHID-USER-alice', 1, 1, \
+               '{}', 'k', 'users', 'PHID-USER-alice', NULL, '{}', 'PHID-DIFF-5')",
+        )
+        .await;
+    // A custom edit policy, whose rules PHP renders with their handles'
+    // hovercards as it raises the exception: PHP's.
+    test_db
+        .execute(
+            r#"INSERT INTO `{ns}_policy`.policy (phid, rules, defaultAction, dateCreated,
+               dateModified) VALUES
+             ('PHID-PLCY-admins',
+               '[{"action":"allow","rule":"PhabricatorAdministratorsPolicyRule","value":null}]',
+               'deny', 1, 1);
+             UPDATE `{ns}_differential`.differential_revision SET editPolicy = 'PHID-PLCY-admins'
+               WHERE id = 5"#,
+        )
+        .await;
+    let response = source_post(
+        &test_db,
+        "/search/source/revision.has-child/PHID-DREV-5/",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        fallback_reason(&response),
+        "policy exceptions of Ajax requests with a custom policy's rules"
+    );
 }

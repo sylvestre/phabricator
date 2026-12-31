@@ -1,0 +1,51 @@
+[
+ {
+  "name": "web: differential tail 8: the parent selector of a revision admin sees but can't edit (a custom policy)",
+  "path": "/search/source/revision.has-parent/{D51}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D51",
+   "filter": "all",
+   "exclude": "{D51}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the child selector of a revision admin sees but can't edit, without a query",
+  "path": "/search/source/revision.has-child/{D51}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "",
+   "filter": "open",
+   "exclude": "{D51}"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ },
+ {
+  "name": "web: differential tail 8: the parent selector of a revision admin sees but can't edit, as a workflow",
+  "path": "/search/source/revision.has-parent/{D51}/",
+  "fields": {
+   "__ajax__": "true",
+   "__metablock__": "1",
+   "query": "D1",
+   "filter": "all",
+   "exclude": "{D51}",
+   "__wflow__": "true"
+  },
+  "csrf_header": true,
+  "omit": [
+   "__form__",
+   "__csrf__"
+  ]
+ }
+]
