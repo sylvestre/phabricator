@@ -18526,6 +18526,21 @@ async fn harbormaster_workflows_and_step_settings_render_in_the_phabricator_styl
     .await;
     assert!(dialog.contains("Log Not Finalized"), "{dialog}");
     assert!(dialog.contains(">Wait Patiently</a>"), "{dialog}");
+    // The same workflow from a logged-out visitor of a public install
+    // (PHP checks no CSRF token here).
+    test_db
+        .execute(
+            "UPDATE `{ns}_differential`.differential_diff SET viewPolicy = 'public'; \
+             UPDATE `{ns}_harbormaster`.harbormaster_buildplan SET viewPolicy = 'public'; \
+             INSERT INTO `{ns}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)",
+        )
+        .await;
+    let response = post_logged_out(&test_db, "/harbormaster/log/download/3/", &workflow).await;
+    let reason = response.headers().get(FALLBACK_HEADER).cloned();
+    assert_eq!(response.status(), StatusCode::OK, "{reason:?}");
+    let answer = text(response).await;
+    assert!(answer.contains("Log Not Finalized"), "{answer}");
 
     // "Add Build Step" for alice, who can't edit plan 1: the exception's
     // dialog.

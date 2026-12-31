@@ -204,10 +204,12 @@ async fn log_file<S: WebState>(
     Ok(visible.into_iter().next())
 }
 
-/// `GET|POST /harbormaster/log/download/<id>/`.
+/// `GET|POST /harbormaster/log/download/<id>/`. Logged-out visitors'
+/// posts too (the "Download Log" workflow): PHP checks no CSRF token here
+/// and nothing is written.
 pub(crate) async fn download<S: WebState>(
     State(state): State<Arc<S>>,
-    crate::viewer::PublicViewer(viewer): crate::viewer::PublicViewer,
+    crate::viewer::PublicPostViewer(viewer): crate::viewer::PublicPostViewer,
     Path(id): Path<i64>,
     method: Method,
     (uri, headers): (Uri, HeaderMap),
