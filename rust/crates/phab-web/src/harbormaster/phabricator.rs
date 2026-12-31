@@ -2233,40 +2233,36 @@ pub(crate) async fn step_page<S: WebState>(
             ("Created", escape(&created)),
         ];
         properties.extend(fields);
-        let mut list = property_list(resources, &properties);
+        // The list's one section (`PHUIPropertyListView`): the settings'
+        // property part, then the "Next Steps" header (`addSectionHeader()`)
+        // and a property part of its own, then the description.
+        let mut parts = crate::phui::views::property_part(resources, &properties);
         if let Some(option) = next_steps {
-            // `addSectionHeader()`, then a property part of its own.
-            let part = format!(
-                "{}{}",
-                crate::phui::div("phui-property-list-section-header", "Next Steps"),
-                crate::phui::views::property_part(resources, &[(WAIT_FIELD.1, escape(option))]),
-            );
-            if let Some(at) = list.rfind("</div>") {
-                list.insert_str(at, &part);
-            }
+            parts.push_str(&crate::phui::div(
+                "phui-property-list-section-header",
+                "Next Steps",
+            ));
+            parts.push_str(&crate::phui::views::property_part(
+                resources,
+                &[(WAIT_FIELD.1, escape(option))],
+            ));
         }
         if let Some(mut description) = description {
             let icon = Icon::new("fa-align-left bluegrey").render(resources);
             crate::remarkup::number_marks(resources, &mut description);
-            let section = format!(
-                "{}{}",
-                crate::phui::div(
-                    "phui-property-list-section-header",
-                    &format!(
-                        "<span class=\"phui-property-list-section-header-icon\">{icon}\
-                         Description</span>"
-                    ),
+            parts.push_str(&crate::phui::div(
+                "phui-property-list-section-header",
+                &format!(
+                    "<span class=\"phui-property-list-section-header-icon\">{icon}\
+                     Description</span>"
                 ),
-                crate::phui::div(
-                    "phui-property-list-text-content",
-                    &crate::phui::div("phabricator-remarkup", &description)
-                ),
-            );
-            if let Some(at) = list.rfind("</div>") {
-                list.insert_str(at, &section);
-            }
+            ));
+            parts.push_str(&crate::phui::div(
+                "phui-property-list-text-content",
+                &crate::phui::div("phabricator-remarkup", &description),
+            ));
         }
-        list
+        crate::phui::div("phui-property-list-section", &parts)
     });
     let mut main = properties_box.render(&mut resources);
     main.push_str(&timeline.render(&mut resources, &chrome, &step.phid)?);
