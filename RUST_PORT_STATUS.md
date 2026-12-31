@@ -10367,7 +10367,7 @@ Branch `wip/people-tail-6`, from `fabrique-20261231.2` (dce416143b). rust/FALLBA
 - **Census** (fresh copies of `cebu-20261216.sql`, the tag's release build then the branch's, same
   copies and steps): users 46 → 26 of 10,080 (16 by rule, 8 refused select values, 2 invites);
   visitors of a public install 12 → 0 of 4,858.
-- New: `parity/writes/people-tail-6.json` (8) and `people-tail-6-alice.json` (1),
+- New: `parity/writes/people-tail-6.json` (6) and `people-tail-6-alice.json` (1),
   `parity/web-writes/people-tail-6-alice.json` (17) and `people-tail-6.json` (6), page-compare's
   `people-tail-6` and `people-tail-6-anonymous` (20 pages); tests in `apps/people/tests/search.rs`,
   `styles.rs`, `settings.rs`, `anonymous.rs`; no seed script; nginx routes `/people/invite/send/`.
