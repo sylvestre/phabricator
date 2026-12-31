@@ -2377,3 +2377,16 @@ Fichiers : `rust/crates/phab-web/src/project_create_page.rs` (formulaire de cré
 Restent à PHP par règle : MFA, mots de passe, OAuth, jetons à usage unique, jetons d'API, `conduit.connect` et `conduit.getcertificate` ; Mercurial ; `/config/` hors champ.
 
 Pas de question ouverte.
+
+### Relecture indépendante de `wip/projects-tail-5` (2026-12-31) et corrections
+
+Une relecture en lecture seule n'a trouvé aucun problème élevé ni moyen. Ses points faibles et ses remarques ont été corrigés ou couverts par des tests qui échoueraient sans la correction (`creation_posts_php_refuses_write_nothing` dans `tests/project_edit.rs`, `project_creation_forms_of_parents_the_viewer_cant_edit` dans `tests/styles.rs`) :
+
+1. **(faible) CSRF et capacité de création** : un envoi avec un jeton `__csrf__` invalide est refusé, et un lecteur sans `project.create` repart chez PHP ; dans les deux cas, aucun projet n'est écrit (nombre de projets inchangé, vérifié par le test).
+2. **(faible) Parent dans le corps** : PHP lit le parent dans les données de la requête, formulaire compris (`parent[]`, `milestone[]` du contrôle du parent). Ces clés étaient déjà refusées par la liste des champs connus ; elles sont maintenant rejetées explicitement (`parent`, `milestone`, avec ou sans crochets), avant toute lecture des autres champs, et repartent chez PHP sans écriture.
+3. **(faible) Politiques qui excluent le lecteur** : `policy.view=no-one` et `policy.edit=<PHID d'un autre utilisateur>` repartent chez PHP (le formulaire avec ses erreurs) ; `policy.view=obj.project.members` (politique d'objet) repart aussi chez PHP. Aucune écriture, vérifié par le test.
+4. **(faible) Parent visible mais non modifiable** : `/project/edit/?parent=N` (et `?milestone=N`) donne la même page d'exception que `/project/edit/N/`, comparée octet par octet (jetons CSRF exceptés) dans le test.
+5. **(remarque) Membres** : `getArr()` de PHP garde la dernière valeur d'une clé répétée (`members[0]=A&members[0]=B`) et lit `members[0][x]` comme un tableau, alors que Rust ignorait les clés imbriquées. Une clé répétée ou qui n'est pas un simple indice entre crochets repart désormais chez PHP.
+6. **(remarque) Créations concurrentes** : l'éditeur écrit le projet, ses mots-clics, ses arêtes, ses transactions et sa tâche de publication dans une seule transaction MySQL. Si une création concurrente prend un mot-clic entre la validation et l'écriture, la clé unique de MySQL refuse la ligne et la transaction est annulée. Avant la correction, la requête perdante recevait une erreur 500. Maintenant, l'erreur 1062 repart chez PHP (`web::create()`), qui affiche sur le rejeu le formulaire avec son erreur, comme le fait PHP avec `didCatchDuplicateKeyException()`. Le test simule la concurrence avec un déclencheur MySQL et vérifie qu'aucune ligne ne reste. Ce changement ne touche que la création web : `project.edit` de Conduit garde son comportement.
+
+Ces corrections n'ajoutent que des tests et des retours à PHP, sans changer ce que Rust traite dans les corpus de parité.

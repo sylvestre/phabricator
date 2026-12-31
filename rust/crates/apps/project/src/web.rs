@@ -538,10 +538,27 @@ pub async fn create(
     changes.insert(0, Change::Create);
     defaults.insert(0, false);
     let target = Target { project: None };
-    let outcome =
-        editor::apply_with_defaults(request, target, changes, (editor::Source::Web, &defaults))
-            .await?;
-    Ok(outcome.id)
+    match editor::apply_with_defaults(request, target, changes, (editor::Source::Web, &defaults))
+        .await
+    {
+        Ok(outcome) => Ok(outcome.id),
+        // A concurrent creation took the name or a hashtag between the
+        // validation and the writes: MySQL's unique keys refuse the row and
+        // the transaction rolls back, nothing written. PHP's editor catches
+        // the `AphrontDuplicateKeyQueryException` and shows the form again
+        // with its error (`didCatchDuplicateKeyException()`), which PHP
+        // shows on the replay too.
+        Err(MethodError::Internal(message)) if is_duplicate_key(&message) => Err(
+            MethodError::Unsupported("creations a concurrent edit took the name of"),
+        ),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `message`, an [`MethodError::Internal`] of a database error, is
+/// MySQL's duplicate key error (1062).
+fn is_duplicate_key(message: &str) -> bool {
+    message.starts_with("error returned from database: 1062 ")
 }
 
 /// Applies `changes` to `project` as the web interface does, with a web

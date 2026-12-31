@@ -258,8 +258,19 @@ fn submitted_changes(
     (icon, color): (&str, &str),
     defaults: &[String; 3],
 ) -> Result<Vec<(Change, bool)>, &'static str> {
+    let mut member_keys: Vec<&str> = Vec::new();
     for name in request.parameter_names() {
-        if !POSTED.contains(&name) && !name.starts_with("members[") {
+        if let Some(rest) = name.strip_prefix("members[") {
+            // `getArr()` of `members[0]=A&members[0]=B` keeps the last,
+            // and of `members[0][x]` an array: one index each, or PHP's.
+            let is_index = rest
+                .strip_suffix(']')
+                .is_some_and(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()));
+            if !is_index || member_keys.contains(&name) {
+                return Err("members PHP resolves");
+            }
+            member_keys.push(name);
+        } else if !POSTED.contains(&name) {
             return Err("project creation posts with other fields");
         }
     }
@@ -349,6 +360,18 @@ async fn create_post<S: WebState>(
     let request = LoginRequest::new(Method::POST, uri, headers, &body);
     if request.has_unparsed_body() {
         return Err(PageError::Fallback("bodies which aren't forms"));
+    }
+    // PHP reads the parent from the request data, the form's too
+    // (`parent[]`, `milestone[]`): a subproject or a milestone.
+    if request.parameter_names().any(|name| {
+        ["parent", "milestone"].iter().any(|key| {
+            name.strip_prefix(key)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
+        })
+    }) {
+        return Err(PageError::Fallback(
+            "the creation of subprojects and milestones",
+        ));
     }
     let config = state.config();
     let can_create = phab_app_project::policy::has_application_capability(

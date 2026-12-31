@@ -18591,6 +18591,43 @@ async fn project_creation_forms_render_in_the_phabricator_style() {
     test_db.drop_databases().await;
 }
 
+/// A parent alice sees but can't edit: the edit form's policy exception
+/// (`requireCapabilities()` of its query), byte for byte
+/// (`wip/projects-tail-5`'s security review).
+#[tokio::test]
+async fn project_creation_forms_of_parents_the_viewer_cant_edit() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(
+            "INSERT INTO `{ns}_project`.project (id, name, phid, authorPHID, dateCreated, \
+               dateModified, status, viewPolicy, editPolicy, joinPolicy, icon, color, mailKey, \
+               hasWorkboard, hasMilestones, hasSubprojects, projectPath, projectDepth, \
+               projectPathKey, properties, subtype, primarySlug) VALUES \
+             (6, 'Read Only', 'PHID-PROJ-readonly', 'x', 1, 1, '0', 'users', 'no-one', \
+               'users', 'project', 'blue', 'k', 0, 0, 0, 'f', 0, 'k006', '{}', 'default', \
+               'read_only')",
+        )
+        .await;
+    let response = get(&test_db, "/project/edit/?parent=6", Some(ALICE)).await;
+    // PHP's policy exception page answers 200.
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let create = text(response).await;
+    assert!(
+        create.contains("You do not have permission to edit this object."),
+        "{create}"
+    );
+    let edit = text(get(&test_db, "/project/edit/6/", Some(ALICE)).await).await;
+    assert_eq!(without_csrf_tokens(&create), without_csrf_tokens(&edit));
+    // A milestone form of it, the same page.
+    let milestone = text(get(&test_db, "/project/edit/?milestone=6", Some(ALICE)).await).await;
+    assert_eq!(without_csrf_tokens(&milestone), without_csrf_tokens(&edit));
+    test_db.drop_databases().await;
+}
+
 /// What stays PHP's of the creation forms of `wip/projects-tail-5`.
 #[tokio::test]
 async fn project_creation_forms_leave_the_rest_to_php() {
