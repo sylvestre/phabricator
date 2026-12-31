@@ -3041,3 +3041,55 @@ What stays PHP's, and why:
 Evidence: `parity/web-writes/differential-tail-8-alice.json` (15 scenarios: the parent and child selectors of revisions alice can't see, by monogram, word, PHID, without a query, filtered, as a workflow and as a page; revisions and relationships which don't exist; D9112 with an edit policy of no one, of bob, of a project, of administrators (workflow) and a custom policy) and `differential-tail-8.json` (3, as admin, D51), page-compare's `differential-tail-8` and `differential-tail-8-anonymous`; tests `relationships.rs` (`the_source_of_revisions_which_dont_load_answers_like_php`, `ajax_policy_errors_with_a_custom_policys_rules_stay_phps`), which fail on the tag's sources. No seed script; no new nginx route (`/search/source/revision.has-(parent|child)/PHID-DREV-…/` was routed already).
 
 Checks: Branch release build (39f44b4b2a, with the review fix): workspace tests with MySQL 2364 passed / 0 failed (on 7a34078668; after the review fix `relationships` 9 / 9 and `styles` 177 / 177), `cargo +nightly fmt --check` and clippy `-D warnings` clean, nginx routing 568 ok / 0 non-ok (no new route), `test_page_compare.py` OK. Full `parity-all.sh` on fresh fab65 and fab66 (the valid run; a first run on 7a34078668 was stopped when the host's memory pressure killed the copies' databases): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3145 / 146 / 0 (3291: the tag's 3128 / 145 / 0 plus `differential-tail-8-alice` 14 / 1 / 0, the custom edit policy left to PHP by design, and `differential-tail-8` 3 / 0 / 0), verdicts == scenarios. Page-compare on a fresh private copy (7a34078668): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 518 / 31 / 4; on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. `differential-tail-8` (39f44b4b2a, fresh copies) alice 4 / 1 / 0, admin 3 / 2 / 0, `differential-tail-8-anonymous` 0 / 2 / 0 (the "PHP serves it" entries are Rust's JSON answers for revisions the viewer can edit, which carry no `X-Phab-Style`, and the visitors' pages, which stay PHP's).
+
+## Search, flags and subscriptions, sixth pass (`wip/search-tail-6`)
+
+From `rust-port` fcaf4fd3c3 (`fabrique-20261230.3`), on fresh copies of the dump (`cebu-20261216.sql`), release builds, the same steps before and after: a private copy (`fallback-sweep.py --viewers alice,admin,emilio,valentin --search`, then `--search-forms`, then `--search-actions`) and a copy made public by `seed-public-install.sh` (`--viewers anonymous,nobody`, the same three modes).
+
+| Census (requests left to PHP) | before | after |
+|---|---|---|
+| `--search`, users | 12 of 11,101 | 7 of 11,101 |
+| `--search`, visitors | 0 of 5,340 | 0 of 5,340 |
+| `--search-forms`, users | 119 of 1,447 | 36 of 1,447 |
+| `--search-forms`, visitors | 54 of 688 | 12 of 688 |
+| `--search-actions`, users | 162 of 9,585 | 61 of 9,585 |
+| `--search-actions`, visitors | 44 of 4,250 | 0 of 4,250 |
+
+| Reason | before | after |
+|---|---|---|
+| muting other objects (Git and Mercurial commits, build plans; users) | 80 | 0 (40 Mercurial ones now "commits of other repositories") |
+| subscriptions to other objects (commits, build plans; users) | 40 | 0 (20 Mercurial ones now "commits of other repositories") |
+| commits of other repositories (Mercurial, by rule; users) | 0 | 60 |
+| policies of other objects (custom policy dialogs of commits and build plans; users) | 37 | 0 |
+| policies of other object types (`/policy/edit/type/DSHB/`; users) | 4 | 0 |
+| logged out (visitors: `/search/default/`, `/search/order/`, the global search's Saved Queries; the sync log's queries, not routed) | 44 + 2 + 6 | 0 |
+| a datasource not ported (build initiators, user log types; users / visitors) | 30 / 10 | 0 / 0 |
+| a saved search query (the Conduit log's advanced search and Saved Queries, people logs' and settings' Saved Queries; users) | 10 | 0 |
+| (not routed) Rust's (Harbormaster artifacts, logs, steps, targets: PHP's 404; `differential/diff`, `feed/transactions`; users / visitors) | 72 / 36 | 24 / 12 (`differential/diff`, `feed/transactions`) |
+| the sync log's queries (users) | 12 | 12 |
+| hovercards of other objects, handles Rust can't render (users) | 8 | 8 |
+
+Ported:
+
+1. **Subscriptions and mutes of Git commits and build plans** (`object_subscriptions.rs`): `PhabricatorSubscriptionsEditController` and `PhabricatorSubscriptionsMuteController` (dialog and post) through the objects' editors with a web content source. Commits go through `commit_edit::apply` (`PhabricatorAuditEditor`): `subscribers.add`/`.remove` of the viewer, and a web-only `mute` transaction (the `core:edge` of `PhabricatorMutedByEdgeType`, alone, never from Conduit; the publish task's `mailMutedPHIDs` as the edit leaves them); the author gets PHP's "Automatically Subscribed" dialog. Build plans go through `plan_edit::follow_plan` (`HarbormasterBuildPlanEditor`: the plan saved, the transaction, the edges and their inverses; no feed, no mail). Mutes without effect, Mercurial commits, commits and plans the viewer can't see stay PHP's; objects which don't exist are PHP's 400 / "Bad Object".
+2. **Build plan timelines** (`harbormaster/phabricator.rs`): `core:subscribers` titles (the subscribers' hovercard links) and hidden mutes (`shouldHide()`), so a plan someone subscribed to keeps its Rust page.
+3. **Custom policy dialogs** (`policy_edit.rs`, `apps/policy/src/create.rs`): objects and types `CMIT` and `HMCP` (with the subscribers rule), the type `DSHB`; `policy.create` takes these types too. Hidden objects and applications the viewer can't use stay PHP's; missing objects are PHP's 404.
+4. **Visitors and saved queries** (`saved_queries.rs`): the controllers PHP shows only to users (save, rename, delete, pin, delete builtin, order) give a visitor the login page or the "Login Required" dialog; the global search's Saved Queries page (`/search/query/edit/`, for users too: Rust answered it as a saved query no one has, a 404); the sync log's queries (`/diffusion/synclog/query/<key>/`: the login page, nginx routes them; users' stay PHP's).
+5. **Typeaheads** (`datasource.rs`): `PhabricatorUserLogTypeDatasource` (the 20 log types in PHP's class order) and `HarbormasterBuildInitiatorDatasource` (applications, the people functions and Herald rules: `H<id> <name>`, archived rules closed, by name prefix or `H<id>`); nginx routes them.
+6. **Saved queries of system lists**: the Conduit call log's advanced search (the empty query saved under PHP's key, the builtin queries' forms) and Saved Queries page, with Conduit's application menu (`controller_menu_of()`); the Saved Queries pages of the activity logs and the settings list for administrators.
+7. **Harbormaster's engines without pages** (`/harbormaster/<artifact|log|step|target>/query/<key>/`): PHP's 404 page for users, the login page for visitors (nginx routes them; deeper paths stay PHP's).
+
+What stays PHP's, and why:
+
+- Mercurial commits (by rule); mutes without effect; commits and build plans the viewer can't see.
+- The users' sync log (`DiffusionSyncLogSearchEngine`'s list), `differential/diff` queries (Differential, another branch's), `feed/transactions` (a real page Rust doesn't draw); the modern style's subscriber titles on build plans.
+- Revision handles in `/policy/explain/` and `RIDT` hovercards.
+- MFA, passwords, OAuth, one-time tokens, API tokens, `conduit.connect` and `conduit.getcertificate`: PHP's by rule; `/config/` out of scope.
+
+Shared code touched: `apps/diffusion/src/commit_edit.rs` (the web-only mute; Conduit unchanged), `apps/herald/src/web.rs` (`RuleFilter::name_prefix`), `apps/policy/src/create.rs` (types `CMIT`, `HMCP`, `DSHB`), `phab-web/src/datasource.rs` (two classes, two composites factored), `herald/rule_page.rs` (`hidden_edge`, `value_phids` made crate-visible). Nothing in Differential's crates.
+
+Evidence: `parity/web-writes/search-tail-6-alice.json` (23), `parity/web-writes-public/search-tail-6-anonymous.json` (5), `parity/ajax/search-tail-6-dialogs.json` (11) and `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare's `search-tail-6` and `search-tail-6-anonymous`; tests `harbormaster.rs` (`plan_follows`), `diffusion.rs` (`commit_follows`), `typeahead.rs` (`user_log_type_and_build_initiator_typeaheads`), `styles.rs` (plan subscriber titles, `conduit_log_saved_queries`, Saved Queries pages, Harbormaster's 404s), `fulltext.rs`, `anonymous.rs` (saved-query controllers, sync log queries, `harbormaster_engines_without_pages_of_visitors`), `web_edit.rs`, unit tests of `plan_edit` and `policy::create`; nginx routing checks.
+
+Review fixes (independent review of e7e97a9d83: no high or medium finding). L1: two subscriptions or mutes of a build plan at once both read "not subscribed" before the plan's row lock and wrote two transactions; `follow_plan()` now takes the lock (`save_plan()`'s `SELECT ... FOR UPDATE`) first and reads the subscribers and mutes on the same connection (`phab_db::edges::load_edges_in`, PHP's `beginReadLocking()` and reload). The commit editor (`diffusion.commit.edit`, the web's subscriptions and mutes) locks the commit's row and leaves to PHP, before writing, a commit whose status, subscribers, unsubscribers or mutes changed since it planned ("commits which changed during the edit"). Tests hold the row lock while two posts run (`while_locked()`): one transaction; they failed without the fix (two rows, two successful mutes). L2: the build initiator typeahead's escaping is tested with `T%` and `T_x` rules (without `like_escape()`, every "T" rule matched). Notes as tests: a commit Alice can't see, a viewer who can't use Diffusion, Harbormaster or Herald, posts without a valid CSRF token: PHP's or refused, nothing written.
+
+Checks (release build of 5564cb9d98, with the review fixes): full `parity-all.sh` on fresh fab72 and fab73: writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3150 / 146 / 0 (3296: the tag's 3128 / 145 / 0 and `search-tail-6-alice` 22 / 1 / 0, the one left to PHP its Mercurial commit by rule), verdicts == scenarios; then on fab73 made public `web-writes-public/search-tail-6-anonymous.json` 5 / 0 / 0 and search-tail-6-anonymous 23 / 0 / 0, on fab72 search-tail-6 19 / 0 / 0 as alice and as admin. Page-compare on fresh copies (binary of 1f1092980c): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4 (binary of e7e97a9d83), on a public copy realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Ajax corpora `search-tail-6-dialogs` and `-typeaheads` 36 / 1 / 0 as alice and as admin. Workspace tests with MySQL 2365 passed / 0 failed (the new checks are in existing test functions), nginx routing 572 ok / 0 non-ok, `test_page_compare.py` OK, `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.

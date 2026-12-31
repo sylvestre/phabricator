@@ -10200,3 +10200,39 @@ rust/FALLBACK_AUDIT.md has the tables ("Differential's tail 8").
 - **Review fix**: no revision (commit) loads for a viewer who can't use Differential (Diffusion):
   PHP's 404 before any policy check, as `canViewerUseQueryApplication()`.
 - **Checks**: Branch release build (39f44b4b2a, with the review fix): workspace tests with MySQL 2364 passed / 0 failed (on 7a34078668; after the review fix `relationships` 9 / 9 and `styles` 177 / 177), `cargo +nightly fmt --check` and clippy `-D warnings` clean, nginx routing 568 ok / 0 non-ok (no new route), `test_page_compare.py` OK. Full `parity-all.sh` on fresh fab65 and fab66 (the valid run; a first run on 7a34078668 was stopped when the host's memory pressure killed the copies' databases): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3145 / 146 / 0 (3291: the tag's 3128 / 145 / 0 plus `differential-tail-8-alice` 14 / 1 / 0, the custom edit policy left to PHP by design, and `differential-tail-8` 3 / 0 / 0), verdicts == scenarios. Page-compare on a fresh private copy (7a34078668): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, then `seed-herald-tail.py` and realdata 518 / 31 / 4; on a fresh public copy (session `none`): anonymous 61 / 0 / 0, realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. `differential-tail-8` (39f44b4b2a, fresh copies) alice 4 / 1 / 0, admin 3 / 2 / 0, `differential-tail-8-anonymous` 0 / 2 / 0 (the "PHP serves it" entries are Rust's JSON answers for revisions the viewer can edit, which carry no `X-Phab-Style`, and the visitors' pages, which stay PHP's).
+
+## 2026-12-30 (search, flags and subscriptions, sixth pass)
+
+Branch `wip/search-tail-6`, from `fabrique-20261230.3` (fcaf4fd3c3);
+rust/FALLBACK_AUDIT.md has the tables ("Search, flags and subscriptions, sixth pass").
+
+- **Ported**: users' subscriptions and mutes of Git commits (`PhabricatorAuditEditor`: `subscribers.add`/`.remove`
+  and a web-only `mute` transaction, PHP's "Automatically Subscribed" dialog for the author) and of build plans
+  (`HarbormasterBuildPlanEditor`: the plan saved, no feed or mail), dialog and post; build plan timelines draw
+  subscriber titles and hide mutes; custom policy dialogs of commits and build plans (objects and types) and of the
+  dashboard type, `policy.create` for these types; the typeaheads `PhabricatorUserLogTypeDatasource` and
+  `HarbormasterBuildInitiatorDatasource` (Herald rules by name prefix or `H<id>`), nginx routes them; visitors' login
+  page or "Login Required" dialog for every saved-query controller and the sync log's queries; the global search's
+  Saved Queries page (Rust answered 404, users and visitors); the Conduit call log's advanced search and Saved Queries
+  page (Conduit's application menu); administrators' Saved Queries pages of the activity logs and the settings list;
+  Harbormaster's engines without pages (`artifact`, `log`, `step`, `target` query pages: PHP's 404, visitors' login).
+- **Census** (fresh copies, same steps): `--search` users 12 → 7 of 11,101 (visitors 0 of 5,340); `--search-forms`
+  users 119 → 36 of 1,447, visitors 54 → 12 of 688; `--search-actions` users 162 → 61 of 9,585 (60 Mercurial
+  commits, by rule), visitors 44 → 0 of 4,250.
+- **Left to PHP**: Mercurial commits (by rule); mutes without effect; hidden commits and plans; the users' sync log;
+  `differential/diff` (Differential) and `feed/transactions` queries; revision handles in `/policy/explain/`, `RIDT`
+  hovercards; the modern style's subscriber titles on build plans; MFA, passwords, OAuth, tokens, `conduit.connect`
+  by rule.
+- **Shared code** (minimal; nothing in Differential's crates): `apps/diffusion/src/commit_edit.rs` (the web-only
+  mute), `apps/herald/src/web.rs` (`RuleFilter::name_prefix`), `apps/policy/src/create.rs` (three types),
+  `phab-web/src/datasource.rs` (two classes; the people functions' composite factored).
+- **Review** (independent, of e7e97a9d83): no high or medium; L1 (two concurrent plan subscriptions or commit mutes
+  wrote two transactions: edges now read under the row lock, commits changed during the edit go to PHP) and L2 (an
+  escaping test which couldn't fail) fixed with tests which failed before; the notes (hidden commits, applications
+  the viewer can't use, posts without a valid CSRF token) added as tests. `phab-db/src/edges.rs` gains
+  `load_edges_in` (shared, the query factored, `load_edges` unchanged).
+- **Seeds**: none; realdata is compared after `seed-herald-tail.py` (its transcripts 9001 to 9006).
+- New: `parity/web-writes/search-tail-6-alice.json` (23), `parity/web-writes-public/search-tail-6-anonymous.json` (5),
+  `parity/ajax/search-tail-6-dialogs.json` (11), `parity/ajax/search-tail-6-typeaheads.json` (26), page-compare lists
+  `search-tail-6` and `search-tail-6-anonymous`, nginx routes and checks.
+- **Checks**: (release build of 5564cb9d98, with the review fixes): full `parity-all.sh` on fresh fab72 and fab73: writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3150 / 146 / 0 (3296: the tag's 3128 / 145 / 0 and `search-tail-6-alice` 22 / 1 / 0, the one left to PHP its Mercurial commit by rule), verdicts == scenarios; then on fab73 made public `web-writes-public/search-tail-6-anonymous.json` 5 / 0 / 0 and search-tail-6-anonymous 23 / 0 / 0, on fab72 search-tail-6 19 / 0 / 0 as alice and as admin. Page-compare on fresh copies (binary of 1f1092980c): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, after `seed-herald-tail.py` realdata 518 / 31 / 4 (binary of e7e97a9d83), on a public copy realdata-anonymous 786 / 12 / 5; every DIFFERENT is D9115's. Ajax corpora `search-tail-6-dialogs` and `-typeaheads` 36 / 1 / 0 as alice and as admin. Workspace tests with MySQL 2365 passed / 0 failed (the new checks are in existing test functions), nginx routing 572 ok / 0 non-ok, `test_page_compare.py` OK, `cargo +nightly fmt --check` and clippy `--workspace --all-targets -D warnings` clean.

@@ -289,7 +289,7 @@ pub(crate) const CONDUIT_DIALOG: Application = Application {
 
 /// `PhabricatorConduitSearchEngine`, with the call logs the controller
 /// adds to the navigation.
-pub(super) const CONDUIT_ENGINE: Engine = Engine {
+pub(crate) const CONDUIT_ENGINE: Engine = Engine {
     class: "PhabricatorConduitSearchEngine",
     base: "/conduit/",
     application_uri: "/conduit/",

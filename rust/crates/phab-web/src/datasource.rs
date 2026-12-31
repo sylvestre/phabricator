@@ -88,6 +88,8 @@ const REFS: &str = "DiffusionRefDatasource";
 const BUILD_STATUSES: &str = "HarbormasterBuildStatusDatasource";
 const BUILD_PLANS: &str = "HarbormasterBuildPlanDatasource";
 const DOCUMENT_TYPES: &str = "PhabricatorSearchDocumentTypeDatasource";
+const USER_LOG_TYPES: &str = "PhabricatorUserLogTypeDatasource";
+const BUILD_INITIATORS: &str = "HarbormasterBuildInitiatorDatasource";
 
 /// The applications whose datasources Rust runs, which the viewer may not
 /// be able to use.
@@ -287,6 +289,11 @@ enum Source {
     BuildStatuses,
     /// `HarbormasterBuildPlanDatasource`: the build plans the viewer sees.
     BuildPlans,
+    /// `HeraldRuleDatasource`: the Herald rules the viewer sees.
+    HeraldRules,
+    /// `PhabricatorUserLogTypeDatasource`: every user log type
+    /// (`PhabricatorUserLogType::getAllLogTypes()`), by name.
+    UserLogTypes,
     /// `PhabricatorSearchDocumentTypeDatasource`: the fulltext indexable
     /// types of installed applications the viewer sees.
     DocumentTypes,
@@ -312,7 +319,9 @@ impl Source {
     /// `getDatasourceApplicationClass()`.
     fn application(&self) -> Option<&'static str> {
         match self {
-            Self::People { .. } | Self::Viewer => Some("PhabricatorPeopleApplication"),
+            Self::People { .. } | Self::Viewer | Self::UserLogTypes => {
+                Some("PhabricatorPeopleApplication")
+            }
             Self::Repositories | Self::Symbols | Self::Refs { .. } => {
                 Some("PhabricatorDiffusionApplication")
             }
@@ -320,6 +329,7 @@ impl Source {
             Self::Statuses => Some("PhabricatorDifferentialApplication"),
             Self::BuildStatuses | Self::BuildPlans => Some("PhabricatorHarbormasterApplication"),
             Self::DocumentTypes => Some("PhabricatorSearchApplication"),
+            Self::HeraldRules => Some("PhabricatorHeraldApplication"),
             Self::Monogram | Self::Emoji => None,
             Self::Function(function) => Some(function.application()),
             Self::Projects { .. } => Some("PhabricatorProjectApplication"),
@@ -505,6 +515,30 @@ impl Source {
     }
 
     /// The datasource of a class, with its parameters.
+    /// `HarbormasterBuildInitiatorDatasource`: applications, the people
+    /// function's (`PhabricatorPeopleUserFunctionDatasource`) and Herald
+    /// rules.
+    fn build_initiators() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![
+                Self::Applications,
+                Self::people_functions(),
+                Self::HeraldRules,
+            ],
+        }
+    }
+
+    /// `PhabricatorPeopleUserFunctionDatasource`.
+    fn people_functions() -> Self {
+        Self::Composite {
+            transform: Transform::None,
+            application: None,
+            children: vec![Self::Viewer, Self::people(), Self::members()],
+        }
+    }
+
     fn for_class(class: &str, parameters: &serde_json::Map<String, Value>) -> Option<Self> {
         let parameter = |name: &str| parameters.get(name).is_some_and(phab_core::php::is_truthy);
         Some(match class {
@@ -525,11 +559,7 @@ impl Source {
                 application: Some("PhabricatorMetaMTAApplication"),
                 children: vec![Self::people(), Self::projects()],
             },
-            PEOPLE_FUNCTIONS => Self::Composite {
-                transform: Transform::None,
-                application: None,
-                children: vec![Self::Viewer, Self::people(), Self::members()],
-            },
+            PEOPLE_FUNCTIONS => Self::people_functions(),
             MAILABLE_FUNCTIONS => Self::Composite {
                 transform: Transform::None,
                 application: Some("PhabricatorMetaMTAApplication"),
@@ -581,6 +611,9 @@ impl Source {
             REFS => return Self::refs(parameters),
             BUILD_STATUSES => Self::BuildStatuses,
             BUILD_PLANS => Self::BuildPlans,
+            USER_LOG_TYPES => Self::UserLogTypes,
+            // A composite without an application of its own.
+            BUILD_INITIATORS => Self::build_initiators(),
             DOCUMENT_TYPES => Self::DocumentTypes,
             // No application of its own.
             IDENTITY_ASSIGNEES => Self::Composite {
@@ -839,6 +872,8 @@ impl<S: WebState> Run<'_, S> {
                 Source::Statuses => Ok(self.filter_against_tokens(statuses())),
                 Source::BuildStatuses => Ok(self.filter_against_tokens(build_statuses())),
                 Source::BuildPlans => self.build_plans(limit).await,
+                Source::UserLogTypes => Ok(self.filter_against_tokens(user_log_types())),
+                Source::HeraldRules => self.herald_rules().await,
                 Source::DocumentTypes => {
                     let types = self.document_types().await?;
                     Ok(self.filter_against_tokens(types))
@@ -1369,6 +1404,54 @@ impl<S: WebState> Run<'_, S> {
             }
         })
         .await
+    }
+
+    /// `HeraldRuleDatasource::loadResults()`: the rules whose ID the raw
+    /// query names (`H12`), or whose name starts with it (`LIKE`, every
+    /// rule without one), newest first, as the viewer may see them
+    /// (`HeraldRuleQuery`), without a limit (the source sets none); named
+    /// by their handle's full name, archived when disabled, with the
+    /// application's icon (the PHID type has none).
+    async fn herald_rules(&self) -> Result<Vec<Item>, PageError> {
+        let state = self.state;
+        let raw = self.raw.as_deref();
+        let id = raw.and_then(|raw| {
+            let digits = raw.strip_prefix(['h', 'H'])?;
+            (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+                .then_some(digits)
+        });
+        let ids;
+        let filter = match id {
+            Some(digits) => {
+                // `(int)`: digits past PHP's integer range are its maximum,
+                // which no rule has.
+                ids = [digits.parse::<i64>().unwrap_or(i64::MAX)];
+                phab_app_herald::web::RuleFilter {
+                    ids: Some(&ids),
+                    ..phab_app_herald::web::RuleFilter::default()
+                }
+            }
+            None => phab_app_herald::web::RuleFilter {
+                name_prefix: raw,
+                ..phab_app_herald::web::RuleFilter::default()
+            },
+        };
+        let rules = phab_app_herald::web::load_rules(state.database(), &filter).await?;
+        let scope = crate::harbormaster::Scope::new(state, self.viewer);
+        let visible = crate::herald::rule::visible_rules(state, &scope, rules).await?;
+        let mut items = Vec::with_capacity(visible.len());
+        for rule in visible {
+            let item = Item {
+                name: format!("H{} {}", rule.id, rule.name),
+                phid: rule.phid.as_str().to_owned(),
+                closed: rule.is_disabled.then_some("Archived"),
+                default_icon: Some("fa-bullhorn"),
+                ..Item::default()
+            };
+            check_case(&item.name)?;
+            items.push(item);
+        }
+        Ok(items)
     }
 
     /// `PhabricatorSearchDocumentTypeDatasource::buildResults()`: the PHID
@@ -2187,6 +2270,41 @@ fn statuses() -> Vec<Item> {
     .collect()
 }
 
+/// `PhabricatorUserLogTypeDatasource::buildResults()`: every log type of
+/// `getAllLogTypes()`, in the class map's order (by class name), keyed by
+/// its `LOGTYPE`, named by `getLogTypeName()`.
+fn user_log_types() -> Vec<Item> {
+    [
+        ("email-add", "Email: Add Address"),
+        ("multi-add", "Multi-Factor: Add Factor"),
+        ("change-password", "Change Password"),
+        ("conduit-cert-fail", "Conduit: Read Certificate Failure"),
+        ("conduit-cert", "Conduit: Read Certificate"),
+        ("email-login", "Email: Recovery Link"),
+        ("hisec-enter", "Hisec: Enter"),
+        ("hisec-exit", "Hisec: Exit"),
+        ("hisec-fail", "Hisec: Failed Attempt"),
+        ("login-full", "Login: Upgrade to Full"),
+        ("login-fail", "Login: Failure"),
+        ("login", "Login"),
+        ("logout", "Logout"),
+        ("login-partial", "Login: Partial Login"),
+        ("email-primary", "Email: Change Primary"),
+        ("email-reassign", "Email: Reassign"),
+        ("email-remove", "Email: Remove Address"),
+        ("multi-remove", "Multi-Factor: Remove Factor"),
+        ("reset-pass", "Reset Password"),
+        ("email-verify", "Email: Verify Address"),
+    ]
+    .into_iter()
+    .map(|(key, name)| Item {
+        name: name.to_owned(),
+        phid: key.to_owned(),
+        ..Item::default()
+    })
+    .collect()
+}
+
 /// `HarbormasterBuildStatusDatasource::buildResults()`: every status of
 /// `getBuildStatusSpecMap()`, in its order, with its icon and color, and
 /// the attribute "Status".
@@ -2395,6 +2513,16 @@ pub(crate) async fn class<S: WebState>(
             .can_view_applications(&*state, &SEARCH_CLASSES)
             .await?;
         applications.extend(SEARCH_CLASSES.into_iter().zip(viewable));
+    }
+    // The build initiators' applications and Herald rules, whose sources
+    // `getUsableDatasources()` keeps for the viewer as the search's.
+    if class == BUILD_INITIATORS {
+        let classes = [
+            "PhabricatorApplicationsApplication",
+            "PhabricatorHeraldApplication",
+        ];
+        let viewable = viewer.can_view_applications(&*state, &classes).await?;
+        applications.extend(classes.into_iter().zip(viewable));
     }
     let run = Run {
         state: state.as_ref(),

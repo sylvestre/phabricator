@@ -1319,8 +1319,16 @@ async fn lint_and_external(fixture: &Fixture) {
 /// A request with a base URI configured, which the URI pages and the Ajax
 /// answers' resources need.
 async fn send_with_base(fixture: &Fixture, request: Request<Body>) -> Response {
+    send_configured(fixture, request, serde_json::Map::new()).await
+}
+
+/// [`send_with_base()`] with the configuration values `values` too.
+async fn send_configured(
+    fixture: &Fixture,
+    request: Request<Body>,
+    mut values: serde_json::Map<String, serde_json::Value>,
+) -> Response {
     let mut config = Config::default();
-    let mut values = serde_json::Map::new();
     values.insert(
         "phabricator.base-uri".to_owned(),
         json!("http://phabricator.test/"),
@@ -2369,6 +2377,260 @@ async fn commit_edits(fixture: &Fixture) {
     );
 }
 
+/// `wip/search-tail-6`: the curtain's subscription actions on a Git
+/// commit, through `PhabricatorAuditEditor` with a web content source:
+/// root subscribes to C5, unsubscribes, mutes it and unmutes it; Alice,
+/// the author of C2, is subscribed automatically (PHP's dialog, nothing
+/// written); the custom policy dialog of a commit has the subscribers
+/// rule; commits of Mercurial repositories are PHP's.
+async fn commit_follows(fixture: &Fixture) {
+    let token = csrf_token(fixture, "PHID-USER-root", "root-token").await;
+    let follows = "SELECT CONCAT_WS(' ', transactionType, oldValue, newValue, contentSource, \
+                   metadata LIKE '%\"edge:type\":68%') AS line FROM `{ns}_audit`.audit_transaction \
+                   WHERE objectPHID = 'PHID-CMIT-5' ORDER BY id";
+    let edges = "SELECT CONCAT_WS(' ', src, type, dst) AS line FROM `{ns}_repository`.edge \
+                 WHERE src = 'PHID-CMIT-5' ORDER BY line";
+    let web = r#"{"source":"web","params":[]}"#;
+    let post = |path: &'static str| root_request(path, Some(&[]), &token);
+    // Without a valid CSRF token: nothing written.
+    for path in [
+        "/subscriptions/add/PHID-CMIT-5/",
+        "/subscriptions/mute/PHID-CMIT-5/",
+    ] {
+        let (status, ..) = answer(fixture, root_request(path, Some(&[]), "B@x")).await;
+        check!(status != StatusCode::FOUND, path);
+    }
+    check_eq!(lines(fixture, follows).await, Vec::<String>::new());
+    let (status, reason, _) = answer(fixture, post("/subscriptions/add/PHID-CMIT-5/")).await;
+    check_eq!((status, reason), (StatusCode::FOUND, String::new()));
+    check_eq!(
+        lines(fixture, follows).await,
+        [format!(r#"core:subscribers [] ["PHID-USER-root"] {web} 0"#)]
+    );
+    check_eq!(
+        lines(fixture, edges).await,
+        ["PHID-CMIT-5 21 PHID-USER-root"]
+    );
+    let response = send_with_base(fixture, post("/subscriptions/delete/PHID-CMIT-5/")).await;
+    check_eq!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default(),
+        format!("http://phabricator.test/rGIT{C5}")
+    );
+    check_eq!(
+        lines(fixture, edges).await,
+        ["PHID-CMIT-5 23 PHID-USER-root"]
+    );
+    let (status, _, dialog) = answer(
+        fixture,
+        root_request("/subscriptions/mute/PHID-CMIT-5/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(dialog.contains("Mute Notifications"), dialog);
+    // Two mutes at once: the second, under the commit's row lock, finds
+    // the commit changed and goes to PHP; one transaction.
+    let lock = "SELECT id FROM `{ns}_repository`.repository_commit WHERE id = 11 FOR UPDATE";
+    let ((status, reason, _), (other, other_reason, _)) = while_locked(fixture, lock, async {
+        tokio::join!(
+            answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/")),
+            answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/"))
+        )
+    })
+    .await;
+    let mut statuses = [(status, reason), (other, other_reason)];
+    statuses.sort();
+    check_eq!(
+        statuses,
+        [
+            (StatusCode::FOUND, String::new()),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "commits which changed during the edit".to_owned()
+            )
+        ]
+    );
+    let written = lines(fixture, follows).await;
+    check_eq!(written.len(), 3);
+    check_eq!(
+        written.get(2).cloned().unwrap_or_default(),
+        format!(r#"core:edge [] ["PHID-USER-root"] {web} 1"#)
+    );
+    check!(
+        lines(fixture, edges)
+            .await
+            .contains(&"PHID-CMIT-5 68 PHID-USER-root".to_owned()),
+        "muted"
+    );
+    let (status, _, _) = answer(fixture, post("/subscriptions/mute/PHID-CMIT-5/")).await;
+    check_eq!(status, StatusCode::FOUND);
+    check_eq!(
+        lines(fixture, follows)
+            .await
+            .get(3)
+            .cloned()
+            .unwrap_or_default(),
+        format!(r#"core:edge ["PHID-USER-root"] [] {web} 1"#)
+    );
+    // Alice wrote C2: PHP's "Automatically Subscribed" dialog.
+    let alice_token = csrf_token(fixture, "PHID-USER-alice", "alice-token").await;
+    let body = format!("__form__=1&__csrf__={alice_token}");
+    let request = Request::post("/subscriptions/add/PHID-CMIT-2/")
+        .header(header::COOKIE, ALICE)
+        .header(header::HOST, "phabricator.test")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let (status, reason, dialog) = answer(fixture, request).await;
+    check_eq!((status, reason), (StatusCode::OK, String::new()));
+    check!(dialog.contains("Automatically Subscribed"), dialog);
+    // The custom policy dialog of a commit.
+    let (status, _, dialog) = answer(
+        fixture,
+        root_request("/policy/edit/object/PHID-CMIT-5/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::OK);
+    check!(
+        dialog.contains("PhabricatorSubscriptionsSubscribersPolicyRule"),
+        dialog
+    );
+    let (status, ..) = answer(
+        fixture,
+        root_request("/policy/edit/object/PHID-CMIT-none/", None, ""),
+    )
+    .await;
+    check_eq!(status, StatusCode::NOT_FOUND);
+    hidden_commit_follows(fixture, &token).await;
+}
+
+/// A commit Alice can't see (of the repository only administrators see)
+/// and a viewer who can't use Diffusion: PHP's, nothing written.
+async fn hidden_commit_follows(fixture: &Fixture, root_token: &str) {
+    let all = "SELECT CONCAT_WS(' ', objectPHID, transactionType) AS line \
+               FROM `{ns}_audit`.audit_transaction ORDER BY id";
+    let before = lines(fixture, all).await;
+    let alice_token = csrf_token(fixture, "PHID-USER-alice", "alice-token").await;
+    let alice = |path: &str| {
+        Request::post(path)
+            .header(header::COOKIE, ALICE)
+            .header(header::HOST, "phabricator.test")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("__form__=1&__csrf__={alice_token}")))
+            .unwrap()
+    };
+    for path in [
+        "/subscriptions/add/PHID-CMIT-secret/",
+        "/subscriptions/mute/PHID-CMIT-secret/",
+    ] {
+        let (status, reason, _) = answer(fixture, alice(path)).await;
+        check_eq!(
+            (status, reason),
+            (
+                StatusCode::MISDIRECTED_REQUEST,
+                "subscriptions to objects the viewer can't see".to_owned()
+            )
+        );
+    }
+    let request = Request::get("/policy/edit/object/PHID-CMIT-secret/")
+        .header(header::COOKIE, ALICE)
+        .body(Body::empty())
+        .unwrap();
+    let (status, reason, _) = answer(fixture, request).await;
+    check_eq!(
+        (status, reason),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "policies of objects the viewer can't see".to_owned()
+        )
+    );
+    let mut hidden = serde_json::Map::new();
+    hidden.insert(
+        "phabricator.application-settings".to_owned(),
+        json!({"PHID-APPS-PhabricatorDiffusionApplication": {"policy": {"view": "no-one"}}}),
+    );
+    for (path, expected) in [
+        (
+            "/subscriptions/add/PHID-CMIT-5/",
+            "subscriptions to objects of applications the viewer can't use",
+        ),
+        (
+            "/subscriptions/mute/PHID-CMIT-5/",
+            "subscriptions to objects of applications the viewer can't use",
+        ),
+        (
+            "/policy/edit/object/PHID-CMIT-5/",
+            "policies of objects of applications the viewer can't use",
+        ),
+    ] {
+        let request = if path.starts_with("/policy/") {
+            root_request(path, None, "")
+        } else {
+            root_request(path, Some(&[]), root_token)
+        };
+        let response = send_configured(fixture, request, hidden.clone()).await;
+        check_eq!(
+            (
+                response.status(),
+                response
+                    .headers()
+                    .get(FALLBACK_HEADER)
+                    .map(|value| value.to_str().unwrap().to_owned())
+                    .unwrap_or_default()
+            ),
+            (StatusCode::MISDIRECTED_REQUEST, expected.to_owned())
+        );
+    }
+    check_eq!(lines(fixture, all).await, before);
+}
+
+/// Runs `work` while a transaction holds the row lock of `lock` (a
+/// `SELECT ... FOR UPDATE`), released once two of the test's statements
+/// wait for a lock or `work` is done, so that concurrent posts read what
+/// they read before locking at the same time.
+async fn while_locked<F: std::future::Future>(fixture: &Fixture, lock: &str, work: F) -> F::Output {
+    let database = fixture.test_db.database();
+    let namespace = database.namespace().to_owned();
+    let mut holder = database.pool().begin().await.unwrap();
+    phab_db::sqlx::query(&lock.replace("{ns}", &namespace))
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let work = async {
+        let output = work.await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        output
+    };
+    let release = async {
+        let waiting = format!(
+            "SELECT COUNT(*) AS waiting FROM information_schema.INNODB_TRX \
+             WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE '%{namespace}%'"
+        );
+        for _ in 0..1500 {
+            if done.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            let row = phab_db::sqlx::query(&waiting)
+                .fetch_one(&mut *holder)
+                .await
+                .unwrap();
+            if phab_db::rows::int(&row, "waiting").unwrap() >= 2 {
+                break;
+            }
+            phab_db::sqlx::query("DO SLEEP(0.02)")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+        }
+        holder.commit().await.unwrap();
+    };
+    tokio::join!(work, release).0
+}
+
 /// The identity edit form, as root: identities 1 (alice, guessed) and 2
 /// (explicitly unassigned) of [`identities()`].
 async fn identity_edits(fixture: &Fixture) {
@@ -2566,6 +2828,7 @@ async fn diffusion_pages() {
     repository_form(&fixture).await;
     repository_form_pages(&fixture).await;
     commit_edits(&fixture).await;
+    commit_follows(&fixture).await;
     identity_edits(&fixture).await;
     let Fixture {
         test_db,

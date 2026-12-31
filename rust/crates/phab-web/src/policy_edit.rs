@@ -12,9 +12,11 @@
 //! workflow requests of PHP's policy controls alike: the answer is the same
 //! JSON.
 //!
-//! Ported: policies for revisions and projects (an existing object the
-//! viewer sees, or the type), users (an existing one, or the type), with the rules Mozilla
-//! uses ([`create::rule_classes()`]), and repositories (the type). The
+//! Ported: policies for revisions, projects, Git commits and build plans
+//! (an existing object the viewer sees, or the type), users (an existing
+//! one, or the type), with the rules Mozilla uses
+//! ([`create::rule_classes()`]), and repositories and dashboards (the
+//! type). The
 //! project selection (`select:project`) saves the project as the viewer's
 //! favorite and answers its entry. Left to PHP (`421`, before writing):
 //! other objects and types, the project selection's dialog, policies
@@ -80,6 +82,12 @@ async fn object_type<S: WebState>(
             if phid.phid_type() == PhidType::PROJECT {
                 return project_type(state, viewer, &phid).await;
             }
+            if phid.phid_type() == PhidType::COMMIT {
+                return commit_type(state, viewer, &phid).await;
+            }
+            if phid.phid_type() == BUILD_PLAN {
+                return build_plan_type(state, viewer, &phid).await;
+            }
             if phid.phid_type() == PhidType::USER {
                 // Users are public: the object query finds every user,
                 // when the viewer can use People (PHP's 404 otherwise, as
@@ -132,6 +140,82 @@ async fn object_type<S: WebState>(
         return Err(PageError::NotFound);
     }
     Ok(object_type)
+}
+
+/// The PHID type of build plans.
+const BUILD_PLAN: PhidType = PhidType::new(*b"HMCP");
+
+/// The type of an existing commit (`object/PHID-CMIT-…`, the curtain's
+/// policy controls): PHP's 404 when it doesn't exist; a commit the viewer
+/// can't see (the object query's policy exception) or whose application
+/// they can't use goes to PHP.
+async fn commit_type<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<&'static str, PageError> {
+    let database = state.database();
+    let sql = format!(
+        "SELECT 1 FROM {} WHERE phid = ?",
+        database.table("repository", "repository_commit")
+    );
+    let exists = phab_db::sqlx::query(&sql)
+        .bind(phid.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .is_some();
+    if !exists {
+        return Err(PageError::NotFound);
+    }
+    if !crate::harbormaster::can_use(state, viewer, "PhabricatorDiffusionApplication").await? {
+        return Err(PageError::Fallback(
+            "policies of objects of applications the viewer can't use",
+        ));
+    }
+    let visible = phab_app_differential::commit::load_visible_by_phids(
+        database,
+        state.config(),
+        &viewer.user.viewer(),
+        std::slice::from_ref(phid),
+        state.now(),
+    )
+    .await
+    .map_err(crate::project_edit::internal)?;
+    if visible.is_empty() {
+        return Err(PageError::Fallback(
+            "policies of objects the viewer can't see",
+        ));
+    }
+    Ok("CMIT")
+}
+
+/// The type of an existing build plan (`object/PHID-HMCP-…`): PHP's 404
+/// when it doesn't exist; a plan the viewer can't see or whose
+/// application they can't use goes to PHP.
+async fn build_plan_type<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    phid: &Phid,
+) -> Result<&'static str, PageError> {
+    use phab_app_harbormaster::web::Lookup;
+
+    if !crate::harbormaster::can_use(state, viewer, "PhabricatorHarbormasterApplication").await? {
+        return Err(PageError::Fallback(
+            "policies of objects of applications the viewer can't use",
+        ));
+    }
+    let scope = crate::harbormaster::Scope::new(state, viewer);
+    match phab_app_harbormaster::web::plan_by_phid(&scope.request(), phid)
+        .await
+        .map_err(crate::harbormaster::method_error)?
+    {
+        Lookup::Missing => Err(PageError::NotFound),
+        Lookup::Denied => Err(PageError::Fallback(
+            "policies of objects the viewer can't see",
+        )),
+        Lookup::Visible(_) => Ok("HMCP"),
+    }
 }
 
 /// The type of an existing project (`object/PHID-PROJ-…`, the edit forms'

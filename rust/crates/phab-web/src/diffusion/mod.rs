@@ -998,7 +998,8 @@ pub(crate) const EDIT_ACTIONS: [&str; 5] =
     ["parameters", "nodefault", "nocreate", "nomanage", "comment"];
 
 /// Diffusion's pages PHP shows only to users (`shouldAllowPublic()`
-/// false), which Rust doesn't draw: the sync log (`DiffusionSyncLogListController`) and symbol
+/// false), which Rust doesn't draw: the sync log (`DiffusionSyncLogListController`, its
+/// queries too) and symbol
 /// pages (`DiffusionSymbolController`). A logged-out visitor gets the
 /// login page `willBeginExecution()` delegates to before anything else;
 /// users get PHP's page.
@@ -1557,6 +1558,7 @@ pub(crate) fn routes<S: WebState>() -> axum::Router<Arc<S>> {
         .route("/diffusion/edit/", routing::any(creation::<S>))
         .route("/diffusion/edit/form/{key}/", routing::any(creation::<S>))
         .route("/diffusion/synclog/", routing::any(users_only))
+        .route("/diffusion/synclog/query/{key}/", routing::any(users_only))
         .route("/diffusion/symbol/{name}/", routing::any(users_only))
         .route(
             "/diffusion/edit/{id}/",

@@ -4460,6 +4460,20 @@ async fn administrators_empty_advanced_searches(test_db: &TestDatabase) {
     );
     let response = get(test_db, "/settings/query/advanced/?query=all", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    // `wip/search-tail-6`: the "Saved Queries" pages of both.
+    for (path, expected) in [
+        ("/settings/query/edit/", r#"href="/settings/query/all/""#),
+        (
+            "/people/logs/query/edit/",
+            r#"href="/people/logs/query/all/""#,
+        ),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = text(response).await;
+        assert!(page.contains("Saved Queries</title>"), "{path}: {page}");
+        assert!(page.contains(expected), "{path}: {page}");
+    }
     // The activity logs' empty advanced search, saved once; a builtin's
     // form is PHP's.
     for _ in 0..2 {
@@ -10045,6 +10059,21 @@ async fn buildable_results_and_builds_render_in_the_phabricator_style() {
     // Runs are of the build's generations: PHP's 404 for the others.
     let response = get(&test_db, "/harbormaster/build/1/0/", Some(ALICE)).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // `wip/search-tail-6`: the query pages of the engines without pages,
+    // PHP's 404 page.
+    for path in [
+        "/harbormaster/step/query/all/",
+        "/harbormaster/target/query/advanced/",
+    ] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains("<title>404 Not Found</title>"),
+            "{path}: {page}"
+        );
+    }
     let response = get(&test_db, "/harbormaster/build/1/?x=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "query parameters");
     test_db.drop_databases().await;
@@ -10083,9 +10112,14 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
                900, 900), \
              ('PHID-XACT-HMCP-three', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
                NULL, 0, 'core:edit-policy', '\"users\"', '\"admin\"', \
-               '{{\"source\":\"web\",\"params\":[]}}', '[]', 1800, 1800); \
-             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, \
-               phid = 'PHID-HMCS-two', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 1800, 1800), \
+             ('PHID-XACT-HMCP-four', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'core:subscribers', '[]', '[\"{BOB_PHID}\"]', \
+               '{{\"source\":\"web\",\"params\":[]}}', '[]', 2700, 2700), \
+             ('PHID-XACT-HMCP-five', '{ALICE_PHID}', 'PHID-HMCP-try', 'public', '{ALICE_PHID}', \
+               NULL, 0, 'core:edge', '[]', '[\"{ALICE_PHID}\"]', \
+               '{{\"source\":\"web\",\"params\":[]}}', '{{\"edge:type\":68}}', 3600, 3600); \
+             UPDATE `{{ns}}_harbormaster`.harbormaster_buildstep SET id = 2, phid = 'PHID-HMCS-two', \
                className = 'HarbormasterAbortOlderBuildsBuildStepImplementation', \
                details = '{{\"uri\":\"https://secret.example/\"}}'"
         ))
@@ -10107,6 +10141,8 @@ async fn harbormaster_histories_render_in_the_phabricator_style() {
             " disabled this build plan.",
             r#" changed the <span class="phui-timeline-value">Hold Drafts</span> behavior for this plan from <span class="phui-timeline-value">Always</span> to <span class="phui-timeline-value">If Building</span>."#,
             r#" changed the edit policy from "All Users" to "Administrators"."#,
+            // `wip/search-tail-6`: a subscriber (the mute is hidden).
+            r#" added a subscriber: <a href="/p/bob/" "#,
         ],
     )
     .await;
@@ -12805,6 +12841,51 @@ async fn application_panels_and_policy_edits(test_db: &TestDatabase) {
     .await;
 }
 
+/// `wip/search-tail-6`: the call log's advanced search (the empty query,
+/// saved once, and a builtin's form) and its "Saved Queries" page, with
+/// Conduit's application menu.
+async fn conduit_log_saved_queries(test_db: &TestDatabase) {
+    for _ in 0..2 {
+        assert_page_contains(
+            test_db,
+            "/conduit/log/query/advanced/",
+            &[
+                "Query: Advanced Search</title>",
+                r#"<form class="" action="/conduit/log/query/advanced/" method="POST">"#,
+                r#"<input name="callerPHIDs" class="jx-tokenizer-input""#,
+                r"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs",
+            ],
+        )
+        .await;
+    }
+    assert_eq!(
+        rows(
+            test_db,
+            "SELECT parameters AS line FROM `{ns}_search`.search_savedquery \
+             WHERE engineClassName = 'PhabricatorConduitLogSearchEngine'",
+        )
+        .await
+        .len(),
+        1
+    );
+    assert_page_contains(
+        test_db,
+        "/conduit/log/query/advanced/?query=viewerdeprecated",
+        &["Query: My Deprecated Calls</title>"],
+    )
+    .await;
+    assert_page_contains(
+        test_db,
+        "/conduit/log/query/edit/",
+        &[
+            "Saved Queries</title>",
+            r#"href="/conduit/log/query/viewer/""#,
+            r"\/conduit\/log\/\&quot; class=\&quot;phabricator-action-view-item\&quot;\u003eCall Logs",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn method_and_application_pages_render_in_both_styles() {
     let Some(test_db) = setup().await else {
@@ -12877,6 +12958,7 @@ async fn method_and_application_pages_render_in_both_styles() {
     .await;
     let response = get(&test_db, "/conduit/log/?before=1", Some(ALICE)).await;
     assert_eq!(fallback_reason(&response), "a search query");
+    conduit_log_saved_queries(&test_db).await;
 
     assert_both_styles(
         &test_db,
@@ -16314,6 +16396,8 @@ async fn logged_out_visitors_get_saved_queries_pages_and_advanced_searches() {
         "/dashboard/query/edit/",
         "/herald/query/edit/",
         "/daemon/bulk/query/edit/",
+        // `wip/search-tail-6`: the global search's.
+        "/search/query/edit/",
     ] {
         let page = ok_text(get_logged_out(&test_db, path, None).await).await;
         assert!(page.contains("Saved Queries</title>"), "{path}: {page}");

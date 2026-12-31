@@ -100,6 +100,8 @@ pub(crate) const LOGGED_OUT_ENGINES: &[(&str, &[&str])] = &[
     ("PhabricatorSpacesNamespaceSearchEngine", &[]),
     ("PhabricatorWorkerBulkJobSearchEngine", &["authored"]),
     ("HeraldWebhookSearchEngine", &[]),
+    // `wip/search-tail-6`: the global search's "Saved Queries" page.
+    ("PhabricatorSearchApplicationSearchEngine", &[]),
 ];
 
 /// The search engines whose list controllers only call
@@ -1675,9 +1677,18 @@ pub(crate) async fn manage_page<S: WebState>(
 /// The application menu of controllers which build another engine's
 /// (`buildApplicationMenu()`): `HeraldWebhookController`'s is Herald's,
 /// the rules' engine and its utilities.
+/// `PhabricatorConduitLogController`'s is Conduit's: the methods' engine
+/// and the call logs.
 fn controller_menu_of(engine: &Engine<'_>, frame: &Frame) -> Option<Vec<ListItem>> {
-    (engine.class == "HeraldWebhookSearchEngine")
-        .then(|| crate::herald::RULE_SEARCH_ENGINE.frame_navigation(frame, None))
+    match engine.class {
+        "HeraldWebhookSearchEngine" => {
+            Some(crate::herald::RULE_SEARCH_ENGINE.frame_navigation(frame, None))
+        }
+        "PhabricatorConduitLogSearchEngine" => {
+            Some(crate::system::phabricator_lists::CONDUIT_ENGINE.frame_navigation(frame, None))
+        }
+        _ => None,
+    }
 }
 
 /// `/<app>/query/edit/` (`processEditRequest()`): the "Saved Queries"

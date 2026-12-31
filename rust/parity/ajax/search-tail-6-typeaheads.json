@@ -1,0 +1,232 @@
+[
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for ''",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'a'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "a",
+   "raw": "a"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'al'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "al",
+   "raw": "al"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'sec'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "sec",
+   "raw": "sec"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'D1'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "D1",
+   "raw": "D1"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'Act'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "Act",
+   "raw": "Act"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'act: s'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "act: s",
+   "raw": "act: s"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'parity'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "parity",
+   "raw": "parity"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'mine'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "mine",
+   "raw": "mine"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'h3'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "h3",
+   "raw": "h3"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'H19'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "H19",
+   "raw": "H19"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'H28'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "H28",
+   "raw": "H28"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'H999'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "H999",
+   "raw": "H999"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'dif'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "dif",
+   "raw": "dif"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'herald'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "herald",
+   "raw": "herald"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for '%'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "%",
+   "raw": "%"
+  }
+ },
+ {
+  "name": "HarbormasterBuildInitiatorDatasource results for 'x_y'",
+  "path": "/typeahead/class/HarbormasterBuildInitiatorDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "x_y",
+   "raw": "x_y"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for ''",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'a'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "a",
+   "raw": "a"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'login'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "login",
+   "raw": "login"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'email re'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "email re",
+   "raw": "email re"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'conduit'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "conduit",
+   "raw": "conduit"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'hisec'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "hisec",
+   "raw": "hisec"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'multi'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "multi",
+   "raw": "multi"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'zz'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "zz",
+   "raw": "zz"
+  }
+ },
+ {
+  "name": "PhabricatorUserLogTypeDatasource results for 'D1'",
+  "path": "/typeahead/class/PhabricatorUserLogTypeDatasource/",
+  "fields": {
+   "__ajax__": "1",
+   "q": "D1",
+   "raw": "D1"
+  }
+ }
+]

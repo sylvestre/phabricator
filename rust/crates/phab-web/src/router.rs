@@ -397,8 +397,22 @@ fn harbormaster_edit_routes<S: WebState>() -> Router<Arc<S>> {
         )
 }
 
+/// The query pages of Harbormaster's engines without pages, which PHP has
+/// no route for.
+fn harbormaster_engines_without_pages<S: WebState>() -> Router<Arc<S>> {
+    ["artifact", "log", "step", "target"]
+        .into_iter()
+        .fold(Router::new(), |router, engine| {
+            router.route(
+                &format!("/harbormaster/{engine}/query/{{key}}/"),
+                routing::any(harbormaster::engine_without_pages),
+            )
+        })
+}
+
 fn harbormaster_routes<S: WebState>() -> Router<Arc<S>> {
     harbormaster_edit_routes::<S>()
+        .merge(harbormaster_engines_without_pages::<S>())
         .route(
             "/harbormaster/",
             routing::get(harbormaster::buildable_list::<S>),

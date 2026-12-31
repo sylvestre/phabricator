@@ -20,6 +20,10 @@
 //! (`421`): other engines, queries saved twice, global queries the viewer can't edit (PHP's policy exception),
 //! workflow requests (but the order's, which PHP's drag and drop posts and
 //! which is answered as PHP answers it) and invalid CSRF tokens.
+//! Logged-out visitors of a public install get what PHP's
+//! `willBeginExecution()` delegates to on these users-only controllers
+//! ([`crate::viewer::UsersOnly`]): the login page, or the "Login Required"
+//! dialog of a workflow request.
 
 use std::sync::Arc;
 
@@ -232,7 +236,7 @@ pub(crate) struct EditPage {
 /// `GET|POST /search/edit/key/<key>/`: saves a query under a name.
 pub(crate) async fn save<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(key): Path<String>,
     method: Method,
     uri: Uri,
@@ -340,7 +344,7 @@ pub(crate) async fn save<S: WebState>(
 /// `GET|POST /search/edit/id/<id>/`: renames a saved query.
 pub(crate) async fn rename<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -431,7 +435,7 @@ pub(crate) async fn rename<S: WebState>(
 /// (enables) a builtin query's row.
 pub(crate) async fn delete<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(id): Path<String>,
     method: Method,
     uri: Uri,
@@ -529,7 +533,7 @@ fn disable_text(name: &str) -> String {
 /// viewer's default query of the engine.
 pub(crate) async fn pin<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((key, class)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -647,7 +651,7 @@ async fn pin_query<S: WebState>(
 /// query which has no row, by saving it as a disabled row.
 pub(crate) async fn delete_builtin<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path((key, class)): Path<(String, String)>,
     method: Method,
     uri: Uri,
@@ -868,7 +872,7 @@ pub(crate) async fn order_page<S: WebState>(
 /// queries without rows as new global rows.
 pub(crate) async fn order<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     Path(class): Path<String>,
     method: Method,
     uri: Uri,

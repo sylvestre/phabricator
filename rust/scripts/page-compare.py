@@ -2667,6 +2667,42 @@ SEARCH_TAIL_4_PAGES = SEARCH_TAIL_4_POLICY_PAGES + [
 # The same policy dialogs for a logged-out visitor of a public install
 # (the build plan's: the login page).
 SEARCH_TAIL_4_VISITOR_PAGES = SEARCH_TAIL_4_POLICY_PAGES
+# The pages of `wip/search-tail-6`, as alice and admin: the query pages
+# of Harbormaster's engines without pages (PHP's 404s), the Conduit call
+# log's advanced search and "Saved Queries" page, the global search's,
+# and the administrators' (alice's are PHP's 403 and redirect). The mute
+# and policy dialogs are `parity/ajax/search-tail-6-dialogs.json`.
+SEARCH_TAIL_6_HARBORMASTER_PAGES = [
+    f"/harbormaster/{engine}/query/{page}/"
+    for engine in ("artifact", "log", "step", "target")
+    for page in ("advanced", "all", "edit")]
+SEARCH_TAIL_6_PAGES = [
+    # The Conduit call log's advanced search and "Saved Queries" page,
+    # the global search's, and the administrators' (alice's are PHP's
+    # 403 and redirect).
+    "/conduit/log/query/advanced/",
+    "/conduit/log/query/advanced/?query=viewer",
+    "/conduit/log/query/advanced/?query=deprecated",
+    "/conduit/log/query/edit/",
+    "/search/query/edit/",
+    "/people/logs/query/edit/",
+    "/settings/query/edit/",
+] + SEARCH_TAIL_6_HARBORMASTER_PAGES
+# For a logged-out visitor of a public install: the saved queries'
+# controllers (the login page), and the same 404s.
+SEARCH_TAIL_6_VISITOR_PAGES = [
+    "/search/default/all/PhabricatorFileSearchEngine/",
+    "/search/default/active/PhabricatorProjectSearchEngine/",
+    "/search/order/DifferentialRevisionSearchEngine/",
+    "/search/edit/key/all/",
+    "/search/edit/id/1/",
+    "/search/delete/id/1/",
+    "/search/delete/key/all/PhabricatorFileSearchEngine/",
+    "/search/query/edit/",
+    "/diffusion/synclog/query/all/",
+    "/diffusion/synclog/query/advanced/",
+    "/diffusion/synclog/query/edit/",
+] + SEARCH_TAIL_6_HARBORMASTER_PAGES
 # The pages of `wip/search-tail-5`, as alice and admin: the advanced
 # searches of twelve engines (the empty query PHP saves, and the builtin
 # queries' forms), the "Saved Queries" pages and advanced searches Rust
@@ -2995,6 +3031,10 @@ VIEWER_PAGES = {
     # logged-out visitor.
     "search-tail-5": SEARCH_TAIL_5_PAGES,
     "search-tail-5-anonymous": SEARCH_TAIL_5_VISITOR_PAGES,
+    # The pages of `wip/search-tail-6`, as alice and admin, and for a
+    # logged-out visitor.
+    "search-tail-6": SEARCH_TAIL_6_PAGES,
+    "search-tail-6-anonymous": SEARCH_TAIL_6_VISITOR_PAGES,
     # Not a viewer: the comments of `seed-shared-tail.py`, as alice and
     # admin.
     "shared-tail": SHARED_TAIL_PAGES,
@@ -3179,6 +3219,7 @@ def listed_pages(args):
                                                       ["search-tail-3-anonymous"],
                                                       ["search-tail-4-anonymous"],
                                                       ["search-tail-5-anonymous"],
+                                                      ["search-tail-6-anonymous"],
                                                       ["projects-tail-2-anonymous"],
                                                       ["projects-tail-4-anonymous"],
                                                       ["diffusion-tail-3-anonymous"],
