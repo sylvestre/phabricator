@@ -1,0 +1,73 @@
+[
+ {
+  "name": "people tail 6: user.search, users with MFA",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": true
+   }
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 6: user.search, users with MFA, two enrolled",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": true
+   }
+  },
+  "result": true,
+  "sql": [
+   "UPDATE phabricator_user.user SET isEnrolledInMultiFactor = 1 WHERE userName IN ('bob', 'emilio')"
+  ]
+ },
+ {
+  "name": "people tail 6: user.search, users without MFA, two enrolled",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": false,
+    "nameLike": "e"
+   },
+   "limit": 10
+  },
+  "result": true,
+  "sql": [
+   "UPDATE phabricator_user.user SET isEnrolledInMultiFactor = 1 WHERE userName IN ('bob', 'emilio')"
+  ]
+ },
+ {
+  "name": "people tail 6: user.search, users without MFA, oldest first",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": false
+   },
+   "order": "oldest",
+   "limit": 5
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 6: user.search, Has MFA and a role",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": false,
+    "isBot": true
+   }
+  },
+  "result": true
+ },
+ {
+  "name": "people tail 6: user.search, Has MFA which isn't a boolean",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": "maybe"
+   }
+  },
+  "result": true
+ }
+]

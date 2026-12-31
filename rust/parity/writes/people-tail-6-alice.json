@@ -1,0 +1,12 @@
+[
+ {
+  "name": "people tail 6: user.search, Has MFA from a user who isn't an administrator",
+  "method": "user.search",
+  "params": {
+   "constraints": {
+    "mfa": true
+   }
+  },
+  "result": true
+ }
+]
