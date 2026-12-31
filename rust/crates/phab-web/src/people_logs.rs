@@ -181,9 +181,11 @@ pub(crate) async fn list<S: WebState>(
 }
 
 /// `GET /people/invite/` and `/people/invite/query/{key}/`
-/// (`PhabricatorPeopleInviteListController`): the invites, for
-/// administrators (`shouldRequireAdmin()` of the people controllers),
-/// whose list of `PhabricatorAuthInviteSearchEngine` is PHP's; others get
+/// (`PhabricatorPeopleInviteListController`), and `/people/invite/send/`
+/// (`PhabricatorPeopleInviteSendController`, since `wip/people-tail-6`):
+/// the invites, for administrators (`shouldRequireAdmin()` of the people
+/// controllers), whose list of `PhabricatorAuthInviteSearchEngine` and
+/// form (which mails invites) are PHP's; others get
 /// PHP's 403 (posts too: `willBeginExecution()` refuses them first),
 /// visitors its login page (the "Login Required" dialog of their workflow
 /// clicks).

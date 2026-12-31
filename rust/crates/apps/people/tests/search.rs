@@ -71,7 +71,8 @@ const USERS: &[(i64, &str, &str, &str, i64)] = &[
 ];
 
 async fn setup() -> Option<(TestDatabase, Context)> {
-    let test_db = TestDatabase::create(&["user", "conduit", "project", "policy", "spaces"]).await?;
+    let test_db =
+        TestDatabase::create(&["user", "conduit", "project", "policy", "spaces", "search"]).await?;
     for (id, name, title, full, modified) in USERS {
         test_db
             .execute(&format!(
@@ -203,6 +204,70 @@ async fn too_many_matches_are_phps() {
     assert!(
         matches!(answer, Response::Fallback(_)),
         "{params}: {answer:?}"
+    );
+    test_db.drop_databases().await;
+}
+
+/// `wip/people-tail-6`: the "Has MFA" constraint (`mfa`) of administrators,
+/// given and saved; other viewers get PHP's error for the constraint, and
+/// their saved queries' `mfa` (saved by an administrator) is no condition.
+#[tokio::test]
+async fn administrators_find_users_with_mfa() {
+    let Some((test_db, context)) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(
+            "UPDATE `{ns}_user`.user SET isEnrolledInMultiFactor = 1 WHERE id IN (1, 4); \
+             INSERT INTO `{ns}_search`.search_savedquery (engineClassName, parameters, \
+               dateCreated, dateModified, queryKey) VALUES ('PhabricatorPeopleSearchEngine', \
+               '{\"mfa\":true}', 1, 1, 'mfasavedqry1'), ('PhabricatorPeopleSearchEngine', \
+               '{\"mfa\":false,\"usernames\":[\"bob\",\"dan\",\"cal\"]}', 1, 1, \
+               'nomfasaved00')",
+        )
+        .await;
+    let refused = search(&context, json!({"constraints": {"mfa": true}})).await;
+    match refused {
+        Response::Envelope(Envelope {
+            error_info: Some(info),
+            ..
+        }) => assert_eq!(
+            info,
+            "Constraint \"mfa\" is not a valid constraint for this query."
+        ),
+        other => panic!("expected PHP's error, got {other:?}"),
+    }
+    assert_eq!(
+        ids(&context, json!({"queryKey": "mfasavedqry1"})).await,
+        (vec![5, 4, 3, 2, 1], Value::Null)
+    );
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'bob'")
+        .await;
+    assert_eq!(
+        ids(&context, json!({"constraints": {"mfa": true}})).await,
+        (vec![4, 1], Value::Null)
+    );
+    assert_eq!(
+        ids(&context, json!({"constraints": {"mfa": false}})).await,
+        (vec![5, 3, 2], Value::Null)
+    );
+    assert_eq!(
+        ids(&context, json!({"queryKey": "mfasavedqry1"})).await,
+        (vec![4, 1], Value::Null)
+    );
+    assert_eq!(
+        ids(&context, json!({"queryKey": "nomfasaved00"})).await,
+        (vec![5, 2], Value::Null)
+    );
+    // The request's constraint wins over the saved one.
+    assert_eq!(
+        ids(
+            &context,
+            json!({"queryKey": "mfasavedqry1", "constraints": {"mfa": false}})
+        )
+        .await,
+        (vec![5, 3, 2], Value::Null)
     );
     test_db.drop_databases().await;
 }

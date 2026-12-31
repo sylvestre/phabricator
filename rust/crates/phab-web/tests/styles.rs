@@ -1634,6 +1634,82 @@ async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str)
     );
 }
 
+/// `wip/people-tail-6`: the orders of people searches built from the
+/// request (an alias, `relevance`, orders the query doesn't have: its
+/// first builtin order, newest first) and "Has MFA" (administrators'; no
+/// field of other viewers, so no condition).
+async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
+    for (path, selected) in [
+        ("/people/?order=username", None),
+        ("/people/?order=bogus&nameLike=b", None),
+        ("/people/?order=created", Some("newest")),
+        ("/people/?order=oldest", Some("oldest")),
+        ("/people/?order=relevance", Some("relevance")),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(page.contains(r#"<a href="/p/bob/""#), "{path}: {page}");
+        match selected {
+            Some(order) => assert!(
+                page.contains(&format!(r#"<option selected="selected" value="{order}">"#)),
+                "{path}: {page}"
+            ),
+            None => {
+                for order in ["newest", "oldest", "relevance"] {
+                    let option = format!(r#"<option selected="selected" value="{order}">"#);
+                    assert!(!page.contains(&option), "{path}");
+                }
+            }
+        }
+        // Newest first, but with `oldest`.
+        let (bob, alice) = (
+            page.find(r#"<a href="/p/bob/""#).unwrap(),
+            page.find(r#"<a href="/p/alice/""#).unwrap_or(usize::MAX),
+        );
+        if path != "/people/?order=bogus&nameLike=b" {
+            assert_eq!(bob < alice, selected != Some("oldest"), "{path}");
+        }
+    }
+    // Alice isn't an administrator: `mfa` is no field of hers.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isEnrolledInMultiFactor = 1 WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let page = text(get(test_db, "/people/?mfa=false", Some(ALICE)).await).await;
+    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
+    assert!(!page.contains("Has MFA"), "{page}");
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(test_db, "[]", NOW - 10).await;
+    for (path, bob) in [("/people/?mfa=true", true), ("/people/?mfa=false", false)] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        let page = text(response).await;
+        assert_eq!(page.contains(r#"<a href="/p/bob/""#), bob, "{path}: {page}");
+        assert_eq!(
+            page.contains(r#"<a href="/p/alice/""#),
+            !bob,
+            "{path}: {page}"
+        );
+        assert!(page.contains("Has MFA"), "{path}: {page}");
+    }
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 0 WHERE userName = 'alice'; \
+             UPDATE `{{ns}}_user`.user SET isEnrolledInMultiFactor = 0 WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+}
+
 #[tokio::test]
 async fn people_searches_post_from_their_forms() {
     let Some(test_db) = setup().await else {
@@ -1686,6 +1762,7 @@ async fn people_searches_post_from_their_forms() {
         "{saved:?}"
     );
     dated_and_non_form_people_searches(&test_db, &token).await;
+    ordered_and_mfa_people_searches(&test_db).await;
     // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
@@ -4403,8 +4480,13 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
             "{page}"
         );
     }
-    // The invites' list is for administrators: users get PHP's 403.
-    for path in ["/people/invite/", "/people/invite/query/all/"] {
+    // The invites' list is for administrators: users get PHP's 403; so is
+    // the invite form (`wip/people-tail-6`).
+    for path in [
+        "/people/invite/",
+        "/people/invite/query/all/",
+        "/people/invite/send/",
+    ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
         assert!(
@@ -4427,8 +4509,14 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
-    let response = get(&test_db, "/people/invite/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the invites of an install");
+    for path in ["/people/invite/", "/people/invite/send/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "the invites of an install",
+            "{path}"
+        );
+    }
     test_db.drop_databases().await;
 }
 

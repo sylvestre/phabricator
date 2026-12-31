@@ -602,6 +602,7 @@ async fn save_from_request<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        viewer.user.is_admin,
     )?;
     crate::saved_query_store::save(
         state.database(),
@@ -616,12 +617,13 @@ async fn save_from_request<S: WebState>(
 /// `user.search`'s constraints and order of a saved query, as
 /// `buildQueryFromParameters()` reads its parameters, the creation dates
 /// as epochs read in the viewer's time zone `zone`
-/// (`PhabricatorSearchDateField::getValueForQuery()`); what Rust doesn't
-/// run (IDs, PHIDs, dates but epochs and `YYYY-MM-DD`, orders but the
-/// builtin ones, "Has MFA") is PHP's.
+/// (`PhabricatorSearchDateField::getValueForQuery()`), "Has MFA" for
+/// administrators (`is_admin`; no field of other viewers); what Rust
+/// doesn't run (IDs, PHIDs, dates but epochs and `YYYY-MM-DD`) is PHP's.
 fn saved_params(
     saved: &crate::search_form::SavedQuery,
     zone: &jiff::tz::TimeZone,
+    is_admin: bool,
 ) -> Result<Map<String, Value>, PageError> {
     let mut known = vec![
         "usernames",
@@ -672,19 +674,21 @@ fn saved_params(
             constraints.insert(key.to_owned(), json!(value));
         }
     }
-    // `user.search` doesn't take "Has MFA" (`withIsEnrolledInMultiFactor()`),
-    // which other viewers than administrators can't use.
-    if saved.three_state("mfa")?.is_some() {
-        return Err(PageError::Fallback("the MFA constraint"));
+    // "Has MFA" (`withIsEnrolledInMultiFactor()`), a field of
+    // administrators only: `user.search` takes it from them alone.
+    if is_admin && let Some(value) = saved.three_state("mfa")? {
+        constraints.insert("mfa".to_owned(), json!(value));
     }
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
+    // `buildQueryFromSavedQuery()`: a builtin order or alias (`created`
+    // is `newest`), else the first builtin order, `newest`; `relevance`
+    // is `newest` without a fulltext query (`user.search` reads it so).
     match saved.order()?.as_deref() {
-        None | Some("") => {}
-        Some(order @ ("newest" | "oldest")) => {
+        Some(order @ ("oldest" | "relevance")) => {
             params.insert("order".to_owned(), json!(order));
         }
-        Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+        _ => {}
     }
     params.insert("limit".to_owned(), json!(saved.page_size()));
     Ok(params)
@@ -711,7 +715,12 @@ fn saved_controls(
                 };
             }
             Control::Select { name, value, .. } if name == "order" => {
-                *value = saved.order()?;
+                // `PhabricatorSearchOrderField::getValueForControl()`: an
+                // alias selects its order.
+                *value = saved.order()?.map(|order| match order.as_str() {
+                    "created" => "newest".to_owned(),
+                    _ => order,
+                });
             }
             Control::Select { name, value, .. } => {
                 *value = Some(match saved.three_state(name)? {
@@ -762,6 +771,7 @@ async fn render_saved<S: WebState>(
     let params = saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        viewer.user.is_admin,
     )?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
@@ -876,6 +886,7 @@ async fn render_advanced<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        viewer.user.is_admin,
     )?;
     let mut controls = saved_controls(&saved, is_admin)?;
     // `$run_query` is false: the form's button is "Search" alone.

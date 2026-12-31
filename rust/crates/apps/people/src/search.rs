@@ -4,7 +4,7 @@
 //! Ported: every constraint, the fulltext `query` with
 //! `phab_app_search::fulltext`, the `newest` and `oldest` orders, paging,
 //! the fields and the `external-accounts` attachment (moz-extensions),
-//! saved and builtin queries (saved `mfa` aside), the vectors of the
+//! saved and builtin queries, administrators' `mfa` ("Has MFA"), the vectors of the
 //! builtin orders and the `relevance` order of fulltext queries on their
 //! first page. Left to PHP: other pages of the `relevance` order, its
 //! vectors, and the `availability` attachment, which needs the calendar.
@@ -46,6 +46,26 @@ const VALID_CONSTRAINTS: &[&str] = &[
     "phids",
 ];
 
+/// [`VALID_CONSTRAINTS`] of administrators, who have the "Has MFA" field
+/// (`mfa`, `withIsEnrolledInMultiFactor()`): other viewers get PHP's error
+/// for the constraint, and their saved queries' `mfa` is no field of
+/// theirs, so no condition.
+const ADMIN_CONSTRAINTS: &[&str] = &[
+    "usernames",
+    "nameLike",
+    "isAdmin",
+    "isDisabled",
+    "isBot",
+    "isMailingList",
+    "needsApproval",
+    "mfa",
+    "createdStart",
+    "createdEnd",
+    "query",
+    "ids",
+    "phids",
+];
+
 /// The orders of `PhabricatorPeopleQuery`.
 const ORDERS: Orders = Orders {
     query_class: QUERY_CLASS,
@@ -75,8 +95,23 @@ const SAVED_FIELDS: &[SavedField] = &[
     SavedField::new("isBot"),
     SavedField::new("isMailingList"),
     SavedField::new("needsApproval"),
-    // Administrators only.
-    SavedField::new("mfa").unported("saved queries of users with MFA"),
+    SavedField::new("createdStart").dates(),
+    SavedField::new("createdEnd").dates(),
+    SavedField::new("query"),
+    SavedField::new("ids"),
+    SavedField::new("phids"),
+];
+
+/// [`SAVED_FIELDS`] of administrators, with "Has MFA".
+const ADMIN_SAVED_FIELDS: &[SavedField] = &[
+    SavedField::new("usernames"),
+    SavedField::new("nameLike"),
+    SavedField::new("isAdmin"),
+    SavedField::new("isDisabled"),
+    SavedField::new("isBot"),
+    SavedField::new("isMailingList"),
+    SavedField::new("needsApproval"),
+    SavedField::new("mfa"),
     SavedField::new("createdStart").dates(),
     SavedField::new("createdEnd").dates(),
     SavedField::new("query"),
@@ -167,6 +202,8 @@ impl Filters {
             ("isBot", "isSystemAgent", false),
             ("isMailingList", "isMailingList", false),
             ("needsApproval", "isApproved", true),
+            // Administrators only (`ADMIN_CONSTRAINTS`).
+            ("mfa", "isEnrolledInMultiFactor", false),
         ] {
             if let Some((key, value)) = constraints.get(&[constraint]) {
                 let flag = search::bool(key, value, strict)?;
@@ -471,10 +508,13 @@ impl Method for UserSearch {
         Box::pin(async move {
             let saved =
                 SavedQuery::load(request, ENGINE, |key| builtin(&request.viewer, key)).await?;
-            let constraints = Constraints::parse(
-                saved.constraints(request, SAVED_FIELDS)?.as_ref(),
-                VALID_CONSTRAINTS,
-            )?;
+            let (fields, valid) = if request.viewer.is_admin {
+                (ADMIN_SAVED_FIELDS, ADMIN_CONSTRAINTS)
+            } else {
+                (SAVED_FIELDS, VALID_CONSTRAINTS)
+            };
+            let constraints =
+                Constraints::parse(saved.constraints(request, fields)?.as_ref(), valid)?;
             let mut filters = Filters::parse(&constraints, request.strictly_typed)?;
             if let Some(query) = &filters.query {
                 filters.fulltext = phab_app_search::fulltext::search_condition(

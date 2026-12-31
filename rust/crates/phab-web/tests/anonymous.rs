@@ -744,6 +744,13 @@ const USERS_ONLY_WORKFLOWS: &[&str] = &[
     "/people/welcome/1/",
     "/people/editprofile/1/",
     "/people/picture/99/",
+    // `wip/people-tail-6`: the creation forms (an unknown type too) and
+    // the invite form.
+    "/people/create/",
+    "/people/new/standard/",
+    "/people/new/bot/",
+    "/people/new/bogus/",
+    "/people/invite/send/",
     "/herald/disable/1/disable/",
     "/herald/edit/",
     "/herald/edit/1/",
