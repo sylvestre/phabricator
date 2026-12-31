@@ -87,6 +87,8 @@ pub const POLICY_FAVORITES: &str = "policy.favorites";
 pub const TRANSLATION: &str = "translation";
 /// `PhabricatorEditorSetting::SETTINGKEY`.
 pub const EDITOR: &str = "editor";
+/// `PhabricatorMonospacedFontSetting::SETTINGKEY`.
+pub const MONOSPACED: &str = "monospaced";
 /// `PhabricatorEmailTagsSetting::SETTINGKEY`.
 pub const MAIL_TAGS: &str = "mailtags";
 /// `PhabricatorSearchScopeSetting::SETTINGKEY`.

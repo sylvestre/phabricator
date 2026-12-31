@@ -1,0 +1,153 @@
+[
+ {
+  "name": "people tail 6: an order the query doesn't have (newest first)",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "order": "username"
+  }
+ },
+ {
+  "name": "people tail 6: a name and an order the query doesn't have",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "nameLike": "bob",
+   "order": "username"
+  }
+ },
+ {
+  "name": "people tail 6: the created alias",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "order": "created"
+  }
+ },
+ {
+  "name": "people tail 6: relevance without a fulltext query",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "order": "relevance"
+  }
+ },
+ {
+  "name": "people tail 6: relevance with a fulltext query",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "query": "alice",
+   "order": "relevance"
+  }
+ },
+ {
+  "name": "people tail 6: relevance with a short term",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "query": "al",
+   "order": "relevance"
+  }
+ },
+ {
+  "name": "people tail 6: an unknown order with a role",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "order": "bogus",
+   "isBot": "false"
+  }
+ },
+ {
+  "name": "people tail 6: Has MFA, no field of alice's",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa": "1"
+  }
+ },
+ {
+  "name": "people tail 6: usernames as an array (PHP's exception)",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "usernames[]": "alice"
+  }
+ },
+ {
+  "name": "people tail 6: the order as an array (PHP's exception)",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "nameLike": "a",
+   "order[]": "oldest"
+  }
+ },
+ {
+  "name": "people tail 6: the invite form (403)",
+  "path": "/people/invite/send/",
+  "method": "GET",
+  "fields": {}
+ },
+ {
+  "name": "people tail 6: a post to the invite form (403)",
+  "path": "/people/invite/send/",
+  "fields": {
+   "emails": "someone@example.com",
+   "message": ""
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font (PHP's form again)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "",
+   "monospaced-textareas": "",
+   "monospaced": "13px; color: red"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font with other changes",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "text",
+   "monospaced-textareas": "enabled",
+   "monospaced": "12px <b>\"Mono\"</b>"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font without the other fields",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "monospaced": "x{y}"
+  }
+ },
+ {
+  "name": "people tail 6: a safe monospaced font",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "",
+   "monospaced-textareas": "",
+   "monospaced": "13px \"Fira Code\", monospace"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe font and a value the select doesn't offer (PHP's)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "bogus",
+   "monospaced-textareas": "",
+   "monospaced": "13px;"
+  }
+ }
+]

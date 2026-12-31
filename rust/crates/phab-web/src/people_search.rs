@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use phab_conduit::Method;
 use phab_core::Phid;
 use phab_db::{DbError, rows};
@@ -480,7 +480,17 @@ pub(crate) async fn render<S: WebState>(
         // it; what Rust leaves to PHP is checked before writing.
         engine.check_saved(state, viewer, None).await?;
         search_page::request_cursor(path, query)?;
-        let saved = save_from_get(state, viewer, query).await?;
+        let saved = match save_from_get(state, viewer, query).await {
+            // A `GET`: PHP checks no token before the exception.
+            Err(error @ PageError::Unhandled(_)) => {
+                let mut response = error.into_response();
+                response
+                    .extensions_mut()
+                    .insert(crate::error_pages::RaisedOnPage);
+                return Ok(response);
+            }
+            other => other?,
+        };
         return render_saved(state, viewer, headers, (path, &saved, true), query).await;
     }
     if key == Some("advanced") {
@@ -545,8 +555,114 @@ async fn save_from_get<S: WebState>(
     viewer: &WebUser,
     query: Option<&str>,
 ) -> Result<String, PageError> {
+    raise_on_arrays(query, viewer.user.is_admin)?;
     let request = crate::search_form::RequestQuery::parse(query)?;
     save_from_request(state, viewer, &request).await
+}
+
+/// Whether the install defines custom user fields
+/// (`user.custom-field-definitions`): the integer, boolean and date ones
+/// add orders of their own to the builtin orders
+/// (`getBuiltinOrders()`'s `buildOrderIndex()`).
+fn has_custom_fields<S: WebState>(state: &S) -> bool {
+    state
+        .config()
+        .value("user.custom-field-definitions")
+        .is_some_and(phab_core::php::is_truthy)
+}
+
+/// The `user.search` order of a saved query's `order`
+/// (`buildQueryFromSavedQuery()`): `oldest` and `relevance` as they are,
+/// `newest` (no order) for `newest`, its alias `created`, none, and orders
+/// the query doesn't have (the first builtin order). With custom user
+/// fields (`custom_fields`), whose orders PHP also has, any other order is
+/// PHP's.
+fn order_param(order: Option<&str>, custom_fields: bool) -> Result<Option<&str>, PageError> {
+    match order {
+        Some(order @ ("oldest" | "relevance")) => Ok(Some(order)),
+        None | Some("" | "newest" | "created") => Ok(None),
+        Some(_) if custom_fields => Err(PageError::Fallback("orders of custom user fields")),
+        Some(_) => Ok(None),
+    }
+}
+
+/// The keys of the engine's fields and their aliases, in the order
+/// `buildSavedQueryFromRequest()` reads them, each field's keys together
+/// (`readValueFromRequest()` reads the first the request has); "Has MFA"
+/// is administrators' only. Each reads a string (`getStr()`,
+/// `getStrList()`, `getBool()`).
+fn request_fields(is_admin: bool) -> Vec<&'static [&'static str]> {
+    let mut fields: Vec<&'static [&'static str]> = vec![
+        &["usernames", "username"],
+        &["nameLike"],
+        &["isAdmin"],
+        &["isDisabled"],
+        &["isBot", "isSystemAgent"],
+        &["isMailingList"],
+        &["needsApproval"],
+    ];
+    if is_admin {
+        fields.push(&["mfa"]);
+    }
+    fields.extend([
+        &["createdStart"][..],
+        &["createdEnd"],
+        &["query"],
+        &["ids"],
+        &["phids"],
+        &["order"],
+    ]);
+    fields
+}
+
+/// PHP's exception for a field given as an array (`usernames[]=alice`):
+/// `$_GET` makes the field's key an array, which `getStr()` casts with
+/// `phutil_string_cast()`, raising before anything is saved. Keys are read
+/// as PHP's `parse_str()` does for the plain (`name`, the last value) and
+/// list (`name[]`) forms; other bracketed keys, and arrays of keys which
+/// aren't fields, are left to [`RequestQuery::parse()`] (PHP's).
+///
+/// [`RequestQuery::parse()`]: crate::search_form::RequestQuery::parse
+fn raise_on_arrays(query: Option<&str>, is_admin: bool) -> Result<(), PageError> {
+    let mut arrays: Vec<(String, bool)> = Vec::new();
+    for (key, _) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let (name, is_array) = match key.strip_suffix("[]") {
+            Some(name) => (name, true),
+            None => (key.as_ref(), false),
+        };
+        if name.is_empty() || name.contains(['[', ']', '.', ' ', '\u{fffd}']) {
+            return Ok(());
+        }
+        match arrays.iter_mut().find(|(known, _)| known == name) {
+            // `a[]=1&a=2` is "2", `a=2&a[]=1` a list.
+            Some((_, array)) => *array = is_array,
+            None => arrays.push((name.to_owned(), is_array)),
+        }
+    }
+    let raises = request_fields(is_admin).into_iter().any(|keys| {
+        keys.iter()
+            .find_map(|key| arrays.iter().find(|(name, _)| name == key))
+            .is_some_and(|(_, array)| *array)
+    });
+    if raises {
+        return Err(crate::error_pages::Unhandled::raised(
+            "Exception",
+            "Value passed to \"phutil_string_cast()\" is an array; arrays can not be sensibly \
+             cast to strings.",
+            people_controller(is_admin),
+        ));
+    }
+    Ok(())
+}
+
+/// The controller of the people list's error pages, with its crumb's
+/// action for administrators.
+fn people_controller(is_admin: bool) -> crate::error_pages::Controller {
+    let controller = crate::error_pages::Controller::new(&PEOPLE_DIALOG, "/people/");
+    match crumb_actions(is_admin).into_iter().next() {
+        Some(action) => controller.with_action(action),
+        None => controller,
+    }
 }
 
 /// `buildSavedQueryFromRequest()` then `saveQuery()` of the fields
@@ -602,6 +718,7 @@ async fn save_from_request<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     crate::saved_query_store::save(
         state.database(),
@@ -616,12 +733,13 @@ async fn save_from_request<S: WebState>(
 /// `user.search`'s constraints and order of a saved query, as
 /// `buildQueryFromParameters()` reads its parameters, the creation dates
 /// as epochs read in the viewer's time zone `zone`
-/// (`PhabricatorSearchDateField::getValueForQuery()`); what Rust doesn't
-/// run (IDs, PHIDs, dates but epochs and `YYYY-MM-DD`, orders but the
-/// builtin ones, "Has MFA") is PHP's.
+/// (`PhabricatorSearchDateField::getValueForQuery()`), "Has MFA" for
+/// administrators (`is_admin`; no field of other viewers); what Rust
+/// doesn't run (IDs, PHIDs, dates but epochs and `YYYY-MM-DD`) is PHP's.
 fn saved_params(
     saved: &crate::search_form::SavedQuery,
     zone: &jiff::tz::TimeZone,
+    (is_admin, custom_fields): (bool, bool),
 ) -> Result<Map<String, Value>, PageError> {
     let mut known = vec![
         "usernames",
@@ -672,19 +790,18 @@ fn saved_params(
             constraints.insert(key.to_owned(), json!(value));
         }
     }
-    // `user.search` doesn't take "Has MFA" (`withIsEnrolledInMultiFactor()`),
-    // which other viewers than administrators can't use.
-    if saved.three_state("mfa")?.is_some() {
-        return Err(PageError::Fallback("the MFA constraint"));
+    // "Has MFA" (`withIsEnrolledInMultiFactor()`), a field of
+    // administrators only: `user.search` takes it from them alone.
+    if is_admin && let Some(value) = saved.three_state("mfa")? {
+        constraints.insert("mfa".to_owned(), json!(value));
     }
     let mut params = Map::new();
     params.insert("constraints".to_owned(), Value::Object(constraints));
-    match saved.order()?.as_deref() {
-        None | Some("") => {}
-        Some(order @ ("newest" | "oldest")) => {
-            params.insert("order".to_owned(), json!(order));
-        }
-        Some(_) => return Err(PageError::Fallback("orders Rust doesn't run")),
+    // `buildQueryFromSavedQuery()`: a builtin order or alias (`created`
+    // is `newest`), else the first builtin order, `newest`; `relevance`
+    // is `newest` without a fulltext query (`user.search` reads it so).
+    if let Some(order) = order_param(saved.order()?.as_deref(), custom_fields)? {
+        params.insert("order".to_owned(), json!(order));
     }
     params.insert("limit".to_owned(), json!(saved.page_size()));
     Ok(params)
@@ -711,7 +828,12 @@ fn saved_controls(
                 };
             }
             Control::Select { name, value, .. } if name == "order" => {
-                *value = saved.order()?;
+                // `PhabricatorSearchOrderField::getValueForControl()`: an
+                // alias selects its order.
+                *value = saved.order()?.map(|order| match order.as_str() {
+                    "created" => "newest".to_owned(),
+                    _ => order,
+                });
             }
             Control::Select { name, value, .. } => {
                 *value = Some(match saved.three_state(name)? {
@@ -762,6 +884,7 @@ async fn render_saved<S: WebState>(
     let params = saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
@@ -876,6 +999,7 @@ async fn render_advanced<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     let mut controls = saved_controls(&saved, is_admin)?;
     // `$run_query` is false: the form's button is "Search" alone.
@@ -964,14 +1088,51 @@ pub(crate) async fn post<S: WebState>(
         return render_advanced(state, viewer, request.headers(), (None, Some(&posted))).await;
     }
     let is_admin = viewer.user.is_admin;
-    crate::web_edit::check_form_post_in(state, viewer, &request, || {
-        let controller = crate::error_pages::Controller::new(&PEOPLE_DIALOG, "/people/");
-        match crumb_actions(is_admin).into_iter().next() {
-            Some(action) => controller.with_action(action),
-            None => controller,
-        }
-    })?;
+    crate::web_edit::check_form_post_in(state, viewer, &request, || people_controller(is_admin))?;
     let form = posted_fields(body)?;
     let key = save_from_request(state, viewer, &form).await?;
     Ok(request.redirect(state.config(), &format!("/people/query/{key}/#R")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `wip/people-tail-6` review: orders the query doesn't have are
+    /// `newest`, unless custom user fields may add orders of their own.
+    #[test]
+    fn orders_of_custom_user_fields_are_phps() {
+        for (order, expected) in [
+            (None, None),
+            (Some(""), None),
+            (Some("newest"), None),
+            (Some("created"), None),
+            (Some("oldest"), Some("oldest")),
+            (Some("relevance"), Some("relevance")),
+            (Some("username"), None),
+        ] {
+            assert!(
+                matches!(order_param(order, false), Ok(found) if found == expected),
+                "{order:?}"
+            );
+        }
+        for order in [
+            "custom:mozilla.level",
+            "mozilla.level",
+            "-mozilla.level",
+            "bogus",
+        ] {
+            assert!(
+                matches!(
+                    order_param(Some(order), true),
+                    Err(PageError::Fallback("orders of custom user fields"))
+                ),
+                "{order}"
+            );
+        }
+        assert!(matches!(
+            order_param(Some("oldest"), true),
+            Ok(Some("oldest"))
+        ));
+    }
 }

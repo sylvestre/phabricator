@@ -1314,6 +1314,32 @@ def people_requests(viewers):
             read.append((f"{tags}people {dialog} dialog", f"/people/{dialog}/{uid}/"))
             read.append((f"{tags}people {dialog} dialog workflow",
                          f"/people/{dialog}/{uid}/", "workflow"))
+    # `wip/people-tail-6`: what else users reach from people pages: each
+    # user's hovercard (as `JX.HovercardList` posts it), the approve
+    # dialog's other entries, the creation forms, activity log entries,
+    # the list's next pages, other users' panels (administrators edit
+    # bots' and mailing lists' settings).
+    for uid, name, phid, bot, mlist, disabled, approved in users:
+        read.append(("user hovercard", "/search/hovercard/",
+                     {"cards": json_text({f"{phid}/": {"objectPHID": phid}}), "ajax": True}))
+        read.append(("approve dialog via profile", f"/people/approve/{uid}/via/profile/"))
+        if bot == "1" or mlist == "1":
+            for panel in ("datetime", "diff", "emailpreferences", "emaildelivery", "ssh",
+                          "apitokens"):
+                read.append((f"{'bot' if bot == '1' else 'list'}'s settings {panel}",
+                             f"/settings/user/{name}/page/{panel}/"))
+    read += [("people creation form", url) for url in (
+        "/people/create/", "/people/new/standard/", "/people/new/bot/", "/people/new/list/",
+        "/people/new/bogus/", "/people/invite/send/")]
+    read += [("activity log entry", f"/people/logs/{log}/") for (log,) in query(
+        "SELECT id FROM phabricator_user.user_log ORDER BY id DESC LIMIT 20")]
+    ids_desc = [u[0] for u in sorted(users, key=lambda u: -int(u[0]))]
+    read += [("people list page", f"/people/query/{key}/?after={cursor}")
+             for key in ("all", "active") for cursor in ids_desc[99:400:100]]
+    read += [("people list", url) for url in (
+        "/people/?isAdmin=0", "/people/?isBot=0&isMailingList=0", "/people/?usernames[]=alice",
+        "/people/?nameLike=bob&order=username", "/people/query/active/?order=oldest",
+        "/people/?query=al&order=relevance", "/people/?limit=5", "/people/?mfa=1")]
     read += [("own settings", "/settings/user/{viewer}/")]
     for panel in SETTINGS_PANELS:
         read.append((f"settings panel {panel}", f"/settings/user/{{viewer}}/page/{panel}/"))
@@ -1415,6 +1441,19 @@ def people_requests(viewers):
          {"pronoun": "f"}),
         ("change", "editor", "/settings/user/{viewer}/page/editor/",
          {"editor": "vscode://file/%f:%l"}),
+        # `wip/people-tail-6`: values PHP refuses, and profile changes.
+        ("change", "datetime unknown time zone", "/settings/user/{viewer}/page/datetime/",
+         {"timezone": "Bogus/Zone"}),
+        ("change", "editor unsafe protocol", "/settings/user/{viewer}/page/editor/",
+         {"editor": "javascript:alert(1)"}),
+        ("change", "display unusual font", "/settings/user/{viewer}/page/display/",
+         {"monospaced": "<b>bold</b>"}),
+        ("change", "language unknown translation", "/settings/user/{viewer}/page/language/",
+         {"translation": "bogus"}),
+        ("change", "profile title", "/people/editprofile/{id}/", {"title": "Engineer"}),
+        ("change", "profile blurb mentions", "/people/editprofile/{id}/",
+         {"blurb": "Hello @bob, see D1 and {F1}."}),
+        ("change", "profile real name", "/people/editprofile/{id}/", {"realName": "Someone"}),
         ("form", "profile unchanged", "/people/editprofile/{id}/", None),
         ("form", "people search", "/people/query/advanced/", None),
         ("post", "people search saved", "/people/query/advanced/",

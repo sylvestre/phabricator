@@ -1634,6 +1634,165 @@ async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str)
     );
 }
 
+/// `wip/people-tail-6` review: with custom user fields, whose integer,
+/// boolean and date fields add orders of their own, an order outside the
+/// builtin ones is PHP's.
+async fn custom_field_orders(test_db: &TestDatabase) {
+    let fields = [(
+        "user.custom-field-definitions",
+        serde_json::json!({"mozilla:level": {"name": "Level", "type": "int"}}),
+    )];
+    for path in [
+        "/people/?order=custom:mozilla:level",
+        "/people/?order=username",
+    ] {
+        let response = get_configured(test_db, path, Some(ALICE), &fields).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "orders of custom user fields",
+            "{path}"
+        );
+    }
+    for path in [
+        "/people/?order=oldest",
+        "/people/?order=created",
+        "/people/",
+    ] {
+        let response = get_configured(test_db, path, Some(ALICE), &fields).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+    }
+}
+
+/// `wip/people-tail-6`: people search fields given as arrays, as alice.
+async fn array_people_searches(test_db: &TestDatabase) {
+    // A field given as an array: PHP's exception, before anything is
+    // saved; with the plain form given last (a string to PHP), arrays of
+    // other keys, and `mfa` which is no field of alice's: PHP's.
+    let count = "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_search`.search_savedquery";
+    let before = rows(test_db, count).await;
+    for path in [
+        "/people/?usernames[]=alice",
+        "/people/?nameLike=a&order[]=oldest",
+        "/people/?username=x&username[]=alice",
+        "/people/?isSystemAgent[]=1",
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(
+            page.contains(
+                "Value passed to &quot;phutil_string_cast()&quot; is an array; arrays can not \
+                 be sensibly cast to strings."
+            ),
+            "{path}: {page}"
+        );
+    }
+    assert_eq!(before, rows(test_db, count).await);
+    for path in [
+        "/people/?usernames[]=alice&usernames=bob",
+        "/people/?mfa[]=1",
+        "/people/?bogus[]=1",
+        "/people/?usernames[0]=alice",
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "search parameters Rust doesn't read",
+            "{path}"
+        );
+    }
+}
+
+/// `wip/people-tail-6`: the orders of people searches built from the
+/// request (an alias, `relevance`, orders the query doesn't have: its
+/// first builtin order, newest first) and "Has MFA" (administrators'; no
+/// field of other viewers, so no condition).
+async fn ordered_and_mfa_people_searches(test_db: &TestDatabase) {
+    for (path, selected) in [
+        ("/people/?order=username", None),
+        ("/people/?order=bogus&nameLike=b", None),
+        ("/people/?order=created", Some("newest")),
+        ("/people/?order=oldest", Some("oldest")),
+        ("/people/?order=relevance", Some("relevance")),
+    ] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["x-phab-style"], "phabricator", "{path}");
+        let page = text(response).await;
+        assert!(page.contains(r#"<a href="/p/bob/""#), "{path}: {page}");
+        match selected {
+            Some(order) => assert!(
+                page.contains(&format!(r#"<option selected="selected" value="{order}">"#)),
+                "{path}: {page}"
+            ),
+            None => {
+                for order in ["newest", "oldest", "relevance"] {
+                    let option = format!(r#"<option selected="selected" value="{order}">"#);
+                    assert!(!page.contains(&option), "{path}");
+                }
+            }
+        }
+        // Newest first, but with `oldest`.
+        let (bob, alice) = (
+            page.find(r#"<a href="/p/bob/""#).unwrap(),
+            page.find(r#"<a href="/p/alice/""#).unwrap_or(usize::MAX),
+        );
+        if path != "/people/?order=bogus&nameLike=b" {
+            assert_eq!(bob < alice, selected != Some("oldest"), "{path}");
+        }
+    }
+    array_people_searches(test_db).await;
+    // Alice isn't an administrator: `mfa` is no field of hers.
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isEnrolledInMultiFactor = 1 WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+    let page = text(get(test_db, "/people/?mfa=false", Some(ALICE)).await).await;
+    assert!(page.contains(r#"<a href="/p/bob/""#), "{page}");
+    assert!(!page.contains("Has MFA"), "{page}");
+    test_db
+        .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
+        .await;
+    record_setup_issues(test_db, "[]", NOW - 10).await;
+    for (path, bob) in [("/people/?mfa=true", true), ("/people/?mfa=false", false)] {
+        let response = get(test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+        let page = text(response).await;
+        assert_eq!(page.contains(r#"<a href="/p/bob/""#), bob, "{path}: {page}");
+        assert_eq!(
+            page.contains(r#"<a href="/p/alice/""#),
+            !bob,
+            "{path}: {page}"
+        );
+        assert!(page.contains("Has MFA"), "{path}: {page}");
+    }
+    let response = get(test_db, "/people/?mfa[]=1", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    test_db
+        .execute(&format!(
+            "UPDATE `{{ns}}_user`.user SET isAdmin = 0 WHERE userName = 'alice'; \
+             UPDATE `{{ns}}_user`.user SET isEnrolledInMultiFactor = 0 WHERE phid = '{BOB_PHID}'"
+        ))
+        .await;
+}
+
 #[tokio::test]
 async fn people_searches_post_from_their_forms() {
     let Some(test_db) = setup().await else {
@@ -1686,6 +1845,8 @@ async fn people_searches_post_from_their_forms() {
         "{saved:?}"
     );
     dated_and_non_form_people_searches(&test_db, &token).await;
+    ordered_and_mfa_people_searches(&test_db).await;
+    custom_field_orders(&test_db).await;
     // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
@@ -4333,6 +4494,33 @@ async fn the_search_settings_page_renders_in_the_phabricator_style() {
 
 /// Unknown panel keys (PHP's 404), the settings list's queries, the global
 /// defaults and the invites' list of users and administrators.
+/// A post of the invite form as alice, a user or an administrator
+/// (`admin`): nothing written.
+async fn invite_form_posts(test_db: &TestDatabase, admin: bool) {
+    // `wip/people-tail-6` review: a form post of the invite form, refused
+    // before anything is read or written.
+    // (The test schema has no `auth_invite`: the user's log and saved
+    // queries stand for what a post could write.)
+    let invites = "SELECT CONCAT((SELECT COUNT(*) FROM `{ns}_user`.user_log), '/', \
+                   (SELECT COUNT(*) FROM `{ns}_search`.search_savedquery)) AS line";
+    let before = rows(test_db, invites).await;
+    let token = alice_csrf_token(test_db).await;
+    let send = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("emails", "someone@example.com"),
+        ("message", ""),
+    ];
+    let response = post(test_db, "/people/invite/send/", &send, None).await;
+    if admin {
+        // An administrator's post: PHP's form, which mails invites.
+        assert_eq!(fallback_reason(&response), "the invites of an install");
+    } else {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    assert_eq!(rows(test_db, invites).await, before);
+}
+
 #[tokio::test]
 async fn settings_lists_global_defaults_and_invites_of_users_and_administrators() {
     let Some(test_db) = setup().await else {
@@ -4403,8 +4591,13 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
             "{page}"
         );
     }
-    // The invites' list is for administrators: users get PHP's 403.
-    for path in ["/people/invite/", "/people/invite/query/all/"] {
+    // The invites' list is for administrators: users get PHP's 403; so is
+    // the invite form (`wip/people-tail-6`).
+    for path in [
+        "/people/invite/",
+        "/people/invite/query/all/",
+        "/people/invite/send/",
+    ] {
         let response = get(&test_db, path, Some(ALICE)).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
         assert!(
@@ -4421,14 +4614,22 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    invite_form_posts(&test_db, false).await;
     // Administrators: their list and the settings list's other queries are
     // PHP's (the global defaults' form is Rust's since
     // `wip/people-tail-5`).
     test_db
         .execute("UPDATE `{ns}_user`.user SET isAdmin = 1 WHERE userName = 'alice'")
         .await;
-    let response = get(&test_db, "/people/invite/", Some(ALICE)).await;
-    assert_eq!(fallback_reason(&response), "the invites of an install");
+    for path in ["/people/invite/", "/people/invite/send/"] {
+        let response = get(&test_db, path, Some(ALICE)).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "the invites of an install",
+            "{path}"
+        );
+    }
+    invite_form_posts(&test_db, true).await;
     test_db.drop_databases().await;
 }
 
@@ -4853,6 +5054,40 @@ async fn settings_pages_php_draws_differently_go_to_php() {
         ),
         "{page}"
     );
+    // `wip/people-tail-6`: an unsafe monospaced font, PHP's form again
+    // with its message, the posted values and the font marked.
+    let token = alice_csrf_token(&test_db).await;
+    let response = post_on_host(
+        &test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("__csrf__", &token),
+            ("editEngine", "true"),
+            ("monospaced", "12px <b>"),
+            ("titles", "text"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get("x-phab-fallback")
+    );
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    for expected in [
+        "Monospaced font value &quot;12px &lt;b&gt;&quot; is unsafe. You may only enter \
+         letters, numbers, spaces, commas, periods, hyphens, forward slashes, and double \
+         quotes<",
+        ">Monospaced Font<span class=\"aphront-form-error\">Invalid</span></label>",
+        "<input type=\"text\" name=\"monospaced\" value=\"12px &lt;b&gt;\"",
+        "<option selected=\"selected\" value=\"text\">",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert_eq!(page.matches(">Invalid</span></label>").count(), 1, "{page}");
     // An editor pattern which no longer validates: whether PHP warns
     // depends on its settings cache.
     test_db

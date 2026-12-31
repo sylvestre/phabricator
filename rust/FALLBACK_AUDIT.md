@@ -3199,3 +3199,45 @@ Evidence:
 - `herald-tail-5.json` (admin): 1 scenario, left to PHP (creating an object rule of R2). Two scenarios on H38 (disabling it, saving it unchanged) were removed: H38 exists only after `seed-herald-tail-4.py`, so on parity-all's unseeded copies both sides answered 404. Posts of object rules are left to PHP in `styles.rs` (`object_herald_rules_render_in_the_phabricator_style`).
 - page-compare's `herald-tail-5` (13 pages): 13 same as alice and as admin. `herald-tail-5-anonymous`: 13 same.
 - `herald-tail-4`: alice 53 / 0 / 0, where the tag had 52 / 1 (the creation form's exception is now Rust's).
+
+## People and settings, sixth pass (`wip/people-tail-6`)
+
+From `fabrique-20261231.2` (dce416143b). Authentication (MFA, passwords, OAuth, one-time tokens, sessions, API tokens, `conduit.connect`/`getcertificate`) and its settings panels stay PHP's by rule; `/config/` is out of scope.
+
+The census of `wip/people-tail-5` was down to its rule-bound fallbacks, so `fallback-sweep.py --people` now asks more of what users reach from people pages: each user's hovercard (as `JX.HovercardList` posts it), the approve dialog's `via/profile/` entry, the creation forms and the invite form, the 20 newest activity log entries, the list's next pages, administrators' panels of bots and mailing lists, more people searches (orders, `usernames[]`, "Has MFA"), posts of values PHP refuses (an unknown time zone, an unsafe monospaced font, an unknown translation) and profile changes (title, a blurb with mentions, the real name), each posted back.
+
+Census: on fresh copies of `cebu-20261216.sql`, the tag's release build then the branch's on the same copies: `--people` as alice, admin, emilio and valentin on a private copy (10,080 requests, 2,708 URLs), `--people --viewers anonymous,nobody` on a public copy (`seed-public-install.sh`, PHP restarted; 4,858 requests). The sweep reads nginx's routes from the worktree, which routes `/people/invite/send/` now: at the tag nginx sent it to PHP (the tag's binary has no such route and answered 404), counted below as "(nginx sends it to PHP)".
+
+| Reason (requests left to PHP, users) | before | after |
+|---|---|---|
+| this settings panel (password, external accounts: by rule) | 16 | 16 |
+| settings PHP refuses (an unsafe monospaced font) | 4 | 0 |
+| settings PHP refuses (an unknown time zone or translation) | 8 | 8 |
+| orders Rust doesn't run (`order=username`, `relevance`) | 8 | 0 |
+| (nginx sends it to PHP): `/people/invite/send/` | 4 | 0 |
+| search parameters Rust doesn't read (`usernames[]=alice`) | 4 | 0 |
+| the MFA constraint (administrators) | 1 | 0 |
+| the invites of an install (administrators' list, then form) | 1 | 2 |
+| total | 46 | 26 |
+
+| Reason (requests left to PHP, visitors) | before | after |
+|---|---|---|
+| logged out (`/people/create/`, `/people/new/{standard,bot,list,bogus}/`) | 10 | 0 |
+| (nginx sends it to PHP): `/people/invite/send/` | 2 | 0 |
+| total | 12 | 0 |
+
+The hovercards of every user, the approve dialog's entry, the activity log entries, the bots' and lists' panels and the profile changes were already Rust's.
+
+Ported:
+
+1. **`user.search`'s "Has MFA"** (`apps/people/src/search.rs`): administrators' `mfa` constraint (`isEnrolledInMultiFactor`), given or saved (`PhabricatorSearchThreeStateField`, a boolean). Rust refused it with PHP's "not a valid constraint" error, which PHP gives only to other viewers; a saved `mfa` (an administrator's query) is no field, so no condition, of other viewers (it went to PHP).
+2. **People searches' orders** (`people_search.rs`): `buildQueryFromSavedQuery()` takes a builtin order or alias (`created` is `newest`, whose option `getValueForControl()` selects), else the first builtin order (`newest`; no option selected); `relevance` runs through `user.search` (its first page; cursors stay PHP's), `newest` without a fulltext query. With custom user fields (`user.custom-field-definitions`), whose integer, boolean and date fields add orders, an order outside the builtin ones stays PHP's (review).
+3. **"Has MFA" in people searches**, for administrators: the field's value saved and passed to `user.search`; other users have no such field.
+4. **Fields given as arrays** (`usernames[]=alice`, `order[]=…`, aliases such as `isSystemAgent[]`; `mfa[]` for administrators): `getStr()` casts the array with `phutil_string_cast()`, PHP's exception page (500, the People crumb, "Create New User" for administrators) before anything is saved. Keys read as `parse_str()` reads `name` and `name[]` (the last form given wins); other bracketed keys and arrays of keys which aren't fields stay PHP's.
+5. **The invite form** (`/people/invite/send/`, routed): PHP's 403 for users (pages and posts), the login page for visitors (the "Login Required" dialog of their workflow clicks); administrators' form, which mails invites, stays PHP's.
+6. **Visitors' creation forms**: `/people/create/` and `/people/new/<type>/` (an unknown type too) give the login page, as `willBeginExecution()` does before anything else.
+7. **An unsafe monospaced font** (`settings/form.rs`): when it is the one setting of a post PHP refuses, PHP's form again: `PhabricatorMonospacedFontSetting`'s message, every field with its posted value, the font marked "Invalid" (the edit engine marks the refused field only), in both styles; the External Editor panel's refused pattern takes the same path.
+
+What stays PHP's, and why: the authentication panels (by rule); administrators' invites list (it shows invitees' addresses) and form (it mails invites); values a settings select doesn't offer (an unknown time zone, whose message lists PHP's time zones in its tzdata order, or translation: no browser posts them) and posts with several refused values (PHP lists each); arrays of keys which aren't fields and other bracketed keys.
+
+Evidence: `parity/writes/people-tail-6.json` (6: user.search with "Has MFA", two users enrolled, its errors) and `people-tail-6-alice.json` (1: PHP's error for a user), `parity/web-writes/people-tail-6-alice.json` (17: orders, arrays, the invite form's 403, monospaced fonts; 16 same, 1 left to PHP) and `people-tail-6.json` (6: "Has MFA" with two users enrolled, an array; 5 same, 1 left to PHP); page-compare's `people-tail-6` (20 pages: as alice 19 same and 1 PHP's, `mfa[]`, no field of hers; as admin 19 same and 1 PHP's, the invite form) and `people-tail-6-anonymous` (20 login pages, the same); tests `administrators_find_users_with_mfa` (`apps/people/tests/search.rs`), `ordered_and_mfa_people_searches` and `array_people_searches` (`styles.rs`), the monospaced font in `settings_pages_php_draws_differently_go_to_php` (`styles.rs`) and `saves_php_refuses_go_to_php` (`settings.rs`), the invite form in `settings_lists_global_defaults_and_invites_of_users_and_administrators`, visitors' forms in `login_required_dialogs_of_users_only_pages` (`anonymous.rs`); each fails without its change.

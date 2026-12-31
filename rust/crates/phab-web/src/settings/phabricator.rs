@@ -213,8 +213,8 @@ fn edit_form(
             controls.push(Control::Instructions(instructions.clone()));
         }
         if let Some(control) = field_control(field) {
-            // A refused post's form has one field, the refused one.
-            let error = form.refusal.as_ref().map(|_| "Invalid");
+            // A refused post's form marks the refused field.
+            let error = field.invalid.then_some("Invalid");
             controls.push(crate::phui::edit_page::with_error(control, error));
         }
     }

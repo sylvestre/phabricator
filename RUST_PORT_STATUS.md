@@ -10381,3 +10381,37 @@ The tables are in rust/FALLBACK_AUDIT.md ("Herald's tail 5").
     | herald-tail-4-anonymous | 53 / 0 / 0 |
     | herald-tail-5, alice and admin | 13 / 0 / 0 |
     | herald-tail-5-anonymous | 13 / 0 / 0 |
+
+## 2026-12-31 (People and settings, sixth pass)
+
+Branch `wip/people-tail-6`, from `fabrique-20261231.2` (dce416143b). rust/FALLBACK_AUDIT.md
+("People and settings, sixth pass") has the tables.
+
+- **Census widened** (`fallback-sweep.py --people`): each user's hovercard, the approve dialog's
+  `via/profile/` entry, the creation and invite forms, activity log entries, the list's next pages,
+  administrators' panels of bots and mailing lists, more people searches (orders, `usernames[]`,
+  "Has MFA"), and posts of values PHP refuses (an unknown time zone, an unsafe monospaced font, an
+  unknown translation) and profile changes (title, blurb with mentions, real name).
+- **`user.search`**: administrators' "Has MFA" constraint (`mfa`), given and saved. Rust answered
+  PHP's "not a valid constraint" error to administrators, whom PHP answers; other viewers keep the
+  error, and a saved `mfa` is no condition of theirs.
+- **People searches**: every order (`created` as `newest` with its option selected, `relevance`
+  through `user.search`, orders the query doesn't have as `newest`, PHP's with custom user fields,
+  which add orders), "Has MFA" for administrators,
+  and PHP's exception page (500, `phutil_string_cast()`) for a field given as an array
+  (`usernames[]=alice`), before anything is saved.
+- **Invite and creation forms**: `/people/invite/send/` routed: users' 403, visitors' login page
+  (administrators' form, which mails invites, stays PHP's); visitors' login page for
+  `/people/create/` and `/people/new/<type>/`.
+- **Settings**: an unsafe monospaced font, the one refused setting of a Display post: PHP's form
+  again with its message, the posted values and the font marked "Invalid" (both styles).
+- **What stays PHP's**: authentication panels (by rule), administrators' invites list and form,
+  values a settings select doesn't offer (an unknown time zone or translation: no browser posts
+  them) and posts with several refused values, arrays of keys which aren't fields.
+- **Census** (fresh copies of `cebu-20261216.sql`, the tag's release build then the branch's, same
+  copies and steps): users 46 → 26 of 10,080 (16 by rule, 8 refused select values, 2 invites);
+  visitors of a public install 12 → 0 of 4,858.
+- New: `parity/writes/people-tail-6.json` (6) and `people-tail-6-alice.json` (1),
+  `parity/web-writes/people-tail-6-alice.json` (17) and `people-tail-6.json` (6), page-compare's
+  `people-tail-6` and `people-tail-6-anonymous` (20 pages); tests in `apps/people/tests/search.rs`,
+  `styles.rs`, `settings.rs`, `anonymous.rs`; no seed script; nginx routes `/people/invite/send/`.

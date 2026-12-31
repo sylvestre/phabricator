@@ -91,7 +91,7 @@ async fn people_list<S: WebState>(
         "approval" => return Err(PageError::Fallback("the approval queue")),
         _ => {
             let saved = SavedQuery::load(state, viewer, ENGINE, key).await?;
-            let mut constraints = saved_constraints(&saved)?;
+            let mut constraints = saved_constraints(&saved, viewer.user.is_admin)?;
             if let Some(order) = saved.order()? {
                 constraints.insert("order".to_owned(), json!(order));
             }
@@ -288,8 +288,8 @@ const THREE_STATES: [(&str, &str, [&str; 3]); 5] = [
 
 /// The `user.search` constraints of a saved query, as
 /// `buildQueryFromParameters()` reads its parameters: empty values are no
-/// constraint.
-fn saved_constraints(saved: &SavedQuery) -> Result<Map<String, Value>, PageError> {
+/// constraint. "Has MFA" (`mfa`) is a field of administrators only.
+fn saved_constraints(saved: &SavedQuery, is_admin: bool) -> Result<Map<String, Value>, PageError> {
     let empty_only = ["query", "ids", "phids", "createdStart", "createdEnd"];
     let mut known = vec!["usernames", "nameLike", "mfa", "order", "limit"];
     known.extend(THREE_STATES.iter().map(|(key, _, _)| *key));
@@ -317,7 +317,7 @@ fn saved_constraints(saved: &SavedQuery) -> Result<Map<String, Value>, PageError
     for key in THREE_STATES
         .iter()
         .map(|(key, _, _)| *key)
-        .chain(std::iter::once("mfa"))
+        .chain(is_admin.then_some("mfa"))
     {
         if let Some(value) = saved.three_state(key)? {
             constraints.insert(key.to_owned(), json!(value));

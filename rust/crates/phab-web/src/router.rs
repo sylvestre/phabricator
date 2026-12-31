@@ -97,6 +97,10 @@ fn people_and_activity<S: WebState>() -> Router<Arc<S>> {
             routing::get(people_logs::invites::<S>).post(people_logs::invites::<S>),
         )
         .route(
+            "/people/invite/send/",
+            routing::get(people_logs::invites::<S>).post(people_logs::invites::<S>),
+        )
+        .route(
             "/people/",
             routing::get(people_lists::list::<S>).post(people_lists::post::<S>),
         )

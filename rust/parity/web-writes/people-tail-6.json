@@ -1,0 +1,57 @@
+[
+ {
+  "name": "people tail 6: users with MFA",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa": "1"
+  }
+ },
+ {
+  "name": "people tail 6: users without MFA, oldest first",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa": "0",
+   "order": "oldest"
+  }
+ },
+ {
+  "name": "people tail 6: users with MFA, two enrolled",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa": "true",
+   "order": "oldest"
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isEnrolledInMultiFactor = 1 WHERE userName IN ('bob', 'emilio')"
+  ]
+ },
+ {
+  "name": "people tail 6: users without MFA, two enrolled",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa": "false",
+   "nameLike": "e"
+  },
+  "sql": [
+   "UPDATE phabricator_user.user SET isEnrolledInMultiFactor = 1 WHERE userName IN ('bob', 'emilio')"
+  ]
+ },
+ {
+  "name": "people tail 6: Has MFA as an array (PHP's exception)",
+  "path": "/people/",
+  "method": "GET",
+  "fields": {
+   "mfa[]": "1"
+  }
+ },
+ {
+  "name": "people tail 6: the invite form (PHP's)",
+  "path": "/people/invite/send/",
+  "method": "GET",
+  "fields": {}
+ }
+]

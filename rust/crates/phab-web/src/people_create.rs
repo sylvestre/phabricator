@@ -202,7 +202,7 @@ pub(crate) struct ModernNewPage {
 /// `GET|POST /people/create/`.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     method: Method,
     uri: Uri,
@@ -385,7 +385,7 @@ impl Marker {
 )]
 pub(crate) async fn new_user<S: WebState>(
     State(state): State<Arc<S>>,
-    viewer: WebUser,
+    crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
     style: Style,
     method: Method,
     Path(kind): Path<String>,
