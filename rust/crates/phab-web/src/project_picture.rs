@@ -43,7 +43,7 @@ const PHID_VOID: &str = "PHID-VOID-00000000000000000000";
 
 /// `PhabricatorFile::getTransformableImageFormats()`: PHP's `gd` has
 /// JPEG, PNG and GIF.
-const FORMATS: &str = "jpg, png, gif";
+pub(crate) const FORMATS: &str = "jpg, png, gif";
 
 /// The reason of the builtin directories Rust can't list as `find` does.
 const UNLISTED: &str = "builtin project images Rust can't list as PHP";
@@ -93,10 +93,10 @@ pub(crate) fn list_builtins(root: &std::path::Path) -> Option<Vec<String>> {
 
 /// A picture the form offers: the PHID its form posts, its URI and its
 /// tooltip.
-struct Choice {
-    phid: String,
-    uri: String,
-    tip: &'static str,
+pub(crate) struct Choice {
+    pub(crate) phid: String,
+    pub(crate) uri: String,
+    pub(crate) tip: &'static str,
 }
 
 /// `$images[$phid] = ...`: a PHID already offered keeps its place.
@@ -393,7 +393,7 @@ fn hidden(name: &str, value: &str) -> String {
 
 /// A form per picture, each drawn as PHP builds it, before the page: a
 /// hidden `phid` and the picture's button with its tooltip.
-fn buttons(resources: &mut Resources, csrf: &str, choices: &[Choice]) -> Vec<String> {
+pub(crate) fn buttons(resources: &mut Resources, csrf: &str, choices: &[Choice]) -> Vec<String> {
     choices
         .iter()
         .map(|choice| {

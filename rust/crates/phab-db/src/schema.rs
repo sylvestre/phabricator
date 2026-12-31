@@ -1662,6 +1662,12 @@ pub const CONTRACT: &[TableContract] = &[
         table: "application_applicationtransaction",
         columns: &TRANSACTION_COLUMNS,
     },
+    // Diffusion's sync logs: whether the install has any event.
+    TableContract {
+        database: "repository",
+        table: "repository_syncevent",
+        columns: &["id"],
+    },
     TableContract {
         database: "repository",
         table: "repository_commithint",
