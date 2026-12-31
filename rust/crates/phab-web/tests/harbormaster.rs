@@ -2219,14 +2219,18 @@ async fn log_fragments(test_db: &TestDatabase) {
     assert!(page_text.contains("Log Not Finalized"), "{page_text}");
     let page_text = page(test_db, "/harbormaster/log/download/4/", ALICE).await;
     assert!(page_text.contains("Unable to Load File"), "{page_text}");
-    assert_eq!(
-        fallback(
-            test_db,
-            "/harbormaster/log/download/3/?__wflow__=true",
-            Some(ALICE)
-        )
-        .await,
-        "a workflow request"
+    // A workflow request gets the redirect's JSON, which closes the dialog.
+    let answer = page(
+        test_db,
+        "/harbormaster/log/download/3/?__wflow__=true&__ajax__=true",
+        ALICE,
+    )
+    .await;
+    assert!(
+        answer.contains(
+            r#""redirect":"http:\/\/phab.test\/file\/download\/secret3xxxxxxxxxxxxx\/PHID-FILE-3\/harbormaster-log-3.log","close":true"#
+        ),
+        "{answer}"
     );
     assert_eq!(
         status(test_db, "/harbormaster/log/download/99/", ALICE).await,

@@ -7,9 +7,9 @@
 //! (`HarbormasterBuildLogDownloadController`) redirects to the file the
 //! log was archived to (`newDownloadResponse()`; PHP writes nothing), or
 //! explains why it can't, in a dialog (a workflow request's JSON, as the
-//! "Download Log" link of a log without its file asks it). Workflow
-//! requests for logs which have their file, and files attached to other
-//! objects than the log, are left to PHP.
+//! "Download Log" link of a log without its file asks it; the redirect's
+//! JSON once it has its file). Files attached to other objects than the
+//! log are left to PHP.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -300,10 +300,13 @@ async fn download_log<S: WebState>(
         )
         .await;
     };
-    // `newDownloadResponse()` to a workflow request (browsers don't send
-    // one: the link isn't a workflow link once the log has its file).
+    // `newDownloadResponse()`: an external redirect which closes the
+    // dialog first (`setCloseDialogBeforeRedirect()`), `{"redirect": ...,
+    // "close": true}` to a workflow request.
+    let download = file.download_uri(state.config());
     if crate::workflow::is_workflow(&request) {
-        return Err(PageError::Fallback("a workflow request"));
+        let payload = serde_json::json!({ "redirect": download, "close": true });
+        return crate::workflow::payload(state, &viewer, &request, payload).await;
     }
-    Ok(request.redirect_external(&file.download_uri(state.config())))
+    Ok(request.redirect_external(&download))
 }
