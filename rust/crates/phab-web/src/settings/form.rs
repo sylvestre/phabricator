@@ -40,6 +40,17 @@ pub(crate) struct FieldView {
     pub(super) select: Option<Vec<GroupView>>,
     /// The value of a text field.
     pub(super) text: Option<String>,
+    /// Whether the field holds the value of a refused post.
+    pub(super) invalid: bool,
+}
+
+/// A post PHP refuses: the form shows the posted values (`posted`, by
+/// setting; a missing field shows none), the setting refused (`invalid`)
+/// marked "Invalid", and the editor's message.
+struct Refused {
+    posted: Vec<(&'static str, String)>,
+    invalid: &'static str,
+    message: String,
 }
 
 /// The form of a panel.
@@ -153,7 +164,7 @@ async fn render<S: WebState>(
     panel: PanelRequest<'_, S>,
     settings: &[&'static Setting],
     (preferences, global): (&Preferences, Option<&Map<String, Value>>),
-    refusal: Option<(String, String)>,
+    refusal: Option<Refused>,
 ) -> Result<Response, PageError> {
     // `getSubmitKey()`: the cookie `cookies::ephemeral()` clears.
     let saved = panel.request.cookie(cookies::SUBMIT_COOKIE)
@@ -175,8 +186,14 @@ async fn render<S: WebState>(
         .map(|(setting, instructions)| {
             let stored = preferences.get(setting.key);
             let current = match &refusal {
-                // The form of a refused post shows the posted value.
-                Some((posted, _)) => std::borrow::Cow::Borrowed(posted.as_str()),
+                // The form of a refused post shows the posted values.
+                Some(refused) => std::borrow::Cow::Borrowed(
+                    refused
+                        .posted
+                        .iter()
+                        .find(|(key, _)| *key == setting.key)
+                        .map_or("", |(_, posted)| posted.as_str()),
+                ),
                 None => php::string_cast(stored),
             };
             let default = effective_default(setting, &context, global);
@@ -210,6 +227,9 @@ async fn render<S: WebState>(
                 instructions: setting.instructions.map(|_| html(&instructions)),
                 select,
                 text,
+                invalid: refusal
+                    .as_ref()
+                    .is_some_and(|refused| refused.invalid == setting.key),
             }
         })
         .collect();
@@ -244,7 +264,7 @@ async fn render<S: WebState>(
         saved,
         fields,
         editor,
-        refusal: refusal.map(|(_, message)| message),
+        refusal: refusal.map(|refused| refused.message),
     };
     panel
         .render(Content {
@@ -306,29 +326,15 @@ pub(super) async fn handle<S: WebState>(
     )
     .await?;
     if saved.is_err() {
-        // PHP shows the form again with the error: the editor pattern's
-        // form, of one text field (whose posted value it shows), with the
-        // message of the pattern's exception (in either style).
-        let refused = match settings.as_slice() {
-            [setting] if setting.key == setting::EDITOR => match submitted(&panel, setting.key) {
-                Value::String(posted) => {
-                    match editor_uri::validate(panel.state.config(), &posted) {
-                        Err(Some(message)) => Some((posted, message)),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some((posted, message)) = refused else {
-            return Err(PageError::Fallback("settings PHP refuses"));
-        };
+        // PHP shows the form again with the error, the posted values and
+        // the refused field marked (in either style).
+        let refused = refusal(&panel, &settings, &context)
+            .ok_or(PageError::Fallback("settings PHP refuses"))?;
         let response = render(
             panel,
             &settings,
             (&preferences, global.as_ref()),
-            Some((posted, message)),
+            Some(refused),
         )
         .await?;
         return Ok(crate::style::unwritten(response));
@@ -337,6 +343,50 @@ pub(super) async fn handle<S: WebState>(
     let uri = panel.uri();
     panel.request.set_submit_cookie(config, ENGINE_KEY, now);
     Ok(panel.request.redirect(config, &uri))
+}
+
+/// The refusal Rust draws as PHP does, when one setting of the post is
+/// refused: the editor pattern (the External Editor panel's only field;
+/// the message of the pattern's exception) and the monospaced font of the
+/// Display panel (`PhabricatorMonospacedFontSetting::validateTransactionValue()`,
+/// a text users fill). Other refusals (values a select doesn't offer,
+/// several at once: PHP lists each) are PHP's.
+fn refusal<S: WebState>(
+    panel: &PanelRequest<'_, S>,
+    settings: &[&'static Setting],
+    context: &setting::Context<'_>,
+) -> Option<Refused> {
+    let posted: Vec<(&'static str, Value)> = settings
+        .iter()
+        .map(|setting| (setting.key, submitted(panel, setting.key)))
+        .collect();
+    let mut refused = posted
+        .iter()
+        .zip(settings)
+        .filter(|((_, value), setting)| setting.validate(context, value).is_err());
+    let ((key, value), _) = refused.next()?;
+    if refused.next().is_some() {
+        return None;
+    }
+    let Value::String(text) = value else {
+        return None;
+    };
+    let message = match *key {
+        setting::EDITOR => editor_uri::validate(panel.state.config(), text).err()??,
+        setting::MONOSPACED => format!(
+            "Monospaced font value \"{text}\" is unsafe. You may only enter letters, numbers, \
+             spaces, commas, periods, hyphens, forward slashes, and double quotes"
+        ),
+        _ => return None,
+    };
+    Some(Refused {
+        posted: posted
+            .iter()
+            .map(|(key, value)| (*key, php::string_cast(value).into_owned()))
+            .collect(),
+        invalid: key,
+        message,
+    })
 }
 
 #[cfg(test)]

@@ -37,7 +37,7 @@
         {%- if let Some(instructions) = field.instructions %}
         <div class="remarkup settings-instructions">{{ instructions|safe }}</div>
         {%- endif %}
-        <label for="setting-{{ field.key }}">{{ field.label }}{% if form.refusal.is_some() %} <span class="error">Invalid</span>{% endif %}</label>
+        <label for="setting-{{ field.key }}">{{ field.label }}{% if field.invalid %} <span class="error">Invalid</span>{% endif %}</label>
         {%- if let Some(groups) = field.select %}
         <select id="setting-{{ field.key }}" name="{{ field.key }}">
           {%- for group in groups %}

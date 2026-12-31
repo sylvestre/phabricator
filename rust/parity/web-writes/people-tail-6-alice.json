@@ -97,5 +97,57 @@
    "emails": "someone@example.com",
    "message": ""
   }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font (PHP's form again)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "",
+   "monospaced-textareas": "",
+   "monospaced": "13px; color: red"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font with other changes",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "text",
+   "monospaced-textareas": "enabled",
+   "monospaced": "12px <b>\"Mono\"</b>"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe monospaced font without the other fields",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "monospaced": "x{y}"
+  }
+ },
+ {
+  "name": "people tail 6: a safe monospaced font",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "",
+   "monospaced-textareas": "",
+   "monospaced": "13px \"Fira Code\", monospace"
+  }
+ },
+ {
+  "name": "people tail 6: an unsafe font and a value the select doesn't offer (PHP's)",
+  "path": "/settings/user/alice/page/display/",
+  "fields": {
+   "editEngine": "true",
+   "resource-postprocessor": "",
+   "titles": "bogus",
+   "monospaced-textareas": "",
+   "monospaced": "13px;"
+  }
  }
 ]

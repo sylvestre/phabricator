@@ -828,11 +828,6 @@ async fn saves_php_refuses_go_to_php() {
             "Mars/Olympus",
         ),
         ("/settings/user/alice/page/datetime/", "week-start-day", "7"),
-        (
-            "/settings/user/alice/page/display/",
-            "monospaced",
-            "13px; color: red",
-        ),
     ] {
         let response = post(
             &test_db,
@@ -846,6 +841,46 @@ async fn saves_php_refuses_go_to_php() {
             "{field}"
         );
     }
+    assert_eq!(preferences(&test_db).await, Vec::<String>::new());
+    assert_eq!(tasks(&test_db).await, Vec::new());
+
+    // `wip/people-tail-6`: an unsafe monospaced font, the one refused
+    // setting of the post, shows the form again with PHP's message and the
+    // posted values; with another refused value too, PHP's.
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("monospaced", "13px; color: red"),
+            ("titles", "text"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("is unsafe. You may only enter letters, numbers, spaces, commas, periods"),
+        "{page}"
+    );
+    assert_eq!(
+        page.matches("<span class=\"error\">Invalid</span>").count(),
+        1,
+        "{page}"
+    );
+    let response = post(
+        &test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("monospaced", "13px; color: red"),
+            ("titles", "bogus"),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "settings PHP refuses");
     assert_eq!(preferences(&test_db).await, Vec::<String>::new());
     assert_eq!(tasks(&test_db).await, Vec::new());
 

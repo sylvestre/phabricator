@@ -4985,6 +4985,40 @@ async fn settings_pages_php_draws_differently_go_to_php() {
         ),
         "{page}"
     );
+    // `wip/people-tail-6`: an unsafe monospaced font, PHP's form again
+    // with its message, the posted values and the font marked.
+    let token = alice_csrf_token(&test_db).await;
+    let response = post_on_host(
+        &test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("__csrf__", &token),
+            ("editEngine", "true"),
+            ("monospaced", "12px <b>"),
+            ("titles", "text"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{:?}",
+        response.headers().get("x-phab-fallback")
+    );
+    assert_eq!(response.headers()["x-phab-style"], "phabricator");
+    let page = text(response).await;
+    for expected in [
+        "Monospaced font value &quot;12px &lt;b&gt;&quot; is unsafe. You may only enter \
+         letters, numbers, spaces, commas, periods, hyphens, forward slashes, and double \
+         quotes<",
+        ">Monospaced Font<span class=\"aphront-form-error\">Invalid</span></label>",
+        "<input type=\"text\" name=\"monospaced\" value=\"12px &lt;b&gt;\"",
+        "<option selected=\"selected\" value=\"text\">",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert_eq!(page.matches(">Invalid</span></label>").count(), 1, "{page}");
     // An editor pattern which no longer validates: whether PHP warns
     // depends on its settings cache.
     test_db
