@@ -3160,3 +3160,45 @@ What stays PHP's, and why:
 Evidence: page-compare's `harbormaster-tail-6` (8 pages after `seed-harbormaster-tail-6.py`: the "Waiting Build" step's page and form, its plan, "Run Plan Manually", the step list, the live log's download dialog and page, build 1) as alice and admin, `harbormaster-tail-6-anonymous` for visitors of a public copy (and alice, admin); `parity/web-writes/harbormaster-tail-6.json` (13), `-alice.json` (7), `parity/web-writes-public/harbormaster-tail-6-anonymous.json` (4). Tests: `styles.rs` (`harbormaster_workflows_and_step_settings_render_in_the_phabricator_style`, `harbormaster_log_downloads_answer_workflows`, `harbormaster_log_download_workflows_follow_the_file_policy`, `harbormaster_step_list_answers_workflows`, `harbormaster_plan_run_answers_workflows`), `harbormaster.rs` (`log_fragments`: the download's workflow redirect); each fails without its change.
 
 Checks: parity-all on fresh fab68/fab69 (release build of 0d971998b8, 126 min): writes 1809 / 60 / 0 (1869, as at the tag), web-writes 3187 / 147 / 0 (3334: the tag's 3167 / 147 / 0 and the new `harbormaster-tail-6` 13 / 0 / 0 and `-alice` 7 / 0 / 0), verdicts == scenarios; the public corpus `harbormaster-tail-6-anonymous` 3 / 1 / 0 (same / left to PHP / DIFFERENT: the post without a session). page-compare on fresh copies (same / PHP serves / DIFFERENT): alice 866 / 0 / 4, admin 929 / 5 / 4, common 65 / 14 / 0, realdata 518 / 31 / 4 (after `seed-herald-tail.py`), realdata-anonymous 786 / 12 / 5 (every DIFFERENT is D9115's); harbormaster-tail-6 14 / 2 / 0 (alice and admin; the two: the live log's page, "logs without a line map"), -anonymous 22 / 2 / 0 (visitor, alice, admin). nginx routing exit 0, 572 ok / 0 other; `test_page_compare.py` OK; `cargo +nightly fmt --check`, clippy `--workspace --all-targets -D warnings` clean; workspace tests with MySQL 2370 passed / 0 failed (before the review fixes; after them `styles` 179 / 179 and `harbormaster` 1 / 1, then, once the tests were split for clippy, `styles`' Harbormaster tests 8 / 8).
+
+## People and settings, sixth pass (`wip/people-tail-6`)
+
+From `fabrique-20261231.2` (dce416143b). Authentication (MFA, passwords, OAuth, one-time tokens, sessions, API tokens, `conduit.connect`/`getcertificate`) and its settings panels stay PHP's by rule; `/config/` is out of scope.
+
+The census of `wip/people-tail-5` was down to its rule-bound fallbacks, so `fallback-sweep.py --people` now asks more of what users reach from people pages: each user's hovercard (as `JX.HovercardList` posts it), the approve dialog's `via/profile/` entry, the creation forms and the invite form, the 20 newest activity log entries, the list's next pages, administrators' panels of bots and mailing lists, more people searches (orders, `usernames[]`, "Has MFA"), posts of values PHP refuses (an unknown time zone, an unsafe monospaced font, an unknown translation) and profile changes (title, a blurb with mentions, the real name), each posted back.
+
+Census: on fresh copies of `cebu-20261216.sql`, the tag's release build then the branch's on the same copies: `--people` as alice, admin, emilio and valentin on a private copy (10,080 requests, 2,708 URLs), `--people --viewers anonymous,nobody` on a public copy (`seed-public-install.sh`, PHP restarted; 4,858 requests). The sweep reads nginx's routes from the worktree, which routes `/people/invite/send/` now: at the tag nginx sent it to PHP (the tag's binary has no such route and answered 404), counted below as "(nginx sends it to PHP)".
+
+| Reason (requests left to PHP, users) | before | after |
+|---|---|---|
+| this settings panel (password, external accounts: by rule) | 16 | 16 |
+| settings PHP refuses (an unsafe monospaced font) | 4 | 0 |
+| settings PHP refuses (an unknown time zone or translation) | 8 | 8 |
+| orders Rust doesn't run (`order=username`, `relevance`) | 8 | 0 |
+| (nginx sends it to PHP): `/people/invite/send/` | 4 | 0 |
+| search parameters Rust doesn't read (`usernames[]=alice`) | 4 | 0 |
+| the MFA constraint (administrators) | 1 | 0 |
+| the invites of an install (administrators' list, then form) | 1 | 2 |
+| total | 46 | 26 |
+
+| Reason (requests left to PHP, visitors) | before | after |
+|---|---|---|
+| logged out (`/people/create/`, `/people/new/{standard,bot,list,bogus}/`) | 10 | 0 |
+| (nginx sends it to PHP): `/people/invite/send/` | 2 | 0 |
+| total | 12 | 0 |
+
+The hovercards of every user, the approve dialog's entry, the activity log entries, the bots' and lists' panels and the profile changes were already Rust's.
+
+Ported:
+
+1. **`user.search`'s "Has MFA"** (`apps/people/src/search.rs`): administrators' `mfa` constraint (`isEnrolledInMultiFactor`), given or saved (`PhabricatorSearchThreeStateField`, a boolean). Rust refused it with PHP's "not a valid constraint" error, which PHP gives only to other viewers; a saved `mfa` (an administrator's query) is no field, so no condition, of other viewers (it went to PHP).
+2. **People searches' orders** (`people_search.rs`): `buildQueryFromSavedQuery()` takes a builtin order or alias (`created` is `newest`, whose option `getValueForControl()` selects), else the first builtin order (`newest`; no option selected); `relevance` runs through `user.search` (its first page; cursors stay PHP's), `newest` without a fulltext query.
+3. **"Has MFA" in people searches**, for administrators: the field's value saved and passed to `user.search`; other users have no such field.
+4. **Fields given as arrays** (`usernames[]=alice`, `order[]=…`, aliases such as `isSystemAgent[]`; `mfa[]` for administrators): `getStr()` casts the array with `phutil_string_cast()`, PHP's exception page (500, the People crumb, "Create New User" for administrators) before anything is saved. Keys read as `parse_str()` reads `name` and `name[]` (the last form given wins); other bracketed keys and arrays of keys which aren't fields stay PHP's.
+5. **The invite form** (`/people/invite/send/`, routed): PHP's 403 for users (pages and posts), the login page for visitors (the "Login Required" dialog of their workflow clicks); administrators' form, which mails invites, stays PHP's.
+6. **Visitors' creation forms**: `/people/create/` and `/people/new/<type>/` (an unknown type too) give the login page, as `willBeginExecution()` does before anything else.
+7. **An unsafe monospaced font** (`settings/form.rs`): when it is the one setting of a post PHP refuses, PHP's form again: `PhabricatorMonospacedFontSetting`'s message, every field with its posted value, the font marked "Invalid" (the edit engine marks the refused field only), in both styles; the External Editor panel's refused pattern takes the same path.
+
+What stays PHP's, and why: the authentication panels (by rule); administrators' invites list (it shows invitees' addresses) and form (it mails invites); values a settings select doesn't offer (an unknown time zone, whose message lists PHP's time zones in its tzdata order, or translation: no browser posts them) and posts with several refused values (PHP lists each); arrays of keys which aren't fields and other bracketed keys.
+
+Evidence: `parity/writes/people-tail-6.json` (8: user.search with "Has MFA", two users enrolled, its errors) and `people-tail-6-alice.json` (1: PHP's error for a user), `parity/web-writes/people-tail-6-alice.json` (17: orders, arrays, the invite form's 403, monospaced fonts; 16 same, 1 left to PHP) and `people-tail-6.json` (6: "Has MFA" with two users enrolled, an array; 5 same, 1 left to PHP); page-compare's `people-tail-6` (20 pages: as alice 19 same and 1 PHP's, `mfa[]`, no field of hers; as admin 19 same and 1 PHP's, the invite form) and `people-tail-6-anonymous` (20 login pages, the same); tests `administrators_find_users_with_mfa` (`apps/people/tests/search.rs`), `ordered_and_mfa_people_searches` and `array_people_searches` (`styles.rs`), the monospaced font in `settings_pages_php_draws_differently_go_to_php` (`styles.rs`) and `saves_php_refuses_go_to_php` (`settings.rs`), the invite form in `settings_lists_global_defaults_and_invites_of_users_and_administrators`, visitors' forms in `login_required_dialogs_of_users_only_pages` (`anonymous.rs`); each fails without its change.
