@@ -19850,7 +19850,7 @@ async fn the_daemon_list_renders_in_the_phabricator_style() {
             r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> All Daemons</span> </span></div><div class="phui-box phui-box-border phui-object-box mlt mll mlr phui-object-box-collapsed "><div class="phui-header-shell "><h1 class="phui-header-view"><div class="phui-header-row"><div class="phui-header-col2"><span class="phui-header-header">All Daemons</span>"#,
             r#"<tr><th>ID</th><th>Host</th><th>PPID</th><th class="pri">Daemon</th><th class="wide">Status</th><th class="right date">Launched</th></tr><tr><td>2</td><td>web1</td><td>43</td><td class="pri"><a href="/daemon/log/2/">PhabricatorTriggerDaemon</a></td><td class="wide"><span sigil="has-tooltip" meta="This daemon exited cleanly."><span class="visual-only phui-icon-view phui-font-fa fa-check grey" data-meta="0_"#,
             r#"<tr class="alt"><td>1</td><td>web&lt;1&gt;</td>"#,
-            r#" Waiting</span></td>"#,
+            " Waiting</span></td>",
             r#"</table></div></div><div class="phui-pager-view"></div></div>"#,
         ],
     )

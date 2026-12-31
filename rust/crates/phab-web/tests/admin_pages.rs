@@ -335,6 +335,7 @@ async fn auth_administration_renders_in_the_phabricator_style() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mail_renders_in_the_phabricator_style() {
     let Some(test_db) = setup().await else {
         return;
@@ -394,9 +395,8 @@ async fn mail_renders_in_the_phabricator_style() {
         ],
     )
     .await;
-    // Mail an application sent: its handle links the application, and the
-    // application's PHID is among those who may see it as itself (only
-    // projects expand), so root may not.
+    // Mail from an application: its handle links to it; only projects expand
+    // as actors, so root may not see it.
     assert_page(
         &test_db,
         "/mail/detail/5/",
