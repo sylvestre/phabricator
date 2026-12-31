@@ -1563,9 +1563,7 @@ async fn projects_are_created_from_the_web_form() {
                 r#"core:customfield null "Hello.\nWorld." {{"customfield:key":"std:project:internal:description","core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
             ),
             format!(r#"project:icon "project" "group" {created} PHID-USER-bob {WEB_SOURCE}"#),
-            format!(
-                r#"project:slugs [] ["new_crew","crew"] {created} PHID-USER-bob {WEB_SOURCE}"#
-            ),
+            format!(r#"project:slugs [] ["new_crew","crew"] {created} PHID-USER-bob {WEB_SOURCE}"#),
             format!(
                 r#"core:edge [] ["PHID-USER-alice"] {{"edge:type":13,"core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
             ),

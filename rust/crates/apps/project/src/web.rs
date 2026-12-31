@@ -538,13 +538,9 @@ pub async fn create(
     changes.insert(0, Change::Create);
     defaults.insert(0, false);
     let target = Target { project: None };
-    let outcome = editor::apply_with_defaults(
-        request,
-        target,
-        changes,
-        (editor::Source::Web, &defaults),
-    )
-    .await?;
+    let outcome =
+        editor::apply_with_defaults(request, target, changes, (editor::Source::Web, &defaults))
+            .await?;
     Ok(outcome.id)
 }
 

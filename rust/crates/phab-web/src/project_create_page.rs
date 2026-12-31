@@ -85,15 +85,7 @@ pub(crate) async fn create_with_form<S: WebState>(
     if method == Method::POST {
         return create_post(state, &viewer, (uri, headers, body), Some(&key)).await;
     }
-    form(
-        state,
-        &viewer,
-        (method, style),
-        &uri,
-        &headers,
-        Some(&key),
-    )
-    .await
+    form(state, &viewer, (method, style), &uri, &headers, Some(&key)).await
 }
 
 /// Where the new project goes: under `parent`, as a milestone or not.
@@ -271,7 +263,11 @@ fn submitted_changes(
             return Err("project creation posts with other fields");
         }
     }
-    let field = |key: &str| request.str(key).ok_or("project creation posts without every field");
+    let field = |key: &str| {
+        request
+            .str(key)
+            .ok_or("project creation posts without every field")
+    };
     if request
         .str("std:project:internal:description_metadata")
         .is_some_and(|metadata| metadata != "{}")
@@ -308,7 +304,10 @@ fn submitted_changes(
     let [view, edit, join] = policies;
     Ok(vec![
         (Change::Name(name), false),
-        (Change::Description(description.clone()), description.is_none()),
+        (
+            Change::Description(description.clone()),
+            description.is_none(),
+        ),
         (Change::Icon(posted_icon.clone()), posted_icon == icon),
         (Change::Color(posted_color.clone()), posted_color == color),
         (Change::Slugs(slugs.clone()), slugs.is_empty()),
