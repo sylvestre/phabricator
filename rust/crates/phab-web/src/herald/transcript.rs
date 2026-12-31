@@ -1247,7 +1247,9 @@ async fn phabricator<S: WebState>(
                     && (view != "xactions"
                         || object.content_type == PROJECTS
                         || !has_transactions));
-            if object.content_type != REVISIONS && !generic {
+            // Rules about rules render too: their fields ("Content type",
+            // "Rule type") and actions are the rule pages' (`wip/herald-tail-5`).
+            if object.content_type != REVISIONS && object.content_type != RULES && !generic {
                 return Err(PageError::Fallback("a transcript of an adapter not ported"));
             }
             let application = super::search::adapter_application(&object.content_type)

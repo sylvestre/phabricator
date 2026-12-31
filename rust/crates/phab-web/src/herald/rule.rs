@@ -53,18 +53,72 @@ pub(crate) struct RulePage {
     timeline: Vec<Entry>,
 }
 
-/// Whether the viewer may edit the rule (`CAN_EDIT`): the global rules
-/// capability for global rules, the author for personal ones.
+/// The edit policy of a rule (`HeraldRule::getPolicy()`) and its special
+/// rule (`describeAutomaticCapability()`): the global rules capability for
+/// global rules, the author for personal ones, and for object rules their
+/// trigger object's edit policy. Only repositories are read as trigger
+/// objects (projects, whose milestones take their parent's policies, are
+/// left to PHP), and object policies (`obj.*`), which PHP would evaluate
+/// on the rule, are left to PHP too.
+pub(crate) async fn edit_policy<S: WebState>(
+    state: &S,
+    rule: &RuleRow,
+) -> Result<(String, &'static str), PageError> {
+    Ok(match rule.rule_type.as_str() {
+        "global" => (
+            herald::global_rules_policy(state.config()),
+            "Global Herald rules can be edited by users with the \"Can Manage Global Rules\" \
+             Herald application permission.",
+        ),
+        "personal" => (
+            rule.author_phid.as_str().to_owned(),
+            "A personal rule can only be edited by its owner.",
+        ),
+        "object" => (
+            trigger_edit_policy(state, rule).await?,
+            "Object rules inherit the edit policies of their objects.",
+        ),
+        _ => return Err(PageError::Fallback("Herald rules of an unknown type")),
+    })
+}
+
+/// The edit policy of an object rule's trigger object, a repository.
+async fn trigger_edit_policy<S: WebState>(state: &S, rule: &RuleRow) -> Result<String, PageError> {
+    let trigger = rule
+        .trigger_object_phid
+        .as_ref()
+        .filter(|phid| phid.phid_type() == PhidType::REPOSITORY)
+        .ok_or(PageError::Fallback(
+            "object Herald rules of objects other than repositories",
+        ))?;
+    let database = state.database();
+    let sql = format!(
+        "SELECT editPolicy FROM {} WHERE phid = ?",
+        database.table("repository", "repository")
+    );
+    let row = phab_db::sqlx::query(&sql)
+        .bind(trigger.as_str())
+        .fetch_optional(database.pool())
+        .await
+        .map_err(phab_db::DbError::from)?
+        .ok_or(PageError::Fallback(
+            "object Herald rules whose object doesn't exist",
+        ))?;
+    let policy = phab_db::rows::text(&row, "editPolicy")?;
+    if policy.is_empty() || policy.starts_with("obj.") {
+        return Err(PageError::Fallback("object policies of trigger objects"));
+    }
+    Ok(policy)
+}
+
+/// Whether the viewer may edit the rule (`CAN_EDIT`), by its
+/// [`edit_policy()`].
 pub(crate) async fn can_edit<S: WebState>(
     state: &S,
     scope: &Scope,
     rule: &RuleRow,
 ) -> Result<bool, PageError> {
-    let policy = match rule.rule_type.as_str() {
-        "global" => herald::global_rules_policy(state.config()),
-        "personal" => rule.author_phid.as_str().to_owned(),
-        _ => return Err(PageError::Fallback("an object Herald rule")),
-    };
+    let (policy, _) = edit_policy(state, rule).await?;
     let subject = PolicySubject::new(Some(rule.phid.clone()), ObjectKind::Other)
         .with_policy(Capability::EDIT, policy);
     let viewer = scope.viewer();
@@ -83,24 +137,16 @@ pub(crate) async fn can_edit<S: WebState>(
 }
 
 /// The policy exception of a rule the viewer can't edit
-/// (`requireCapabilities()`): its edit policy (`HeraldRule::getPolicy()`)
-/// and `describeAutomaticCapability()`.
+/// (`requireCapabilities()`): its [`edit_policy()`] and
+/// `describeAutomaticCapability()`.
 pub(crate) async fn edit_rejection<S: WebState>(
     state: &S,
     viewer: &WebUser,
     rule: &RuleRow,
 ) -> PageError {
-    let (policy, special) = match rule.rule_type.as_str() {
-        "global" => (
-            herald::global_rules_policy(state.config()),
-            "Global Herald rules can be edited by users with the \"Can Manage Global Rules\" \
-             Herald application permission.",
-        ),
-        "personal" => (
-            rule.author_phid.as_str().to_owned(),
-            "A personal rule can only be edited by its owner.",
-        ),
-        _ => return PageError::Fallback("an object Herald rule"),
+    let (policy, special) = match edit_policy(state, rule).await {
+        Ok(policy) => policy,
+        Err(error) => return error,
     };
     crate::error_pages::edit_rejection(
         state,

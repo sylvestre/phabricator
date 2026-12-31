@@ -10,9 +10,12 @@
 //! actions from the tables of every adapter's ([`super::field()`],
 //! [`super::action()`]).
 //!
-//! Left to PHP (`421`), on top of what the modern page leaves it (object
-//! rules, unknown adapters, fields and actions not ported: spaces and
-//! project subtypes)
+//! Object rules render too (`wip/herald-tail-5`), with their "Trigger
+//! Object" and their object's edit policy ([`super::rule::edit_policy()`]).
+//!
+//! Left to PHP (`421`), on top of what the modern page leaves it (unknown
+//! adapters, fields and actions not ported: spaces and project subtypes;
+//! object rules of projects)
 //! and what the chrome can't draw ([`crate::phui::page::Chrome`]): query
 //! strings, handles [`PageHandles`] doesn't render, what
 //! [`ObjectCurtain`] doesn't draw, transactions other than the rule's own
@@ -1078,9 +1081,6 @@ async fn visible_rule<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
-    }
     let scope = Scope::new(state, viewer);
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
@@ -1207,9 +1207,6 @@ pub(crate) async fn render<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
-    }
     let scope = Scope::new(state, viewer);
     let rule = visible_rules(state, &scope, vec![rule])
         .await?
@@ -1242,6 +1239,11 @@ pub(crate) async fn render<S: WebState>(
     if is_personal {
         phids.push(rule.author_phid.clone());
     }
+    let trigger = rule
+        .trigger_object_phid
+        .clone()
+        .filter(|_| rule.is_object_rule());
+    phids.extend(trigger.iter().cloned());
     let authors: HashSet<Phid> = groups
         .iter()
         .flatten()
@@ -1276,6 +1278,9 @@ pub(crate) async fn render<S: WebState>(
         "Applies To",
         escape(adapter_name(&rule.content_type).unwrap_or_default()),
     ));
+    if let Some(trigger) = &trigger {
+        details.push(("Trigger Object", handles.link(&mut resources, trigger, false)?));
+    }
     let mut details_box = ObjectBox::new();
     details_box.header = Some(Header::new("Details"));
     details_box.background = Some("phui-box-blue-property".to_owned());

@@ -6983,8 +6983,26 @@ async fn tagged_webhooks_the_creation_form_and_webhook_searches() {
         "{body}"
     );
 
-    // The creation form, for administrators.
-    let response = get(&test_db, "/herald/webhook/edit/", Some(ALICE)).await;
+    // The creation form, for administrators; the others get the edit
+    // engine's policy exception (`wip/herald-tail-5`), but for posts.
+    assert_page_contains(
+        &test_db,
+        "/herald/webhook/edit/",
+        &[
+            "<title>You Shall Not Pass: Unknown Object (????)</title>",
+            r#"<div class="aphront-policy-rejection">You do not have permission to edit this object.</div>"#,
+            "Administrators can take this action.",
+        ],
+    )
+    .await;
+    let token = alice_csrf_token(&test_db).await;
+    let response = post(
+        &test_db,
+        "/herald/webhook/edit/",
+        &[("__csrf__", &token), ("__form__", "1"), ("name", "x")],
+        None,
+    )
+    .await;
     assert_eq!(
         fallback_reason(&response),
         "viewers who can't create webhooks"
@@ -19069,5 +19087,348 @@ async fn project_creation_forms_leave_the_rest_to_php() {
         fallback_reason(&response),
         "milestones as parents (PHP's dialogs)"
     );
+    test_db.drop_databases().await;
+}
+
+/// `wip/herald-tail-5`: object rules of repositories render, with their
+/// "Trigger Object" and their object's edit policy; their saves stay
+/// PHP's, as do object rules of projects and object rule forms naming an
+/// object.
+#[tokio::test]
+async fn object_herald_rules_render_in_the_phabricator_style() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_people_and_projects(&test_db).await;
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-parity', 'Parity', 'PAR', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', 'users', 'users'), \
+             (2, 'PHID-REPO-bobs', 'Bobs', 'BOB', NULL, 'git', \
+               '{{\"tracking-enabled\":\"active\"}}', 1, 1, 'users', '{BOB_PHID}', 'users'); \
+             INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, ruleType, \
+               phid, isDisabled, triggerObjectPHID) VALUES \
+             (9, 'Parity <b>', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-nine', 0, 'PHID-REPO-parity'), \
+             (10, 'Bobs', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-ten', 0, 'PHID-REPO-bobs'), \
+             (11, 'Alpha', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-eleven', 0, 'PHID-PROJ-alpha'), \
+             (12, 'Parity too', '{BOB_PHID}', 'commit', 1, 38, 1, 1, 'every', 'object', \
+               'PHID-HRUL-twelve', 1, 'PHID-REPO-parity'); \
+             INSERT INTO `{{ns}}_herald`.herald_condition (id, ruleID, fieldName, fieldCondition, \
+               value) VALUES \
+             (1, 9, 'diffusion.commit.message', 'contains', '\"fix\"'), \
+             (2, 10, 'diffusion.commit.message', 'contains', '\"fix\"'); \
+             INSERT INTO `{{ns}}_herald`.herald_action (id, ruleID, action, target) VALUES \
+             (1, 9, 'subscribers.add', '[\"{ALICE_PHID}\"]'), \
+             (2, 10, 'subscribers.add', '[\"{ALICE_PHID}\"]')"
+        ))
+        .await;
+    // The page: the trigger object after "Applies To", and the curtain's
+    // actions as the repository's edit policy allows.
+    let page = ok_text(get(&test_db, "/H9", Some(ALICE)).await).await;
+    for expected in [
+        "<title>Parity &lt;b&gt;</title>",
+        r#"<dt class="phui-property-list-key">Rule Type </dt><dd class="phui-property-list-value">Object </dd>"#,
+        r#"<dt class="phui-property-list-key">Trigger Object </dt><dd class="phui-property-list-value"><a href="/diffusion/PAR/" class="phui-handle">rPAR Parity</a> </dd>"#,
+        "Commit message contains fix</div>",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // Bob's repository: "Edit Rule" and "Disable Rule" are disabled.
+    let disabled = "phabricator-action-view-disabled";
+    let other = ok_text(get(&test_db, "/H10", Some(ALICE)).await).await;
+    assert_eq!(
+        other.matches(disabled).count(),
+        page.matches(disabled).count() + 2,
+        "{other}"
+    );
+    // The editor: the object rules' catalog, the trigger object, and the
+    // other object rules of the object as rules it may depend on.
+    let page = ok_text(get(&test_db, "/herald/edit/9/", Some(ALICE)).await).await;
+    for expected in [
+        "<title>Edit Herald Rule: Parity &lt;b&gt;</title>",
+        "This <strong>Object</strong> rule triggers for <strong>Commits</strong>.",
+        r#"This rule triggers for <a href="/diffusion/PAR/" class="phui-handle">rPAR Parity</a>."#,
+        "&quot;rule_type&quot;:&quot;object&quot;",
+        "&quot;PHID-HRUL-twelve&quot;:&quot;H12 Parity too (Disabled)&quot;",
+        "<input type=\"hidden\" name=\"rule_type\" value=\"object\" />",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert!(!page.contains("PHID-HRUL-ten"), "{page}");
+    // The disable dialog.
+    let page = ok_text(get(&test_db, "/herald/disable/9/disable/", Some(ALICE)).await).await;
+    assert!(page.contains("Really disable this rule?"), "{page}");
+    // Bob's repository: its edit policy's exception.
+    for path in ["/herald/edit/10/", "/herald/disable/10/disable/"] {
+        assert_page_contains(
+            &test_db,
+            path,
+            &[
+                "<title>You Shall Not Pass: H10</title>",
+                r#"<div class="aphront-policy-rejection">You do not have permission to edit this object.</div>"#,
+                "Object rules inherit the edit policies of their objects.",
+            ],
+        )
+        .await;
+    }
+    // Saves, object rules of projects, the form of a new object rule
+    // naming its object: PHP's.
+    let token = alice_csrf_token(&test_db).await;
+    let response = post(
+        &test_db,
+        "/herald/disable/9/disable/",
+        &[("__csrf__", &token), ("__form__", "1")],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "writes of object Herald rules");
+    let response = post(
+        &test_db,
+        "/herald/edit/9/",
+        &[("__csrf__", &token), ("__form__", "1"), ("save", "1")],
+        None,
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "writes of object Herald rules");
+    let response = get(&test_db, "/H11", Some(ALICE)).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "object Herald rules of objects other than repositories"
+    );
+    let response = get(
+        &test_db,
+        "/herald/edit/?content_type=commit&rule_type=object&targetPHID=PHID-REPO-parity",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "an object Herald rule");
+    // Without an object, PHP's exception.
+    let response = get(
+        &test_db,
+        "/herald/edit/?content_type=commit&rule_type=object",
+        Some(ALICE),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let page = text(response).await;
+    for expected in [
+        "<title>Unhandled Exception (&quot;Exception&quot;)</title>",
+        "No valid object provided for object rule!",
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    assert_eq!(
+        text_rows(
+            &test_db,
+            "SELECT CAST(isDisabled AS CHAR) FROM `{ns}_herald`.herald_rule WHERE id = 9"
+        )
+        .await,
+        ["0"]
+    );
+    test_db.drop_databases().await;
+}
+
+/// `wip/herald-tail-5`: the test console's event choice for a commit named
+/// by its repository's ID and full hash; its dry run, Mercurial commits and
+/// other spellings stay PHP's.
+#[tokio::test]
+async fn the_herald_test_console_offers_the_commit_event() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let hash = "b1c2d3e4f5a6071829304a5b6c7d8e9f00112244";
+    let hg_hash = "cd825461a99bc447c59d79f92156325664434c44";
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_repository`.repository (id, phid, name, callsign, \
+               repositorySlug, versionControlSystem, details, dateCreated, dateModified, \
+               viewPolicy, editPolicy, pushPolicy) VALUES \
+             (1, 'PHID-REPO-hg', 'Hg', 'HG', NULL, 'hg', '{{}}', 1, 1, 'users', 'users', \
+               'users'), \
+             (2, 'PHID-REPO-git', 'Git', 'GIT', NULL, 'git', '{{}}', 1, 1, 'users', 'users', \
+               'users'), \
+             (3, 'PHID-REPO-hidden', 'Hidden', 'HID', NULL, 'git', '{{}}', 1, 1, 'no-one', \
+               'no-one', 'no-one'); \
+             INSERT INTO `{{ns}}_repository`.repository_commit (id, repositoryID, phid, \
+               commitIdentifier, epoch, auditStatus, summary, importStatus) VALUES \
+             (1, 1, 'PHID-CMIT-hg', '{hg_hash}', 1, 'none', 'hg', 15), \
+             (2, 2, 'PHID-CMIT-git', '{hash}', 1, 'none', 'git', 15), \
+             (3, 3, 'PHID-CMIT-hidden', '{hash}', 1, 'none', 'hidden', 15)"
+        ))
+        .await;
+    let name = format!("R2:{hash}");
+    let page = text(post_as_alice(&test_db, "/herald/test/", &[("object_name", &name)]).await).await;
+    for expected in [
+        "name=\"adapter\" value=\"commit\"",
+        "Test rules which run after a commit is discovered and imported.",
+        "Commits",
+        &format!("name=\"object_name\" value=\"{name}\""),
+    ] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    // Another adapter's key shows the choice again.
+    let page = text(
+        post_as_alice(
+            &test_db,
+            "/herald/test/",
+            &[("object_name", &name), ("adapter", "differential")],
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("name=\"adapter\" value=\"commit\""), "{page}");
+    // No such commit, or one the viewer can't see.
+    for missing in [format!("R2:{hg_hash}"), format!("R3:{hash}")] {
+        let page =
+            text(post_as_alice(&test_db, "/herald/test/", &[("object_name", &missing)]).await)
+                .await;
+        assert!(page.contains("No object exists with that name."), "{page}");
+    }
+    let dry_run = [("object_name", name.as_str()), ("adapter", "commit")];
+    let response = post_as_alice(&test_db, "/herald/test/", &dry_run).await;
+    assert_eq!(fallback_reason(&response), "dry runs of commits");
+    let hg = format!("R1:{hg_hash}");
+    let response = post_as_alice(&test_db, "/herald/test/", &[("object_name", &hg)]).await;
+    assert_eq!(fallback_reason(&response), "Mercurial repositories");
+    let short = format!("R2:{}", &hash[..12]);
+    let response = post_as_alice(&test_db, "/herald/test/", &[("object_name", &short)]).await;
+    assert_eq!(
+        fallback_reason(&response),
+        "names of objects Rust doesn't look up"
+    );
+    test_db.drop_databases().await;
+}
+
+/// `wip/herald-tail-5`: the transcripts of rules about rules where a rule
+/// ran: its conditions on the "Content type" field, the fields and the
+/// profile.
+#[tokio::test]
+async fn rule_transcripts_where_a_rule_ran_render_in_the_phabricator_style() {
+    use phab_app_herald::engine::{self, ActionRecord, Condition, Rule, Subject};
+    use phab_db::phpser::Value as Php;
+
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    let rules = vec![Rule {
+        id: "2".to_owned(),
+        phid: "PHID-HRUL-two".to_owned(),
+        name: "About rules".to_owned(),
+        author_phid: BOB_PHID.to_owned(),
+        rule_type: "global".to_owned(),
+        must_match_all: true,
+        config_version: 38,
+        conditions: vec![Condition {
+            id: "1".to_owned(),
+            field: "adapter".to_owned(),
+            condition: "isany".to_owned(),
+            value: Php::list([Php::str("commit")]),
+        }],
+        actions: vec![ActionRecord {
+            action: "nothing".to_owned(),
+            target: Php::Null,
+        }],
+        author_valid: true,
+        author_can_view: true,
+        repetition_policy: "every".to_owned(),
+        applied_before: false,
+    }];
+    let subject = Subject {
+        phid: "PHID-HRUL-one".to_owned(),
+        content_type: "HeraldRuleAdapter".to_owned(),
+        name: "H1".to_owned(),
+        applied_transaction_phids: Some(Vec::new()),
+    };
+    let values = vec![("adapter".to_owned(), Php::str("differential"))];
+    let evaluation = engine::evaluate(&rules, &subject, &values);
+    let row = evaluation.transcript(&subject, &[]);
+    let [object, rule_transcripts, conditions, applied] = [
+        hex::encode(row.object_transcript),
+        hex::encode(row.rule_transcripts),
+        hex::encode(row.condition_transcripts),
+        hex::encode(row.apply_transcripts),
+    ];
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_rule (id, name, authorPHID, contentType, \
+               mustMatchAll, configVersion, dateCreated, dateModified, repetitionPolicy, \
+               ruleType, phid, isDisabled, triggerObjectPHID) VALUES \
+             (1, 'Tag', '{BOB_PHID}', 'differential', 1, 38, 1, 1, 'every', 'global', \
+               'PHID-HRUL-one', 0, NULL), \
+             (2, 'About rules', '{BOB_PHID}', 'HeraldRuleAdapter', 1, 38, 1, 1, 'every', \
+               'global', 'PHID-HRUL-two', 0, NULL); \
+             INSERT INTO `{{ns}}_herald`.herald_transcript (id, phid, time, host, duration, \
+               objectPHID, dryRun, objectTranscript, ruleTranscripts, conditionTranscripts, \
+               applyTranscripts, garbageCollected) VALUES \
+             (3, 'PHID-HLXS-3', {NOW}, 'web1', 0.003, 'PHID-HRUL-one', 0, UNHEX('{object}'), \
+               UNHEX('{rule_transcripts}'), UNHEX('{conditions}'), UNHEX('{applied}'), 0)"
+        ))
+        .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/3/",
+        &[
+            r#"<a href="/H2" class="phui-oi-link" title="About rules">About rules</a>"#,
+            "Content type is any of <span class=\"condition-test-value\">commit</span>",
+            "Not all conditions matched.",
+        ],
+    )
+    .await;
+    assert_page_contains(
+        &test_db,
+        "/herald/transcript/3/fields/",
+        &[
+            r#"<dt class="phui-property-list-key">Object Type </dt><dd class="phui-property-list-value">HeraldRuleAdapter </dd>"#,
+            r#"<dt class="phui-property-list-key">Field: Content type </dt><dd class="phui-property-list-value">Differential Revisions </dd>"#,
+        ],
+    )
+    .await;
+    let response = get(&test_db, "/herald/transcript/3/profile/", Some(ALICE)).await;
+    assert_eq!(response.status(), StatusCode::OK, "{response:?}");
+    test_db.drop_databases().await;
+}
+
+/// `wip/herald-tail-5`: logged-out visitors of a public install see a
+/// public webhook's page; its dialogs give them the login page.
+#[tokio::test]
+async fn visitors_see_public_webhooks() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    test_db
+        .execute(&format!(
+            "INSERT INTO `{{ns}}_herald`.herald_webhook (id, phid, name, webhookURI, viewPolicy, \
+               editPolicy, status, hmacKey, dateCreated, dateModified) VALUES \
+             (1, 'PHID-HWBH-1', 'CI <b>', 'https://ci.example/', 'public', '{BOB_PHID}', \
+               'enabled', 'abcdefghijklmnopqrstuvwxyz234567', 1, 1); \
+             INSERT INTO `{{ns}}_auth`.auth_hmackey (keyName, keyValue, dateCreated, \
+               dateModified) VALUES ('csrf.alternate', '7c4480', 1, 1)"
+        ))
+        .await;
+    let response = get_logged_out(&test_db, "/herald/webhook/view/1/", None).await;
+    let page = ok_text(response).await;
+    for expected in ["<title>Webhook 1 · CI &lt;b&gt;</title>", "https://ci.example/"] {
+        assert!(page.contains(expected), "{expected}: {page}");
+    }
+    for path in [
+        "/herald/webhook/test/1/",
+        "/herald/webhook/key/view/1/",
+        "/herald/webhook/key/cycle/1/",
+    ] {
+        let response = get_logged_out_with(&test_db, path, None, true).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}: {response:?}");
+        let page = text(response).await;
+        assert!(page.contains("<title>Login</title>"), "{path}: {page}");
+    }
+    // The routes' patterns come before the login page.
+    let response = get_logged_out_with(&test_db, "/herald/webhook/key/other/1/", None, true).await;
+    assert_ne!(response.status(), StatusCode::OK);
     test_db.drop_databases().await;
 }

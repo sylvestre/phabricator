@@ -2444,6 +2444,45 @@ def herald_tail_4_pages():
     return pages
 
 
+# The pages of `wip/herald-tail-5`, after `seed-herald-tail-4.py`, as alice
+# and admin, and as a logged-out visitor of a public install: the commit
+# object rule's page, edit form and disable dialogs, the object rule form
+# without an object (PHP's exception), the webhook's page and dialogs (the
+# login page for visitors), the webhook creation form (the policy
+# exception for non-administrators), and the rules, fields and profile
+# views of the transcripts where a rule about rules ran. The IDs are read
+# from the copy's database.
+def herald_tail_5_pages():
+    def rows(sql):
+        out = subprocess.run(
+            ["docker", "exec", "-i", os.environ["PHAB_COMPARE_DB"], "mysql", "-uroot",
+             "-ppassword", "-N"], input=sql, capture_output=True, text=True,
+            check=True).stdout
+        return [line.split("\t") for line in out.strip().splitlines()]
+    rules = rows("SELECT id FROM phabricator_herald.herald_rule "
+                 "WHERE name LIKE 'Tail 4:%' AND ruleType = 'object' ORDER BY id")
+    if not rules:
+        raise SystemExit("herald-tail-5: run seed-herald-tail-4.py first")
+    pages = []
+    for (rule_id,) in rules:
+        pages += [f"/H{rule_id}", f"/herald/edit/{rule_id}/",
+                  f"/herald/disable/{rule_id}/disable/", f"/herald/disable/{rule_id}/enable/"]
+    pages.append("/herald/edit/?content_type=commit&rule_type=object")
+    for (hook,) in rows("SELECT id FROM phabricator_herald.herald_webhook "
+                        "WHERE name = 'Tail 4 Hook'"):
+        pages += [f"/herald/webhook/view/{hook}/", f"/herald/webhook/test/{hook}/",
+                  f"/herald/webhook/key/view/{hook}/", f"/herald/webhook/key/cycle/{hook}/"]
+    pages.append("/herald/webhook/edit/")
+    for (transcript,) in rows(
+            "SELECT t.id FROM phabricator_herald.herald_transcript t JOIN "
+            "phabricator_herald.herald_rule r ON r.phid = t.objectPHID "
+            "WHERE r.name LIKE 'Tail 4:%' AND LENGTH(t.ruleTranscripts) > 0 "
+            "AND t.ruleTranscripts != 'a:0:{}' ORDER BY t.id"):
+        pages += [f"/herald/transcript/{transcript}/{view}"
+                  for view in ("", "fields/", "profile/")]
+    return pages
+
+
 # The pages to check per viewer, with `--viewer-pages`: the imported
 # Mozilla users author, review or commented on some of the revisions.
 # The pages of `wip/dashboards-tail`, after `seed-wide-dashboards.php` on a
@@ -2968,6 +3007,13 @@ VIEWER_PAGES = {
     # The same pages for a logged-out visitor of a public install, after
     # `seed-public-install.sh` and `seed-herald-tail-4.py`: PHP's login page.
     "herald-tail-4-anonymous": herald_tail_4_pages,
+    # Not a viewer: the object rule, webhook dialogs and creation form, and
+    # rule transcripts of `wip/herald-tail-5`, after `seed-herald-tail-4.py`,
+    # as alice and admin.
+    "herald-tail-5": herald_tail_5_pages,
+    # The same pages for a logged-out visitor of a public install, after
+    # `seed-public-install.sh` and `seed-herald-tail-4.py`.
+    "herald-tail-5-anonymous": herald_tail_5_pages,
     # The same pages for a logged-out visitor of a public install.
     "harbormaster-tail-5-anonymous": harbormaster_tail_5_pages,
     # Not a viewer: the step settings, workflow dialogs and download dialog
@@ -3289,7 +3335,8 @@ def listed_pages(args):
                                                       ["diffusion-tail-4-anonymous"],
                                                       ["diffusion-tail-5-anonymous"],
                                                       ["diffusion-tail-6-anonymous"],
-                                                      ["herald-tail-4-anonymous"]):
+                                                      ["herald-tail-4-anonymous"],
+                                                      ["herald-tail-5-anonymous"]):
         # A logged-out visitor: no session, or an anonymous one
         # (`A/<token>`, as the visitor's later pages send it).
         pages = VIEWER_PAGES[args[1]]

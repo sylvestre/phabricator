@@ -203,7 +203,8 @@ function catalog_storage() {
 }
 
 // What HeraldRuleController::setupEditorBehavior() gives the rule editor's
-// script for a new rule of each adapter and rule type (but object rules):
+// script for a new rule of each adapter and rule type (object rules too:
+// what it offers them depends on neither the rule's object nor the viewer):
 // the "info" (fields, conditions, actions and their values), the default
 // row, the repetition options and the names. None of it depends on the
 // viewer or the rule; the rules a rule may depend on, the rule's own
@@ -224,9 +225,6 @@ function catalog_herald() {
     $content_type = $adapter->getAdapterContentType();
     $types = array();
     foreach ($rule_types as $rule_type => $rule_type_name) {
-      if ($rule_type == HeraldRuleTypeConfig::RULE_TYPE_OBJECT) {
-        continue;
-      }
       if (!$adapter->supportsRuleType($rule_type)) {
         continue;
       }

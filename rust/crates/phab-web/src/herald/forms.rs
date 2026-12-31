@@ -63,9 +63,6 @@ pub(crate) async fn disable<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
-        return Err(PageError::Fallback("an object Herald rule"));
-    }
     let scope = Scope::new(state, &viewer);
     // `requireCapabilities()` with `executeOne()` raises the policy
     // exception, and so does the global rules capability.
@@ -78,6 +75,11 @@ pub(crate) async fn disable<S: WebState>(
     }
     let is_disable = action == "disable";
     let request = LoginRequest::new(method, uri.clone(), headers, &body);
+    // The Rust editor writes global and personal rules: the posts about
+    // object rules are PHP's, their dialogs Rust's.
+    if rule.is_object_rule() && request.is_post() {
+        return Err(PageError::Fallback("writes of object Herald rules"));
+    }
     let is_workflow = workflow::is_workflow(&request);
     let next = format!("/{}", rule.monogram());
     if is_workflow && request.is_post() && request.exists("__form__") {

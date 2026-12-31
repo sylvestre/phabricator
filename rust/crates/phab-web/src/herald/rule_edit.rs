@@ -263,6 +263,8 @@ struct Edited {
     author: Phid,
     conditions: Vec<ConditionValue>,
     actions: Vec<ActionValue>,
+    /// The object of an object rule.
+    trigger: Option<Phid>,
 }
 
 /// Whether an action the Rust engine applies takes a PHID list
@@ -323,7 +325,8 @@ async fn existing<S: WebState>(
     .await?
     .pop()
     .ok_or(PageError::NotFound)?;
-    if rule.is_object_rule() {
+    // The modern style's form has no object rules.
+    if rule.is_object_rule() && !phabricator {
         return Err(PageError::Fallback("an object Herald rule"));
     }
     let scope = Scope::new(state, viewer);
@@ -382,6 +385,10 @@ async fn existing<S: WebState>(
         }
     }
     let handles = load_handles(state, &scope, &phids).await?;
+    let trigger = rule
+        .trigger_object_phid
+        .clone()
+        .filter(|_| rule.is_object_rule());
     Ok(Edited {
         target: Target::Rule(id),
         id: Some(id),
@@ -394,6 +401,7 @@ async fn existing<S: WebState>(
         author: rule.author_phid,
         conditions,
         actions,
+        trigger,
     })
 }
 
@@ -738,6 +746,15 @@ async fn new_rule<S: WebState>(
         .await?));
     }
     if rule_type == "object" {
+        // Without `targetPHID`, the object query finds nothing and PHP
+        // raises its exception; the forms of objects are PHP's.
+        if phabricator && !request.is_post() && !request.exists("targetPHID") {
+            return Err(crate::error_pages::Unhandled::raised(
+                "Exception",
+                "No valid object provided for object rule!",
+                crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+            ));
+        }
         return Err(PageError::Fallback("an object Herald rule"));
     }
     if content_type != REVISIONS && !phabricator {
@@ -760,6 +777,7 @@ async fn new_rule<S: WebState>(
         author: viewer.user.phid.clone(),
         conditions: Vec::new(),
         actions: Vec::new(),
+        trigger: None,
     }))
 }
 
@@ -783,6 +801,7 @@ fn shown<'a>(edited: &'a Edited, errors: &'a [String]) -> rule_form::Shown<'a> {
         actions: &edited.actions,
         errors,
         name_error: None,
+        trigger: edited.trigger.as_ref(),
     }
 }
 
@@ -861,6 +880,11 @@ async fn handle<S: WebState>(
             return Err(PageError::PolicyDenied);
         }
         return Err(global_rules_rejection(state, &viewer).await);
+    }
+    // The Rust editor writes global and personal rules: object rules'
+    // posts are PHP's, their form Rust's.
+    if edited.rule_type == "object" && request.is_post() {
+        return Err(PageError::Fallback("writes of object Herald rules"));
     }
     let mut page = form_page(state, &viewer, &uri, &edited);
     if request.is_post() {

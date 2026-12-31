@@ -64,6 +64,8 @@ pub(crate) struct Shown<'a> {
     /// The name's error: `None` for `true` ("Required", the required
     /// style), else its text.
     pub(crate) name_error: Option<&'a str>,
+    /// The object of an object rule.
+    pub(crate) trigger: Option<&'a Phid>,
 }
 
 /// `DifferentialRevisionStatus` icons, by key.
@@ -278,8 +280,8 @@ fn pointer_escape(segment: &str) -> String {
 }
 
 /// `loadRulesThisRuleMayDependUpon()`: the global rules of the adapter and,
-/// for a personal rule, its author's other personal rules, the rule
-/// itself aside, sorted as `getEditorSortVector()` sorts them and named
+/// for a personal rule, its author's other personal rules, for an object
+/// rule the other object rules of its object, the rule itself aside, sorted as `getEditorSortVector()` sorts them and named
 /// as `getEditorDisplayName()` names them.
 async fn dependable_rules<S: WebState>(
     state: &S,
@@ -295,6 +297,13 @@ async fn dependable_rules<S: WebState>(
     for rule in &all {
         if of_type(rule, "global") {
             rules.push(rule.clone());
+        }
+    }
+    if shown.rule_type == "object" {
+        for rule in &all {
+            if of_type(rule, "object") && rule.trigger_object_phid.as_ref() == shown.trigger {
+                rules.push(rule.clone());
+            }
         }
     }
     if shown.rule_type == "personal" {
@@ -529,6 +538,20 @@ pub(crate) async fn render<S: WebState>(
         actions.insert("0".to_owned(), json!([default["action"], null]));
     }
     let rules = dependable_rules(state, viewer, shown).await?;
+    // `loadHandlesForRule()`: the object of an object rule, which the
+    // rule query showed the viewer.
+    let trigger = match (shown.rule_type, shown.trigger) {
+        ("object", Some(trigger)) => Some((
+            trigger.clone(),
+            crate::page_handles::PageHandles::load(state, viewer, std::slice::from_ref(trigger))
+                .await?,
+        )),
+        ("object", None) => return Err(PageError::Fallback("object rules without an object")),
+        _ => None,
+    };
+    if let Some((phid, handles)) = &trigger {
+        handles.link(&mut Resources::new(0), phid, false)?;
+    }
 
     let chrome = Chrome::load(state, viewer, headers).await?;
     let mut resources = Resources::new(0);
@@ -648,18 +671,29 @@ pub(crate) async fn render<S: WebState>(
             &format!("Take these actions {repetition_html}"),
             ("rule-actions", "herald-action-table"),
         );
-        let controls = vec![
+        let mut controls = vec![
             Control::Html(format!("{hidden}{rule_input}{name_control}")),
             Control::Markup {
                 label: String::new(),
                 html: markup_html,
             },
+        ];
+        // `AphrontFormStaticControl` of an object rule's object.
+        // (Its handle was checked before: `link()` can't fail here.)
+        if let Some((phid, handles)) = &trigger {
+            let link = handles.link(resources, phid, false).unwrap_or_default();
+            controls.push(Control::Static {
+                label: String::new(),
+                html: format!("This rule triggers for {link}."),
+            });
+        }
+        controls.extend([
             Control::Html(format!("{conditions}{actions}")),
             Control::SubmitCancel {
                 value: "Save Rule".to_owned(),
                 cancel_uri,
             },
-        ];
+        ]);
         resources.require("phui-form-view-css");
         let layout = crate::phui::form::layout_view(resources, &user_name, &controls);
         html.push_str(&page::form(

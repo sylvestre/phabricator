@@ -126,6 +126,8 @@ enum Event {
     Revision,
     /// A Herald rule: "Herald Rules".
     Rule,
+    /// A commit: "Commits".
+    Commit,
     /// An object no adapter tests.
     None,
 }
@@ -145,6 +147,11 @@ impl Event {
                 "Herald Rules",
                 "Test rules which run when another Herald rule is created or updated.",
             )),
+            Self::Commit => Some((
+                COMMIT_ADAPTER,
+                "Commits",
+                "Test rules which run after a commit is discovered and imported.",
+            )),
             Self::None => None,
         }
     }
@@ -152,6 +159,70 @@ impl Event {
 
 /// `HeraldRuleAdapter`'s key.
 const RULE_ADAPTER: &str = "HeraldRuleAdapter";
+
+/// `HeraldCommitAdapter`'s key.
+const COMMIT_ADAPTER: &str = "commit";
+
+/// Whether `name` is a commit named by its repository's ID and its full
+/// hash (`R12:<40 hex digits>`), which only
+/// `PhabricatorRepositoryCommitPHIDType` reads and which names at most one
+/// commit; the other spellings of commits are left to PHP.
+fn is_full_commit_name(name: &str) -> bool {
+    let Some((repository, hash)) = name
+        .strip_prefix('R')
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return false;
+    };
+    repository.starts_with(|first: char| ('1'..='9').contains(&first))
+        && repository.len() < 10
+        && repository.bytes().all(|byte| byte.is_ascii_digit())
+        && hash.len() == 40
+        && hash
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The event choice of a commit named `name` ([`is_full_commit_name()`]):
+/// the form again when the viewer sees no such commit
+/// (`PhabricatorObjectQuery`, which needs Diffusion), the commit adapter's
+/// event else. Commits of Mercurial repositories, and the dry run once the
+/// event is chosen, are left to PHP.
+async fn commit_form<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    request: &LoginRequest,
+    name: &str,
+) -> Result<Form, PageError> {
+    let diffusion = viewer
+        .can_see_applications(state, &["PhabricatorDiffusionApplication"])
+        .await?;
+    if diffusion.first() != Some(&true) {
+        return Err(PageError::Fallback(
+            "commits of viewers who can't use Diffusion",
+        ));
+    }
+    let commits = phab_app_differential::commit::load_visible_by_identifiers(
+        state.database(),
+        state.config(),
+        &viewer.user.viewer(),
+        &[name.to_owned()],
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    let Some(commit) = commits.get(name) else {
+        return Ok(Form::NameInvalid);
+    };
+    if commit.repository.vcs != "git" {
+        return Err(PageError::Fallback("Mercurial repositories"));
+    }
+    // `isset($can_select[$adapter_key])`: only the commit adapter runs.
+    if request.str("adapter") == Some(COMMIT_ADAPTER) {
+        return Err(PageError::Fallback("dry runs of commits"));
+    }
+    Ok(Form::Adapter(Event::Commit))
+}
 
 /// `/herald/test/` in the Phabricator style: the form asking for an
 /// object (`loadTestObject()`), with the errors of a post, or the choice
@@ -438,6 +509,9 @@ async fn post<S: WebState>(
         if is_commit_of_no_repository(state, &name).await? {
             return Ok(form(Form::NameInvalid));
         }
+        if phabricator && is_full_commit_name(&name) {
+            return Ok(form(commit_form(state, viewer, &request, &name).await?));
+        }
         if !phabricator {
             return Err(PageError::Fallback("objects other than revisions"));
         }
@@ -537,6 +611,18 @@ async fn rule_id<S: WebState>(state: &S, phid: &phab_core::Phid) -> Result<i64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_full_commit_names_only() {
+        let hash = "b1c2d3e4f5a6071829304a5b6c7d8e9f00112244";
+        assert!(is_full_commit_name(&format!("R2:{hash}")));
+        assert!(!is_full_commit_name(&format!("R0:{hash}")));
+        assert!(!is_full_commit_name(&format!("R02:{hash}")));
+        assert!(!is_full_commit_name(&format!("R2:{}", &hash[..39])));
+        assert!(!is_full_commit_name(&format!("R2:{}", hash.to_uppercase())));
+        assert!(!is_full_commit_name(&format!("rPAR{hash}")));
+        assert!(!is_full_commit_name(&format!("R2{hash}")));
+    }
 
     #[test]
     fn reads_revision_names_like_php() {

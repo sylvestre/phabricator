@@ -330,7 +330,27 @@ pub(crate) async fn create<S: WebState>(
     )
     .await?
     {
-        return Err(PageError::Fallback("viewers who can't create webhooks"));
+        // `requireCreateCapability()`: the policy exception of the edit
+        // engine, whose PHID is its class name (an unknown object's
+        // handle), on the capability's policy. Posts are PHP's.
+        if request.is_post() {
+            return Err(PageError::Fallback("viewers who can't create webhooks"));
+        }
+        let policy = phab_policy::ApplicationPolicies::from_config(state.config())
+            .custom_policy(
+                super::APPLICATION,
+                phab_policy::Capability(CAN_CREATE_WEBHOOKS.0),
+                CAN_CREATE_WEBHOOKS.1,
+            )
+            .to_owned();
+        return Err(crate::error_pages::edit_rejection(
+            state,
+            &viewer,
+            ("Unknown Object (????)", &policy),
+            &[],
+            crate::error_pages::Controller::new(&super::search::HERALD_DIALOG, "/herald/"),
+        )
+        .await);
     }
     let default_view = if state.config().allow_public() {
         phab_policy::POLICY_PUBLIC
