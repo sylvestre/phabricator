@@ -1142,6 +1142,14 @@ def ask_projects(viewers, minted, jobs):
     run([(viewer, r) for viewer in users for r in listed if r[0] == "conduit"], jobs)
     for viewer in users:
         run([(viewer, r) for r in listed if r[0] == "write"], 1)
+    # Requests nginx sends to PHP never reach Rust, whatever Rust answers
+    # them (until `wip/projects-tail-5`, the creation, subproject and
+    # milestone forms counted as Rust's for their 404).
+    routed = nginx_routes()
+    for index, (viewer, kind, url, status, reason) in enumerate(results):
+        path = url.split(" ")[1] if url.startswith("POST ") else url.split(" ")[0]
+        if not routed(path.split("?")[0]):
+            results[index] = (viewer, kind, url, status, "(nginx sends it to PHP)")
     return results
 
 
