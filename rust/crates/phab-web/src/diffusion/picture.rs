@@ -169,6 +169,10 @@ const BUILTINS: [&str; 15] = [
 /// (PHP offers it first, as "Current Picture", if it is an image it can
 /// transform) and builtin images PHP hasn't stored yet
 /// (`PhabricatorFile::loadBuiltin()` writes them) are PHP's.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the controller's choices, forms and boxes, in PHP's order"
+)]
 async fn form<S: WebState>(
     state: &S,
     viewer: &crate::viewer::WebUser,

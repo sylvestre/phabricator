@@ -1291,7 +1291,7 @@ pub(crate) async fn render<S: WebState>(
     };
     let name = local_name(repository, &commit.identifier);
     let mut failure: Option<PageError> = None;
-    let mut content = |resources: &mut Resources, formation_id: &mut Option<String>| {
+    let mut draw_page = |resources: &mut Resources, formation_id: &mut Option<String>| {
         let crumbs = crate::phui::views::crumbs(
             resources,
             &[],
@@ -1528,9 +1528,9 @@ pub(crate) async fn render<S: WebState>(
     // `DifferentialFileTreeEngine::newView()`: a disabled panel (no
     // changesets) leaves the content as it is.
     let body = if show_changesets {
-        formation.render(&mut resources, content)
+        formation.render(&mut resources, draw_page)
     } else {
-        content(&mut resources, &mut None)
+        draw_page(&mut resources, &mut None)
     };
     if let Some(error) = failure {
         return Err(error);

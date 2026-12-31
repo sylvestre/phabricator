@@ -129,6 +129,10 @@ pub(super) async fn query<S: WebState>(
     .await
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the search engine's checks, then the empty table, in PHP's order"
+)]
 async fn page<S: WebState>(
     state: &S,
     viewer: &WebUser,
