@@ -503,9 +503,9 @@ async fn render<S: WebState>(
         }
     }
     let handles = match parent {
-        Some(parent) => {
-            Some(PageHandles::load(state, viewer, &[parent.project.phid.clone()]).await?)
-        }
+        Some(parent) => Some(
+            PageHandles::load(state, viewer, std::slice::from_ref(&parent.project.phid)).await?,
+        ),
         None => None,
     };
     let chunk_threshold = phab_app_files::storage::Engines::from_config(config)

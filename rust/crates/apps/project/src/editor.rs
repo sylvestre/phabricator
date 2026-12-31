@@ -1155,6 +1155,7 @@ async fn support_changes(
     Ok((mentions, changes))
 }
 
+#[expect(clippy::too_many_lines, reason = "the editor's steps, in PHP's order")]
 async fn plan(
     request: &ApiRequest<'_>,
     target: Target,

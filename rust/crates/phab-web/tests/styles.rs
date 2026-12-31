@@ -18536,7 +18536,7 @@ async fn project_creation_forms_render_in_the_phabricator_style() {
             r#"<input type="text" name="slugs" value="" id="UQ0_20" />"#,
             r#"<option selected="selected" value="blue">Blue</option>"#,
             r#"<input type="hidden" id="UQ0_24" name="policy.view" value="users" />"#,
-            r#"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/PROJ\/&quot;"#,
+            r"&quot;editURI&quot;:&quot;\/policy\/edit\/type\/PROJ\/&quot;",
             r#"<button type="submit" name="__submit__">Create New Project</button><a class="button button-grey has-text icon-last phui-button-default " href="/project/" role="button">"#,
             r#"<span class="phui-crumb-view phabricator-last-crumb"><span class="phui-crumb-name"> Create Project</span>"#,
         ] {
@@ -18588,6 +18588,16 @@ async fn project_creation_forms_render_in_the_phabricator_style() {
     let edit = text(get(&test_db, "/project/edit/3/", Some(ALICE)).await).await;
     assert_eq!(without_csrf_tokens(&hidden), without_csrf_tokens(&edit));
 
+    test_db.drop_databases().await;
+}
+
+/// What stays PHP's of the creation forms of `wip/projects-tail-5`.
+#[tokio::test]
+async fn project_creation_forms_leave_the_rest_to_php() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    insert_secret_project(&test_db).await;
     // Left to PHP.
     for (path, reason) in [
         ("/project/edit/?parent=99", "parents which don't exist"),
