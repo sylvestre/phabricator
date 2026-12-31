@@ -24,15 +24,17 @@
 
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
-use phab_app_project::web::{self, Choices};
+use phab_app_project::web::{self, Change, Choices, Operation};
 use phab_app_project::{Project, storage};
 use phab_core::{Phid, PhidType};
 use serde_json::Map;
 
 use crate::error::PageError;
+use crate::login::request::LoginRequest;
 use crate::page_handles::PageHandles;
 use crate::phui::Resources;
 use crate::phui::form::Control;
@@ -47,7 +49,7 @@ use crate::viewer::WebUser;
 /// The object policy of projects: `PhabricatorProjectMembersPolicyRule`.
 const RULES: [(&str, &str, &str); 1] = [("project.members", "Project Members", "fa-users")];
 
-/// `GET /project/edit/`.
+/// `GET|POST /project/edit/`.
 pub(crate) async fn create<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
@@ -55,19 +57,20 @@ pub(crate) async fn create<S: WebState>(
     style: Style,
     uri: Uri,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
-    form(
-        state.as_ref(),
-        &viewer,
-        (method, style),
-        &uri,
-        &headers,
-        None,
-    )
-    .await
+    let state = state.as_ref();
+    if method == Method::POST {
+        return create_post(state, &viewer, (uri, headers, body), None).await;
+    }
+    form(state, &viewer, (method, style), &uri, &headers, None).await
 }
 
-/// `GET /project/edit/form/<key>/`.
+/// `GET|POST /project/edit/form/<key>/`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request's parts, as axum hands them"
+)]
 pub(crate) async fn create_with_form<S: WebState>(
     State(state): State<Arc<S>>,
     crate::viewer::UsersOnly(viewer): crate::viewer::UsersOnly,
@@ -76,9 +79,14 @@ pub(crate) async fn create_with_form<S: WebState>(
     style: Style,
     uri: Uri,
     headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Response, PageError> {
+    let state = state.as_ref();
+    if method == Method::POST {
+        return create_post(state, &viewer, (uri, headers, body), Some(&key)).await;
+    }
     form(
-        state.as_ref(),
+        state,
         &viewer,
         (method, style),
         &uri,
@@ -220,6 +228,202 @@ async fn form<S: WebState>(
         None => "/project/edit/".to_owned(),
     };
     render(state, viewer, headers, parent.as_ref(), &action).await
+}
+
+/// The fields of the creation form a browser posts: what [`create_post()`]
+/// reads, and the markers of the form and its button.
+const POSTED: [&str; 13] = [
+    "__csrf__",
+    "__form__",
+    "__submit__",
+    "editEngine",
+    "name",
+    DESCRIPTION,
+    "std:project:internal:description_metadata",
+    "icon",
+    "color",
+    "slugs",
+    "policy.view",
+    "policy.edit",
+    "policy.join",
+];
+
+/// The description's custom field.
+const DESCRIPTION: &str = "std:project:internal:description";
+
+/// `getStr()` of a textarea, its newlines normalized (browsers send its
+/// lines with CRLF).
+fn get_str(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The changes a post of the form makes, in the form's order (name,
+/// description, icon, color, hashtags, members, policies), each with
+/// whether its value is the field's default (the value of the empty form,
+/// `core.default`); `None` for a post Rust leaves to PHP.
+fn submitted_changes(
+    request: &LoginRequest,
+    (icon, color): (&str, &str),
+    defaults: &[String; 3],
+) -> Result<Vec<(Change, bool)>, &'static str> {
+    for name in request.parameter_names() {
+        if !POSTED.contains(&name) && !name.starts_with("members[") {
+            return Err("project creation posts with other fields");
+        }
+    }
+    let field = |key: &str| request.str(key).ok_or("project creation posts without every field");
+    if request
+        .str("std:project:internal:description_metadata")
+        .is_some_and(|metadata| metadata != "{}")
+    {
+        return Err("descriptions with attached files");
+    }
+    if request.exists("slugs[]") || !request.array("slugs").is_empty() {
+        return Err("hashtags as a list");
+    }
+    let name = field("name")?.to_owned();
+    // `readValueFromRequest()`: an empty description is none.
+    let description = Some(get_str(field(DESCRIPTION)?)).filter(|text| !text.is_empty());
+    let posted_icon = field("icon")?.to_owned();
+    let posted_color = field("color")?.to_owned();
+    let slugs = crate::project_edit::str_list(field("slugs")?);
+    let mut members: Vec<String> = Vec::new();
+    let posted_members = request.array("members");
+    for (key, phid) in &posted_members {
+        // A tokenizer posts each token's PHID by its index.
+        let is_index = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
+        if !is_index || !phid.starts_with("PHID-USER-") || members.contains(phid) {
+            return Err("members PHP resolves");
+        }
+        members.push(phid.clone());
+    }
+    let policies = [
+        field("policy.view")?.to_owned(),
+        field("policy.edit")?.to_owned(),
+        field("policy.join")?.to_owned(),
+    ];
+    if policies.iter().any(String::is_empty) {
+        return Err("form posts without their policies");
+    }
+    let [view, edit, join] = policies;
+    Ok(vec![
+        (Change::Name(name), false),
+        (Change::Description(description.clone()), description.is_none()),
+        (Change::Icon(posted_icon.clone()), posted_icon == icon),
+        (Change::Color(posted_color.clone()), posted_color == color),
+        (Change::Slugs(slugs.clone()), slugs.is_empty()),
+        (
+            Change::Members(Operation::Set, members.clone()),
+            members.is_empty(),
+        ),
+        (Change::ViewPolicy(view.clone()), view == defaults[0]),
+        (Change::EditPolicy(edit.clone()), edit == defaults[1]),
+        (Change::JoinPolicy(join.clone()), join == defaults[2]),
+    ])
+}
+
+/// `POST /project/edit/` (and `/project/edit/form/default/`): the
+/// creation of a root project from the builtin form, then
+/// `newEditResponse()`, a redirect to its page with the form's submit
+/// cookie. What PHP shows again (validation errors: no name, a taken
+/// name or hashtag, policies which exclude the viewer) and what Rust
+/// doesn't write (subprojects and milestones, members PHP resolves from
+/// names, attached files, other policies) are PHP's, before anything is
+/// written.
+async fn create_post<S: WebState>(
+    state: &S,
+    viewer: &WebUser,
+    (uri, headers, body): (Uri, HeaderMap, Bytes),
+    key: Option<&str>,
+) -> Result<Response, PageError> {
+    if key.is_some_and(|key| key != "default") {
+        return Err(PageError::Fallback("project forms other than the default"));
+    }
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        return Err(PageError::Fallback(
+            "the creation of subprojects and milestones",
+        ));
+    }
+    viewer
+        .require_application(state, phab_policy::application::PROJECT)
+        .await?;
+    let request = LoginRequest::new(Method::POST, uri, headers, &body);
+    if request.has_unparsed_body() {
+        return Err(PageError::Fallback("bodies which aren't forms"));
+    }
+    let config = state.config();
+    let can_create = phab_app_project::policy::has_application_capability(
+        state.database(),
+        config,
+        &viewer.user.viewer(),
+        (
+            "PhabricatorProjectApplication",
+            phab_policy::Capability("project.create"),
+        ),
+        state.now(),
+    )
+    .await
+    .map_err(|error| PageError::Internal(Box::new(error)))?;
+    if !can_create {
+        return Err(PageError::Fallback("viewers who can't create projects"));
+    }
+    crate::web_edit::check_form_post(state, viewer, &request)?;
+    let context = crate::web_edit::context(state);
+    let api = crate::web_edit::request(state, &context, viewer, Map::new());
+    if let Some(reason) = web::unported_form(&api)
+        .await
+        .map_err(crate::project_edit::method_error)?
+    {
+        return Err(PageError::Fallback(reason));
+    }
+    let (Some(icon), Some(color)) = web::default_icon_and_color(config) else {
+        return Err(PageError::Fallback("icon sets without defaults"));
+    };
+    let applications = phab_policy::ApplicationPolicies::from_config(config);
+    let default = |capability: &'static str| {
+        applications
+            .policy(
+                "PhabricatorProjectApplication",
+                phab_policy::Capability(capability),
+                false,
+            )
+            .to_owned()
+    };
+    let defaults = [
+        default("project.default.view"),
+        default("project.default.edit"),
+        default("project.default.join"),
+    ];
+    let changes =
+        submitted_changes(&request, (&icon, &color), &defaults).map_err(PageError::Fallback)?;
+    // The icon and color must be the form's (their transactions' errors
+    // are PHP's).
+    let choices = Choices::load(config);
+    for (change, _) in &changes {
+        match change {
+            Change::Icon(posted) if !choices.has_icon(posted) => {
+                return Err(PageError::Fallback("icons the form doesn't offer"));
+            }
+            Change::Color(posted) if !choices.has_color(posted) => {
+                return Err(PageError::Fallback("colors the form doesn't offer"));
+            }
+            _ => {}
+        }
+    }
+    if config.is_read_only() {
+        return Err(PageError::Fallback("writes on a read-only install"));
+    }
+    let id = match web::create(&api, changes).await {
+        Ok(id) => id,
+        Err(error) if phab_conduit::edit::validation_messages(&error).is_some() => {
+            return Err(PageError::Fallback("creation forms PHP shows again"));
+        }
+        Err(error) => return Err(crate::project_edit::method_error(error)),
+    };
+    // `newEditResponse()`.
+    let mut request = request;
+    request.set_submit_cookie(config, "projects.project", state.now());
+    Ok(request.redirect(config, &format!("/project/view/{id}/")))
 }
 
 /// The page of the form.

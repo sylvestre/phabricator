@@ -1427,3 +1427,174 @@ async fn modern_style(mut request: axum::extract::Request) -> axum::extract::Req
     );
     request
 }
+
+/// The fields of the creation form, as a browser posts them, with
+/// `changes` (`wip/projects-tail-5`).
+fn creation_form<'a>(changes: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut fields = vec![
+        ("editEngine", "true"),
+        ("name", "New Team"),
+        ("std:project:internal:description", ""),
+        ("std:project:internal:description_metadata", "{}"),
+        ("icon", "project"),
+        ("color", "blue"),
+        ("slugs", ""),
+        ("policy.view", "users"),
+        ("policy.edit", "users"),
+        ("policy.join", "users"),
+    ];
+    for &(key, value) in changes {
+        match fields.iter_mut().find(|(known, _)| *known == key) {
+            Some(field) => field.1 = value,
+            None => fields.push((key, value)),
+        }
+    }
+    fields
+}
+
+#[tokio::test]
+async fn projects_are_created_from_the_web_form() {
+    let Some(test_db) = setup().await else {
+        return;
+    };
+    // Left to PHP, nothing written: what PHP shows again, subprojects,
+    // members by name, other fields, attached files.
+    for (path, changes, reason) in [
+        (
+            "/project/edit/",
+            vec![("name", "")],
+            "creation forms PHP shows again",
+        ),
+        (
+            "/project/edit/",
+            vec![("name", "Locked Team")],
+            "creation forms PHP shows again",
+        ),
+        (
+            "/project/edit/?parent=1",
+            vec![],
+            "the creation of subprojects and milestones",
+        ),
+        (
+            "/project/edit/",
+            vec![("members[0]", "alice")],
+            "members PHP resolves",
+        ),
+        (
+            "/project/edit/",
+            vec![("template", "1")],
+            "project creation posts with other fields",
+        ),
+        (
+            "/project/edit/",
+            vec![(
+                "std:project:internal:description_metadata",
+                r#"{"attachedFilePHIDs":["PHID-FILE-x"]}"#,
+            )],
+            "descriptions with attached files",
+        ),
+        (
+            "/project/edit/",
+            vec![("icon", "nope")],
+            "icons the form doesn't offer",
+        ),
+        (
+            "/project/edit/form/2/",
+            vec![],
+            "project forms other than the default",
+        ),
+    ] {
+        let response = post(&test_db, path, &creation_form(&changes)).await;
+        assert_eq!(fallback_reason(&response), reason, "{changes:?}");
+    }
+    assert_eq!(
+        lines(
+            &test_db,
+            "SELECT CAST(COUNT(*) AS CHAR) AS line FROM `{ns}_project`.project"
+        )
+        .await,
+        ["3"]
+    );
+
+    // Everything: the fields' transactions after `core:create`, those of
+    // the form's default values marked `core.default` (the policies),
+    // those without effect dropped.
+    let response = post(
+        &test_db,
+        "/project/edit/",
+        &creation_form(&[
+            ("std:project:internal:description", "Hello.\r\nWorld."),
+            ("icon", "group"),
+            ("slugs", "new_crew, crew"),
+            ("members[0]", "PHID-USER-alice"),
+        ]),
+    )
+    .await;
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .starts_with("phfrm=edit-engine%2Fprojects.project;"),
+        "{response:?}"
+    );
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/view/4/"
+    );
+    let phid = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', phid, name, primarySlug, icon, color, viewPolicy) AS line \
+         FROM `{ns}_project`.project WHERE id = 4",
+    )
+    .await;
+    let row: Vec<&str> = phid[0].split(' ').collect();
+    assert_eq!(
+        row[1..],
+        ["New", "Team", "new_team", "group", "blue", "users"]
+    );
+    let created = r#"{"core.create":true,"core.groupID":"G"}"#;
+    let defaulted = r#"{"core.default":true,"core.create":true,"core.groupID":"G"}"#;
+    assert_eq!(
+        transactions(&test_db, row[0]).await,
+        [
+            format!("core:create null null {created} PHID-USER-bob {WEB_SOURCE}"),
+            format!(r#"project:name null "New Team" {created} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(
+                r#"core:customfield null "Hello.\nWorld." {{"customfield:key":"std:project:internal:description","core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(r#"project:icon "project" "group" {created} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(
+                r#"project:slugs [] ["new_crew","crew"] {created} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(
+                r#"core:edge [] ["PHID-USER-alice"] {{"edge:type":13,"core.create":true,"core.groupID":"G"}} PHID-USER-bob {WEB_SOURCE}"#
+            ),
+            format!(r#"core:view-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"core:edit-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+            format!(r#"core:join-policy null "users" {defaulted} PHID-USER-bob {WEB_SOURCE}"#),
+        ]
+    );
+    // The same form by its key's URI, a policy other than the default.
+    let response = post(
+        &test_db,
+        "/project/edit/form/default/",
+        &creation_form(&[("name", "Other Team"), ("policy.join", "admin")]),
+    )
+    .await;
+    assert_eq!(
+        location(&response),
+        "http://phabricator.test/project/view/5/"
+    );
+    let join = lines(
+        &test_db,
+        "SELECT CONCAT_WS(' ', t.transactionType, t.metadata) AS line \
+         FROM `{ns}_project`.project_transaction t JOIN `{ns}_project`.project p \
+           ON p.phid = t.objectPHID \
+         WHERE p.id = 5 AND t.transactionType = 'core:join-policy'",
+    )
+    .await;
+    assert!(
+        join[0].starts_with(r#"core:join-policy {"core.create":true,"#),
+        "{join:?}"
+    );
+}

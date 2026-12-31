@@ -517,6 +517,37 @@ pub async fn apply_file_change(
         .map(Some)
 }
 
+/// Creates a root project from the web creation form's post
+/// (`PhabricatorEditEngine::buildEditResponse()` of a new object): the
+/// fields' transactions in the form's order after `core:create`, each
+/// marked `core.default` when its value was the field's default
+/// (`defaults`), applied with a web content source. The policies are
+/// checked as `project.edit` checks those of new projects
+/// ([`edit::check_policies()`]). What is not ported is
+/// [`MethodError::Unsupported`] and the editor's validation errors (which
+/// PHP shows on the form) [`MethodError::Conduit`], before anything is
+/// written. Returns the new project's ID.
+pub async fn create(
+    request: &ApiRequest<'_>,
+    changes: Vec<(Change, bool)>,
+) -> Result<i64, MethodError> {
+    editor::check_create_capability(request).await?;
+    edit::check_configuration(request).await?;
+    let (mut changes, mut defaults): (Vec<Change>, Vec<bool>) = changes.into_iter().unzip();
+    edit::check_policies(request, None, &changes).await?;
+    changes.insert(0, Change::Create);
+    defaults.insert(0, false);
+    let target = Target { project: None };
+    let outcome = editor::apply_with_defaults(
+        request,
+        target,
+        changes,
+        (editor::Source::Web, &defaults),
+    )
+    .await?;
+    Ok(outcome.id)
+}
+
 /// Applies `changes` to `project` as the web interface does, with a web
 /// content source. What is not ported is [`MethodError::Unsupported`],
 /// before anything is written; the editor's validation errors, which PHP

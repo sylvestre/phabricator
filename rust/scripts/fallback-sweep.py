@@ -998,6 +998,22 @@ def project_requests():
             ("lock", f"/project/lock/{pid}/", dialog),
         ]
         requests += [("write", f"{kind} post", path, data) for kind, path, data in writes]
+    # The creation form posted as a browser posts it (`wip/projects-tail-5`):
+    # a project per viewer (`{viewer}` in a value is the viewer's name),
+    # with and without members, and a subproject (PHP's).
+    created = {"__form__": "1", "editEngine": "true", "name": "Census {viewer} web",
+               "std:project:internal:description": "Made by the census.\r\nSee D1.",
+               "std:project:internal:description_metadata": "{}", "icon": "group",
+               "color": "red", "slugs": "census_{viewer}_web", "policy.view": "users",
+               "policy.edit": "users", "policy.join": "users"}
+    requests += [
+        ("write", "create post", "/project/edit/", created),
+        ("write", "create post", "/project/edit/form/default/",
+         {**created, "name": "Census {viewer} form", "slugs": "",
+          "members[0]": outsider, "std:project:internal:description": ""}),
+        ("write", "create subproject post", f"/project/edit/?parent={projects[0][0]}",
+         {**created, "name": "Census {viewer} sub", "slugs": ""}),
+    ]
     requests = [("read", kind, path, data) for kind, path, data in read] + requests
     slugs = [slug for (slug,) in query(
         "SELECT primarySlug FROM phabricator_project.project WHERE primarySlug IS NOT NULL "
@@ -1112,6 +1128,8 @@ def ask_projects(viewers, minted, jobs):
                 data = {"__wflow__": "true", "__dialog__": "1", "ajax": True,
                         "phid": phids.get(viewer, "")}
             fields = {"__wflow__": "true", "ajax": True} if data == "workflow" else dict(data)
+            fields = {key: value.replace("{viewer}", viewer) if isinstance(value, str) else value
+                      for key, value in fields.items()}
             ajax = fields.pop("ajax", False)
             body = {**({"__ajax__": "true", "__metablock__": "1"} if ajax else {}), **fields,
                     "__csrf__": tokens[viewer]}

@@ -140,7 +140,7 @@ fn policy_value(value: &Value) -> Result<String, MethodError> {
 /// other errors), a type given twice, policy changes in an edit which
 /// also changes the members, and a new view policy of a project with
 /// files whose secrets it scrambles (`scrambleFileSecrets()`).
-async fn check_policies(
+pub(crate) async fn check_policies(
     request: &ApiRequest<'_>,
     project: Option<&Project>,
     changes: &[Change],
