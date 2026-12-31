@@ -1,21 +1,5 @@
 [
   {
-    "name": "web: disable a commit object rule (left to PHP)",
-    "path": "/herald/disable/38/disable/",
-    "fields": {}
-  },
-  {
-    "name": "web: save a commit object rule unchanged (left to PHP)",
-    "path": "/herald/edit/38/",
-    "fields": {
-      "save": "1",
-      "name": "Tail 4: commit object",
-      "must_match": "all",
-      "repetition_policy": "every",
-      "rule": "{\"conditions\": [[\"always\", \"unconditionally\", null]], \"actions\": [[\"nothing\", null]]}"
-    }
-  },
-  {
     "name": "web: create a commit object rule of a repository (left to PHP)",
     "path": "/herald/edit/?content_type=commit&rule_type=object&targetPHID=PHID-REPO-paritygit000000",
     "fields": {

@@ -3196,6 +3196,6 @@ What stays PHP's, and why:
 
 Evidence:
 - `parity/web-writes/herald-tail-5-alice.json`: 7 scenarios, 4 same, 3 left to PHP, 0 DIFFERENT. The 4 same are the commit event form, a commit with another event, and an unknown hash or repository. The 3 left to PHP are the dry run, a short hash and the webhook creation refused.
-- `herald-tail-5.json` (admin): 3 scenarios, all left to PHP (disabling H38, saving it unchanged, creating an object rule).
+- `herald-tail-5.json` (admin): 1 scenario, left to PHP (creating an object rule of R2). Two scenarios on H38 (disabling it, saving it unchanged) were removed: H38 exists only after `seed-herald-tail-4.py`, so on parity-all's unseeded copies both sides answered 404. Posts of object rules are left to PHP in `styles.rs` (`object_herald_rules_render_in_the_phabricator_style`).
 - page-compare's `herald-tail-5` (13 pages): 13 same as alice and as admin. `herald-tail-5-anonymous`: 13 same.
 - `herald-tail-4`: alice 53 / 0 / 0, where the tag had 52 / 1 (the creation form's exception is now Rust's).

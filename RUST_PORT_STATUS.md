@@ -10358,11 +10358,15 @@ The tables are in rust/FALLBACK_AUDIT.md ("Herald's tail 5").
   - H21's form.
   - By rule: MFA, passwords, OAuth, tokens, `conduit.connect`.
 - **New**:
-  - `parity/web-writes/herald-tail-5-alice.json` (4 same / 3 left to PHP / 0 DIFFERENT) and `herald-tail-5.json` (0 / 3 / 0).
+  - `parity/web-writes/herald-tail-5-alice.json` (4 same / 3 left to PHP / 0 DIFFERENT) and `herald-tail-5.json` (0 / 1 / 0).
   - page-compare lists `herald-tail-5` and `herald-tail-5-anonymous`, both run after `seed-herald-tail-4.py`. No new seed script.
   - The regenerated `catalog/herald.json`, which now has the commit object rule type.
   - No new nginx route.
 - **Checks**:
+  - Full `parity-all.sh` on fresh fab65 and fab66 (release build of e6d70c0b5f): writes 1809 / 60 / 0 (1869, as at the tag); web-writes 3200 / 158 / 0 (3358 scenarios), verdicts == scenarios. Against the tag (3194 / 154 / 0), the new corpora account for the whole delta:
+    - `herald-tail-5-alice`: 4 same, 3 left to PHP (the commit dry run, a short hash, the refused webhook creation).
+    - `herald-tail-5`: 2 same, 1 left to PHP (the object rule creation). The two same were H38 scenarios that both sides answered 404 on the unseeded copies; they were removed afterwards, so the expected total is 3198 / 158 / 0.
+  - The review fixes (hidden object rules left to PHP, the narrowed exception mark) change nothing these runs touch: the only object rule, H38 on R2, is visible to everyone who asks for it.
   - Workspace tests: 2384 passed, 0 failed (MySQL, one full run). `cargo +nightly fmt --check` and clippy `-D warnings` clean. nginx routing: 577 ok, 0 non-ok. `test_page_compare.py`: OK.
   - page-compare on fresh fab67 (private) and fab68 (public), as same / PHP's / DIFFERENT. Every DIFFERENT is D9115's.
 
