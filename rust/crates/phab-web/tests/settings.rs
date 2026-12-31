@@ -816,6 +816,56 @@ async fn saving_a_panel_updates_the_preferences() {
     test_db.drop_databases().await;
 }
 
+/// `wip/people-tail-6`: the Display panel's refused fonts.
+async fn unsafe_monospaced_fonts(test_db: &TestDatabase) {
+    // `wip/people-tail-6`: an unsafe monospaced font, the one refused
+    // setting of the post, shows the form again with PHP's message and the
+    // posted values; with another refused value too, PHP's.
+    let response = post(
+        test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("monospaced", "12px <b>"),
+            ("titles", "text"),
+        ],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(
+        page.contains("is unsafe. You may only enter letters, numbers, spaces, commas, periods"),
+        "{page}"
+    );
+    // The posted value is escaped in the message and in the input.
+    assert!(
+        page.contains("value &#34;12px &#60;b&#62;&#34; is unsafe"),
+        "{page}"
+    );
+    assert!(page.contains("value=\"12px &#60;b&#62;\""), "{page}");
+    assert!(!page.contains("12px <b>"), "{page}");
+    assert_eq!(
+        page.matches("<span class=\"error\">Invalid</span>").count(),
+        1,
+        "{page}"
+    );
+    let response = post(
+        test_db,
+        "/settings/user/alice/page/display/",
+        &[
+            ("__form__", "1"),
+            ("editEngine", "true"),
+            ("monospaced", "13px; color: red"),
+            ("titles", "bogus"),
+        ],
+    )
+    .await;
+    assert_eq!(fallback_reason(&response), "settings PHP refuses");
+    assert_eq!(preferences(test_db).await, Vec::<String>::new());
+    assert_eq!(tasks(test_db).await, Vec::new());
+}
+
 #[tokio::test]
 async fn saves_php_refuses_go_to_php() {
     let Some(test_db) = setup().await else {
@@ -844,45 +894,7 @@ async fn saves_php_refuses_go_to_php() {
     assert_eq!(preferences(&test_db).await, Vec::<String>::new());
     assert_eq!(tasks(&test_db).await, Vec::new());
 
-    // `wip/people-tail-6`: an unsafe monospaced font, the one refused
-    // setting of the post, shows the form again with PHP's message and the
-    // posted values; with another refused value too, PHP's.
-    let response = post(
-        &test_db,
-        "/settings/user/alice/page/display/",
-        &[
-            ("__form__", "1"),
-            ("editEngine", "true"),
-            ("monospaced", "13px; color: red"),
-            ("titles", "text"),
-        ],
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = text(response).await;
-    assert!(
-        page.contains("is unsafe. You may only enter letters, numbers, spaces, commas, periods"),
-        "{page}"
-    );
-    assert_eq!(
-        page.matches("<span class=\"error\">Invalid</span>").count(),
-        1,
-        "{page}"
-    );
-    let response = post(
-        &test_db,
-        "/settings/user/alice/page/display/",
-        &[
-            ("__form__", "1"),
-            ("editEngine", "true"),
-            ("monospaced", "13px; color: red"),
-            ("titles", "bogus"),
-        ],
-    )
-    .await;
-    assert_eq!(fallback_reason(&response), "settings PHP refuses");
-    assert_eq!(preferences(&test_db).await, Vec::<String>::new());
-    assert_eq!(tasks(&test_db).await, Vec::new());
+    unsafe_monospaced_fonts(&test_db).await;
 
     // A post without the form markers only shows the form.
     let response = post(

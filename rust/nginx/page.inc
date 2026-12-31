@@ -4,8 +4,9 @@
 #
 # 418: the user didn't opt in or asked for PHP. 421: the page needs
 # something Rust doesn't do yet (a logged-out user, a pending MFA prompt).
-# 502/504: the Rust service is down. Pages are read-only, so replaying them
-# against PHP is safe.
+# 502/504: the Rust service is down. The request is replayed against PHP
+# (posts with their body): a handler on these routes must never write before
+# it answers 421, so that the replay writes once.
 if ($cookie_phab_ui != "rust") {
   return 418;
 }

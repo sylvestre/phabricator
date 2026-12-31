@@ -560,6 +560,32 @@ async fn save_from_get<S: WebState>(
     save_from_request(state, viewer, &request).await
 }
 
+/// Whether the install defines custom user fields
+/// (`user.custom-field-definitions`): the integer, boolean and date ones
+/// add orders of their own to the builtin orders
+/// (`getBuiltinOrders()`'s `buildOrderIndex()`).
+fn has_custom_fields<S: WebState>(state: &S) -> bool {
+    state
+        .config()
+        .value("user.custom-field-definitions")
+        .is_some_and(phab_core::php::is_truthy)
+}
+
+/// The `user.search` order of a saved query's `order`
+/// (`buildQueryFromSavedQuery()`): `oldest` and `relevance` as they are,
+/// `newest` (no order) for `newest`, its alias `created`, none, and orders
+/// the query doesn't have (the first builtin order). With custom user
+/// fields (`custom_fields`), whose orders PHP also has, any other order is
+/// PHP's.
+fn order_param(order: Option<&str>, custom_fields: bool) -> Result<Option<&str>, PageError> {
+    match order {
+        Some(order @ ("oldest" | "relevance")) => Ok(Some(order)),
+        None | Some("" | "newest" | "created") => Ok(None),
+        Some(_) if custom_fields => Err(PageError::Fallback("orders of custom user fields")),
+        Some(_) => Ok(None),
+    }
+}
+
 /// The keys of the engine's fields and their aliases, in the order
 /// `buildSavedQueryFromRequest()` reads them, each field's keys together
 /// (`readValueFromRequest()` reads the first the request has); "Has MFA"
@@ -692,7 +718,7 @@ async fn save_from_request<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
-        viewer.user.is_admin,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     crate::saved_query_store::save(
         state.database(),
@@ -713,7 +739,7 @@ async fn save_from_request<S: WebState>(
 fn saved_params(
     saved: &crate::search_form::SavedQuery,
     zone: &jiff::tz::TimeZone,
-    is_admin: bool,
+    (is_admin, custom_fields): (bool, bool),
 ) -> Result<Map<String, Value>, PageError> {
     let mut known = vec![
         "usernames",
@@ -774,7 +800,7 @@ fn saved_params(
     // `buildQueryFromSavedQuery()`: a builtin order or alias (`created`
     // is `newest`), else the first builtin order, `newest`; `relevance`
     // is `newest` without a fulltext query (`user.search` reads it so).
-    if let Some(order @ ("oldest" | "relevance")) = saved.order()?.as_deref() {
+    if let Some(order) = order_param(saved.order()?.as_deref(), custom_fields)? {
         params.insert("order".to_owned(), json!(order));
     }
     params.insert("limit".to_owned(), json!(saved.page_size()));
@@ -858,7 +884,7 @@ async fn render_saved<S: WebState>(
     let params = saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
-        viewer.user.is_admin,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     let errors =
         search_page::invalid_cursor(state, cursor, ("user", "user"), "PhabricatorPeopleQuery")
@@ -973,7 +999,7 @@ async fn render_advanced<S: WebState>(
     saved_params(
         &saved,
         &crate::hovercard::viewer_time_zone(state, viewer).await?,
-        viewer.user.is_admin,
+        (viewer.user.is_admin, has_custom_fields(state)),
     )?;
     let mut controls = saved_controls(&saved, is_admin)?;
     // `$run_query` is false: the form's button is "Search" alone.
@@ -1066,4 +1092,47 @@ pub(crate) async fn post<S: WebState>(
     let form = posted_fields(body)?;
     let key = save_from_request(state, viewer, &form).await?;
     Ok(request.redirect(state.config(), &format!("/people/query/{key}/#R")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `wip/people-tail-6` review: orders the query doesn't have are
+    /// `newest`, unless custom user fields may add orders of their own.
+    #[test]
+    fn orders_of_custom_user_fields_are_phps() {
+        for (order, expected) in [
+            (None, None),
+            (Some(""), None),
+            (Some("newest"), None),
+            (Some("created"), None),
+            (Some("oldest"), Some("oldest")),
+            (Some("relevance"), Some("relevance")),
+            (Some("username"), None),
+        ] {
+            assert!(
+                matches!(order_param(order, false), Ok(found) if found == expected),
+                "{order:?}"
+            );
+        }
+        for order in [
+            "custom:mozilla.level",
+            "mozilla.level",
+            "-mozilla.level",
+            "bogus",
+        ] {
+            assert!(
+                matches!(
+                    order_param(Some(order), true),
+                    Err(PageError::Fallback("orders of custom user fields"))
+                ),
+                "{order}"
+            );
+        }
+        assert!(matches!(
+            order_param(Some("oldest"), true),
+            Ok(Some("oldest"))
+        ));
+    }
 }

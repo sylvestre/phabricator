@@ -1634,6 +1634,40 @@ async fn dated_and_non_form_people_searches(test_db: &TestDatabase, token: &str)
     );
 }
 
+/// `wip/people-tail-6` review: with custom user fields, whose integer,
+/// boolean and date fields add orders of their own, an order outside the
+/// builtin ones is PHP's.
+async fn custom_field_orders(test_db: &TestDatabase) {
+    let fields = [(
+        "user.custom-field-definitions",
+        serde_json::json!({"mozilla:level": {"name": "Level", "type": "int"}}),
+    )];
+    for path in [
+        "/people/?order=custom:mozilla:level",
+        "/people/?order=username",
+    ] {
+        let response = get_configured(test_db, path, Some(ALICE), &fields).await;
+        assert_eq!(
+            fallback_reason(&response),
+            "orders of custom user fields",
+            "{path}"
+        );
+    }
+    for path in [
+        "/people/?order=oldest",
+        "/people/?order=created",
+        "/people/",
+    ] {
+        let response = get_configured(test_db, path, Some(ALICE), &fields).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{path}: {:?}",
+            response.headers().get("x-phab-fallback")
+        );
+    }
+}
+
 /// `wip/people-tail-6`: people search fields given as arrays, as alice.
 async fn array_people_searches(test_db: &TestDatabase) {
     // A field given as an array: PHP's exception, before anything is
@@ -1812,6 +1846,7 @@ async fn people_searches_post_from_their_forms() {
     );
     dated_and_non_form_people_searches(&test_db, &token).await;
     ordered_and_mfa_people_searches(&test_db).await;
+    custom_field_orders(&test_db).await;
     // Invalid tokens' exception pages are drawn by Rust.
     let mut form = search("alice", "").to_vec();
     form.push(("__csrf__", "nope"));
@@ -4459,6 +4494,33 @@ async fn the_search_settings_page_renders_in_the_phabricator_style() {
 
 /// Unknown panel keys (PHP's 404), the settings list's queries, the global
 /// defaults and the invites' list of users and administrators.
+/// A post of the invite form as alice, a user or an administrator
+/// (`admin`): nothing written.
+async fn invite_form_posts(test_db: &TestDatabase, admin: bool) {
+    // `wip/people-tail-6` review: a form post of the invite form, refused
+    // before anything is read or written.
+    // (The test schema has no `auth_invite`: the user's log and saved
+    // queries stand for what a post could write.)
+    let invites = "SELECT CONCAT((SELECT COUNT(*) FROM `{ns}_user`.user_log), '/', \
+                   (SELECT COUNT(*) FROM `{ns}_search`.search_savedquery)) AS line";
+    let before = rows(test_db, invites).await;
+    let token = alice_csrf_token(test_db).await;
+    let send = [
+        ("__form__", "1"),
+        ("__csrf__", token.as_str()),
+        ("emails", "someone@example.com"),
+        ("message", ""),
+    ];
+    let response = post(test_db, "/people/invite/send/", &send, None).await;
+    if admin {
+        // An administrator's post: PHP's form, which mails invites.
+        assert_eq!(fallback_reason(&response), "the invites of an install");
+    } else {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    assert_eq!(rows(test_db, invites).await, before);
+}
+
 #[tokio::test]
 async fn settings_lists_global_defaults_and_invites_of_users_and_administrators() {
     let Some(test_db) = setup().await else {
@@ -4552,6 +4614,7 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    invite_form_posts(&test_db, false).await;
     // Administrators: their list and the settings list's other queries are
     // PHP's (the global defaults' form is Rust's since
     // `wip/people-tail-5`).
@@ -4566,6 +4629,7 @@ async fn settings_lists_global_defaults_and_invites_of_users_and_administrators(
             "{path}"
         );
     }
+    invite_form_posts(&test_db, true).await;
     test_db.drop_databases().await;
 }
 
