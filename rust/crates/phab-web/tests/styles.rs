@@ -18610,8 +18610,13 @@ async fn project_creation_forms_render_in_the_phabricator_style() {
     }
     let response = get(&test_db, "/project/edit/", Some(ALICE_MODERN)).await;
     assert_eq!(fallback_reason(&response), "the modern style");
+    // Posts are written (`tests/project_edit.rs`) or PHP's: here, one
+    // which isn't a form post.
     let response = post(&test_db, "/project/edit/", &[("name", "New")], None).await;
-    assert_eq!(fallback_reason(&response), "project creation posts");
+    assert_eq!(
+        fallback_reason(&response),
+        "requests which aren't form posts"
+    );
     let response = get_configured(
         &test_db,
         "/project/edit/",
